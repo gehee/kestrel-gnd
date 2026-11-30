@@ -192,8 +192,10 @@ inline int temperature_alert(float c) { return c >= kTempHotC ? 2 : c >= kTempWa
 // The receiver's own supply. Per-cell so it reads the same on any pack: the
 // ADC gives a raw pack voltage and the cell count is inferred from it (3S/4S/6S
 // are what a barrel jack sees in practice). Thresholds are the usual lithium
-// ones - 3.5V/cell is "land soon", 3.3V is "now".
+// ones - 3.5V/cell is "land soon", 3.3V is "now". Li-ion cells (18650, 21700)
+// run lower before they are spent: 3.3V and 3.1V.
 constexpr float kCellWarnV = 3.50f, kCellLowV = 3.30f;
+constexpr float kLiIonCellWarnV = 3.30f, kLiIonCellLowV = 3.10f;
 inline int supply_cells(float v) {
     if (v <= 0.0f)  return 0;
     if (v < 9.0f)   return 2;
@@ -203,7 +205,10 @@ inline int supply_cells(float v) {
     return 6;
 }
 // 0 none, 1 amber, 2 red, by the volts per cell.
-inline int cell_alert(float per_cell) { return per_cell <= kCellLowV ? 2 : per_cell <= kCellWarnV ? 1 : 0; }
+inline int cell_alert(float per_cell, bool li_ion = false) {
+    const float warn = li_ion ? kLiIonCellWarnV : kCellWarnV, low = li_ion ? kLiIonCellLowV : kCellLowV;
+    return per_cell <= low ? 2 : per_cell <= warn ? 1 : 0;
+}
 // The framerate is measured, so it lands on 59 as often as 60. Snapped to the
 // nearest rate a camera actually sends when it is within a frame or two -
 // "1080p59" reads as a fault where "1080p60" reads as a mode, and the

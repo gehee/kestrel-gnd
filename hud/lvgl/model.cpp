@@ -183,6 +183,10 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                 reading("bf_osd","Betaflight OSD","ASSETS MISSING","Install the generated Betaflight glyph atlas.")};
         if (show_hud && hud_style != "vector") result.push_back(choice("per_cell", "Canopy Voltage", per_cell ? 0 : 1, {"PER CELL", "PACK"},
             "The canopy's headline voltage: per cell reads the same on any pack size."));
+        result.push_back(choice("battery", "Battery Type", battery, {"LIPO", "LI-ION"},
+            "This receiver's own pack, for its low-supply warning: LiPo amber at 3.5 V a cell, red at 3.3 V; Li-ion amber at 3.3 V, red at 3.1 V."));
+        result.push_back(choice("battery_cells", "Battery Cells", battery_cells, {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
+            "Cells in this receiver's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool (a flat 4S reads as a healthy 3S): set it for Li-ion."));
         result.push_back(choice("clock", "Clock", clock, {"OFF","IDLE ONLY 12H","IDLE ONLY 24H","ON 12H","ON 24H"}, "When the time is shown at the top of the screen, and how it is written."));
         result.push_back(choice("dynamic", "Dynamic HUD", dynamic, {"OFF","SMALL","MEDIUM","EXTREME"}, "Move the panels horizontally and vertically with the aircraft's camera IMU or flight-controller attitude, while keeping them level."));
         result.push_back(choice("debug", "Debug Info", debug, {"OFF","ON"}, "Show the radio's current frame and bandwidth under the right panel."));
@@ -276,6 +280,8 @@ int Model::setting(const std::string& id) const {
     if (id == "link_edge_warning") return link_edge_warning;
     if (id == "dynamic") return dynamic;
     if (id == "ui_scale") return ui_scale-5;
+    if (id == "battery") return battery;
+    if (id == "battery_cells") return battery_cells;
     return 0;
 }
 void Model::set_setting(const std::string& id, int value) {
@@ -297,14 +303,18 @@ void Model::set_setting(const std::string& id, int value) {
     else if (id == "link_edge_warning") link_edge_warning=value!=0;
     else if (id == "dynamic") dynamic=std::clamp(value,0,3);
     else if (id == "ui_scale") ui_scale=std::clamp(value+5,5,20);
+    else if (id == "battery") battery=std::clamp(value,0,1);
+    else if (id == "battery_cells") battery_cells=std::clamp(value,0,6);
 }
 void Model::set_preferences(const UiPreferences& p) {
-    if (p.theme < 0 || p.theme >= hud_theme_count() || p.fps < 1 || p.fps > 60 || p.clock<0 || p.clock>4 || p.dynamic<0 || p.dynamic>3 || p.ui_scale<5 || p.ui_scale>20)
+    if (p.theme < 0 || p.theme >= hud_theme_count() || p.fps < 1 || p.fps > 60 || p.clock<0 || p.clock>4 || p.dynamic<0 || p.dynamic>3 || p.ui_scale<5 || p.ui_scale>20 ||
+        p.battery<0 || p.battery>1 || p.battery_cells<0 || p.battery_cells>6)
         throw std::invalid_argument("Invalid UI preferences");
     theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud; per_cell = p.per_cell;
     clock=p.clock;
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;
+    battery=p.battery; battery_cells=p.battery_cells;
 }
 std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};
