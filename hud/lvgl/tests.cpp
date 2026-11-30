@@ -96,6 +96,19 @@ int main(int argc, char** argv) {
                   "VRX temperature stale 5 s after its last reading");
         }
         {
+            // The receiver's supply warning, by its pack: Battery Type and Battery Cells.
+            Model local; local.backend.vrx.local_stamp_us = 1000000;
+            Controller lc(local);
+            auto alert = [&](int mv, int battery, int cells) {
+                local.backend.vrx.voltage_mv = mv; local.battery = battery; local.battery_cells = cells;
+                return lc.hud_data(2000000, false).panels[0].supply_alert;
+            };
+            check(alert(6968, 0, 0) == 1 && alert(6968, 1, 0) == 0, "2S at 3.48 V a cell: amber for LiPo, none for Li-ion");
+            check(alert(6400, 1, 2) == 1 && alert(6100, 1, 2) == 2, "2S Li-ion: amber at 3.2 V a cell, red at 3.05 V");
+            check(alert(12300, 1, 0) == 0 && alert(12300, 1, 4) == 2, "A flat 4S Li-ion reads healthy as AUTO (3S), red when set to 4S");
+            check(alert(3250, 0, 1) == 2 && alert(3250, 1, 1) == 1, "1S only when set");
+        }
+        {
             // Armed colours both canopies' rules (the right one too, as on the
             // VRX Pro); disarmed or not known, neither.
             Model armed; Controller ac(armed);
@@ -305,10 +318,19 @@ int main(int argc, char** argv) {
         if (!mkdtemp(settings_directory.data())) throw std::runtime_error("Cannot create preferences test directory");
         const std::string settings_path = std::string(settings_directory.data()) + "/ui.conf";
         UiPreferences persisted{2, 30, false, false, false, false};persisted.dynamic=0;
+        persisted.battery=1;persisted.battery_cells=4;
         store_preferences(settings_path, persisted);
         const auto loaded = load_preferences(settings_path);
         check(loaded.theme == 2 && loaded.fps == 30 && !loaded.details && !loaded.repeat && !loaded.hud && !loaded.per_cell, "Local preferences round trip");
         check(loaded.dynamic==0,"Dynamic HUD OFF survives storage round trip");
+        check(loaded.battery==1 && loaded.battery_cells==4,"Battery type and cells survive storage round trip");
+        { std::ofstream old(settings_path); old << "KESTREL_UI_SETTINGS=1\ntheme=2\nfps=30\n"; }
+        const auto older = load_preferences(settings_path);
+        check(older.battery==0 && older.battery_cells==0,"A file from before the battery settings loads as LiPo, AUTO");
+        { std::ofstream bad(settings_path); bad << "KESTREL_UI_SETTINGS=1\nbattery_cells=7\n"; }
+        bool bad_cells = false;
+        try { load_preferences(settings_path); } catch (const std::exception&) { bad_cells = true; }
+        check(bad_cells,"Battery cells outside 0-6 are refused");
         { std::ofstream invalid(settings_path); invalid << "UNRELATED_USER_FILE=1\n"; }
         bool invalid_settings = false;
         try { load_preferences(settings_path); } catch (const std::runtime_error&) { invalid_settings = true; }
