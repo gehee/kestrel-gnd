@@ -621,10 +621,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // a second; looked for again every 10 s while it is not there.
             // Its supply too, where the board's device tree names the ADC
             // channel: ar9311_temp's in0_input (Ascent VRX), or vin_hwmon's
-            // (P1 ground units), millivolts; RX SUPPLY on the HUD.
+            // (P1 ground units), millivolts; RX SUPPLY on the HUD. Each is
+            // found and shown on its own: one missing never hides the other.
             if(now>=temperature_next) {
                 temperature_next=now+1000000;
-                if(temperature_path.empty() && now>=temperature_search) {
+                if((temperature_path.empty() || supply_path.empty()) && now>=temperature_search) {
                     temperature_search=now+10000000;
                     std::error_code ec;
                     for(const auto& entry:std::filesystem::directory_iterator("/sys/class/hwmon",ec)) {
@@ -635,8 +636,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                             if(supply_path.empty() && std::filesystem::exists(entry.path()/"in0_input",ec))
                                 supply_path=(entry.path()/"in0_input").string();
                         }
-                        // the P1 ground units: the ADC's own driver, behind its divider (iio-hwmon)
-                        if(text=="vin_hwmon") supply_path=(entry.path()/"in0_input").string();
+                        // the P1 ground units: the ADC's own driver, behind its divider (iio-hwmon,
+                        // which numbers its voltage channels from 1)
+                        if(text=="vin_hwmon") supply_path=(entry.path()/"in1_input").string();
                     }
                 }
                 long millidegrees=0;
@@ -646,12 +648,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 } else {
                     telemetry.cpu_temperature_x100=kestrel_ui::Telemetry::unavailable;
                     if(!temperature_path.empty()) temperature_path.clear();
-                    supply_path.clear();
                 }
                 long millivolts=0;
                 std::ifstream supply(supply_path);
-                telemetry.voltage_mv = !supply_path.empty() && (supply>>millivolts) && millivolts>0 && millivolts<60000
-                    ? int(millivolts) : 0;
+                if(!supply_path.empty() && (supply>>millivolts) && millivolts>0 && millivolts<60000) {
+                    telemetry.voltage_mv=int(millivolts);telemetry.local_stamp_us=now;
+                } else {
+                    telemetry.voltage_mv=0;
+                    if(!supply_path.empty()) supply_path.clear();
+                }
             }
             telemetry.stamp_us = state.link.last_update_ms * 1000;
             telemetry.connected = state.link.active && state.link.state == gnd::kLinkUp;
