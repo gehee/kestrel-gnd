@@ -74,7 +74,10 @@ void SourceDecoder::run_frame() {
     unsigned live_retries = 0;
     while(!quit_ && !*stop_) {
         bool held;
-        {std::lock_guard<std::mutex> lock(mutex_);held=suspended_ || (live_held_ && !wanted_);}
+        // A playback waits too while the strips hold the hardware: they let
+        // go when one is wanted (hal/artosyn/wave5_strips), and until they
+        // have, its decoder finds the codec's memory still theirs.
+        {std::lock_guard<std::mutex> lock(mutex_);held=suspended_ || live_held_;}
         if(held){std::this_thread::sleep_for(std::chrono::milliseconds(10));continue;}
         bool session_playback;
         uint64_t session_generation;
