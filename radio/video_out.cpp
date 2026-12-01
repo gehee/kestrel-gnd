@@ -450,6 +450,13 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                 if (idx_last) au_idx_last_ = idx;
             }
             const bool last = last_slice_addr_ > 0 && addr == last_slice_addr_;
+            // The sinks that pass the stream on as it lands (radio/video_forward)
+            // have each slice now, not a picture later; last: as far as known
+            // here - on_picture ends one whose last slice was not known.
+            {
+                const bus::SliceView view{&au_pic_, at, slice_len, last || said_end};
+                for (bus::VideoSink* k : sinks_) k->on_slice(view);
+            }
             // Streamed: the decoder starts on the first slice while the rest is
             // still on the air - the air unit sends the second half about half
             // a frame after the first - and finishes about a millisecond after
