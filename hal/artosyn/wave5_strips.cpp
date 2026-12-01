@@ -908,6 +908,10 @@ void Wave5Strips::run() {
             for (const In& in : in_) any = any || !in.packets.empty();
         }
         if (quit) break;
+        // A recording asked to play while no strips come (the link down):
+        // feed() never sees it, and these decoders would keep the memory the
+        // player's decoder needs. So it is looked at here too.
+        if (!stop && active_ && main_.playing && main_.playing()) stop = true;
         const uint64_t now = get_time_us();
         if (stop) {
             if (active_) {
