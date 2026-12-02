@@ -344,6 +344,11 @@ class DvrRecorder : public RecordingTarget {
         // Once, at start: the build, for each recording's metadata.
         void set_build(std::string b) { std::lock_guard<std::mutex> lk(m_); build_ = std::move(b); }
         bool screen_mode() const;
+        // DVR > When Signal Lost PAUSE, in ANALOG: while there is no picture
+        // a screen recording takes nothing in - no time either, so it goes
+        // on from the picture coming back (the HUD sets it, every frame).
+        void set_paused(bool on) { paused_.store(on, std::memory_order_relaxed); }
+        bool paused() const { return paused_.load(std::memory_order_relaxed); }
 
         // VPS/SPS/PPS for the stream. A recording started mid-stream begins at
         // an IDR with no parameter sets ahead of it, so the muxer writes an
@@ -398,6 +403,7 @@ class DvrRecorder : public RecordingTarget {
         std::shared_ptr<DVR> dvr_;
         pthread_t            tid_ = 0;
         std::atomic<bool>    running_{false};
+        std::atomic<bool>    paused_{false};
         std::string          file_;
         // A stopped recording still being written out (finish_recording);
         // finished_cv_ says when it is done.

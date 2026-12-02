@@ -274,6 +274,10 @@ void DVR::run_screen_rga() {
 		uint32_t last_epoch = 0;
 		int lvx = 0, lvy = 0, lvw = 0, lvh = 0;
 		int lsx = 0, lsy = 0, lsw = 0, lsh = 0;   // and the part of the picture in it
+		// Paused (DvrRecorder::paused): the slots while it lasts are left out
+		// of the count, so the file goes on from where it stopped.
+		int64_t pause_off = 0, last_raw = -1;
+		bool was_paused = false;
 		while (sampling) {
 			uint32_t seq;
 			uint64_t vb;
@@ -290,7 +294,14 @@ void DVR::run_screen_rga() {
 				if ((int)(seq % div) != parity) continue;
 			}
 			if (!have0) { seq0 = seq; have0 = true; }
-			const int64_t slot = ((int64_t)(uint32_t)(seq - seq0) + div / 2) / div;
+			const int64_t raw = ((int64_t)(uint32_t)(seq - seq0) + div / 2) / div;
+			if (DvrRecorder::instance().paused()) { was_paused = true; continue; }
+			if (was_paused) {
+				if (last_raw >= 0 && raw > last_raw + 1) pause_off += raw - last_raw - 1;
+				was_paused = false;
+			}
+			if (raw > last_raw) last_raw = raw;
+			const int64_t slot = raw - pause_off;
 			if (slot <= last_slot) continue;      // the sampled parity moved
 			// Just after the vblank, so its flip event is in.
 			const uint64_t at = vb + 1500;

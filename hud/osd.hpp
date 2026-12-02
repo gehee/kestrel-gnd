@@ -24,6 +24,7 @@
 #include "hud/gallery.hpp"
 #include "hud/gallery_stats.hpp"
 #include "hud/link_view.hpp"
+#include "hud/analog_rows.hpp"
 #include "hud/parts.hpp"
 #include "render/canvas.hpp"
 #include "motion/trick_moves.hpp"
@@ -406,6 +407,10 @@ class OSD : public display::VideoListener {
         enum HudStyle { kHudOff = 0, kHudCanopy, kHudArena, kHudArenaFull, kHudStyleCount };
         int  hud_style = kHudCanopy;
         int  menu_hud_style = kHudCanopy;
+        // HUD Style in ANALOG (hud::setting::hud_analog): its own, so HD's stays as it is.
+        enum AnalogHud { kAnalogHudOff = 0, kAnalogHudCanopy, kAnalogHudWings, kAnalogHudCount };
+        int  analog_hud = kAnalogHudCanopy;
+        int  menu_analog_hud = kAnalogHudCanopy;
         // Betaflight's own OSD canvas, drawn whole over whichever style is on.
         bool bf_osd = true;
         bool menu_bf_osd = true;
@@ -423,9 +428,62 @@ class OSD : public display::VideoListener {
         dvr::format_card::Result format_info_;
         std::string format_result_;
         void        format_card_enter();
-        // RADIO > Analog Receiver (kAnalogCtl): why it did not start, or that it is starting.
-        std::string analog_result_;
-        void        analog_enter();
+        // The analog receiver (parts_.analog), as sync_radio() last took it.
+        // RADIO > Receiver switches the box between HD and ANALOG; while it
+        // is ANALOG, RADIO lists the analog receiver's rows instead, the HUD
+        // shows its signal, and RADIO > Channel opens the analog channel page.
+        gnd::AnalogState analog_{};
+        uint32_t    analog_synced_ = 0;
+        int         analog_seen_mode_ = -1;   // the mode an_rows_ was last seeded from
+        // RADIO's analog rows as the menu holds them (Receiver: Enter applies;
+        // the rest live, saved by the receiver), taken from it once it is up.
+        hud::AnalogRows an_rows_;
+        std::string analog_result_;           // why a switch was refused
+        bool analog_on() const { return parts_.analog && analog_.mode != gnd::ANALOG_OFF; }
+        bool analog_offered() const { return parts_.analog && analog_.installed; }
+        // The air unit's tabs while ANALOG are the analog receiver's
+        // (analog_items): VIDEO its picture, RADIO its radio, INFO its
+        // signal. Their rows beyond hud::AnalogRows': INFO's readings and
+        // VIDEO's Reset Picture; SYSTEM gets Diagnostic Capture at its end.
+        static constexpr int kAnInfoSignal = 70, kAnInfoAntenna = 71, kAnInfoDrops = 72, kAnInfoColour = 73;
+        static constexpr int kAnPictureReset = 62;
+        bool analog_tab(int tab) const { return analog_on() && (tab == 0 || tab == 1 || tab == kTabAirInfo); }
+        uint64_t    an_reset_us_ = 0;         // Reset Picture pressed (its row says RESET for a moment)
+        uint32_t    an_follow_sig_ = 0;       // the receiver's settings last followed (sync_radio)
+        // DISPLAY > No Signal IDLE SCREEN in ANALOG: no picture for 1.5 s, and
+        // the HUD goes back to the idle screen - the receiver has
+        // put nothing on screen since 1 s - until a picture warps in again
+        // (osd_frame.cpp).
+        uint64_t    analog_unlocked_us_ = 0;
+        bool analog_ready_screen(uint64_t now_us) const {
+            return analog_on() && no_signal_.load(std::memory_order_relaxed) == base::kNoSignalIdle && analog_unlocked_us_ &&
+                   now_us >= analog_unlocked_us_ + 1500000;
+        }
+        void        analog_switch();          // RADIO > Receiver's Enter
+        // The HUD's thread at normal priority, off core 0, while analog runs:
+        // the receiver's tracking thread has core 0 (it must not wait), and
+        // the HUD's redraws there would hold it up. On the HUD's thread only.
+        bool        analog_sched_low_ = false;
+        void        analog_sched();
+        // REC records the screen while the receiver is ANALOG, whatever DVR >
+        // Source says: an analog picture has no FPV stream to keep. Source's
+        // own setting is left as it is, and is back in HD. On the HUD's thread.
+        bool        analog_dvr_screen_ = false;
+        // A recording the switch stopped: REC again once it is done (1: the
+        // switch asked for, 2: seen under way), to dvr_resume_to_ (analog_dvr).
+        int         dvr_resume_ = 0, dvr_resume_to_ = 0;
+        uint64_t    dvr_resume_us_ = 0;
+        void        analog_dvr();
+        // ---- the analog channel page (osd_analog.cpp): RADIO > Channel while
+        // ANALOG, in the same band the HD page unfolds into ----
+        int      achan_band_ = 0, achan_ch_ = 0;   // the cursor; band -1 is the SCAN row
+        int      achan_scan_sel_ = 0;              // on the SCAN row: 0 SCAN itself, k the k-th picture found, by frequency
+        int      achan_mhz_ = 0;                   // the cursor's frequency: Up/Down land on the nearest channel to it
+        float    achan_x_ = 0.0f, achan_y_ = 0.0f;   // the cursor, gliding (x along the axis, y the lane)
+        uint64_t achan_anim_us_ = 0;                  // 0: just opened, the cursor placed at once
+        void achan_open();
+        void achan_key(int key);
+        bool draw_analog_band(int W, int H, float band_x, float band_y, float band_w, float band_hp, float t);
         // DISPLAY > Screen Mode: 0 is Auto, then the connector's modes as
         // screen_modes() lists them. -1 until first read from screen_mode.
         int  menu_screen_mode = -1;
@@ -633,7 +691,7 @@ class OSD : public display::VideoListener {
         // you read.
         // INFO (6) and SERIAL (7) came later: they are the air unit's, listed after RADIO on its
         // blade (ui_side_tabs: SERIAL, then INFO), and numbered last so no other tab moves.
-        static const int kMenuTabs = 8, kMenuRows = 24;
+        static const int kMenuTabs = 8, kMenuRows = 48;
         static const int kTabDvr = 4, kTabSystem = 5, kTabAirInfo = 6, kTabAirSerial = 7;
         // DISPLAY rows, in the order they are listed. The tab is dispatched
         // by row in half a dozen places, so the order lives here once and the
@@ -663,6 +721,7 @@ class OSD : public display::VideoListener {
             kHudRowStyle = 0, kHudRowBfOsd, kHudRowVoltage, kHudRowClock, kHudRowDynamic,
             kHudRowTricks, kHudRowLibrary, kHudRowDebug
         };
+        std::vector<int> hud_rows() const;   // the rows listed, by HudRow (osd_menu_rows.cpp)
         // A row's help line, which for a few rows depends on the value it is
         // showing; everything else gets its MenuItem::help back.
         const char* menu_help_text(int tab, int i, const char* fallback);
@@ -692,6 +751,7 @@ class OSD : public display::VideoListener {
         int menu_trick_mode_ = 1;
         // DVR Source row: 0 FPV, 1 SCREEN at 30 captures/s, 2 SCREEN at 60.
         int  menu_dvr_source = 0;
+        int  menu_rec_mark = 1, menu_dvr_on_loss = 0;   // DVR > REC Mark, When Signal Lost (applied as stepped)
         int  dvr_source_now() const;
         // What the menu asked of the link's parts, shown until each has
         // carried it out (hud/link_view.hpp).
@@ -765,7 +825,7 @@ class OSD : public display::VideoListener {
         // Rows that take effect the moment the arrows move them. Those are
         // written to the settings file there and then, and never wear the
         // pending mark: there is nothing left for Enter to apply.
-        static bool menu_row_applies_live(int tab, int index);
+        bool menu_row_applies_live(int tab, int index) const;
         // The menu has never been opened this boot, so the first open picks
         // where to start rather than resuming a selection nobody made.
         bool menu_first_open_ = true;
@@ -1070,6 +1130,8 @@ class OSD : public display::VideoListener {
         void draw_arena_left(Frame& f);          // hud_arena.cpp
         void draw_arena_right(Frame& f);
         void draw_canopy(Frame& f);              // hud_canopy.cpp
+        void draw_analog_hud(Frame& f);          // ANALOG, HUD Style WINGS: signal and channel at the sides; hud_analog.cpp
+        void draw_analog_canopy(const CanopyIn& in);   // ANALOG, HUD Style CANOPY: panels at the bottom; hud_canopy.cpp
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
         void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_menu(Frame& f);                // hud_menu.cpp
@@ -1149,6 +1211,14 @@ class OSD : public display::VideoListener {
         // listed as a reading and drawn dimmed; its help says why.
         struct MenuItem { const char* label; int type; const char* help = nullptr;
                           const char* hint = nullptr; bool off = false; };
+        // The analog receiver's tabs (analog_tab): their rows by id, each
+        // row's item, and what a step, Enter and the value column do.
+        std::vector<std::pair<const char*, int>> analog_items(int tab) const;
+        MenuItem analog_item(const char* label, int id) const;
+        void analog_row_change(int id, int dir);
+        void analog_row_value(int id, char* buf, size_t cap) const;
+        void analog_row_enter(int id);
+        int  sys_diag_row() const;   // SYSTEM's Diagnostic Capture while ANALOG, else -1
         void menu_action_status(int tab, int i, char* hint, size_t hcap,
                                 char* status, size_t scap);
         std::vector<MenuItem> menu_items(int tab) const;

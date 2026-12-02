@@ -343,7 +343,7 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
     // VIDEO needs a link: unlinked, the air unit's side holds RADIO (Bind) only.
     // Under the lock the keys take, the clamp too: menu_tab and menu_index are theirs as well.
     pthread_mutex_lock(&osd_mutex);
-    if (osd_vars.radio_link.state != 2 && menu_tab == 0) {
+    if (osd_vars.radio_link.state != 2 && menu_tab == 0 && !analog_on()) {   // (ANALOG: VIDEO is the receiver's picture)
         menu_tab = ui_side_tab_[1] = 1;
         menu_index = menu_first_selectable_row(menu_tab);
         menu_refresh_options();
@@ -392,18 +392,30 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
         }
     }
 
-    // The right blade unfolded along the bottom, into the channel band.
+    // The right blade unfolded along the bottom, into the channel band. The
+    // analog page unfolds the same way into a panel of its own instead: 95 %
+    // of the picture's width and height, centred (its eleven lanes need the
+    // height to be read on a goggle), lighter, so the picture still shows
+    // through it.
     if (ui_band_ > 0.003f) {
         const float t = ui_band_, e = ease(t);
+        const bool panel = analog_on();
         const float ow = 0.34f * pw, fx = px + pw - ow, fy = py + 0.06f * ph, fh2 = 0.92f * ph;   // from the unfolded blade
+        const float bx = panel ? px + 0.025f * pw : (float)px, bw = panel ? 0.95f * pw : (float)pw;
         // (The HD band is taller as UI Scale grows, so its chart keeps its height under bigger words.)
         const float share = std::clamp(0.41f * osd_vars.ui_scale, 0.22f, 0.9f);
-        const float bx = (float)px, by = py + (1.0f - share) * ph, bw = (float)pw, bh = share * ph;
+        const float by = panel ? py + 0.025f * ph : py + (1.0f - share) * ph, bh = panel ? 0.95f * ph : share * ph;
         const float x = mix(fx, bx, e), y = mix(fy, by, e), w = mix(ow, bw, e), h = mix(fh2, bh, e);
-        // Soft at the top, so the picture runs into it.
-        px_fill(x, y, w, h * 0.14f, T.ground, 0.45f * t);
-        px_fill(x, y + h * 0.14f, w, h * 0.86f, T.ground, 0.9f * t);
-        if (t > 0.5f && draw_channel_band(W, H, x, y, w, h, (t - 0.5f) * 2.0f)) {
+        if (panel) {
+            px_fill(x, y, w, h, T.ground, 0.78f * t);
+            px_fill(x, y, w, 3 * u0, T.accent, t);      // the accent line the side panels have
+        } else {
+            // Soft at the top, so the picture runs into it.
+            px_fill(x, y, w, h * 0.14f, T.ground, 0.45f * t);
+            px_fill(x, y + h * 0.14f, w, h * 0.86f, T.ground, 0.9f * t);
+        }
+        const float bt = (t - 0.5f) * 2.0f;
+        if (t > 0.5f && (analog_on() ? draw_analog_band(W, H, x, y, w, h, bt) : draw_channel_band(W, H, x, y, w, h, bt))) {
             phase_lock_.store(true, std::memory_order_relaxed);
             signal_render(prof::kWakeAnim);
         }

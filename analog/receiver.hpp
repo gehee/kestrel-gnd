@@ -1,0 +1,130 @@
+#pragma once
+// The analog receiver in kestrel-gnd: AnalogAscention's engine
+// (third_party/analogascention) on this VRX's radio, its fields put on the
+// video plane through the same renderer as the HD pictures, so the HUD, the
+// menu, the display's timing (DISPLAY > Refresh Sync, the screen mode) and the
+// screen recording are the ones HD has.
+//
+// run() is the analog session, on the radio thread in place of the HD link:
+// the radio reloaded with the analog image, the engine started, and back.
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "analog/analog_system.hpp"
+#include "base/no_signal.hpp"
+#include "base/settings.hpp"
+#include "hal/vdec.hpp"
+#include "system/gnd/analog.hpp"
+
+namespace analog {
+
+class Receiver final : public gnd::Analog {
+public:
+    // lowest_delay: the renderer shows a picture by copying it into the
+    // buffer being scanned out (render mode FrontBuffer, the default): each
+    // field is then handed over in parts as its lines come, so the top of the
+    // screen is lit before the field has ended. paths: fpvOS's unless a test
+    // gives others.
+    Receiver(Settings& settings, const hal::Scanout* scanout, bool lowest_delay,
+             SystemPaths paths = SystemPaths());
+    // Where the pictures go, the renderer (made after the HUD, which is
+    // handed this part when it is made). Before run().
+    void set_sink(std::shared_ptr<hal::FrameSink> sink) { sink_ = std::move(sink); }
+    ~Receiver() override;
+
+    // The part.
+    gnd::AnalogState state() const override;
+    uint32_t version() const override { return version_.load(); }
+    void watch(bus::Waker* w) override { waker_ = w; }
+    void set_analog(bool on) override;
+    void tune(int mhz) override;
+    void set_antenna(int mode) override;
+    void set_standard(int mode) override;
+    void set_sharpness(int level) override;
+    void set_noise_reduction(bool on) override;
+    void set_colour(bool on) override;
+    void set_no_signal(int mode) override;
+    void search() override;
+    void search_cancel() override;
+    void set_option(int id, int value) override;
+    void picture_reset() override;
+    void diag_capture() override;
+
+    // For the radio thread: analog is asked for; the session, until HD is
+    // asked for again or stop. Called on a thread with normal scheduling
+    // (the engine's threads take theirs from it, then set their own).
+    bool wants_analog() const { return want_.load(); }
+    void run(const std::atomic<bool>& stop);
+
+    // The engine's callbacks (C), forwarded here.
+    void on_field(const uint8_t* luma, int lines, int pal);
+    void on_line(int row, const uint8_t* px, int pal);
+
+private:
+    struct Buffer {
+        uint8_t* map = nullptr;
+        size_t size = 0;
+        int fd = -1;
+        std::shared_ptr<int> token;   // held by every picture made from it: free while only we hold it
+    };
+    static constexpr int kBuffers = 4;
+    static constexpr int kCols = 720;
+    static constexpr int kRows = 288;   // the luma plane's rows (PAL's 286 active, rounded up)
+
+    bool make_buffers();
+    void free_buffers();
+    int free_buffer() const;
+    void queue(int b, int vis, bool complete);
+    void apply_settings();
+    void publish(const std::function<void(gnd::AnalogState&)>& f);
+    void poll_engine();
+    bool withhold() const;                  // nothing to the screen now (see the .cpp)
+    std::atomic<int> no_signal_{base::kNoSignalIdle};   // DISPLAY > No Signal, for the engine's threads
+    std::atomic<uint64_t> unlocked_since_us_{1};    // no picture since (0: there is one; 1: none yet)
+    bool withheld_ = false;                 // this field held back (lines as they come: the engine's thread)
+
+    Settings& settings_;
+    std::shared_ptr<hal::FrameSink> sink_;
+    const hal::Scanout* scanout_;
+    const bool lowest_delay_;
+    bus::Waker* waker_ = nullptr;
+
+    mutable std::mutex m_;
+    gnd::AnalogState st_;
+    std::atomic<uint32_t> version_{0};
+    std::atomic<bool> want_{false};
+    std::atomic<bool> running_{false};   // the engine is up: its setters may be called
+    SystemState sys_;
+    const SystemPaths paths_;
+
+    Buffer bufs_[kBuffers];
+    uint32_t pitch_ = kCols;   // bytes per line of the buffers, as the driver made them
+    std::atomic<uint64_t> seq_{0};
+    // Lowest delay: the buffer being written line by line, and rows written
+    // since it was last handed over.
+    int line_buf_ = 0;
+    int rows_since_ = 0;
+    int last_queued_ = -1;
+    uint64_t signal_published_us_ = 0;   // the signal figures last published (poll_engine)
+
+    // The options (system/gnd/analog_options.hpp): told to the engine, or
+    // kept here for the fields' copy (Flip) and for the display (Aspect).
+    void apply_option(int id);
+    void apply_picture();
+    int opt(int id) const;
+    std::atomic<bool> flip_{false};   // applied as each field is copied (on_field, on_line)
+    float ant_a_ = -1.0f;   // antenna A's share of the last few seconds' frames (poll_engine)
+    double loss_rate_ = 0;  // line locks lost a second, over the last couple of seconds (poll_engine)
+    uint64_t loss_seen_ = 0;
+    // The diagnostic capture: on a thread of its own; the session waits for
+    // it before it stops the engine (diag_m_).
+    std::mutex diag_m_;
+    std::thread diag_thread_;
+    void diag_run();
+};
+
+}  // namespace analog

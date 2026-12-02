@@ -1,5 +1,6 @@
 #include "app/wiring.hpp"
 
+#include "analog/receiver.hpp"
 #include "dvr/dvr_sink.hpp"
 #include "dvr/dvr.hpp"
 #include "hud/osd.hpp"
@@ -7,23 +8,61 @@
 #include "radio/ar8030_link.hpp"
 #include "radio/model.hpp"
 
+#include <thread>
+#include <unistd.h>
+
+namespace {
+
+// One HD session: the AR8030 link until stop, or until analog is asked for.
+// The link watches a stop of its own, set from either.
+void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
+            const VideoCodec& codec, std::shared_ptr<Vdec> vdec,
+            std::shared_ptr<OSD> osd, std::atomic<bool>* stop, int slot, int port,
+            const radio::StripVideo::MakeDecoder& strip_decoder,
+            const std::function<std::unique_ptr<hal::StripJoiner>()>& strip_joiner,
+            analog::Receiver* analog) {
+    std::atomic<bool> hd_stop{false};
+    std::thread watch([&] {
+        while (!hd_stop) {
+            if (*stop || (analog && analog->wants_analog())) hd_stop = true;
+            else usleep(50000);
+        }
+    });
+    {
+        // The radio: the AR8030, reporting to its model, writing its streams.
+        auto link = std::make_shared<Ar8030Link>(model, cfg, settings, codec, vdec, &hd_stop, "127.0.0.1", 50000,
+                                                 slot, port);
+        if (strip_decoder && strip_joiner) link->set_strips(strip_decoder, strip_joiner);
+        // What reads it besides the HUD (which watched its parts when it was
+        // made): the air unit's IMU samples, and the recording, a video sink -
+        // each on a thread of its own.
+        auto imu = std::make_unique<motion::ImuReader>(model.imu());
+        DvrSink dvr_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
+        link->add_video_sink(&dvr_sink);
+        link->run();
+        // Stopped: its threads joined (the destructor), then its readers here let go.
+        link.reset();
+        imu.reset();
+    }
+    hd_stop = true;
+    watch.join();
+}
+
+}  // namespace
+
 void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
                const VideoCodec& codec, std::shared_ptr<Vdec> vdec,
                std::shared_ptr<OSD> osd, std::atomic<bool>* stop, int slot, int port,
                radio::StripVideo::MakeDecoder strip_decoder,
-               std::function<std::unique_ptr<hal::StripJoiner>()> strip_joiner) {
-    // The radio: the AR8030, reporting to its model, writing its streams.
-    auto link = std::make_shared<Ar8030Link>(model, cfg, settings, codec, vdec, stop, "127.0.0.1", 50000,
-                                             slot, port);
-    if (strip_decoder && strip_joiner) link->set_strips(std::move(strip_decoder), std::move(strip_joiner));
-    // What reads it besides the HUD (which watched its parts when it was
-    // made): the air unit's IMU samples, and the recording, a video sink -
-    // each on a thread of its own.
-    auto imu = std::make_unique<motion::ImuReader>(model.imu());
-    DvrSink dvr_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
-    link->add_video_sink(&dvr_sink);
-    link->run();
-    // Stopped: its threads joined (the destructor), then its readers here let go.
-    link.reset();
-    imu.reset();
+               std::function<std::unique_ptr<hal::StripJoiner>()> strip_joiner,
+               analog::Receiver* analog) {
+    while (!*stop) {
+        if (analog && analog->wants_analog()) {
+            // The HD link has closed the radio: the analog session reloads it
+            // with the analog image, and with its own firmware on the way back.
+            analog->run(*stop);
+            continue;
+        }
+        run_hd(model, cfg, settings, codec, vdec, osd, stop, slot, port, strip_decoder, strip_joiner, analog);
+    }
 }

@@ -396,8 +396,10 @@ void OSD::notify_video_frame(bool is_keyframe) {
         }
         const float mbps = osd_vars.video_bandwidth;
         // (Back from No Signal's idle screen: the link was up already, so the
-        // first keyframe brings the picture in - no wait for the bitrate.)
-        const bool good = idle_return_ || mbps > reveal_mbps;
+        // first keyframe brings the picture in - no wait for the bitrate. An
+        // analog picture is good from its first field: there is no bitrate
+        // to wait for.)
+        const bool good = idle_return_ || mbps > reveal_mbps || analog_on();
         if (reveal_wait_us_ && (good || now - reveal_wait_us_ >= kRevealTimeoutUs)) {
             video_state_         = VideoState::TRANSITION;
             transition_start_us_ = now;

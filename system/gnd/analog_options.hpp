@@ -1,0 +1,117 @@
+#pragma once
+// The analog receiver's further settings, one table for all of them: what
+// each is called in the settings file and in the menu, its range and its
+// default, and how its value reads. The receiver keeps them (set_option,
+// AnalogState::opt) and the menu's rows walk them (hud/analog_rows) - the
+// same values on both sides, from here.
+//
+// Most follow AnalogAscention's own menu (0.1.0-beta3), with its ranges and
+// defaults: the picture the engine decodes (aa_set_picture), its tuning and
+// gain, and how the picture is placed and turned.
+// RADIO has the radio's (Fine Tune, Gain), the air unit's VIDEO tab the
+// picture's while ANALOG, and the channel page's SCAN Search Bands.
+#include <cstdio>
+
+namespace gnd {
+
+enum AnalogOpt {
+    // CHANNEL
+    kOptFineTune = 0,   // -4 AUTO (the channel's own), else -3 .. +3 MHz
+    kOptSearchBands,    // 0 every band (88 channels), 1 the common six (48)
+    // SIGNAL
+    kOptGain,           // 0 AUTO, else a fixed level 1 .. 10
+    // PICTURE (decoded in the engine, so recordings have it too)
+    kOptBrightness,     // -30 .. 30, steps of 5
+    kOptContrast,       // 50 .. 150 %, steps of 10
+    kOptSaturation,     // 0 .. 200 %, steps of 10
+    kOptHue,            // -30 .. 30 degrees, steps of 5 (NTSC)
+    kOptGamma,          // -5 .. 5
+    kOptBlackLevel,     // 0 AUTO (the standard's), 1 0 IRE, 2 7.5 IRE
+    kOptHighlights,     // 0 cut at 100 IRE, 1 rolled off, 2 rolled off more
+    kOptFlip,           // upside down
+    kOptAspect,         // 0 4:3 (the default), 1 16:9 (the whole screen), 2 ZOOM (4:3 filling the width)
+    kAnalogOptCount
+};
+
+inline constexpr int kFineTuneAuto = -4;
+
+struct AnalogOptInfo {
+    const char* key;            // in the settings file
+    const char* label;          // the menu's row
+    int def, min, max, step;
+    const char* const* names;   // the values by name (min .. max), or null: a number
+    const char* unit;           // after a number
+    const char* help;
+};
+
+namespace detail {
+inline constexpr const char* kOffOn[] = {"OFF", "ON"};
+inline constexpr const char* kBands[] = {"ALL 88", "COMMON 48"};
+inline constexpr const char* kBlack[] = {"AUTO", "0 IRE", "7.5 IRE"};
+inline constexpr const char* kHigh[] = {"CUT AT 100", "ROLL OFF", "STRONG"};
+inline constexpr const char* kAspect[] = {"4:3", "16:9", "ZOOM"};
+}  // namespace detail
+
+inline constexpr AnalogOptInfo kAnalogOpts[kAnalogOptCount] = {
+    {"analog_fine_tune", "Fine Tune", kFineTuneAuto, kFineTuneAuto, 3, 1, nullptr, " MHz",
+     "Moves the receiver slightly off the channel. AUTO stays on it. A cheap VTX is often 1 to 3 MHz "
+     "off its channel: if its picture is noisy or drops while the signal is strong, try a few steps "
+     "each way and keep the cleanest."},
+    {"analog_search_bands", "Search Bands", 0, 0, 1, 1, detail::kBands, nullptr,
+     "What the channel page's SCAN measures: all 88 channels, or the 48 of bands A, B, E, F, R and L "
+     "(quicker)."},
+    {"analog_gain", "Gain", 0, 0, 10, 1, nullptr, nullptr,
+     "How much the radio amplifies the signal. AUTO follows it all the time and suits almost "
+     "everything. A fixed level (1 low to 10 high) only helps right next to a strong VTX, where it can "
+     "overload."},
+    {"analog_brightness", "Brightness", 0, -30, 30, 5, nullptr, nullptr,
+     "Lifts (+) or darkens (-) the whole picture evenly. 0: as the camera sends it."},
+    {"analog_contrast", "Contrast", 100, 50, 150, 10, nullptr, " %",
+     "Pulls dark and light further apart (above 100 %) or closer together (below). 100 %: as the "
+     "camera sends it."},
+    {"analog_saturation", "Saturation", 100, 0, 200, 10, nullptr, " %",
+     "How strong the colours are: 100 % as the camera sends them, 0 % black and white, 200 % twice "
+     "as vivid."},
+    {"analog_hue", "Hue", 0, -30, 30, 5, nullptr, nullptr,
+     "Shifts every colour: + towards green, - towards magenta. 0 follows the camera's own colour "
+     "reference. NTSC cameras only: PAL corrects its colours itself."},
+    {"analog_gamma", "Gamma", 0, -5, 5, 1, nullptr, nullptr,
+     "Lightens (+) or darkens (-) the mid-tones while black and white stay put: + to see into "
+     "shadows, - for more punch."},
+    {"analog_black_level", "Black Level", 0, 0, 2, 1, detail::kBlack, nullptr,
+     "Where the picture's black sits. AUTO follows the camera's standard (7.5 IRE on NTSC, 0 on "
+     "PAL). Shadows crushed to black: try 0 IRE. Blacks look grey: try 7.5 IRE."},
+    {"analog_highlights", "Highlights", 1, 0, 2, 1, detail::kHigh, nullptr,
+     "The brightest parts - sky, lights, the camera's white OSD text - often go past the camera's "
+     "white. ROLL OFF squeezes them so their detail stays; STRONG squeezes more; CUT AT 100 clips them "
+     "flat white, as a TV would."},
+    {"analog_flip", "Flip", 0, 0, 1, 1, detail::kOffOn, nullptr,
+     "Turns the picture upside down, for a camera mounted upside down."},
+    {"analog_aspect", "Aspect Ratio", 0, 0, 2, 1, detail::kAspect, nullptr,
+     "The picture's shape on the screen. 4:3: the camera's own, with bars at the sides. 16:9: "
+     "stretched to fill the screen. ZOOM: 4:3 filling the screen's width, its top and bottom cut."},
+};
+
+// The value as the menu shows it ("< ROLL OFF >", "< +2 MHz >").
+inline void analog_opt_text(int id, int v, char* buf, size_t cap) {
+    const AnalogOptInfo& o = kAnalogOpts[id];
+    if (o.names) {
+        const int i = v < o.min ? 0 : v > o.max ? o.max - o.min : v - o.min;
+        snprintf(buf, cap, "< %s >", o.names[i]);
+    } else if (id == kOptFineTune && v == kFineTuneAuto) {
+        snprintf(buf, cap, "< AUTO >");
+    } else if (id == kOptGain && v == 0) {
+        snprintf(buf, cap, "< AUTO >");
+    } else if (o.min < 0) {
+        snprintf(buf, cap, "< %+d%s >", v, o.unit ? o.unit : "");
+    } else {
+        snprintf(buf, cap, "< %d%s >", v, o.unit ? o.unit : "");
+    }
+}
+
+// The picture's options, which VIDEO > Reset Picture puts back (with
+// Sharpness, Noise Reduction and Colour, the receiver's own settings).
+inline constexpr int kPictureOpts[] = {kOptBrightness, kOptContrast, kOptSaturation, kOptHue, kOptGamma,
+                                       kOptBlackLevel, kOptHighlights, kOptFlip, kOptAspect};
+
+}  // namespace gnd

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <unistd.h>
 
+#include "hal/analog_view.hpp"
 #include "display/drm.hpp"
 #include "display/settings.hpp"
 #include "hal/plane_rules.hpp"
@@ -1185,6 +1186,22 @@ void DrmDevice::video_geometry(const Tile& tile, int &dx, int &dy, int &dw, int 
     sx = 0; sy = 0; sw = (int)video_frm_width; sh = (int)video_frm_height;
     const hal::PlaneRules &pr = hal::plane_rules();
     const int a = pr.align;
+    // The analog picture is 4:3: RADIO > Aspect puts it in a 4:3 part of the
+    // rectangle (4:3), or fills the rectangle's width with it and cuts its
+    // top and bottom (ZOOM). 16:9 stretches it over the whole rectangle, as
+    // any picture. Not in a gallery tile, which places the picture itself.
+    const int aspect = hal::g_analog_aspect.load(std::memory_order_relaxed);
+    if (!tile.active && (aspect == 0 || aspect == 2) && 3 * dw > 4 * dh && sh >= 4 * a) {
+        if (aspect == 0) {
+            const int w43 = pr.down(dh * 4 / 3);
+            dx += pr.down((dw - w43) / 2);
+            dw = w43;
+        } else {
+            const int keep = pr.down((int)((int64_t)sh * 4 * dh / (3 * (int64_t)dw)));
+            sy = pr.down((sh - keep) / 2);
+            sh = std::max(a, keep);
+        }
+    }
     if (!tile.active || tile.w < a || tile.h < a || sw < a || sh < a) return;
 
     int x0, y0, x1, y1;

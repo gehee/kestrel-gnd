@@ -17,6 +17,7 @@
 #include "hud/vec_icons.hpp"
 #include "hud/hud_theme.hpp"
 #include "render/software/canopy.hpp"
+#include "system/gnd/analog_channels.hpp"
 #include "base/time_util.h"
 #include <cmath>
 #include <cstdio>
@@ -1049,6 +1050,24 @@ void OSD::draw_canopy(Frame& f) {
     auto& canopy_on = f.canopy_on;
     auto& canopy = f.canopy;
     auto& video_active = f.video_active;
+    // ANALOG, HUD Style CANOPY: the same panels, the receiver's own figures
+    // (draw_analog_canopy). Not over the idle screen. With the menu as HD's:
+    // the blades lift and sink with it (model_l / model_r carry that).
+    if (analog_on()) {
+        if (analog_hud != kAnalogHudCanopy || analog_.mode != gnd::ANALOG_ON || f.vs == VideoState::BACKGROUND)
+            return;
+        canopy.frustum_w = frustum_w;
+        canopy.frustum_h = frustum_h;
+        canopy.overscan  = 0.02f;
+        canopy.s         = s;
+        canopy.model_l   = model_l;
+        canopy.model_r   = model_r;
+        canopy.vp        = tmp;
+        canopy.vrx_temp_c = vrx_temp_cached_;
+        canopy.vrx_volts  = vrx_volts_cached_;
+        draw_analog_canopy(canopy);
+        return;
+    }
     if (canopy_on) {
         canopy.frustum_w = frustum_w;
         canopy.frustum_h = frustum_h;
@@ -1090,4 +1109,185 @@ void OSD::draw_canopy(Frame& f) {
         draw_canopy_hud(canopy);
         prof::mark(prof::kCanopy);
     }
+}
+
+// ANALOG's canopy (HUD > HUD Style CANOPY): HD's two panels, in its frame and
+// slant and with its rails, shade, tracks and type, carrying what the ground
+// knows of an analog link - there is no air unit, and the flight's figures
+// are in the picture (Betaflight's OSD, drawn by the camera).
+//   Left, the signal: C/N headline, LOCK (how steadily the picture holds its
+//   sync), the antenna in use and the antennas' shares, VRX temperature and
+//   supply (as HD's: per-cell colour when low). Its top rail says LOCKED or
+//   NO SIGNAL; REC sits above it as in HD.
+//   Right, the channel: its name headline and frequency, SIG (the signal's
+//   quality) mirroring LOCK, the band.
+void OSD::draw_analog_canopy(const CanopyIn& in) {
+    const HudTheme& TH = hud_theme_current();
+    const float kWhiteR = TH.text[0], kWhiteG = TH.text[1], kWhiteB = TH.text[2];
+    const float kShadeR = TH.ground[0], kShadeG = TH.ground[1], kShadeB = TH.ground[2];
+    const CanopyFrame F = canopy_frame(in.frustum_w, in.frustum_h, in.overscan, in.s, wrap_depth);
+    const float sd = F.sd, UX = F.UX, U = F.U;
+    auto MY = [&](float y) { return F.MY(y); };
+    auto LXo = [&](float x) { return F.LXo(x); };
+    auto RXo = [&](float x) { return F.RXo(x); };
+    canopy_top_y_ = MY(456.0f);
+    const float T_BIG = canopy::kTextBig * sd, T_UNIT = canopy::kTextUnit * sd, T_SMALL = canopy::kTextSmall * sd,
+                T_ROW = canopy::kTextRow * sd, T_LABEL = canopy::kTextLabel * sd, T_STATE = canopy::kTextState * sd;
+    auto BL = [](float baseline, float size) { return baseline - 0.25f * size; };
+    const bool locked = analog_.locked;
+    static const float kAmber[3] = {1.0f, 0.72f, 0.15f};
+    const float* sigc = !locked ? TH.quiet : analog_.quality < 25 ? kAmber : TH.accent;
+    char buf[64];
+
+    // A rail: HD's weight and fade toward the panel's inner end, one colour.
+    auto rule = [&](bool left, float xa, float xb, float y, const float* c) {
+        constexpr float kFadeFrac = 0.5f;
+        const float fade_start = kFrameEnd * (1.0f - kFadeFrac);
+        auto X = [&](float v) { return left ? LXo(v) : RXo(v); };
+        auto A = [&](float v) {
+            if (v <= fade_start) return kRailAlpha;
+            const float t = fminf(1.0f, (v - fade_start) / (kFrameEnd - fade_start));
+            return kRailAlpha * (1.0f - t * t);
+        };
+        constexpr int kSteps = 10;
+        float prev = xa;
+        for (int i = 1; i <= kSteps; i++) {
+            const float x = xa + (xb - xa) * (float)i / (float)kSteps;
+            canvas_->fade_rule(X(prev), y, X(x), y, 2.2f * U, A(prev), c[0], c[1], c[2], A(x));
+            prev = x;
+        }
+    };
+    auto shade = [&](bool left) {
+        float xs[4], tops[4], bots[4], wa[4];
+        for (int i = 0; i < 4; i++) {
+            xs[i] = left ? LXo(kWedgeX[i]) : RXo(kWedgeX[i]);
+            tops[i] = MY(kWedgeTop[i]);
+            bots[i] = MY(kWedgeBot[i]);
+            wa[i] = kWedgeA[i];
+        }
+        canvas_->fade_wedge(xs, tops, bots, wa, 4, kShadeR, kShadeG, kShadeB);
+    };
+    // A state word cut into the top rail, as DISARMED is in HD.
+    auto rail_with_tag = [&](bool left, const char* tag, const float* c) {
+        const float y = MY(456.0f), lx = 60.0f;
+        const float tw_px = canvas_->text_width(tag, T_STATE) / UX;
+        rule(left, -kBleed, lx - 8.0f, y, TH.quiet);
+        rule(left, lx + tw_px + 10.0f, kFrameEnd, y, TH.quiet);
+        const float half_px = (T_STATE / U) * 0.5f;
+        canvas_->text(tag, left ? LXo(lx) : RXo(lx), MY(456.0f + half_px), T_STATE, !left, c[0], c[1], c[2]);
+    };
+
+    // HD's row icons, at HD's size: the goggles on the VRX's row, the drone
+    // on the VTX's (its channel). A row without one keeps the slot, so the
+    // rows' text lines up.
+    const float ih = 14.0f * U, iw = ih * 1.35f, igap = 8.0f * UX;
+    const int screen_px_h = (dev && dev->has_output()) ? (int)dev->mode().h : 1080;
+    const int ipx = in.frustum_h > 0.0f ? (int)lroundf(ih / (in.frustum_h * 2.0f) * (float)screen_px_h) : 24;
+    auto icon = [&](VecIcon which, float x, float base, const float* c) {
+        float asp = 1.0f;
+        const render::ImageId t = vec_icon_texture(*canvas_, which, ipx, &asp);
+        if (!t) return;
+        float h = ih, w = ih * asp;
+        if (w > iw) { w = iw; h = iw / asp; }
+        canvas_->icon(t, x + (iw - w) * 0.5f, base + 0.25f * T_ROW - h * 0.5f, w, h, c[0], c[1], c[2]);
+    };
+
+    math::Mat4 mvp_ls, mvp_rs;
+    slant_mvp(in.model_l, in.vp, LXo(56.0f), MY(502.0f), kSlantRad, mvp_ls);
+    slant_mvp(in.model_r, in.vp, RXo(56.0f), MY(502.0f), -kSlantRad, mvp_rs);
+
+    // ---- left: the signal ----
+    canvas_->set_transform(mvp_ls);
+    shade(true);
+    if (DvrRecorder::instance().is_recording() && menu_rec_mark) {   // as HD's, above the rail
+        const float x = LXo(kEdge), y = MY(440.0f), d = 9.0f * U;
+        canvas_->poly({{x, y}, {x + d, y}, {x + d, y + d}, {x, y + d}}, 1.0f, 0.95f, 0.15f, 0.15f);
+        const unsigned secs = rec_started_us ? (unsigned)((get_time_us() - rec_started_us) / 1000000ULL) : 0;
+        canopy::recording_label(buf, sizeof(buf), secs);
+        canvas_->text(buf, x + d + 8.0f * U, MY(442.0f), T_ROW, false, 1.0f, 0.35f, 0.35f);
+    }
+    rail_with_tag(true, locked ? "LOCKED" : "NO SIGNAL", locked ? TH.accent : TH.quiet);
+    rule(true, -kBleed, kFrameEnd, MY(596.0f), TH.quiet);
+    {
+        float x = LXo(kEdge);
+        const float base = MY(512.0f) + 0.25f * T_BIG;
+        if (locked) snprintf(buf, sizeof buf, "%.0f", analog_.cn_db);
+        else snprintf(buf, sizeof buf, "--");
+        canvas_->text(buf, x, BL(base, T_BIG), T_BIG, false, sigc[0], sigc[1], sigc[2]);
+        x += canvas_->text_width(buf, T_BIG);
+        canvas_->text("dB", x, BL(base, T_UNIT), T_UNIT, false, kWhiteR * 0.72f, kWhiteG * 0.72f, kWhiteB * 0.72f);
+    }
+    {
+        // LOCK: how steadily the picture holds its sync - amber under half.
+        // One gauge a side, at HD's main track: SIG mirrors it on the right.
+        const float* lc = !locked ? TH.quiet : analog_.steady_pct < 50 ? kAmber : TH.accent;
+        const float tx0 = LXo(kEdge) + canvas_->text_width("LOCK", T_LABEL) + kLabelGap * UX, tw = LXo(271.0f) - tx0;
+        canvas_->text("LOCK", LXo(kEdge), MY(527.0f), T_LABEL, false, lc[0], lc[1], lc[2]);
+        canvas_->seg_track(tx0, MY(525.0f), tw, 9.0f * U, kSegsMain, analog_.steady_pct / 100.0f, true,
+                           lc[0], lc[1], lc[2], 0.70f, 1.00f, 1.0f);
+    }
+    {
+        const float base = MY(560.0f) + 0.25f * T_ROW;
+        if (analog_.ant_a_pct >= 0)
+            snprintf(buf, sizeof buf, "ANT %c   A %d  B %d", analog_.antenna ? 'B' : 'A', analog_.ant_a_pct,
+                     100 - analog_.ant_a_pct);
+        else snprintf(buf, sizeof buf, "ANT %c", analog_.antenna ? 'B' : 'A');
+        canvas_->text(buf, LXo(kEdge) + iw + igap, BL(base, T_ROW), T_ROW, false, kWhiteR, kWhiteG, kWhiteB);
+    }
+    {
+        // VRX temperature and its supply, each coloured by its own alert, as
+        // HD's canopy does.
+        static const float kRed[3] = {1.0f, 0.30f, 0.25f};
+        auto alert_c = [&](int alert) { return alert >= 2 ? kRed : alert == 1 ? kAmber : TH.text; };
+        const float base = MY(584.0f) + 0.25f * T_ROW;
+        float x = LXo(kEdge);
+        icon(VecIcon::Goggles, x, base, TH.text);
+        x += iw + igap;
+        snprintf(buf, sizeof buf, "VRX %.0fC", in.vrx_temp_c);
+        const float* c = alert_c(canopy::temperature_alert(in.vrx_temp_c));
+        canvas_->text(buf, x, BL(base, T_ROW), T_ROW, false, c[0], c[1], c[2]);
+        x += canvas_->text_width(buf, T_ROW);
+        if (in.vrx_volts > 0.5f) {   // (an unwired or failed read: none, not a plausible zero)
+            const int n = canopy::supply_cells(in.vrx_volts);
+            c = alert_c(n ? canopy::cell_alert(in.vrx_volts / (float)n) : 0);
+            snprintf(buf, sizeof buf, "  %.1fV", in.vrx_volts);
+            canvas_->text(buf, x, BL(base, T_ROW), T_ROW, false, c[0], c[1], c[2]);
+            x += canvas_->text_width(buf, T_ROW);
+        }
+    }
+
+    // ---- right: the channel ----
+    canvas_->set_transform(mvp_rs);
+    shade(false);
+    rule(false, -kBleed, kFrameEnd, MY(456.0f), TH.quiet);
+    rule(false, -kBleed, kFrameEnd, MY(596.0f), TH.quiet);
+    {
+        // SIG: the signal's quality (the C/N, 6 to 24 dB) - amber under a
+        // quarter - at HD's RC track, mirroring LOCK.
+        const float lab_w = canvas_->text_width("SIG", T_LABEL);
+        const float rx0 = RXo(271.0f), rtw = (RXo(kEdge) - lab_w - kLabelGap * UX) - rx0;
+        canvas_->text("SIG", RXo(kEdge), MY(527.0f), T_LABEL, true, sigc[0], sigc[1], sigc[2]);
+        canvas_->seg_track(rx0, MY(525.0f), rtw, 9.0f * U, kSegsMain, locked ? analog_.quality / 100.0f : 0.0f, false,
+                           sigc[0], sigc[1], sigc[2], 0.70f, 1.00f, 1.0f);
+    }
+    int bnd = 0, ch = 0;
+    const bool named = gnd::find_analog_channel(analog_.freq_mhz, bnd, ch);
+    {
+        const float base = MY(512.0f) + 0.25f * T_BIG;
+        float x = RXo(kEdge);
+        snprintf(buf, sizeof buf, "%d MHz", analog_.freq_mhz);
+        canvas_->text(buf, x, BL(base, T_SMALL), T_SMALL, true, kWhiteR * 0.72f, kWhiteG * 0.72f, kWhiteB * 0.72f);
+        x -= canvas_->text_width(buf, T_SMALL) + 10.0f * U;
+        if (named) {
+            snprintf(buf, sizeof buf, "%c%d", gnd::kAnalogBands[bnd].letter, ch + 1);
+            canvas_->text(buf, x, BL(base, T_BIG), T_BIG, true, kWhiteR, kWhiteG, kWhiteB);
+        }
+    }
+    {
+        const float base = MY(560.0f) + 0.25f * T_ROW;
+        icon(VecIcon::Drone, RXo(kEdge) - iw, base, TH.text);
+        canvas_->text(named ? gnd::kAnalogBands[bnd].name : "FREE FREQUENCY", RXo(kEdge) - iw - igap, BL(base, T_ROW),
+                      T_ROW, true, kWhiteR, kWhiteG, kWhiteB);
+    }
+    (void)kSegsThin;
 }
