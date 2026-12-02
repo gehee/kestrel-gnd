@@ -168,7 +168,7 @@ kestrel_module(render FOLDERS render DEPS base
 kestrel_module(radio FOLDERS radio DEPS hal region system
     SOURCES radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio/ar8030_link_bind.cpp radio/ar8030_link_air.cpp
             radio/ar8030_link_rf.cpp radio/ar8030_link_stats.cpp radio/ar8030_link_video.cpp radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp
-            radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
+            radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp radio/video_forward.cpp
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
@@ -298,6 +298,7 @@ if(KESTREL_TESTS)
     kestrel_test(power_test)   # system/air/power.hpp: header only
     kestrel_test(ar8030_policy_test base)   # the saved RF policy both launchers load
     kestrel_test(bus_test base)
+    kestrel_test(video_forward_test base SOURCES radio/video_forward.cpp)
     kestrel_test(settings_test base)
     kestrel_test(hevc_repair_test dvr)
     kestrel_test(model_test radio)
