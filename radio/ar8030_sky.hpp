@@ -89,6 +89,8 @@ enum Cmd : uint8_t {
                                    // that says maxexp=1 in its info
     CMD_KA_STRIPS         = 0x44,  // u8: strips a picture is encoded in (1: whole) - kestrel-air that says
                                    // strips=N/M in its info
+    CMD_KA_ANTIFLICKER    = 0x45,  // u8 Hz, the mains frequency its exposure avoids the flicker of: 50 or 60,
+                                   // 0 = off - kestrel-air that says antiflicker=1 in its info
 };
 
 // The FPV-channel (ch0) video modes this camera accepts, taken from the mode

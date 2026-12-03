@@ -1,5 +1,6 @@
 #include "msp/msp_osd.hpp"
 #include "motion/imu_stream.hpp"
+#include "motion/tricks.hpp"
 #include "base/time_util.h"
 #include <cstdio>
 #include <cstring>
@@ -510,8 +511,12 @@ void MspOsd::scrape_locked() {
     for (int r = 0; r < GRID_H; r++) {
         uint8_t row[GRID_W];
         for (int c = 0; c < GRID_W; c++) row[c] = (uint8_t)grid[r][c].char_idx;
-        if (is_stats_page(row, GRID_W)) return;
+        if (is_stats_page(row, GRID_W)) {
+            stats_page_.store(true, std::memory_order_relaxed);
+            return;
+        }
     }
+    stats_page_.store(false, std::memory_order_relaxed);
     auto mark = [&](int r, int b, int e, uint8_t k) {
         if (b < 0) b = 0;
         if (e >= GRID_W) e = GRID_W - 1;
@@ -864,10 +869,13 @@ void MspOsd::handle_status(const uint8_t* p, size_t n) {
         }
     } else if (msp_arm_ == 0) {
         if (tilt_.armed(now)) tilt_save_ = true;
+        motion::Tricks::get().set_cam_tilt(tilt_.deg());
     }
     if (armed != msp_arm_) {
         content_ver_++;
         trace_note(armed ? "MSP_STATUS: ARMED" : "MSP_STATUS: disarmed");
+        // The freestyle tricks score a flight: from arming to disarming.
+        motion::Tricks::get().set_armed(armed, (int64_t)(now / 1000));
     }
     msp_arm_ = armed;
     msp_status_us_ = now;
@@ -913,6 +921,12 @@ uint32_t MspOsd::content_version() {
             content_ver_++;
     }
     return content_ver_.load(std::memory_order_relaxed);
+}
+
+void MspOsd::set_cam_tilt(int deg) {
+    std::lock_guard<std::mutex> l(mtx);
+    tilt_.set(deg);
+    motion::Tricks::get().set_cam_tilt(deg);
 }
 
 bool MspOsd::take_cam_tilt_to_save(int* deg) {
@@ -972,6 +986,21 @@ void MspOsd::handle_msp_frame(uint16_t function, const uint8_t* payload, size_t 
         handle_status(payload, size);
         return;
     }
+    if (function == 2 && size >= 4) {           // MSP_FC_VARIANT: the firmware, so its gyro's units
+        double g = 0;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            if (std::memcmp(fc_variant_, payload, 4)) {
+                std::memcpy(fc_variant_, payload, 4);
+                for (int i = 0; i < 4; i++) if (!std::isprint((unsigned char)fc_variant_[i])) fc_variant_[i] = '?';
+                g = fc_gyro_per_dps_ = motion::FcImuFeed::gyro_per_dps(fc_variant_);
+                printf("msp: flight controller firmware %s: its gyro (MSP_RAW_IMU) read at %.1f a deg/s\n",
+                       fc_variant_, g);
+            }
+        }
+        if (g > 0) motion::Tricks::get().set_fc_gyro_per_dps(g);
+        return;
+    }
     if (function == 110) {                      // MSP_ANALOG
         std::lock_guard<std::mutex> lock(mtx);
         handle_analog(payload, size);
@@ -1025,6 +1054,8 @@ void MspOsd::handle_msp_frame(uint16_t function, const uint8_t* payload, size_t 
             scrape_locked();
         }
     } else if (function == 102) { // MSP_RAW_IMU
+        bool imu = false;
+        int16_t acc[3] = {0, 0, 0}, gyro[3] = {0, 0, 0};
         if (size >= 6) {
             std::lock_guard<std::mutex> lock(mtx);
             int16_t ax = (int16_t)(payload[0] | (payload[1] << 8));
@@ -1042,8 +1073,14 @@ void MspOsd::handle_msp_frame(uint16_t function, const uint8_t* payload, size_t 
                 // Turning at all is news for the reactive HUD, as with the camera's IMU.
                 if (motion_wanted_ && (abs(fc_gyro_[0]) > 3 || abs(fc_gyro_[1]) > 3 || abs(fc_gyro_[2]) > 3))
                     content_ver_++;
+                acc[0] = ax; acc[1] = ay; acc[2] = az;
+                for (int i = 0; i < 3; i++) gyro[i] = fc_gyro_[i];
+                imu = true;
             }
         }
+        // The freestyle tricks read it too, on a unit with no camera IMU (outside the lock: they
+        // have their own).
+        if (imu) motion::Tricks::get().sample_fc((int64_t)get_time_us(), acc, gyro);
     }
 }
 
@@ -1196,15 +1233,17 @@ void MspOsd::simulate_startup() {
     }
 }
 
-// The flight controller's gyro (MSP_RAW_IMU, polled ~20 a second) as the reactive HUD's rates:
-// x pitch (+ nose up), y yaw (+ turning right), z roll (+ right side down), deg/s. Betaflight's
-// axes are already the aircraft's (after its board alignment); only the signs differ. Stale after
-// 200 ms: a few polls missed.
+// The flight controller's gyro (MSP_RAW_IMU, polled 50 a second) as the reactive HUD's rates:
+// x pitch (+ nose up), y yaw (+ turning right), z roll (+ right side down), deg/s - in the
+// firmware's units until divided (Betaflight's are 16.4 a deg/s: read as deg/s, the HUD moved 16
+// times too far). Betaflight's axes are already the aircraft's (after its board alignment); only
+// the signs differ. Stale after 200 ms: a few polls missed.
 bool MspOsd::fc_rate_locked(double w[3]) const {
     if (!fc_gyro_us_ || get_time_us() - fc_gyro_us_ > 200000ULL) return false;
-    w[0] = -fc_gyro_[1];
-    w[1] = -fc_gyro_[2];
-    w[2] = fc_gyro_[0];
+    const double k = 1.0 / fc_gyro_per_dps_;
+    w[0] = -fc_gyro_[1] * k;
+    w[1] = -fc_gyro_[2] * k;
+    w[2] = fc_gyro_[0] * k;
     return true;
 }
 
@@ -1222,13 +1261,9 @@ void MspOsd::update_physics(float dt_sec) {
     bool imu = motion::ImuStream::get().recent_rate_dps(20000, wc);
     motion::to_aircraft_rates(wc, tilt_.deg(), w);
     // No camera IMU sending (the Lite+ has none, fc-imu): the flight controller's gyro, already in
-    // the aircraft's axes, at its 20 a second.
-    bool fc = false;
-    if (!imu) imu = fc = fc_rate_locked(w);
-    // The flight controller's rates are single readings 20 a second, not the camera IMU's 20 ms
-    // average at 1 kHz: at the same gain the HUD moved too much and too jerkily. Half, at every level.
-    const float kFcImuScale = 0.5f;
-    const float src_scale = fc ? kFcImuScale : 1.0f;
+    // the aircraft's axes, 50 a second. At the camera's gain: it was halved when the HUD moved "too
+    // much" - it was reading Betaflight's gyro 16 times too high - and is in deg/s now.
+    if (!imu) imu = fc_rate_locked(w);
     // A rate to an offset: against the motion (the HUD lags behind it), nothing under 3 deg/s (the
     // gyro's noise and what is left of its offset), full at 360 deg/s, never past the maximum.
     auto slide = [](double rate_dps, float max) {
@@ -1237,7 +1272,7 @@ void MspOsd::update_physics(float dt_sec) {
         return v > max ? max : v < -max ? -max : v;
     };
     // 0.12 is what a turn felt right at; the SMALL/MEDIUM/EXTREME setting scales it.
-    const float kMaxOffset = 0.12f * reactivity_scale_ * src_scale;
+    const float kMaxOffset = 0.12f * reactivity_scale_;
     // Pitch moves the HUD up and down, yaw sideways. Roll does not slide it: a banking aircraft
     // tilts the HUD, below.
     const float target_y = imu ? slide(w[0], kMaxOffset) : 0.0f;
@@ -1247,7 +1282,7 @@ void MspOsd::update_physics(float dt_sec) {
     // swing the panels through 90 deg and read as the HUD falling over, where the point is to
     // suggest the bank.
     const float kDegToRad   = 3.14159265f / 180.0f;
-    const float kMaxBankRad = 3.5f * kDegToRad * reactivity_scale_ * src_scale;   // never tilt further than this
+    const float kMaxBankRad = 3.5f * kDegToRad * reactivity_scale_;   // never tilt further than this
     const float target_bank = imu ? slide(w[2], kMaxBankRad) : 0.0f;
 
     // Mass-spring-damper constants

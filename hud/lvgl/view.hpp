@@ -43,6 +43,24 @@ private:
     bool bf_visible_=false;
     std::string debug_text_;
     std::array<int,2> motion_offset_{};
+    // HUD > Trick Score (view_tricks.cpp): one object over the picture, three areas of it
+    // repainted - the score band, the popup band, the card - each when it moves or changes.
+    lv_obj_t* tricks_obj_=nullptr;
+    std::array<std::string,3> trick_keys_;
+    std::array<lv_area_t,3> trick_areas_{};
+    bool hidden_tricks_=true;
+    void update_tricks(uint64_t now);
+    void draw_tricks(lv_layer_t* layer);
+    void trick_text(lv_layer_t* layer, const std::string& s, float x, float baseline, float px, int align,
+                    const float* c, float a, const float* glow = nullptr, float glow_a = 0.0f);
+    // HUD > Trick Library (view_tricks.cpp): a page over everything but the gallery.
+    lv_obj_t* library_obj_=nullptr;
+    bool library_shown_=false;
+    std::string library_sig_;
+    uint64_t library_now_=0;
+    lv_area_t library_stage_{}, library_sticks_{};
+    void update_library(uint64_t now);
+    void draw_library(lv_layer_t* layer);
     lv_obj_t* gallery_=nullptr;
     std::string gallery_signature_;
     std::array<lv_image_dsc_t,6> thumbnail_images_{};

@@ -288,6 +288,11 @@ struct VideoSink {
     virtual ~VideoSink() = default;
     virtual void on_slice(const SliceView&) {}           // as each slice lands
     virtual void on_picture(const PictureRef&) {}        // the whole picture, once its last slice is in
+    // An H.265 suffix SEI of the picture last handed to on_picture (pts: its
+    // pts), its 2-byte header first, no start code: the air unit's IMU
+    // samples come this way, after the picture's last slice - so after
+    // on_picture, which does not wait for them.
+    virtual void on_suffix_sei(const uint8_t*, size_t, uint64_t /*pts*/) {}
     // Whole pictures wanted: the radio builds them for a sink that does even
     // with no decoder running (a recorder on a box without a screen).
     virtual bool wants_pictures() const { return true; }

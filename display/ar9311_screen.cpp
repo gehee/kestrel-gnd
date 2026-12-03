@@ -292,6 +292,9 @@ class Ar9311Screen final : public PlaneScreen {
     // a start begins with; a file of one number is that default.
     static constexpr const char *kTrimSaved = "/var/lib/kestrel/screen-clock-ppb";
     std::map<std::string, long long> saved_rates_;
+    static std::string rate_key(const std::string &src, int ratio) {
+        return ratio > 1 ? src + ":" + std::to_string(ratio) : src;
+    }
     std::string source_, pending_source_;  // pending_source_ under mutex_
     // In order: while pictures come within kNearUs of the deadline (either
     // side), jitter puts two in one refresh and none in the next - newest
@@ -315,6 +318,7 @@ class Ar9311Screen final : public PlaneScreen {
     std::vector<uint64_t> ready_us_;  // under mutex_
     display::ClockLock clock_lock_;
     std::atomic<bool> clock_lock_on_{false};
+    int lock_ratio_ = 1;
     double refresh_us_ = 0;
     uint64_t lock_next_us_ = 0, lock_log_us_ = 0, lock_saved_us_ = 0, prev_vblank_us_ = 0;
     long long trim_written_ppb_ = LLONG_MIN;
@@ -373,7 +377,21 @@ class Ar9311Screen final : public PlaneScreen {
         for (auto it = saved_rates_.begin(); it != saved_rates_.end();)
             it = std::llabs(it->second) <= 2500000 ? std::next(it) : saved_rates_.erase(it);
         if (saved_rates_.count("default")) ppm = saved_rates_["default"] / 1000.0;
-        clock_lock_ = display::ClockLock(ppm);
+        display::ClockLock::Config cfg;
+        // Built-in goggle panels (MIPI-DSI / GM8773C LVDS) have no HDMI LT9611
+        // PCR and track 40 ppm/s cleanly, cutting mode-switch lock time ~10x
+        // (e.g. OS02K10 -500 ppm at 60 fps -> -10 ppm at 120 fps in ~12 s).
+        if (FILE *pf = std::fopen("/proc/device-tree/soc/dsi@8850000/artosyn,display-profile", "r")) {
+            char prof[64] = {};
+            if (std::fgets(prof, sizeof prof, pf) && std::strncmp(prof, "p1-goggle", 9) == 0) {
+                cfg.slew_ppm_per_s = 40.0;
+                cfg.fine_slew_ppm_per_s = 2.0;
+                cfg.max_drift_ppm = 300.0;
+                printf("screen lock: direct goggle panel (%s), slew %.0f ppm/s\n", prof, cfg.slew_ppm_per_s);
+            }
+            std::fclose(pf);
+        }
+        clock_lock_ = display::ClockLock(cfg, ppm);
         clock_lock_on_ = true;
         ramp_from_ = ramp_to_ = ppm;
         ramp_start_us_ = 0;
@@ -423,51 +441,97 @@ class Ar9311Screen final : public PlaneScreen {
             std::lock_guard<std::mutex> lock(mutex_);
             ready.swap(ready_us_);
         }
-        // 1:1 only, with enough pictures to go by.
+        // 1:1 (e.g. 60->60) or 2:1 (e.g. 120->60), with enough pictures to go by.
         if (ready.size() < 30) { set_in_order(false); return; }
         const double interval = double(ready.back() - ready.front()) / double(ready.size() - 1);
-        if (std::fabs(interval / refresh_us_ - 1) > 0.03) { set_in_order(false); return; }
+        const int ratio = (interval > 0) ? int(std::lround(refresh_us_ / interval)) : 0;
+        if ((ratio != 1 && ratio != 2) || std::fabs(interval * ratio / refresh_us_ - 1) > 0.03) {
+            set_in_order(false);
+            return;
+        }
         const double P = refresh_us_, V = double(vblank_us);
+        const double period = P / double(ratio);
+        if (ratio != lock_ratio_) {
+            lock_ratio_ = ratio;
+            clock_lock_.set_target_us(ratio == 1 ? 7000.0 : period * 0.50);
+            lock_slacks_.clear();
+            lock_late_ = 0;
+            lock_missed_vblanks_ = 0;
+            const auto it = !source_.empty() ? saved_rates_.find(rate_key(source_, ratio)) : saved_rates_.end();
+            if (it != saved_rates_.end()) {
+                const double sppm = it->second / 1000.0;
+                clock_lock_.expect_rate(sppm);
+                printf("screen lock: ratio %d:1 (frame %.2f us, refresh %.2f us, target %.0f us, saved camera %+.1f ppm)\n",
+                       ratio, interval, P, clock_lock_.target_us(), sppm);
+            } else {
+                clock_lock_.reset();
+                printf("screen lock: ratio %d:1 (frame %.2f us, refresh %.2f us, target %.0f us)\n",
+                       ratio, interval, P, clock_lock_.target_us());
+            }
+        }
         std::vector<double> slacks;
         slacks.reserve(ready.size());
         for (const uint64_t r : ready) {
-            // The first deadline (a vblank less the lead) not before r.
+            // The first deadline (or half-refresh phase for 2:1) not before r.
             const double t = double(r) + double(kLeadUs);
-            const double n = V + std::ceil((t - V) / P) * P;
+            const double n = V + std::ceil((t - V) / period) * period;
             const double slack = n - t;
             slacks.push_back(slack);
             lock_slacks_.push_back(slack);
         }
-        std::vector<double> sorted = slacks;
-        std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
-        const double median = sorted[sorted.size() / 2];
+        double median = 0;
+        if (ratio == 1) {
+            std::vector<double> sorted = slacks;
+            std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+            median = sorted[sorted.size() / 2];
+        } else {
+            // Circular mean avoids bimodal wrap jumps when the 5.6 ms radio TDD
+            // spread straddles the 0 / 8.33 ms boundary.
+            constexpr double kTwoPi = 6.28318530717958647692;
+            double sum_s = 0, sum_c = 0;
+            for (const double x : slacks) {
+                const double ang = kTwoPi * x / period;
+                sum_s += std::sin(ang);
+                sum_c += std::cos(ang);
+            }
+            median = std::atan2(sum_s, sum_c) * (period / kTwoPi);
+            if (median < 0) median += period;
+        }
         // Late: ready past the deadline the slack's median aims at.
         unsigned near = 0;
         for (const double x : slacks) {
-            if (std::fabs(x - median) > P / 2) ++lock_late_;
-            if (x < kNearUs || x > P - kNearUs) ++near;
+            if (std::fabs(x - median) > period / 2) ++lock_late_;
+            if (ratio == 1 && (x < kNearUs || x > P - kNearUs)) ++near;
         }
-        if (near) {
-            in_order_clear_s_ = 0;
-            set_in_order(true);
-        } else if (in_order_ && ++in_order_clear_s_ >= kClearS) {
+        if (ratio == 1) {
+            if (near) {
+                in_order_clear_s_ = 0;
+                set_in_order(true);
+            } else if (in_order_ && ++in_order_clear_s_ >= kClearS) {
+                set_in_order(false);
+            }
+            if (in_order_) ++in_order_s_;
+        } else {
             set_in_order(false);
         }
-        if (in_order_) ++in_order_s_;
-        if (access("/tmp/kestrel-screenlock-off", F_OK) == 0) return;
+        const bool lock_off = (access("/tmp/kestrel-screenlock-off", F_OK) == 0);
         // Test hook: another target slack.
         if (FILE *f = std::fopen("/tmp/kestrel-screenlock-target-us", "r")) {
             double us = 0;
-            if (std::fscanf(f, "%lf", &us) == 1 && us >= 500 && us <= 14000) clock_lock_.set_target_us(us);
+            if (std::fscanf(f, "%lf", &us) == 1 && us >= 500 && us <= period - 500) clock_lock_.set_target_us(us);
             std::fclose(f);
         }
-        const double ppm = clock_lock_.update(double(now) / 1e6, median, P);
-        ramp_trim(ppm, now);
+        double ppm = clock_lock_.trim_ppm();
+        if (!lock_off) {
+            ppm = clock_lock_.update(double(now) / 1e6, median, period);
+            ramp_trim(ppm, now);
+        }
         if (now >= lock_log_us_) {
             lock_log_us_ = now + 5000000;
             std::sort(lock_slacks_.begin(), lock_slacks_.end());
             const auto at = [&](double q) { return lock_slacks_[size_t(q * double(lock_slacks_.size() - 1))]; };
-            printf("screen lock: slack min %.0f p01 %.0f p05 %.0f p50 %.0f p95 %.0f us (target %.0f), trim %+.1f ppm, camera %+.1f ppm%s, refresh %.2f us, off-median %u, late flips %u, replaced %u, in order %us (held dropped %u)\n",
+            printf("screen lock [%d:1%s]: slack min %.0f p01 %.0f p05 %.0f p50 %.0f p95 %.0f us (target %.0f), trim %+.1f ppm, camera %+.1f ppm%s, refresh %.2f us, off-median %u, late flips %u, replaced %u, in order %us (held dropped %u)\n",
+                   ratio, lock_off ? " OFF" : "",
                    lock_slacks_.front(), at(0.01), at(0.05), at(0.5), at(0.95), clock_lock_.target_us(), ppm,
                    clock_lock_.base_ppm(), clock_lock_.estimated() ? "" : " (not yet)", P, lock_late_,
                    lock_missed_vblanks_, lock_replaced_.exchange(0), in_order_s_, held_dropped_.exchange(0));
@@ -476,11 +540,12 @@ class Ar9311Screen final : public PlaneScreen {
             lock_slacks_.clear();
             lock_late_ = 0;
         }
-        if (clock_lock_.estimated() && clock_lock_.updates() >= 120 && now >= lock_saved_us_) {
+        if (lock_off) return;
+        if (clock_lock_.estimated() && clock_lock_.updates() >= 60 && now >= lock_saved_us_) {
             lock_saved_us_ = now + 60000000;
             const long long ppb = std::llround(clock_lock_.base_ppm() * 1000);
-            saved_rates_["default"] = ppb;
-            if (!source_.empty()) saved_rates_[source_] = ppb;
+            if (lock_ratio_ == 1) saved_rates_["default"] = ppb;
+            if (!source_.empty()) saved_rates_[rate_key(source_, lock_ratio_)] = ppb;
             std::string text;
             for (const auto &[key, value] : saved_rates_) text += key + " " + std::to_string(value) + "\n";
             write_text(kTrimSaved, text);

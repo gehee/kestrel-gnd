@@ -2684,6 +2684,7 @@ int mp4_h26x_write_nal(mp4_h26x_writer_t *h, const unsigned char *nal, int lengt
 {
     const unsigned char *eof = nal + length;
     int payload_type, sizeof_nal, err = MP4E_STATUS_OK;
+    int vcl_written = 0;   /* fpvOS: a slice of this call is in the track */
     for (;;nal++)
     {
 #if MINIMP4_TRANSCODE_SPS_ID
@@ -2701,9 +2702,30 @@ int mp4_h26x_write_nal(mp4_h26x_writer_t *h, const unsigned char *nal, int lengt
                a keyframe for ever and came out empty. After it, an SEI became
                a sample of its own - a picture that is not there. */
             const int t = sizeof_nal > 0 ? (nal[0] >> 1) & 0x3f : 0;
+            /* fpvOS: a suffix SEI (40) after a picture's slices in the same
+               call - the air unit's IMU samples - stays, in that picture's
+               sample: a continuation of it, as the spec has it in the access
+               unit. Players skip an SEI they do not know. */
+            if (t == 40 && vcl_written && sizeof_nal > 2)
+            {
+                unsigned char *tmp = (unsigned char *)malloc(4 + sizeof_nal);
+                if (!tmp)
+                    return MP4E_STATUS_NO_MEMORY;
+                tmp[0] = (unsigned char)(sizeof_nal >> 24);
+                tmp[1] = (unsigned char)(sizeof_nal >> 16);
+                tmp[2] = (unsigned char)(sizeof_nal >>  8);
+                tmp[3] = (unsigned char)(sizeof_nal);
+                memcpy(tmp + 4, nal, sizeof_nal);
+                err = MP4E_put_sample(h->mux, h->mux_track_id, tmp, 4 + sizeof_nal, timeStamp90kHz_next, MP4E_SAMPLE_CONTINUATION);
+                free(tmp);
+                if (err) return err;
+                continue;
+            }
             if (t >= 35 && t <= 40)
                 continue;
             ERR(mp4_h265_write_nal(h, nal, sizeof_nal, timeStamp90kHz_next));
+            if (t <= 31)
+                vcl_written = 1;
             continue;
         }
         payload_type = nal[0] & 31;

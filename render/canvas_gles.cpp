@@ -197,13 +197,20 @@ void CanvasGles::image_warp_quad(ImageId tex, const float* verts, const float* m
 
 // ---- pixel space ------------------------------------------------------------------
 
+// The vertices from client memory, not re-uploaded into a buffer object: with
+// glBufferData on one VBO for every draw, Mesa's panfrost (RK3568) gave each
+// upload a new buffer while the GPU still used the last - an mmap, a munmap
+// and their ioctls for every rectangle drawn. The stats screen spent most of
+// the HUD thread on it, and in ANALOG (the HUD sharing two cores with the
+// demodulator) it starved the HUD's loop, buttons and all. Client arrays go
+// through the driver's own streaming upload buffer.
 void CanvasGles::submit_strip(const float* v, int n, GLint pos, GLint uv) {
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, n * 5 * sizeof(float), v, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    const char* vb = (const char*)(v);
     glEnableVertexAttribArray(pos);
-    glVertexAttribPointer(pos, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
+    glVertexAttribPointer(pos, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
     glEnableVertexAttribArray(uv);
-    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, n);
 }
 
@@ -270,12 +277,12 @@ void CanvasGles::triangles(const float* v, int n, const float* mvp, bool strip) 
     if (!gl_.flat_vbo) glGenBuffers(1, &gl_.flat_vbo);
     glUseProgram(gl_.flat);
     glUniformMatrix4fv(gl_.flat_mvp, 1, GL_FALSE, mvp);
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.flat_vbo);
-    glBufferData(GL_ARRAY_BUFFER, (size_t)n * 6 * sizeof(float), v, GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(v);
     glEnableVertexAttribArray(gl_.flat_pos);
-    glVertexAttribPointer(gl_.flat_pos, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glVertexAttribPointer(gl_.flat_pos, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb);
     glEnableVertexAttribArray(gl_.flat_col);
-    glVertexAttribPointer(gl_.flat_col, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(2 * sizeof(float)));
+    glVertexAttribPointer(gl_.flat_col, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 2 * sizeof(float));
     glDrawArrays(strip ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0, (GLsizei)n);
     glDisableVertexAttribArray(gl_.flat_pos);
     glDisableVertexAttribArray(gl_.flat_col);
@@ -350,16 +357,16 @@ void CanvasGles::panel(float x, float y, float w, float h, float alpha, float r,
     glUniform4f(gl_.u_color, r, g, b, 0.85); 
     glUniform1f(gl_.u_alpha, alpha);
     
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts);
     
     GLint pos_loc = gl_.a_pos;
     glEnableVertexAttribArray(pos_loc);
-    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
     
     GLint uv_loc = gl_.a_uv;
     glEnableVertexAttribArray(uv_loc);
-    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -384,16 +391,16 @@ void CanvasGles::image_quad(ImageId tex, const float* verts, float r, float g, f
     glUniform4f(gl_.u_color, r, g, b, 1.0); 
     glUniform1f(gl_.u_alpha, alpha);
     
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, 20 * sizeof(float), verts, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts);
     
     GLint pos_loc = gl_.a_pos;
     glEnableVertexAttribArray(pos_loc);
-    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
     
     GLint uv_loc = gl_.a_uv;
     glEnableVertexAttribArray(uv_loc);
-    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -419,16 +426,16 @@ void CanvasGles::icon_quad(ImageId tex, math::Vec2 bl, math::Vec2 br,
     glUniform4f(gl_.u_color, r, g, b, 1.0);
     glUniform1f(gl_.u_alpha, 1.0);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts);
 
     GLint pos_loc = gl_.a_pos;
     glEnableVertexAttribArray(pos_loc);
-    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
 
     GLint uv_loc = gl_.a_uv;
     glEnableVertexAttribArray(uv_loc);
-    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -452,16 +459,16 @@ void CanvasGles::trapezoid(float x, float y, float w, float h, float top_scale, 
     glUniform4f(gl_.u_color, r, g, b, 0.85); 
     glUniform1f(gl_.u_alpha, alpha);
     
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts);
     
     GLint pos_loc = gl_.a_pos;
     glEnableVertexAttribArray(pos_loc);
-    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
     
     GLint uv_loc = gl_.a_uv;
     glEnableVertexAttribArray(uv_loc);
-    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -488,16 +495,16 @@ void CanvasGles::poly(const std::vector<math::Vec2>& points, float alpha, float 
     glUniform4f(gl_.u_color, r, g, b, 1.0f);
     glUniform1f(gl_.u_alpha, alpha);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts.data());
 
     GLint pos_loc = gl_.a_pos;
     glEnableVertexAttribArray(pos_loc);
-    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
 
     GLint uv_loc = gl_.a_uv;
     glEnableVertexAttribArray(uv_loc);
-    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
     glDrawArrays(GL_TRIANGLES, 0, points.size() * 3);
 }
@@ -546,15 +553,15 @@ void CanvasGles::rail_glow(float fw, float fh, float depth, float alpha,
     glUniform4f(gl_.u_color, r, g, b, 1.0f);
     glUniform1f(gl_.u_alpha, 1.0f);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(v.data());
     glEnableVertexAttribArray(gl_.a_pos);
-    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), 0);
+    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb);
     glEnableVertexAttribArray(gl_.a_uv);
-    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 3 * sizeof(float));
     if (gl_.a_alpha_factor != -1) {
         glEnableVertexAttribArray(gl_.a_alpha_factor);
-        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(5 * sizeof(float)));
+        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
@@ -632,14 +639,14 @@ void CanvasGles::glow_line(const std::vector<math::Vec2>& points, float width, f
         glUniform1i(gl_.u_is_text, 0);
         glUniform4f(gl_.u_color, r, g, b, a);
         glUniform1f(gl_.u_alpha, a);
-        glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-        glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+        const char* vb = (const char*)(verts.data());
         GLint pos_loc = gl_.a_pos;
         glEnableVertexAttribArray(pos_loc);
-        glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+        glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
         GLint uv_loc = gl_.a_uv;
         glEnableVertexAttribArray(uv_loc);
-        glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+        glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
         glDrawArrays(GL_TRIANGLE_STRIP, 0, (int)verts.size() / 5);
     }
 }
@@ -791,21 +798,21 @@ void CanvasGles::hex_panel(float x, float y, float w, float h, float alpha, floa
     }
 
     if (!bg_verts.empty()) {
-        glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-        glBufferData(GL_ARRAY_BUFFER, bg_verts.size() * sizeof(float), bg_verts.data(), GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+        const char* vb = (const char*)(bg_verts.data());
 
         GLint pos_loc = gl_.a_pos;
         glEnableVertexAttribArray(pos_loc);
-        glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), 0);
+        glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb);
 
         GLint uv_loc = gl_.a_uv;
         glEnableVertexAttribArray(uv_loc);
-        glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+        glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 3 * sizeof(float));
 
         GLint alpha_loc = gl_.a_alpha_factor;
         if (alpha_loc != -1) {
             glEnableVertexAttribArray(alpha_loc);
-            glVertexAttribPointer(alpha_loc, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(5 * sizeof(float)));
+            glVertexAttribPointer(alpha_loc, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
         }
 
         glDrawArrays(GL_TRIANGLES, 0, bg_verts.size() / 6);
@@ -904,16 +911,16 @@ void CanvasGles::arc(float cx, float cy, float r_in, float r_out, float start_an
     glUniform4f(gl_.u_color, r, g, b, 0.85);
     glUniform1f(gl_.u_alpha, alpha);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts.data());
 
     GLint pos_loc = gl_.a_pos;
     glEnableVertexAttribArray(pos_loc);
-    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(pos_loc, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
 
     GLint uv_loc = gl_.a_uv;
     glEnableVertexAttribArray(uv_loc);
-    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
     glDrawArrays(GL_TRIANGLES, 0, segments * 6);
 }
@@ -1026,13 +1033,13 @@ void CanvasGles::text_wipe(const char* text, float x, float y, float scale,
     glUniform4f(gl_.u_color, r, g, b, 1.0);
     glUniform1f(gl_.u_alpha, 1.0);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(verts);
 
     glEnableVertexAttribArray(gl_.a_pos);
-    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), 0);
+    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb);
     glEnableVertexAttribArray(gl_.a_uv);
-    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -1134,15 +1141,15 @@ void CanvasGles::seg_track(float x, float y, float w, float h, int segs,
     glUniform4f(gl_.u_color, r, g, b, 1.0f);
     glUniform1f(gl_.u_alpha, 1.0f);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(v.data());
     glEnableVertexAttribArray(gl_.a_pos);
-    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), 0);
+    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb);
     glEnableVertexAttribArray(gl_.a_uv);
-    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 3 * sizeof(float));
     if (gl_.a_alpha_factor != -1) {
         glEnableVertexAttribArray(gl_.a_alpha_factor);
-        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(5 * sizeof(float)));
+        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
@@ -1183,15 +1190,15 @@ void CanvasGles::fade_wedge(const float* xs, const float* tops, const float* bot
     glUniform4f(gl_.u_color, r, g, b, 1.0f);
     glUniform1f(gl_.u_alpha, 1.0f);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(v.data());
     glEnableVertexAttribArray(gl_.a_pos);
-    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), 0);
+    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb);
     glEnableVertexAttribArray(gl_.a_uv);
-    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 3 * sizeof(float));
     if (gl_.a_alpha_factor != -1) {
         glEnableVertexAttribArray(gl_.a_alpha_factor);
-        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(5 * sizeof(float)));
+        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
@@ -1225,15 +1232,15 @@ void CanvasGles::fade_rule(float x0, float y0, float x1, float y1, float thick,
     glUniform4f(gl_.u_color, r, g, b, 1.0f);
     glUniform1f(gl_.u_alpha, 1.0f);
 
-    glBindBuffer(GL_ARRAY_BUFFER, gl_.vbo);
-    glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(float), v.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);   // (client memory: see submit_strip)
+    const char* vb = (const char*)(v.data());
     glEnableVertexAttribArray(gl_.a_pos);
-    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), 0);
+    glVertexAttribPointer(gl_.a_pos, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb);
     glEnableVertexAttribArray(gl_.a_uv);
-    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 3 * sizeof(float));
     if (gl_.a_alpha_factor != -1) {
         glEnableVertexAttribArray(gl_.a_alpha_factor);
-        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(5 * sizeof(float)));
+        glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {

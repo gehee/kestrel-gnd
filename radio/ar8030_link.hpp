@@ -200,7 +200,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // kestrel-air's capabilities, named for the INFO tab, by the feature bit
         // (or AirInfo::said bit) that says the air unit has it on.
         struct AirCap { uint16_t bit; const char *key; const char *name; };
-        static const AirCap kAirCaps[15];
+        static const AirCap kAirCaps[16];
         // What the air unit has on, by name: its feature bits and what it said.
         static std::vector<std::string> cap_names(const AirInfo &a);
         int air_floor_us;       // fastest capture -> first slice (air_floor_ms), see air_delay_for
@@ -222,6 +222,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         int  air_bw;
         std::atomic<int>  max_kbps;   // ar8030_max_kbps: the video bitrate cap sent at link-up, 0 = none
         std::atomic<int>  max_exp_us; // ar8030_max_exp_us: the exposure cap, sent when its info says maxexp=1
+        std::atomic<int>  antiflicker_hz; // ar8030_antiflicker_hz: 50 or 60 Hz mains (0 off), sent when its info says antiflicker=1
         std::atomic<int>  strips;     // ar8030_strips: asked of an air unit whose info says strips=N/M (1: none)
         // Its info's strips=N/M, and run= (new at each kestrel-air start).
         std::atomic<int> air_strips_now_{0}, air_strips_max_{0};   // written by the info, read by apply()
@@ -556,8 +557,11 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // ... and 720p90=1: it has 720p at 90 fps (the P1 Air), which the
         // Video Mode row offers it (asked for at 90: sky::kFpvModes).
         static constexpr uint16_t kAirFeat720p90 = 0x4000;
+        // ... and antiflicker=1: it takes VIDEO > Anti-Flicker (sky 0x45) while
+        // it runs. The last bit of the sixteen free.
+        static constexpr uint16_t kAirFeatAntiFlicker = 0x8000;
         static constexpr uint16_t kAirInfoFeats = kAirFeat864p144 | kAirFeatPwr400 | kAirFeatMaxExp |
-                                                  kAirFeatStrips | kAirFeat720p90;
+                                                  kAirFeatStrips | kAirFeat720p90 | kAirFeatAntiFlicker;
         // No feature bits, only AirInfo::said, for the INFO tab: its frame
         // (KA_MSG_FRAME) came, and its info says the sensor's readout.
         static constexpr uint16_t kAirSaidFrameClock = 0x200;

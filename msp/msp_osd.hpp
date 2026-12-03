@@ -85,17 +85,22 @@ class MspOsd {
         std::atomic<bool> has_blink_{false};
         bool hud_moving_ = false;   // spring not yet settled (update_physics)
         std::atomic<bool> motion_wanted_{false};   // reactive HUD on: attitude is news
+        std::atomic<bool> stats_page_{false};      // Betaflight's post-flight STATS page is up
 
-        // MSP_RAW_IMU (102): kestrel-air polls it 20 times a second when it has no IMU on
-        // its camera (fc-imu, the Lite+). Accelerometer: raw (typically 2048 = 1 g).
+        // MSP_RAW_IMU (102): kestrel-air polls it 50 times a second when it has no IMU on
+        // its camera (fc-imu, the Lite+, the P1 Air). Accelerometer: raw (512 a g, often).
         int16_t raw_acc_x = 0;
         int16_t raw_acc_y = 0;
         int16_t raw_acc_z = 2048;
-        // Its gyro, deg/s, in Betaflight's axes: roll (+ right side down), pitch (+ nose
-        // down), yaw (+ nose left), and when it came. The reactive HUD's input when no
-        // camera IMU is sending (fc_rate_locked).
+        // Its gyro, in the firmware's units (fc_gyro_per_dps_), in Betaflight's axes: roll
+        // (+ right side down), pitch (+ nose down), yaw (+ nose left), and when it came. The
+        // reactive HUD's input when no camera IMU is sending (fc_rate_locked).
         int16_t  fc_gyro_[3] = {0, 0, 0};
         uint64_t fc_gyro_us_ = 0;
+        // MSP_FC_VARIANT (2), polled once a second: the firmware's 4 letters ("BTFL", "INAV"),
+        // and from them its gyro's units a deg/s (motion::FcImuFeed::gyro_per_dps).
+        char     fc_variant_[5] = {0, 0, 0, 0, 0};
+        double   fc_gyro_per_dps_ = 16.4;
         bool fc_rate_locked(double w[3]) const;
 
         // Pitch/roll in degrees, scraped from the FC's own "Pitch Angle" /
@@ -182,7 +187,7 @@ class MspOsd {
         // here, from the OSD thread's own loop.
         uint32_t content_version();
         // The camera's saved tilt, degrees up (settings), and the tilt to save when arming has changed it.
-        void set_cam_tilt(int deg) { std::lock_guard<std::mutex> l(mtx); tilt_.set(deg); }
+        void set_cam_tilt(int deg);
         bool take_cam_tilt_to_save(int* deg);
         MspOsd();
         void parse_byte(uint8_t b);
@@ -190,6 +195,8 @@ class MspOsd {
         
         void handle_msp_frame(uint16_t function, const uint8_t* payload, size_t size);
         BfTelem get_telem();
+        // Betaflight's post-flight STATS page is on screen (the HUD keeps its own cards off it).
+        bool stats_page() const { return stats_page_.load(std::memory_order_relaxed); }
         // What this end has received and understood, for AIR UNIT > SERIAL: MSP frames
         // and their bytes, and whether one came in the last 3 s.
         struct MspCounts { uint32_t frames = 0, bytes = 0; bool active = false; };

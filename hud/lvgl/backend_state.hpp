@@ -82,6 +82,19 @@ struct ReceiverState {
     VideoDetails video;
 };
 struct ReceiverChoice { int value; std::string label; };
+// The freestyle tricks to show (HUD > Trick Score), copied each frame from motion::Tricks::view()
+// by the app: this layer draws them and knows nothing of how they are read. Times in ms, on the
+// monotonic clock (now_ms with them).
+struct TrickState {
+    bool on = false, flying = false, have_last = false, summary = false, new_best = false;
+    bool stats_page = false;           // Betaflight's STATS page is up: the card keeps clear of it
+    int score = 0, best = 0, tricks = 0, combo_n = 0, combo_mult = 1, combo_points = 0;
+    int last_points = 0;
+    int banked_points = 0, banked_n = 0, banked_mult = 1, score_before = 0;
+    int ended_score = 0, ended_tricks = 0, ended_best_combo = 0;
+    int64_t now_ms = 0, combo_until_ms = 0, combo_ms = 2500, last_ms = 0, banked_ms = 0, summary_ms = 0, summary_for_ms = 10000;
+    std::string last_name, best_trick;
+};
 struct ChannelReading {
     int mhz = 0, dbm = 0, peak_dbm = 0;
     bool permitted = false;
@@ -93,6 +106,19 @@ struct ChannelState {
     uint64_t revision = 0;
     std::vector<ChannelReading> readings;
 };
+// HUD > Trick Library: each trick as the app hands it over (motion/trick_moves.hpp, which this
+// layer does not see) - its words, its points, and a quad flying it: 16 floats a pose (world from
+// body, row-major, x right y up z ahead; position in m; then pitch, yaw, roll deg/s and thrust g
+// for the sticks), 60 poses a second.
+struct TrickLibraryMove {
+    std::string name, how, reads;
+    int points[3] = { 0, 0, 0 };       // one turn, a double, a triple
+    bool multi = false;                // doubles and triples count
+    int level = 0;                     // 0 beginner, 1 intermediate, 2 advanced
+    std::vector<float> poses;
+};
+// Its record: how often landed, toward which milestone (from prev), and the best version landed.
+struct TrickLibraryStat { int landed = 0, goal = 1, prev = 0; std::string best; };
 struct ReceiverControl {
     int value = 0;
     bool known = false, enabled = false, action = false;
@@ -121,6 +147,9 @@ struct BackendState : ReceiverState {
     // The FPS counter's text, from the main loop once a second (empty: hidden).
     std::string frame_rate;
     ChannelState channels;
+    TrickState tricks;
+    std::shared_ptr<const std::vector<TrickLibraryMove>> trick_library;
+    std::vector<TrickLibraryStat> trick_library_stats;
     std::map<std::string, ReceiverControl> controls;
     std::map<std::string, std::string> air_info;
     // Transport/session metadata belongs to the service, not the platform.

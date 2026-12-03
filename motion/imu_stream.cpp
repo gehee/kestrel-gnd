@@ -1,4 +1,5 @@
 #include "motion/imu_stream.hpp"
+#include "motion/tricks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,7 @@ void ImuStream::clear_locked() {
     blk_n_ = 0;
     blk_sq_ = 0;
     blk_sum_[0] = blk_sum_[1] = blk_sum_[2] = 0;
+    Tricks::get().restart();      // whatever was turning is lost with the orientation
 }
 
 void ImuStream::reset() {
@@ -49,8 +51,8 @@ void ImuStream::test_fix_bias(const double dps[3]) {
     bias_fixed_ = true;
 }
 
-// gyro_rad: the IMU's own axes, rad/s.
-void ImuStream::add_sample(int64_t t, const double g[3], const double a[3]) {
+// gyro_rad: the IMU's own axes, rad/s. rx_ms: when its batch arrived here.
+void ImuStream::add_sample(int64_t t, const double g[3], const double a[3], int64_t rx_ms) {
     // Learn the gyro's offset while the unit sits still: 250-sample blocks whose spread is tiny
     // and whose mean is small pull the bias estimate towards the block mean.
     if (!bias_fixed_) {
@@ -113,6 +115,8 @@ void ImuStream::add_sample(int64_t t, const double g[3], const double a[3]) {
             gaps_++;
         }
     }
+    // The freestyle tricks read the same rates, in the camera's axes with the offset out.
+    Tricks::get().sample(t, w, ac, rx_ms);
     Entry e;
     e.t = t;
     e.q = q_;
@@ -146,7 +150,7 @@ void ImuStream::add(const air::ImuBatch& b) {
         for (int j = 0; j < 3; j++) g[j] = s.gyro[j] / b.gyro_lsb * kPi / 180.0;
         double a[3];
         for (int j = 0; j < 3; j++) a[j] = s.accel[j] / b.accel_lsb;
-        add_sample(t, g, a);
+        add_sample(t, g, a, b.rx_ms);
     }
 }
 

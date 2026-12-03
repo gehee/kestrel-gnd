@@ -498,6 +498,21 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                 ended_by_mark_ = true;
             } else if (last_slice_addr_ > 0 && addr == last_slice_addr_)
                 flush_access_unit(recv_us);
+        } else if (codec_ == VideoCodec::H265 && nal_type == 40) {
+            // A suffix SEI (the air unit's IMU samples): it ends the picture
+            // it follows, so it goes to the sinks with that picture - after
+            // it, if the picture is still open. Not to the decoder, which
+            // dropped it anyway.
+            if (au_open_) {
+                if (au_suffix_sei_.size() + len + 4 <= 64 * 1024) {
+                    const uint32_t n = (uint32_t)len;
+                    const uint8_t* np = (const uint8_t*)&n;
+                    au_suffix_sei_.insert(au_suffix_sei_.end(), np, np + 4);
+                    au_suffix_sei_.insert(au_suffix_sei_.end(), nal, nal + len);
+                }
+            } else if (sei_pic_pts_) {
+                for (bus::VideoSink* k : sinks_) k->on_suffix_sei(nal, len, sei_pic_pts_);
+            }
         } else if (decoding && (!is_param_set || ps_valid)) {
             // VPS/SPS/PPS are cached and SEI dropped inside the decoder; the
             // cached param sets get prepended to the next IDR automatically.
@@ -648,8 +663,9 @@ void VideoOut::late_slice() {
 
 // Hand the decoder a picture, or with stream_slices > 1 the first slice of one
 // that many slices long (the rest by Vdec::stream_append), stamped as the
-// picture open in au_*.
-void VideoOut::feed_au(const uint8_t *data, size_t len, int stream_slices) {
+// picture open in au_*. A whole picture in its pool buffer (pic) goes by
+// reference: a decoder that queues it need not copy it.
+void VideoOut::feed_au(const uint8_t *data, size_t len, int stream_slices, const bus::PictureRef *pic) {
     // This AU's OWN first-slice arrival, not the arrival of the read that
     // happens to be flushing it - see au_first_recv_us.
     const uint64_t au_recv = au_first_recv_us_ ? au_first_recv_us_ : now_us();
@@ -672,6 +688,8 @@ void VideoOut::feed_au(const uint8_t *data, size_t len, int stream_slices) {
     if (stream_slices > 1)
         vdec_->stream_start((void *)data, (int)len, au_pts_, au_recv, au_nal_type_,
                            enc_us, proc_us, stream_slices);
+    else if (pic)
+        vdec_->feed_picture(*pic, au_pts_, au_recv, au_nal_type_, enc_us, proc_us);
     else
         vdec_->feed_packet_to_decoder((void *)data, (int)len, au_pts_, au_recv, au_nal_type_,
                                      enc_us, proc_us);
@@ -684,6 +702,8 @@ void VideoOut::drop_au() {
     if (au_streamed_ && !au_stream_done_ && vdec_) vdec_->stream_end(au_pts_);
     au_streamed_ = au_stream_done_ = false;
     au_pic_.reset();
+    au_suffix_sei_.clear();
+    sei_pic_pts_ = 0;
     // The next picture gets a pts of its own, as after a flush: with this
     // one's, MPP refuses its streamed parts as late and the renderer takes
     // it for the picture dropped here.
@@ -787,7 +807,7 @@ void VideoOut::flush_access_unit(uint64_t recv_us) {
     if (have && vdec_ && decode_enabled_) {
         const uint64_t au_recv = au_first_recv_us_ ? au_first_recv_us_ : recv_us;
         if (!au_streamed_) {
-            feed_au(au_pic_->data(), au_pic_->len, 0);
+            feed_au(au_pic_->data(), au_pic_->len, 0, &au_pic_);
         } else if (!au_stream_done_) {
             send_held_slices();
             vdec_->stream_end(au_pts_);
@@ -869,10 +889,22 @@ void VideoOut::flush_access_unit(uint64_t recv_us) {
         au_pic_->whole = au_idx_unsaid_ ? -1
                        : au_idx_last_ >= 0 && au_idx_seen_ == (uint32_t)((2ull << au_idx_last_) - 1) ? 1 : 0;
         for (bus::VideoSink* k : sinks_) k->on_picture(au_pic_);
+        // Its suffix SEI that came before it was handed over, then the
+        // rest as they come (nal()).
+        sei_pic_pts_ = au_pic_->pts;
+        for (size_t i = 0; i + 4 <= au_suffix_sei_.size();) {
+            uint32_t n;
+            memcpy(&n, au_suffix_sei_.data() + i, 4);
+            for (bus::VideoSink* k : sinks_) k->on_suffix_sei(au_suffix_sei_.data() + i + 4, n, sei_pic_pts_);
+            i += 4 + n;
+        }
         // A sink that needs a keyframe (a recording starts on one) has it
         // asked of the air unit.
         for (bus::VideoSink* k : sinks_) if (k->take_keyframe_request()) src_.request_keyframe();
     }
+    else
+        sei_pic_pts_ = 0;
+    au_suffix_sei_.clear();
     au_pic_.reset();
     au_open_ = false;
 }

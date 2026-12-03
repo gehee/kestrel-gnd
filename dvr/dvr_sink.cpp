@@ -3,6 +3,7 @@
 #include <pthread.h>
 
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 
@@ -77,6 +78,19 @@ void DvrSink::on_picture(const bus::PictureRef& pic) {
     post(std::move(it));
 }
 
+void DvrSink::on_suffix_sei(const uint8_t* nal, size_t len, uint64_t pts) {
+    if (!rec_queued_ || !target_.is_recording() || len < 3 || (screen_rec_ && screen_rec_())) return;
+    Item it;
+    it.kind = Item::SuffixSei;
+    it.pts = pts;
+    it.session = target_.session();
+    it.copy = std::make_shared<std::vector<uint8_t>>(len + 4);
+    uint8_t* d = it.copy->data();
+    d[0] = d[1] = d[2] = 0; d[3] = 1;
+    memcpy(d + 4, nal, len);
+    post(std::move(it));
+}
+
 // ---- the sink's thread -----------------------------------------------------------------
 
 void DvrSink::run() {
@@ -104,7 +118,16 @@ void DvrSink::take(Item& it) {
         if (codec_ == VideoCodec::H265) repair_.set_parameter_sets(*it.ps);
         return;
     }
+    if (it.kind == Item::SuffixSei) {
+        if (it.session != session_ || !rec_was_) return;
+        sei_seen_ = true;
+        if (have_held_ && it.pts == held_key_ && held_sei_.size() + it.copy->size() <= 64 * 1024)
+            held_sei_.insert(held_sei_.end(), it.copy->begin(), it.copy->end());
+        return;
+    }
     if (it.kind == Item::Stopped) {
+        put_held();
+        sei_seen_ = false;
         if (rec_was_ && (repair_.pictures_filled() || repair_.slices_filled()))
             printf("DVR: the radio lost %u pictures and %u slices of that recording - copies put in their place\n",
                    repair_.pictures_filled(), repair_.slices_filled());
@@ -114,7 +137,10 @@ void DvrSink::take(Item& it) {
     }
     RecordingTarget &rec = target_;
     if (!rec.is_recording() || it.session != rec.session()) return;
-    if (session_ != it.session) {session_=it.session; rec_was_=false; keyed_=false;}
+    if (session_ != it.session) {
+        session_ = it.session; rec_was_ = false; keyed_ = false;
+        have_held_ = false; held_ = Item(); held_sei_.clear(); sei_seen_ = false;   // the last one's
+    }
     if (!rec_was_) {
         rec_was_ = true;
         repair_.reset();
@@ -139,14 +165,55 @@ void DvrSink::take(Item& it) {
     // A picture or slice the radio lost: a copy in its place, so the pictures
     // after it find what they refer to - Apple's decoder stopped at the first
     // loss and waited for a keyframe that never came (see dvr/hevc_repair).
+    // Copy pictures in place of lost ones carry no SEI: their samples were
+    // lost with them.
+    const uint64_t key = it.pts;
     if (codec_ == VideoCodec::H265 && repair_.active()) {
         const std::vector<uint8_t> au(data, data + len);
-        for (auto &u : repair_.process(au, it.pts, it.whole))
-            rec.feed(std::make_shared<std::vector<uint8_t>>(std::move(u.au)), u.us);
+        auto units = repair_.process(au, it.pts, it.whole);
+        for (size_t i = 0; i < units.size(); i++) {
+            Item u;
+            u.copy = std::make_shared<std::vector<uint8_t>>(std::move(units[i].au));
+            u.pts = units[i].us;
+            put_held();
+            if (i + 1 < units.size()) rec.feed(u.copy, u.pts);
+            else { held_key_ = key; put(std::move(u)); }
+        }
         return;
     }
-    if (it.copy) rec.feed(it.copy, it.pts);
-    else rec.feed(it.pic, it.pts);
+    put_held();
+    held_key_ = key;
+    put(std::move(it));
+}
+
+void DvrSink::put(Item&& pic) {
+    if (!sei_seen_) {
+        if (pic.copy) target_.feed(pic.copy, pic.pts);
+        else target_.feed(pic.pic, pic.pts);
+        return;
+    }
+    held_ = std::move(pic);
+    have_held_ = true;
+}
+
+void DvrSink::put_held() {
+    if (!have_held_) return;
+    have_held_ = false;
+    Item it = std::move(held_);
+    held_ = Item();
+    if (held_sei_.empty()) {
+        if (it.copy) target_.feed(it.copy, it.pts);
+        else target_.feed(it.pic, it.pts);
+        return;
+    }
+    const uint8_t* data = it.copy ? it.copy->data() : it.pic->data();
+    const size_t len = it.copy ? it.copy->size() : it.pic->len;
+    auto au = std::make_shared<std::vector<uint8_t>>();
+    au->reserve(len + held_sei_.size());
+    au->insert(au->end(), data, data + len);
+    au->insert(au->end(), held_sei_.begin(), held_sei_.end());
+    held_sei_.clear();
+    target_.feed(au, it.pts);
 }
 
 bool DvrSink::has_keyframe(const uint8_t* au, size_t n) const {

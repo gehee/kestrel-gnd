@@ -83,8 +83,10 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     // Local hardware readings may be absent independently of the RF link.
     left.detail2_tail = t.local_fresh(now) && t.voltage_mv > 0 ? "   " + number(t.voltage_mv / 1000.0f, "%.1fV") : std::string();
     if (t.local_fresh(now) && t.voltage_mv > 0) {
+        // The pack the user set (Battery Type, Battery Cells), else the cells inferred.
         const float volts = t.voltage_mv / 1000.0f;
-        left.supply_alert = canopy::cell_alert(volts / canopy::supply_cells(volts));
+        const int cells = m.battery_cells > 0 ? m.battery_cells : canopy::supply_cells(volts);
+        left.supply_alert = canopy::cell_alert(volts / cells, m.battery == 1);
     }
     const auto rc = m.rc_signal(now);
     right.upper_label = rc.label(); right.upper_level = rc.level(); right.lower_label = "VIDEO";

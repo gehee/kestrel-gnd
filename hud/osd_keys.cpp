@@ -1,6 +1,9 @@
 // The keys: the menu, the canopy, the channel page and the gallery.
 #include "hud/osd_detail.hpp"
 
+#include <pthread.h>
+#include <sched.h>
+
 
 void OSD::handle_key(int key) {
     // Flags set under the mutex; acted on AFTER unlock to avoid deadlock.
@@ -83,6 +86,13 @@ void OSD::handle_key(int key) {
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
+    if (menu_open && lib_open_) {
+        lib_key(key);
+        render_requested = true;
+        hud_wake_.poke();
+        pthread_mutex_unlock(&osd_mutex);
+        return;
+    }
     if (menu_open && menu_scan_open) {
         chan_key(key);
         render_requested = true;
@@ -160,6 +170,7 @@ void OSD::handle_key(int key) {
                  menu_focus = 0;
              }
              menu_scan_open = false;
+             lib_open_ = false;
              unknown_command(0xe, 0);
              memset(menu_dirty, 0, sizeof(menu_dirty));   // re-seeded = nothing pending
              menu_bf_osd = bf_osd;
@@ -174,6 +185,7 @@ void OSD::handle_key(int key) {
              menu_ui_scale = osd_vars.ui_scale;
              menu_picture_scale = dev->picture_scale();
              menu_bg_video = bg_video_enabled;
+             menu_no_signal = no_signal_.load();
              menu_frame_mode = g_frame_mode.load();
              {
                  const display::RefreshSync rs = refresh_sync();
@@ -183,6 +195,7 @@ void OSD::handle_key(int key) {
              }
              menu_hud_reactivity = hud_reactivity;
              menu_hud_debug = hud_debug;
+             menu_trick_mode_ = trick_mode_;
              menu_dvr_source = dvr_source_now();
              // Seed the RF rows from what the radio and the air unit report.
              // This air unit's own (Ar8030Link::load_sky_link), which the
@@ -193,6 +206,7 @@ void OSD::handle_key(int key) {
              menu_ar_hop = rs.chan_auto;
              menu_ar_maxbr = ar_maxbr_index(rs.max_kbps);
              menu_ar_maxexp = ar_maxexp_index(rs.max_exp_us);
+             menu_ar_antiflicker = ar_antiflicker_index(rs.antiflicker_hz);
              menu_ar_strips = ar_strips_index(rs.strips);
              menu_ar_maxbw = ar_maxbw_index(rs.max_bw_mhz);
              menu_ar_frame = ar_frame_index(rs.frame_mode);
@@ -412,6 +426,11 @@ void OSD::handle_key(int key) {
                         if (air_feat_.load() & kAirMaxExpFeat)
                             asked_.exp = parts_.encoder.set_max_exposure(kArMaxExpVals[menu_ar_maxexp]);
                         break;
+                    // Anti-Flicker: likewise.
+                    case 13:
+                        if (air_feat_.load() & kAirAntiFlickerFeat)
+                            asked_.antiflicker = parts_.encoder.set_antiflicker(kArAntiFlickerVals[menu_ar_antiflicker]);
+                        break;
                     // Strips: saved, and asked of the air unit now (listed only where it has them).
                     case 12:
                         if (air_feat_.load() & kAirStripsFeat)
@@ -419,6 +438,8 @@ void OSD::handle_key(int key) {
                         break;
                     default: break;
                 }
+            } else if (menu_tab == 2) {
+                if (hud_row(menu_index) == kHudRowLibrary) lib_open();
             } else if (menu_tab == 1) {
                 // AR8030: RF ioctls go straight to our own radio via
                 // Ar8030Link (0x310 + field). No kestrel-air hop, and no
@@ -467,6 +488,9 @@ void OSD::handle_key(int key) {
                         case 17:
                             // Saved; a change restarts the radio with that config.
                             asked_.profile = parts_.radio.set_link_profile(menu_ar_profile);
+                            break;
+                        case 18:
+                            analog_enter();
                             break;
                         case 9:
                             // Bind. Parked for the RX thread - the menu runs on the
@@ -581,4 +605,32 @@ void OSD::format_card_enter() {
     if (!started.ok) { format_info_ = started; return; }
     formatting_ = true;
     printf("menu: DVR > Format Card: %s\n", started.text.c_str());
+}
+
+// RADIO > Analog Receiver: hands the VRX to AnalogAscention's control script,
+// which stops kestrel-gnd. So it runs in a session of its own and is not
+// waited for: it has to outlive this process, and this process has to be free
+// to exit when S70kestrel tells it to (waiting here, under osd_mutex, would
+// hold that up until the kill -9). Not in the air and not while recording,
+// as Format: the picture goes, and with it the recording.
+void OSD::analog_enter() {
+    if (arm_seen_ == 1) { analog_result_ = "DISARM FIRST"; return; }
+    if (DvrRecorder::instance().is_recording()) { analog_result_ = "STOP RECORDING FIRST"; return; }
+    const std::string command = std::string("setsid ") + kAnalogCtl + " start </dev/null >/dev/null 2>&1 &";
+    // This is the key thread, real-time (SCHED_FIFO 10), and posix_spawn hands
+    // the calling thread's scheduling to the shell and everything it starts:
+    // the receiver's threads would run real-time, into the kernel's real-time
+    // limit, and stall once a second. Ordinary scheduling for the spawn (as
+    // DvrRecorder's OrdinaryScheduling does for a recording), back afterwards;
+    // run_shell does not wait for the detached script.
+    int policy = SCHED_OTHER;
+    struct sched_param was = {};
+    const bool rt = pthread_getschedparam(pthread_self(), &policy, &was) == 0 && policy != SCHED_OTHER;
+    if (rt) {
+        struct sched_param ordinary = {};
+        pthread_setschedparam(pthread_self(), SCHED_OTHER, &ordinary);
+    }
+    analog_result_ = run_shell(command.c_str()) == 0 ? "STARTING" : "COULD NOT START";
+    if (rt) pthread_setschedparam(pthread_self(), policy, &was);
+    printf("menu: RADIO > Analog Receiver: %s\n", analog_result_.c_str());
 }

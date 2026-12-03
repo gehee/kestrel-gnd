@@ -198,22 +198,32 @@ void OSD::draw_idle_title(Frame& f) {
             canvas_->icon(idle_title_os_tex_, cx, cy, base_w, base_h,
                       TT.accent[0], TT.accent[1], TT.accent[2]);
 
-            // "Ready" in the theme's accent, sitting where the boot splash's
-            // progress bar does (splash.c: 85% down the frame) - so the
-            // splash's loading bar and this label read as the same spot
-            // finishing its job, not two unrelated elements.
+            // "HD Ready": the receiver in the HUD's white, "Ready" in the
+            // theme's live-state colour (its accent, the canopy's lime) - or
+            // the receiver's state in the quiet grey while it is not ready
+            // (switching), so the accent only ever means ready. One phrase,
+            // centred, where the boot splash's progress bar sits (splash.c:
+            // 85% down the frame), so the splash's loading bar and this label
+            // read as the same spot finishing its job.
             if (ready_a > 0.003f) {
+                const char *word = "HD", *state = "Ready";
+                bool ready = true;
+                idle_label(&word, &state, &ready);
+                const float* sc = ready ? TT.accent : TT.quiet;
                 float ready_scale    = 0.18f * osd_vars.ui_scale;   // 3x - the first size read too small
                 float ready_y_centre = -frustum_h * 0.7f;
-                float ready_w        = canvas_->text_width("Ready", ready_scale);
-                float ready_x        = title_dx - ready_w * 0.5f;
+                const float gap      = canvas_->text_width(" ", ready_scale);
+                const float word_w   = canvas_->text_width(word, ready_scale);
+                const float total    = word_w + gap + canvas_->text_width(state, ready_scale);
+                float word_x         = title_dx - total * 0.5f;
+                float state_x        = word_x + word_w + gap;
                 float ready_y        = ready_y_centre - ready_scale * 0.5f;
 
                 // Same soft two-pass shadow as the wordmark above, scaled to
-                // this label's own (much smaller) size - without it "Ready"
+                // this label's own (much smaller) size - without it the words
                 // washed out over the brighter parts of the photo. Lighter
                 // than the wordmark's: at a 6% offset and full opacity it
-                // read as a second, dark "Ready" rather than a shadow, so the
+                // read as a second, dark label rather than a shadow, so the
                 // offset is shorter and both passes are part-transparent.
                 float rsh = ready_scale * 0.035f;
                 struct { float dx, dy, r, g, b, a; } ready_shadow[] = {
@@ -222,11 +232,12 @@ void OSD::draw_idle_title(Frame& f) {
                 };
                 for (auto& p : ready_shadow) {
                     canvas_->set_fade(p.a * ready_a);
-                    canvas_->text("Ready", ready_x + p.dx, ready_y + p.dy, ready_scale, false, p.r, p.g, p.b);
+                    canvas_->text(word, word_x + p.dx, ready_y + p.dy, ready_scale, false, p.r, p.g, p.b);
+                    canvas_->text(state, state_x + p.dx, ready_y + p.dy, ready_scale, false, p.r, p.g, p.b);
                 }
                 canvas_->set_fade(ready_a);
-                canvas_->text("Ready", ready_x, ready_y, ready_scale, false,
-                          TT.accent[0], TT.accent[1], TT.accent[2]);
+                canvas_->text(word, word_x, ready_y, ready_scale, false, TT.text[0], TT.text[1], TT.text[2]);
+                canvas_->text(state, state_x, ready_y, ready_scale, false, sc[0], sc[1], sc[2]);
                 canvas_->set_fade(1.0f);
             }
 
@@ -277,4 +288,10 @@ void OSD::draw_idle_title(Frame& f) {
             canvas_->set_fade(1.0f);
         }
     }
+}
+
+// The receiver and whether it is ready: HD, always ready here (what it waits
+// for is the link, which the HUD shows elsewhere).
+void OSD::idle_label(const char** word, const char** state, bool* ready) const {
+    *word = "HD"; *state = "Ready"; *ready = true;
 }

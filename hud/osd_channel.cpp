@@ -238,6 +238,9 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     const int bw = chan_bw_mhz();
     bool rules;
     const int cc = rules_country(rules);
+    // DISPLAY > UI Scale: the words and marks grow with it (the band grows
+    // taller with it too, draw_canopy_ui), the slots stay where they are.
+    const float uis = std::clamp(osd_vars.ui_scale, 0.5f, 2.0f);
     const int auto_n = auto_channels(sc);     // 0: AUTO not offered here
     const int mode = chan_mode(sc, auto_n, link_view().chan_hop);
     pthread_mutex_unlock(&osd_mutex);
@@ -292,6 +295,12 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     auto txt = [&](const char* s, float x, float top, float size, const float* col, int align = 0, float a = 1.0f) {
         return px_text(s, X(x), Y(top + size * 0.87f), size * c, align, col, a) / c;
     };
+    // The same, made smaller where it would be wider than maxw.
+    auto txt_fit = [&](const char* s, float x, float top, float size, const float* col, float maxw) {
+        const float w = px_text_w(s, size * c) / c;
+        if (maxw > 1.0f && w > maxw) size *= maxw / w;
+        return txt(s, x, top, size, col);
+    };
     const float* busy_col[3] = { T.data, kAmber, kDanger };
     char b[200];
     const int tx = chan_tx_mw();
@@ -299,7 +308,11 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     const float band_h = band_hp / c;     // the band's height, in its own units
 
     // ---- what the cursor is on, and where the link is ----
-    px_fill(X(2.0f), Y(4.2f), 96.0f * c, 0.12f * c, T.text, 0.85f);
+    px_fill(X(2.0f), Y(4.2f * uis), 96.0f * c, 0.12f * c, T.text, 0.85f);
+    char linkb[96];
+    snprintf(linkb, sizeof(linkb), "LINK %d MHz  %s   %s", link_mhz, mode >= 0 ? kModeName[mode] : "FIXED",
+             cc >= 0 ? zones::country(cc).code : "");
+    const float head_r = 97.8f - px_text_w(linkb, 1.1f * uis * c) / c - 1.5f;   // the left part ends here
     const char* source = "";
     if (cur < kPre) {
         const bool refused = chan_auto_refused_us_ && now_us - chan_auto_refused_us_ < 3000000;
@@ -314,20 +327,20 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
             else snprintf(b, sizeof(b), "AUTO HOP   -   %sthe air unit hops by itself on %d allowed in %s",
                           mode == cur ? "" : "OK: ", auto_n, cname);
         }
-        txt(b, 2.2f, 1.3f, 1.5f, col);
+        txt_fit(b, 2.2f, 1.3f * uis, 1.5f * uis, col, head_r - 2.2f);
     } else if (n > 0) {
         const int ci = order[cur - kPre];
         const zones::Verdict& v = vd[cur - kPre];
         source = v.note;
         float x = 2.2f;
         snprintf(b, sizeof(b), "%d MHz", sc.freq_mhz[ci]);
-        x += txt(b, x, 1.3f, 1.5f, T.text) + 1.4f;
+        x += txt(b, x, 1.3f * uis, 1.5f * uis, T.text) + 1.4f * uis;
         if (unmeasured(chan_shown_now_[ci])) {
-            x += txt("NOT MEASURED", x, 1.55f, 1.15f, T.quiet) + 1.4f;
+            x += txt("NOT MEASURED", x, 1.55f * uis, 1.15f * uis, T.quiet) + 1.4f * uis;
         } else {
             const int lv = busy_level((float)chan_shown_peak_[ci]);
             snprintf(b, sizeof(b), "%s   %d dBm, 30 s peak %d", kBusyName[lv], chan_shown_now_[ci], chan_shown_peak_[ci]);
-            x += txt(b, x, 1.55f, 1.15f, busy_col[lv]) + 1.4f;
+            x += txt_fit(b, x, 1.55f * uis, 1.15f * uis, busy_col[lv], head_r - x) + 1.4f * uis;
         }
         const float* lc = !rules ? T.quiet : v.state == zones::kNotAllowed ? kDanger : v.state == zones::kIndoor ? kAmber :
                           v.state == zones::kLicence ? T.data : T.text;
@@ -340,17 +353,15 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
             char cb[16]; cap_text(v.cap_mw, cb, sizeof(cb));
             snprintf(b, sizeof(b), tx > v.cap_mw ? "allowed, %s max (TX Power is %d mW)" : "allowed, %s max", cb, tx);
         } else snprintf(b, sizeof(b), "allowed");
-        txt(b, x, 1.55f, 1.15f, lc);
+        if (head_r - x > 4.0f) txt_fit(b, x, 1.55f * uis, 1.15f * uis, lc, head_r - x);
     }
-    snprintf(b, sizeof(b), "LINK %d MHz  %s   %s", link_mhz, mode >= 0 ? kModeName[mode] : "FIXED",
-             cc >= 0 ? zones::country(cc).code : "");
-    txt(b, 97.8f, 1.55f, 1.1f, T.quiet, 2);
+    txt(linkb, 97.8f, 1.55f * uis, 1.1f * uis, T.quiet, 2);
 
     // ---- the chart ----
     const float x0 = 2.2f, x1 = 97.8f;
-    const float yT = 6.0f + 2.6f, yB = band_h - 4.6f;
+    const float yT = (6.0f + 2.6f) * uis, yB = band_h - 4.6f * uis;
     auto Yd = [&](float dbm) { float k = (dbm + 100.0f) / 40.0f; k = std::max(0.0f, std::min(1.0f, k)); return yB - k * (yB - yT); };
-    if (n <= 0) txt("SCANNING", (x0 + x1) * 0.5f, (yT + yB) * 0.5f - 1.0f, 2.0f, T.quiet, 1);
+    if (n <= 0) txt("SCANNING", (x0 + x1) * 0.5f, (yT + yB) * 0.5f - 1.0f * uis, 2.0f * uis, T.quiet, 1);
 
     // Slots: AUTO, AUTO HOP, then each band of channels, a gap between bands (a jump of
     // more than 100 MHz starts a new one).
@@ -382,13 +393,13 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     };
 
     // The rule rail along the top of the chart: runs of channels that share a verdict.
-    const float ry = 6.0f, rh = 1.7f;
+    const float ry = 6.0f * uis, rh = 1.7f * uis;
     if (n > 0 && !rules) {
         const float xa = slot_x(kPre) - sw * 0.5f, xb = slot_x(n + kPre - 1) + sw * 0.5f;
         px_frame(X(xa), Y(ry), (xb - xa) * c, rh * c, 0.1f * c, T.quiet, 0.6f);
         if (cc < 0) snprintf(b, sizeof(b), "TIME ZONE NOT SET  -  SYSTEM > TIME ZONE");
         else snprintf(b, sizeof(b), "NO RULES KNOWN FOR %s", cname);
-        txt(b, (xa + xb) * 0.5f, ry + 0.4f, 0.85f, kAmber, 1);
+        txt(b, (xa + xb) * 0.5f, ry + 0.4f * uis, 0.85f * uis, kAmber, 1);
     } else if (n > 0) {
         int r = 0;
         while (r < n) {
@@ -403,12 +414,12 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
                 px_fill(X(xa), Y(ry), (xb - xa) * c, 0.14f * c, v.amateur ? T.data : T.text, 0.45f);
             else
                 px_hatch(X(xa), Y(ry), (xb - xa) * c, rh * c, col, 0.42f, 0.55f * c, 0.2f * c);
-            if (xb - xa >= 9.0f) {
+            if (xb - xa >= 9.0f * uis) {
                 // The words are the Ascent's too (region/rule_label.hpp).
                 snprintf(b, sizeof(b), "%s", zones::rule_label(v, "  -  ").c_str());
-                const float tw = px_text_w(b, 0.8f * c) / c;
-                px_fill(X((xa + xb) * 0.5f - tw * 0.5f - 0.35f), Y(ry + 0.2f), (tw + 0.7f) * c, 1.3f * c, T.ground, 1.0f);
-                txt(b, (xa + xb) * 0.5f, ry + 0.4f, 0.8f, v.state == zones::kAllowed && v.amateur ? T.data : col, 1);
+                const float tw = px_text_w(b, 0.8f * uis * c) / c;
+                px_fill(X((xa + xb) * 0.5f - tw * 0.5f - 0.35f), Y(ry + 0.2f * uis), (tw + 0.7f) * c, 1.3f * uis * c, T.ground, 1.0f);
+                txt(b, (xa + xb) * 0.5f, ry + 0.4f * uis, 0.8f * uis, v.state == zones::kAllowed && v.amateur ? T.data : col, 1);
             }
             r = e + 1;
         }
@@ -420,7 +431,7 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
         const bool on = mode == k;
         px_hatch(X(ax - bwid * 0.5f), Y(yT), bwid * c, (yB - yT) * c,
                  on ? T.text : T.quiet, on ? 0.45f : auto_n ? 0.2f : 0.08f, 0.6f * c, 0.25f * c);
-        txt(k == 0 ? "AUTO" : "HOP", ax, yB + 0.7f, 0.85f, on ? T.text : T.quiet, 1, auto_n ? 1.0f : 0.5f);
+        txt(k == 0 ? "AUTO" : "HOP", ax, yB + 0.7f * uis, 0.85f * uis, on ? T.text : T.quiet, 1, auto_n ? 1.0f : 0.5f);
     }
     // The bars, from their glided levels.
     for (int r = 0; r < n; r++) {
@@ -445,8 +456,8 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
         const int ci = order[link_r];
         const float y = std::min(Yd(chan_bar_[ci]), Yd(chan_peak_[ci]));
         px_fill(X(x - bwid * 0.5f - 0.1f), Y(Yd(chan_bar_[ci]) - 0.42f), (bwid + 0.2f) * c, 0.42f * c, T.accent, 1.0f);
-        const float lw = px_text_w("LINK", 0.8f * c) / c + 0.8f;
-        px_pill("LINK", X(x - lw * 0.5f), Y(y - 2.1f), 0.8f * c, T.accent, T.ground, 1.0f, false);
+        const float lw = px_text_w("LINK", 0.8f * uis * c) / c + 0.8f * uis;
+        px_pill("LINK", X(x - lw * 0.5f), Y(y - 2.1f * uis), 0.8f * uis * c, T.accent, T.ground, 1.0f, false);
     }
     // Labels where they are read: band edges, band names, and the cursor's.
     for (int k = 0; k < nb; k++) {
@@ -454,28 +465,28 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
         for (int e = 0; e < (ends[0] == ends[1] ? 1 : 2); e++) {
             if (std::fabs((float)(ends[e] + kPre) - chan_cursor_x_) <= 2.5f) continue;
             snprintf(b, sizeof(b), "%d", sc.freq_mhz[order[ends[e]]]);
-            txt(b, slot_x(ends[e] + kPre), yB + 0.7f, 0.8f, T.quiet, 1);
+            txt(b, slot_x(ends[e] + kPre), yB + 0.7f * uis, 0.8f * uis, T.quiet, 1);
         }
         const int lo = sc.freq_mhz[order[band_lo[k]]], hi = sc.freq_mhz[order[band_hi[k]]];
         snprintf(b, sizeof(b), "%.1f GHz", (lo + hi) * 0.5f / 1000.0f);
-        txt(b, (slot_x(band_lo[k] + kPre) + slot_x(band_hi[k] + kPre)) * 0.5f, yB + 2.4f, 0.9f, T.quiet, 1);
+        txt(b, (slot_x(band_lo[k] + kPre) + slot_x(band_hi[k] + kPre)) * 0.5f, yB + 2.4f * uis, 0.9f * uis, T.quiet, 1);
     }
     // The cursor, gliding.
     {
         const float cx = slot_xf(chan_cursor_x_);
-        px_fill(X(cx - sw * 0.62f), Y(yT - 0.5f), sw * 1.24f * c, (yB - yT + 2.5f) * c, T.accent, 0.07f);
-        px_frame(X(cx - sw * 0.62f), Y(yT - 0.5f), sw * 1.24f * c, (yB - yT + 2.5f) * c, 0.16f * c, T.accent, 1.0f);
+        px_fill(X(cx - sw * 0.62f), Y(yT - 0.5f), sw * 1.24f * c, (yB - yT + 2.5f * uis) * c, T.accent, 0.07f);
+        px_frame(X(cx - sw * 0.62f), Y(yT - 0.5f), sw * 1.24f * c, (yB - yT + 2.5f * uis) * c, 0.16f * c, T.accent, 1.0f);
         if (cur >= kPre) {
             snprintf(b, sizeof(b), "%d", sc.freq_mhz[order[cur - kPre]]);
-            const float tw = px_text_w(b, 0.95f * c) / c;
-            px_fill(X(cx - tw * 0.5f - 0.3f), Y(yB + 0.5f), (tw + 0.6f) * c, 1.3f * c, T.ground, 1.0f);
-            txt(b, cx, yB + 0.65f, 0.95f, T.text, 1);
+            const float tw = px_text_w(b, 0.95f * uis * c) / c;
+            px_fill(X(cx - tw * 0.5f - 0.3f), Y(yB + 0.5f * uis), (tw + 0.6f) * c, 1.3f * uis * c, T.ground, 1.0f);
+            txt(b, cx, yB + 0.65f * uis, 0.95f * uis, T.text, 1);
         }
     }
     // Where the cursor's rule comes from, small, at the foot.
     if (source && source[0]) {
         snprintf(b, sizeof(b), "Source: %s", source);
-        txt(b, 97.8f, yB + 2.45f, 0.75f, T.quiet, 2);
+        txt(b, 97.8f, yB + 2.45f * uis, 0.75f * uis, T.quiet, 2);
     }
     px_flush();
     return moving;

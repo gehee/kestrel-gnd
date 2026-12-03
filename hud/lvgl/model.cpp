@@ -146,7 +146,8 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                 result.push_back(unavailable(name, name, "Changes the air unit's camera."));
         // After Max Bitrate, each only where it can be had (receiver_controls
         // lists it then): Strips where both ends can, Max Exposure where the
-        // air unit takes it live - as the VRX Pro's menu has them.
+        // air unit takes it live, then Anti-Flicker likewise - as the VRX
+        // Pro's menu has them.
         int at = 2;
         if (backend.controls.count("Strips"))
             result.insert(result.begin() + at++, unavailable("Strips", "Strips",
@@ -154,10 +155,18 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                 "lower latency. More strips: lower still, but less detail in each and more joins where "
                 "they meet. OFF: whole pictures."));
         if (backend.controls.count("Max Exposure"))
-            result.insert(result.begin() + at, unavailable("Max Exposure", "Max Exposure",
+            result.insert(result.begin() + at++, unavailable("Max Exposure", "Max Exposure",
                 "Longest exposure the camera's auto exposure may use. Shorter: less motion blur and a "
                 "fresher picture, the gain making up the light, so more grain when dark. OFF: the "
                 "camera's own (the P1 Air: 10 ms indoors)."));
+        if (backend.controls.count("Anti-Flicker"))
+            result.insert(result.begin() + at, unavailable("Anti-Flicker", "Anti-Flicker",
+                "Stops mains lighting from flickering or banding in the picture by holding the camera's "
+                "exposure at whole mains half-cycles. Pick your mains frequency (50 Hz: Europe, most of Asia; "
+                "60 Hz: the Americas). Latency: none on the P1 Air and AIO, which only shorten the exposure; "
+                "the Ascent Lite lengthens a short one to a half-cycle indoors: up to 4 ms more at 60 Hz, "
+                "5 ms at 50 Hz, and more motion blur. No effect in bright light, or with Max Exposure under "
+                "10 ms (50 Hz) or 8 ms (60 Hz)."));
         return result;
     }
     if (tab == 1) {
@@ -183,8 +192,14 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                 reading("bf_osd","Betaflight OSD","ASSETS MISSING","Install the generated Betaflight glyph atlas.")};
         if (show_hud && hud_style != "vector") result.push_back(choice("per_cell", "Canopy Voltage", per_cell ? 0 : 1, {"PER CELL", "PACK"},
             "The canopy's headline voltage: per cell reads the same on any pack size."));
+        result.push_back(choice("battery", "Battery Type", battery, {"LIPO", "LI-ION"},
+            "This receiver's own pack, for its low-supply warning: LiPo amber at 3.5 V a cell, red at 3.3 V; Li-ion amber at 3.3 V, red at 3.1 V."));
+        result.push_back(choice("battery_cells", "Battery Cells", battery_cells, {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
+            "Cells in this receiver's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool (a flat 4S reads as a healthy 3S): set it for Li-ion."));
         result.push_back(choice("clock", "Clock", clock, {"OFF","IDLE ONLY 12H","IDLE ONLY 24H","ON 12H","ON 24H"}, "When the time is shown at the top of the screen, and how it is written."));
         result.push_back(choice("dynamic", "Dynamic HUD", dynamic, {"OFF","SMALL","MEDIUM","EXTREME"}, "Move the panels horizontally and vertically with the aircraft's camera IMU or flight-controller attitude, while keeping them level."));
+        result.push_back(unavailable("trick_mode", "Trick Score", "Flips, rolls, spins and loops, read from the camera's IMU or the flight controller's, scored over the picture: tricks within 2.5 s of each other make a combo. AUTO scores only while armed; ON scores disarmed too, for the bench."));
+        if (backend.trick_library) result.push_back(unavailable("trick_library", "Trick Library", "Every trick the score reads: a quad flying it, how it is flown, its points, and how often you have landed it."));
         result.push_back(choice("debug", "Debug Info", debug, {"OFF","ON"}, "Show the radio's current frame and bandwidth under the right panel."));
         result.push_back(choice("link_edge_warning", "Link Edge Warning", link_edge_warning, {"OFF","ON"}, "Amber for a weak link, red for a very weak link or stalled video."));
         result.push_back(choice("fps_counter", "FPS Counter", fps_counter, {"OFF","ON"}, "Show the screen's frame rate and its slowest frame of the last second in the top right corner, menu open or not."));
@@ -199,7 +214,10 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
             reading("bg_video", "Background Video", "STATIC", "The compiled artwork is cached and drawn only when it changes."),
             reading("picture_size", "Picture Size", "FULL", "The native display driver currently exposes fixed full-screen planes. Hardware scaling needs driver support."),
             choice("ui_scale", "UI Scaling", ui_scale-5, scales, "Size of HUD type and menu contents. The menu panel stays put."),
-            reading("brightness", "Brightness", "MONITOR", "Use the external monitor's brightness control. HDMI does not expose a local panel backlight."),
+            // Editable only where the platform publishes a backlight control
+            // (a built-in panel); on HDMI it is the monitor's.
+            backend.controls.count("brightness") ? unavailable("brightness", "Brightness", "The built-in screen's backlight. Saved, and set again at the next start.") :
+                reading("brightness", "Brightness", "MONITOR", "Use the external monitor's brightness control. HDMI does not expose a local panel backlight."),
             heading("ADVANCED"),
             backend.controls.count("screen_mode") ? unavailable("screen_mode", "Screen Mode", "Select the HDMI output resolution and refresh rate. Confirm the new picture within 15 seconds or it will revert.") : reading("screen_mode", "Screen Mode", screen_mode, "The current HDMI output mode."),
             reading("frame_mode", "Frame Mode", "FULL DECODE", "The decoder receives whole pictures; only complete decoded frames are displayed.")};
@@ -276,6 +294,8 @@ int Model::setting(const std::string& id) const {
     if (id == "link_edge_warning") return link_edge_warning;
     if (id == "dynamic") return dynamic;
     if (id == "ui_scale") return ui_scale-5;
+    if (id == "battery") return battery;
+    if (id == "battery_cells") return battery_cells;
     return 0;
 }
 void Model::set_setting(const std::string& id, int value) {
@@ -297,14 +317,18 @@ void Model::set_setting(const std::string& id, int value) {
     else if (id == "link_edge_warning") link_edge_warning=value!=0;
     else if (id == "dynamic") dynamic=std::clamp(value,0,3);
     else if (id == "ui_scale") ui_scale=std::clamp(value+5,5,20);
+    else if (id == "battery") battery=std::clamp(value,0,1);
+    else if (id == "battery_cells") battery_cells=std::clamp(value,0,6);
 }
 void Model::set_preferences(const UiPreferences& p) {
-    if (p.theme < 0 || p.theme >= hud_theme_count() || p.fps < 1 || p.fps > 60 || p.clock<0 || p.clock>4 || p.dynamic<0 || p.dynamic>3 || p.ui_scale<5 || p.ui_scale>20)
+    if (p.theme < 0 || p.theme >= hud_theme_count() || p.fps < 1 || p.fps > 60 || p.clock<0 || p.clock>4 || p.dynamic<0 || p.dynamic>3 || p.ui_scale<5 || p.ui_scale>20 ||
+        p.battery<0 || p.battery>1 || p.battery_cells<0 || p.battery_cells>6)
         throw std::invalid_argument("Invalid UI preferences");
     theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud; per_cell = p.per_cell;
     clock=p.clock;
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;
+    battery=p.battery; battery_cells=p.battery_cells;
 }
 std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};

@@ -1,6 +1,7 @@
 // The AR8030 link's baseband session: the bring-up and teardown through
 // the vendor client library, its events, its control and MSP sockets, the
 // probes.
+#include <mutex>
 #include "radio/ar8030_link_detail.hpp"
 
 using namespace radio;
@@ -61,15 +62,31 @@ static void ar_event_cb(void *arg, void *user) {
 // On ar_libre an event's arg is its payload as the chip sent it, which is
 // what these decode; what Artosyn's library passes is not known, so there the
 // subscriptions stay as they were.
+//
+// The link an event is for is the one that subscribed, while it is still the
+// radio's: the library's event thread outlives the link's own end - the
+// radio stopped by disconnect_bb() sends one more event (the link down), and
+// with the link destroyed by then (switching to the analog receiver) the
+// callback ran on freed memory and crashed the app (SIGSEGV in AR8030_RX, on
+// the VRX Pro). The live link is set when it subscribes and cleared before it
+// lets go of the radio, under the same lock a callback holds while it runs.
+static std::mutex g_ev_mu;
+static Ar8030Link* g_ev_link = nullptr;
+template <typename F>
+static void with_live_link(void *arg, void *user, F f) {
+    if (!arg || !user) return;
+    std::lock_guard<std::mutex> lk(g_ev_mu);
+    if (user == g_ev_link) f(static_cast<Ar8030Link*>(user), (const uint8_t*)arg);
+}
 static void ar_event_link_cb(void *arg, void *user) {
-    if (arg && user) static_cast<Ar8030Link*>(user)->on_link_event((const uint8_t*)arg);
+    with_live_link(arg, user, [](Ar8030Link* l, const uint8_t* p) { l->on_link_event(p); });
 }
 static void ar_event_mcs_cb(void *arg, void *user) {
-    if (arg && user) static_cast<Ar8030Link*>(user)->on_mcs_event((const uint8_t*)arg);
+    with_live_link(arg, user, [](Ar8030Link* l, const uint8_t* p) { l->on_mcs_event(p); });
 }
 template <int EV>
 static void ar_event_log_cb(void *arg, void *user) {
-    if (arg && user) static_cast<Ar8030Link*>(user)->on_logged_event(EV, (const uint8_t*)arg);
+    with_live_link(arg, user, [](Ar8030Link* l, const uint8_t* p) { l->on_logged_event(EV, p); });
 }
 
 // Link state (event 0): slot, new state, old state - 0 not linked, 1
@@ -167,6 +184,10 @@ void Ar8030Link::on_logged_event(int ev, const uint8_t* p) {
 void Ar8030Link::subscribe_events() {
     bb_dev_handle_t *dev = (bb_dev_handle_t *)bb_dev;
     if (!dev) return;
+    {
+        std::lock_guard<std::mutex> lk(g_ev_mu);
+        g_ev_link = this;   // its events from here on (see with_live_link)
+    }
     static const int evts[] = { 1, 0, 2, 8, 12 };   // stock's order
     for (size_t i = 0; i < sizeof(evts) / sizeof(evts[0]); i++) {
         bb_set_event_callback_t ev;
@@ -718,6 +739,12 @@ bool Ar8030Link::connect_bb() {
 }
 
 void Ar8030Link::disconnect_bb() {
+    {
+        // No more events for this link: the radio is let go below, and the
+        // link may be destroyed after (see with_live_link).
+        std::lock_guard<std::mutex> lk(g_ev_mu);
+        if (g_ev_link == this) g_ev_link = nullptr;
+    }
     stop_stats();                        // before the handles it uses go
     drop_pictures();
     // --debug-bb-dump's file was opened lazily and never closed; on a forced exit the

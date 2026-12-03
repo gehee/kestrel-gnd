@@ -56,6 +56,8 @@ std::string osd_asset(const char* name);
 #include <ctime>   // the top-centre clock: time/localtime_r/strftime
 #include "utils/math_utils.hpp"
 #include "msp/betaflight_glyphs.hpp"
+#include "motion/trick_moves.hpp"
+#include "motion/tricks.hpp"
 #include "kestrel_gnd_config.h"
 #include "bsp/bsp.hpp"
 #include "platform/platform.hpp"
@@ -83,6 +85,10 @@ using air::kArMaxBrVals; using air::kArMaxBrLabels; using air::kArMaxBrCount; us
 // in the unit's features).
 using air::kArMaxExpVals; using air::kArMaxExpLabels; using air::kArMaxExpCount; using air::ar_maxexp_index;
 static const uint16_t kAirMaxExpFeat = 0x1000;   // = Ar8030Link::kAirFeatMaxExp
+// Anti-Flicker's likewise, where its info says antiflicker=1.
+using air::kArAntiFlickerVals; using air::kArAntiFlickerLabels; using air::kArAntiFlickerCount;
+using air::ar_antiflicker_index;
+static const uint16_t kAirAntiFlickerFeat = 0x8000;   // = Ar8030Link::kAirFeatAntiFlicker
 // Strips' choices: system/air/encoder.hpp. Listed only where both ends can:
 // an air unit whose info says strips=N/M (M > 1) and a goggle that joins them
 // (the radio's Ar8030Link::kAirFeatStrips).
@@ -121,6 +127,15 @@ static const int kArFwCount = 2;
 // errored frames.
 static const char* kArProfileLabels[] = { "LOW LATENCY", "BALANCED", "QUALITY" };
 static const int kArProfileCount = 3;
+// RADIO > Analog Receiver: AnalogAscention, an analog 5.8 GHz receiver that
+// runs on this VRX's own radio, when it is installed. Its control script does
+// the switch: it stops kestrel-gnd (S70kestrel stop), loads its radio image
+// into the radio's RAM, and on the way back starts kestrel-gnd again.
+inline constexpr const char* kAnalogCtl = "/usr/sbin/analogascention-ctl";
+static inline bool analog_installed() {
+    static const bool on = access(kAnalogCtl, X_OK) == 0;   // installed with the image, not while running
+    return on;
+}
 // DISPLAY > Refresh Sync's values (display::RefreshSync::mode).
 static inline const char *refresh_sync_label(int v) {
     return v == 2 ? "FOLLOW" : v == 1 ? "NUDGE" : "OFF";

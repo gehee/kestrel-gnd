@@ -171,7 +171,7 @@ kestrel_module(radio FOLDERS radio DEPS hal region system
             radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp radio/strip_video.cpp
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
-    SOURCES motion/imu_stream.cpp motion/imu_reader.cpp)
+    SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
 kestrel_module(msp FOLDERS msp DEPS motion
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
@@ -190,7 +190,7 @@ kestrel_module(dvr FOLDERS dvr DEPS platform system
 kestrel_module(hud FOLDERS hud icons DEPS bsp render msp display platform dvr region system
     SOURCES hud/gallery.cpp hud/gallery_stats.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_keys.cpp
-            hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp
+            hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
             hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp hud/hud_theme.cpp
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
@@ -313,9 +313,11 @@ if(KESTREL_TESTS)
     target_link_libraries(sd_log_test pthread)
     add_test(NAME sd_log_test COMMAND sd_log_test)
     kestrel_test(imu_stream_test motion radio)
+    kestrel_test(tricks_test motion)
     kestrel_test(msp_telem_test msp)
     kestrel_test(msp_osd_hide_test msp)
     kestrel_test(msp_osd_lq_test msp)
+    kestrel_test(msp_osd_fcimu_test msp)
 endif()
 
 # Benchmarks: cmake -DKESTREL_BENCH=ON. bus_bench replays a recorded stream

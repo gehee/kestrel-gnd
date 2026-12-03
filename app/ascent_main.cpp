@@ -1,4 +1,5 @@
 #include "platform/status_led.hpp"
+#include "platform/backlight.hpp"
 #include <atomic>
 // Shared native AR9311 composition root: existing radio, software HUD, platform media.
 #include "base/ltrace.hpp"
@@ -25,6 +26,9 @@
 #include "dvr/settings.hpp"
 #include "msp/msp_osd.hpp"
 #include "motion/imu_reader.hpp"
+#include "motion/trick_moves.hpp"
+#include "motion/tricks.hpp"
+#include "hud/settings.hpp"
 #include "hal/source_decoder.hpp"
 #include "hal/artosyn/wave5_strips.hpp"
 #include "hal/v4l2/vdec_v4l2.hpp"
@@ -225,12 +229,44 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // Asked of an air unit that has them (the P1's); and its exposure cap.
         o.link.strips=settings.get(radio::setting::ar8030_strips);
         o.link.max_exp_us=settings.get(radio::setting::ar8030_max_exp_us);
+        o.link.antiflicker_hz=settings.get(radio::setting::ar8030_antiflicker_hz);
         o.link.tx_power_mw=o.link.tx_power_want_mw=settings.get(radio::setting::tx_power_mw);
         radio::Model radio_model(settings);
         bus::Waker updates;
         radio_model.radio().watch(&updates);
         bus::Waker fc_updates;
         radio_model.fc().watch(&fc_updates);
+        // The freestyle tricks (HUD > Trick Score, motion/tricks.hpp): their mode, the best flight and
+        // each trick's record, as the settings keep them; drawn by the view (view_tricks.cpp).
+        // The trick library's tricks, each flown once here for its animation, handed to the view.
+        std::shared_ptr<const std::vector<kestrel_ui::TrickLibraryMove>> trick_library;
+        {
+            auto lib=std::make_shared<std::vector<kestrel_ui::TrickLibraryMove>>();
+            for(const auto& m:motion::trick_moves()) {
+                kestrel_ui::TrickLibraryMove e;
+                char name[48];
+                motion::trick_move_name(m,name,sizeof(name));
+                e.name=name; e.how=m.how; e.reads=m.reads; e.multi=m.multi; e.level=motion::trick_move_level(m);
+                for(int k=0;k<3;k++) e.points[k]=motion::trick_move_points(m,k+1);
+                for(const auto& q:motion::fly_move(m,60)) {
+                    e.poses.insert(e.poses.end(),q.R,q.R+9);
+                    e.poses.insert(e.poses.end(),q.p,q.p+3);
+                    e.poses.insert(e.poses.end(),{q.pitch,q.yaw,q.roll,q.thrust});
+                }
+                lib->push_back(std::move(e));
+            }
+            trick_library=lib;
+        }
+        {
+            int mode = settings.get(hud::setting::trick_mode);
+            if (mode < 0 || mode > 2) mode = 1;
+            motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(mode));
+            motion::Tricks::get().set_best(settings.get(hud::setting::trick_best));
+            const auto& moves = motion::trick_moves();
+            for (size_t i = 0; i < moves.size(); i++)
+                motion::Tricks::get().set_move_stat((int)i, { settings.get(hud::setting::trick_landed(moves[i].id)),
+                                                              settings.get(hud::setting::trick_turns(moves[i].id)) });
+        }
         motion::ImuReader imu_reader(radio_model.imu());
         MspOsd flight_controller;
         // Resources outlive every thread, including when creating one fails.
@@ -357,6 +393,18 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         for(const auto candidate:display::ascent_modes) if(receiver.screen->supports_mode(candidate) &&
             std::filesystem::is_directory(assets_root/(candidate.height==720?"1280x720":"1920x1080")))
             screen_choices.push_back({candidate.id(),candidate.label()});
+        // DISPLAY > Brightness: the built-in panel's backlight where the board
+        // has one (bsp::Board::backlight). The level saved from the menu is put
+        // back; never saved, fpvOS's own start level stays.
+        platform::Backlight backlight(bsp::board().backlight);
+        std::vector<kestrel_ui::ReceiverChoice> brightness_choices;
+        if(backlight.available()) {
+            for(const auto& level:platform::backlight_levels(backlight.max()))
+                brightness_choices.push_back({level.percent,std::to_string(level.percent)+"%"});
+            const int saved=settings.get(display::setting::backlight_percent);
+            if(saved>0 && !backlight.set_percent(saved))
+                fprintf(stderr,"backlight: cannot restore %d%%\n",saved);
+        }
         // DVR > Format Card: what the firmware would erase, checked again when
         // the DVR tab opens; a first OK arms it, a second within 5 s starts it.
         dvr::format_card::Result format_info=dvr::format_card::check();
@@ -399,6 +447,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     throw std::runtime_error("Screen mode or compiled assets unavailable");
                 mode.select(display::AscentMode::from_id(value)); model.quit=mode.restart;
                 return std::string("Testing screen mode");
+            }
+            if(id=="brightness") {
+                if(!backlight.available()) throw std::runtime_error("No panel backlight on this receiver");
+                if(!backlight.set_percent(value)) throw std::runtime_error("Cannot set the backlight");
+                const int percent=platform::backlight_percent(backlight.raw(),backlight.max());
+                settings.set(display::setting::backlight_percent,percent);
+                return "Brightness " + std::to_string(percent) + "%";
             }
             if(id=="format_card") {
                 if(formatting) throw std::runtime_error("Formatting; the receiver restarts when it is done");
@@ -454,6 +509,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 playback_checked=0;return std::string("Playback seek requested");
             }
             if (region_menu.owns(id)) return region_menu.apply(id,value);
+            if (id=="trick_mode") {
+                if (value < 0 || value > 2) throw std::runtime_error("Trick Score: no such mode");
+                settings.set(hud::setting::trick_mode,value);
+                settings.flush();
+                motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(value));
+                return std::string(value==0?"Trick Score off":value==1?"Trick Score: armed only":"Trick Score: armed or not");
+            }
             if (id=="channel") return channel_menu.apply(value,model.backend);
             return controls.apply(id,value,kestrel_ui::monotonic_us());
         };
@@ -579,10 +641,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // a second; looked for again every 10 s while it is not there.
             // Its supply too, where the board's device tree names the ADC
             // channel: ar9311_temp's in0_input (Ascent VRX), or vin_hwmon's
-            // (P1 ground units), millivolts; RX SUPPLY on the HUD.
+            // (P1 ground units), millivolts; RX SUPPLY on the HUD. Each is
+            // found and shown on its own: one missing never hides the other.
             if(now>=temperature_next) {
                 temperature_next=now+1000000;
-                if(temperature_path.empty() && now>=temperature_search) {
+                if((temperature_path.empty() || supply_path.empty()) && now>=temperature_search) {
                     temperature_search=now+10000000;
                     std::error_code ec;
                     for(const auto& entry:std::filesystem::directory_iterator("/sys/class/hwmon",ec)) {
@@ -593,8 +656,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                             if(supply_path.empty() && std::filesystem::exists(entry.path()/"in0_input",ec))
                                 supply_path=(entry.path()/"in0_input").string();
                         }
-                        // the P1 ground units: the ADC's own driver, behind its divider (iio-hwmon)
-                        if(text=="vin_hwmon") supply_path=(entry.path()/"in0_input").string();
+                        // the P1 ground units: the ADC's own driver, behind its divider (iio-hwmon,
+                        // which numbers its voltage channels from 1)
+                        if(text=="vin_hwmon") supply_path=(entry.path()/"in1_input").string();
                     }
                 }
                 long millidegrees=0;
@@ -604,12 +668,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 } else {
                     telemetry.cpu_temperature_x100=kestrel_ui::Telemetry::unavailable;
                     if(!temperature_path.empty()) temperature_path.clear();
-                    supply_path.clear();
                 }
                 long millivolts=0;
                 std::ifstream supply(supply_path);
-                telemetry.voltage_mv = !supply_path.empty() && (supply>>millivolts) && millivolts>0 && millivolts<60000
-                    ? int(millivolts) : 0;
+                if(!supply_path.empty() && (supply>>millivolts) && millivolts>0 && millivolts<60000) {
+                    telemetry.voltage_mv=int(millivolts);telemetry.local_stamp_us=now;
+                } else {
+                    telemetry.voltage_mv=0;
+                    if(!supply_path.empty()) supply_path.clear();
+                }
             }
             telemetry.stamp_us = state.link.last_update_ms * 1000;
             telemetry.connected = state.link.active && state.link.state == gnd::kLinkUp;
@@ -646,6 +713,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 screen_control.choices=screen_choices;
                 if(screen_control.choices.size()<2) screen_control.reason="Additional modes require compatible firmware, monitor and compiled assets.";
             }
+            if(backlight.available()) {
+                // As last read or written; nothing here polls sysfs every frame.
+                const auto level=platform::backlight_nearest(backlight.raw(),backlight.max());
+                auto& brightness_control=model.backend.controls["brightness"];
+                brightness_control={}; brightness_control.known=true; brightness_control.enabled=true;
+                brightness_control.value=level.percent;
+                brightness_control.text=std::to_string(level.percent)+"%";
+                brightness_control.choices=brightness_choices;
+            }
 
             const auto exporting=exporter->state();
             model.backend.export_busy=exporting.busy;model.backend.export_percent=exporting.percent;
@@ -655,6 +731,59 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             export_control.enabled=!exporting.busy && export_available;
             if(exporting.revision!=export_revision){export_revision=exporting.revision;model.feedback=exporting.message;}
             region_menu.update(model.backend);
+            {
+                // HUD > Trick Library: its row, the tricks, and each one's record.
+                auto& lc=model.backend.controls["trick_library"];
+                lc={};lc.known=lc.enabled=lc.action=true;lc.text="ENTER: OPEN";
+                model.backend.trick_library=trick_library;
+                {
+                    const auto& moves=motion::trick_moves();
+                    auto& stats=model.backend.trick_library_stats;
+                    stats.resize(moves.size());
+                    for(size_t i=0;i<moves.size();i++) {
+                        const auto st=motion::Tricks::get().move_stat((int)i);
+                        auto& s=stats[i];
+                        s.landed=st.landed; s.goal=motion::trick_move_goal(st.landed);
+                        s.prev=0;
+                        for(int g=0;motion::trick_move_goal(g)<s.goal;g=motion::trick_move_goal(g)) s.prev=motion::trick_move_goal(g);
+                        if(st.turns>1) { char best[48]; motion::trick_name(moves[i].kind,st.turns,moves[i].dir,best,sizeof(best)); s.best=best; }
+                        else s.best.clear();
+                    }
+                }
+                // HUD > Trick Score: its row, what to draw, and what to save.
+                auto& c=model.backend.controls["trick_mode"];
+                c={};c.known=c.enabled=true;c.value=(int)motion::Tricks::get().mode();
+                c.choices={{1,"AUTO"},{2,"ON"},{0,"OFF"}};
+                const int64_t now_ms=int64_t(kestrel_ui::monotonic_us()/1000);
+                const motion::TrickView tv=motion::Tricks::get().view(now_ms);
+                auto& ts=model.backend.tricks;
+                ts.on=tv.on;ts.flying=tv.flying;ts.have_last=tv.have_last;ts.summary=tv.summary;
+                ts.new_best=tv.ended.new_best;ts.stats_page=flight_controller.stats_page();
+                ts.score=tv.score;ts.best=tv.best;ts.tricks=tv.tricks;
+                ts.combo_n=tv.combo_n;ts.combo_mult=motion::TrickScore::mult(std::max(1,tv.combo_n));ts.combo_points=tv.combo_points;
+                ts.last_points=tv.last.points;ts.last_name=tv.have_last?tv.last.name:"";
+                ts.banked_points=tv.banked_points;ts.banked_n=tv.banked_n;ts.banked_mult=motion::TrickScore::mult(std::max(1,tv.banked_n));
+                ts.score_before=tv.score_before;
+                ts.ended_score=tv.ended.score;ts.ended_tricks=tv.ended.tricks;ts.ended_best_combo=tv.ended.best_combo;
+                ts.best_trick=tv.ended.best_trick;
+                ts.now_ms=now_ms;ts.combo_until_ms=tv.combo_until_ms;ts.combo_ms=motion::TrickScore::kComboMs;
+                ts.last_ms=tv.last_ms;ts.banked_ms=tv.banked_ms;ts.summary_ms=tv.summary_ms;
+                ts.summary_for_ms=motion::Tricks::kSummaryMs;
+                int best=0;
+                if(motion::Tricks::get().take_best_to_save(&best)) {
+                    settings.set(hud::setting::trick_best,best);
+                    printf("tricks: %d, the best flight yet, saved\n",best);
+                }
+                if(const unsigned changed=motion::Tricks::get().take_move_stats_to_save()) {
+                    const auto& moves=motion::trick_moves();
+                    for(size_t i=0;i<moves.size();i++) {
+                        if(!(changed&(1u<<i)))continue;
+                        const auto st=motion::Tricks::get().move_stat((int)i);
+                        settings.set(hud::setting::trick_landed(moves[i].id),st.landed);
+                        settings.set(hud::setting::trick_turns(moves[i].id),st.turns);
+                    }
+                }
+            }
             channel_menu.update(model.backend,now,model.channel_open);
             if(!playback_checked || now-playback_checked>=250000) {
                 const bool was_busy=playback.busy;
@@ -885,6 +1014,12 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if (display.presentations != drawn) {
                 drawn = display.presentations;
                 copier.submit(display.pixels().data(), display.take_damage());
+            }
+            // "screenshot" on the control socket: the frame just drawn, as the overlay shows it.
+            if (model.screenshot_requested) {
+                model.screenshot_requested = false;
+                try { display.dump("/tmp/kestrel-shot.pam"); printf("screenshot: /tmp/kestrel-shot.pam\n"); }
+                catch (const std::exception& e) { fprintf(stderr, "screenshot: %s\n", e.what()); }
             }
             const auto rendered = kestrel_ui::monotonic_us();
             // Keep an absolute phase: sleep/wakeup overhead must not lower

@@ -106,6 +106,53 @@ int main(int argc,char** argv) {
         send(0);wait([&]{return rec.state().frames==1;});files.push_back(rec.state().file);
         rec.stop();wait([&]{const auto s=rec.state();return !s.recording && !s.finishing;});
     }
+    // The air unit's IMU samples (suffix SEI after each picture's last slice,
+    // handed over after the picture) stay in the recording: in that
+    // picture's sample, after its slice - no sample of their own.
+    {
+        dvr::StreamRecorder rec(dir,VideoCodec::H265,64,64,60);
+        DvrSink sink(VideoCodec::H265,rec);sink.on_parameter_sets(recording_ps);
+        std::vector<uint8_t> memory(16*1024);bus::PicturePool pool(memory.data(),16,1024,0);
+        auto sei=[](uint8_t tag) {return std::vector<uint8_t>{40<<1,1,5,17,'k','e','s','t','r','e','l','-','a','i','r','-','I','M','U','1',tag,0x80};};
+        rec.toggle();wait([&]{return rec.state().recording;});
+        for(size_t i=0;i<recording_frames.size();++i) {
+            auto p=pool.acquire();check(bool(p),"Picture pool available");
+            std::memcpy(p->data(),recording_frames[i].data(),recording_frames[i].size());p->len=recording_frames[i].size();
+            p->pts=3000000+i*16667;p->whole=1;sink.on_picture(p);
+            const auto s=sei(uint8_t(0x10+i));sink.on_suffix_sei(s.data(),s.size(),p->pts);
+        }
+        // Each picture goes once the next is in: the first (before any SEI was
+        // seen) at once, the last held.
+        wait([&]{return rec.state().frames==recording_frames.size()-1;});
+        const std::string imu=rec.state().file;rec.stop();
+        wait([&]{const auto s=rec.state();return !s.recording && !s.finishing;});
+        FILE* f=fopen(imu.c_str(),"rb");check(f,"IMU recording exists");
+        fseek(f,0,SEEK_END);const auto size=ftell(f);
+        MP4D_demux_t m{};
+        check(MP4D_open(&m,[](int64_t off,void* buf,size_t n,void* ctx)->int {FILE* f=static_cast<FILE*>(ctx);return fseek(f,off,SEEK_SET)||fread(buf,1,n,f)!=n;},f,size),"IMU recording can be demuxed");
+        check(m.track[0].sample_count>=recording_frames.size()-2,"One sample a picture, none for the SEI");
+        unsigned with_sei=0;
+        for(unsigned i=0;i<m.track[0].sample_count;++i) {
+            unsigned bytes=0,dur=0,ts=0;
+            const auto off=MP4D_frame_offset(&m,0,i,&bytes,&ts,&dur);
+            std::vector<uint8_t> s(bytes);fseek(f,(long)off,SEEK_SET);check(fread(s.data(),1,bytes,f)==bytes,"Read sample");
+            // Length-prefixed NALs: the slice first, then any SEI.
+            size_t at=0;int nals=0;bool slice_first=false,sei_tagged=false;
+            while(at+4<=s.size()) {
+                const size_t n=(size_t(s[at])<<24)|(size_t(s[at+1])<<16)|(size_t(s[at+2])<<8)|s[at+3];
+                check(at+4+n<=s.size(),"NAL lengths add up to the sample");
+                const int t=(s[at+4]>>1)&0x3f;
+                if(nals==0) slice_first=t<=31;
+                if(nals>0 && t==40 && n==22 && s[at+4+20]==0x10+i) sei_tagged=true;
+                at+=4+n;nals++;
+            }
+            check(slice_first,"A sample starts with its picture's slice");
+            if(sei_tagged) with_sei++;
+            if(nals>1) check(sei_tagged,"The SEI in a sample is its own picture's");
+        }
+        check(with_sei>=recording_frames.size()-2,"Every picture after the first keeps its IMU SEI");
+        MP4D_close(&m);fclose(f);
+    }
     if(argc>1) std::filesystem::copy_file(files.front(),argv[1],std::filesystem::copy_options::overwrite_existing);
     {
         dvr::TelemetryReader telemetry(files.front());const auto first=telemetry.at(0);

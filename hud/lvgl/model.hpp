@@ -34,6 +34,8 @@ struct UiPreferences {
     int ui_scale = 10;
     bool link_edge_warning = true;
     bool fps_counter = false;
+    int battery = 0;        // the receiver's own pack: 0 LiPo, 1 Li-ion
+    int battery_cells = 0;  // 0 inferred from the voltage, else 1-6
 };
 struct MenuRow {
     std::string name, value;
@@ -53,6 +55,12 @@ public:
     SceneMode scene = SceneMode::Live;
     bool menu_open = false, quit = false;
     bool channel_open = false;
+    // HUD > Trick Library: open, the trick chosen, and when its animation began.
+    // A frame asked for over the control socket ("screenshot"): the app dumps its next one.
+    bool screenshot_requested = false;
+    bool library_open = false;
+    int library_selected = 0;
+    uint64_t library_since_us = 0;
     int channel_mhz = 0;
     int gallery_selected=0;
     std::string gallery_action_name; // pinned when REC opens the actions menu
@@ -71,6 +79,7 @@ public:
     int ui_scale = 10;
     bool link_edge_warning = true;
     bool fps_counter = false;
+    int battery = 0, battery_cells = 0;
     bool playback_hud_enabled = true;
     bool playback_controls_visible = true;
     bool show_details = true, key_repeat = true, show_hud = true, per_cell = true;
@@ -89,7 +98,7 @@ public:
     bool simulated = false;
     std::string hud_style = "canopy";
     canopy::LinkVisual visual;
-    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter}; }
+    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells}; }
     std::string clock_text(std::time_t wall_time, uint64_t now) const;
     void set_preferences(const UiPreferences& p);
     std::vector<int> side_tabs() const;

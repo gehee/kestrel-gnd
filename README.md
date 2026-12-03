@@ -44,6 +44,11 @@ the VEPU at 60 fps, without touching the display, so the live picture loses
 nothing to it (`screen_tap.hpp`). It needs RKMPP and librga; without them there
 is no screen recording, and the log says so.
 
+**Freestyle tricks** — flips, rolls, yaw spins, power loops, barrel rolls,
+trippy spins and split-Ss read from the air unit's camera IMU (the Ascent
+Lite's), scored over the picture in combos, with the flight's card on
+disarming (HUD > Trick Score; see [docs/tricks.md](docs/tricks.md)).
+
 **Settings** — `kestrel-gnd.yaml` next to the binary.
 
 ---
@@ -225,7 +230,7 @@ all of them.
 | `system/` | the parts of the system as the rest sees them, each an interface (`part.hpp`; `air/`: the air unit's camera, encoder, radio, unit, FC bytes and IMU samples; `gnd/`: our radio, the pictures' timing), and the air unit's power levels (`air/power.hpp`) |
 | `render/` | the canvas the HUD draws with (`canvas.hpp`), the GPU's (`canvas_gles`, its programs in `gles_2d`, the text cache), and the GL context |
 | `radio/` | its own terms and commands (`radio.hpp`), its model, which implements the parts it carries (`model`), the interface a radio implements (`link.hpp`), its feeds (`streams`) and video out (`video_out`); and the AR8030 radio, the one there is (`ar8030_link`, `ar8030_config.hpp`): the video and control link, the air unit's messages and IMU samples, the bind, the frame clock |
-| `motion/` | the IMU reader: the air unit's IMU samples (`air::Imu`), integrated on a thread of its own; quaternions; the camera's tilt |
+| `motion/` | the IMU reader: the air unit's IMU samples (`air::Imu`), integrated on a thread of its own; quaternions; the camera's tilt; the freestyle tricks read from them and their score (`tricks`) |
 | `msp/` | the flight controller's MSP OSD and telemetry, Betaflight's glyphs |
 | `display/` | the display as the rest sees it (`display.hpp`: the screen and its modes, where the picture sits, the flips, the presenter; `hud_layer.hpp`: where the HUD's frames go), and KMS's (`drm`, and the C helpers in `kms/`), the renderer that puts pictures up, the refresh lock, the screen tap |
 | `platform/` | what each box is made of, the one place a backend is named: the box's file (`vrx_pro.cpp`, `pc.cpp`; `KESTREL_BOARD` picks it, as for `bsp/`) makes its decoders and its screen's encoder and compositor, and says what it can do (`caps`); a box with KMS and a GPU gets its display, presenter and HUD layer from `kms_gles.cpp` and `gles_hud_layer` |
@@ -244,7 +249,7 @@ settings and those of the parts below it, and no others.
 | `splash/` | the boot splash program |
 | `tools/test/` | unit tests (`-DKESTREL_TESTS=ON`); `tools/vdec_test.cpp` is a by-hand decoder test, not built |
 | `tools/bench/` | `bus_bench` (`-DKESTREL_BENCH=ON`): a recorded stream through the old and the bus paths, and what each costs the radio thread |
-| `docs/` | the architecture diagram |
+| `docs/` | the architecture diagram; the Ascent's and the P1 goggles' native UI; the freestyle tricks (`tricks.md`) |
 
 ## Building
 

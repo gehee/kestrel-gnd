@@ -69,13 +69,21 @@ int main() {
     check(dual.events.size() == 1, "OkBack under 500 ms is not Back yet");
     dual.sample(K::OkBack, 3);
     check(dual.events.size() == 2 && dual.events.back().key == K::Back, "OkBack held 500 ms is Back");
-    dual.sample(K::OkBack, 100);
+    // Held on: Back again 500 ms later, then every 400 ms (2 s more: at +500, +900, +1300, +1700),
+    // each a Back of its own; no OK on release.
+    dual.sample(K::OkBack, 23);   // to 480 ms past the first Back (seen 20 ms after it fired)
+    check(dual.events.size() == 2, "OkBack held under 500 ms past its Back: no second Back yet");
+    dual.sample(K::OkBack, 77);
     dual.sample(K::None, 3);
-    check(dual.events.size() == 2, "OkBack hold is one Back, no OK on release");
+    check(dual.events.size() == 6, "OkBack held on keeps going back");
+    for (size_t i = 1; i < dual.events.size(); i++)
+        check(dual.events[i].key == K::Back && !dual.events[i].repeat, "each held Back is a Back of its own");
+    check(dual.events[2].stamp_ms - dual.events[1].stamp_ms >= 500 && dual.events[3].stamp_ms - dual.events[2].stamp_ms >= 400 &&
+              dual.events[3].stamp_ms - dual.events[2].stamp_ms < 440, "Back again after 500 ms, then every 400 ms");
     dual.sample(K::OkBack, 10);
     dual.sample(K::None, 1, false);
     dual.sample(K::None, 10);
-    check(dual.events.size() == 2, "invalid OkBack read must not synthesize OK");
+    check(dual.events.size() == 6, "invalid OkBack read must not synthesize OK");
     // Released between the last sample under 500 ms and the first over it.
     Samples edge;
     edge.sample(K::None, 3);

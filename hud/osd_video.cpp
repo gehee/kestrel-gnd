@@ -395,10 +395,13 @@ void OSD::notify_video_frame(bool is_keyframe) {
                    reveal_mbps);
         }
         const float mbps = osd_vars.video_bandwidth;
-        const bool good = mbps > reveal_mbps;
+        // (Back from No Signal's idle screen: the link was up already, so the
+        // first keyframe brings the picture in - no wait for the bitrate.)
+        const bool good = idle_return_ || mbps > reveal_mbps;
         if (reveal_wait_us_ && (good || now - reveal_wait_us_ >= kRevealTimeoutUs)) {
             video_state_         = VideoState::TRANSITION;
             transition_start_us_ = now;
+            idle_return_         = false;
             printf("[OSD] Starting transition to live FPV after %.1f s: video %.1f Mbit/s%s\n",
                    (now - reveal_wait_us_) / 1e6, mbps, good ? "" : " (timed out)");
             edge = true;

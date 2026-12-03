@@ -31,6 +31,7 @@ void Controller::tick(uint64_t now) {
             // The channel page sits over the video and takes the keys (OK
             // retunes): it goes with the menu it was opened from.
             if (m.channel_open) { m.channel_open = false; m.feedback.clear(); ++m.menu_version; }
+            if (m.library_open) { m.library_open = false; ++m.menu_version; }
             // The gallery too: a recording playing holds the screen in place
             // of the live video.
             if (m.scene == SceneMode::GalleryBrowse || m.scene == SceneMode::GalleryPlayback) {
@@ -177,6 +178,16 @@ void Controller::key(Key key, bool repeat) {
         }
         return;
     }
+    if (m.library_open) {
+        // The trick library: up and down choose, OK flies it again, back or left close it.
+        const int n = m.backend.trick_library ? int(m.backend.trick_library->size()) : 0;
+        if (key == Key::Back || key == Key::Menu || key == Key::Left || n == 0) { m.library_open = false; ++m.menu_version; return; }
+        if (key == Key::Up) m.library_selected = (m.library_selected + n - 1) % n;
+        else if (key == Key::Down) m.library_selected = (m.library_selected + 1) % n;
+        else if (key != Key::Enter) return;
+        m.library_since_us = monotonic_us();
+        return;
+    }
     if (m.channel_open) {
         const auto& scan=m.backend.channels;
         if(key==Key::Back || key==Key::Menu) {m.channel_open=false; m.feedback.clear(); return;}
@@ -290,6 +301,11 @@ void Controller::key(Key key, bool repeat) {
         m.remembered_tab_[m.side] = m.tab = tabs[index]; m.selected = m.first_row(monotonic_us());
     } else if (key == Key::Enter && menu[m.selected].action) {
         if(menu[m.selected].id=="gallery") {set_scene(SceneMode::GalleryBrowse);return;}
+        if(menu[m.selected].id=="trick_library") {
+            m.library_open=true; m.library_since_us=monotonic_us();
+            if(m.library_selected<0) m.library_selected=0;
+            return;
+        }
         if(menu[m.selected].id=="channel") {
             m.channel_open=true; m.channel_mhz=m.backend.channels.automatic?0:m.backend.channels.current_mhz; return;
         }

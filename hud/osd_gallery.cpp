@@ -501,6 +501,9 @@ bool OSD::render_gallery(int W, int H) {
     for (int i = 0; i < n; i++) if (items[i].stats) stats_i = i;
     const bool stats_sel = stats_i >= 0 && s.sel == stats_i;
     const float u = (float)H / 1080.0f;                  // 1.0 at 1080p
+    // The gallery's own words and controls (not its pictures, nor the stats
+    // screen's chart) at DISPLAY > UI Scale.
+    const float uw = u * std::clamp(osd_vars.ui_scale, 0.5f, 2.0f);
     const float k = s.k, pt = s.play_t;
     const float strip_a = k * (1.0f - pt);               // what belongs to the strip alone
     // The stats screen open (or opening): its live picture is the video plane
@@ -1585,12 +1588,12 @@ bool OSD::render_gallery(int W, int H) {
         if (!zooming && r.w > 0) {
             // length, bottom right
             const std::string d = Gallery::duration_label(items[i].duration);
-            const float fs = 22 * u;
+            const float fs = 22 * uw;
             const float pw_ = text_width(d, fs) + fs;
-            fill(x + r.w - pw_ - 8 * u, y + r.h - fs * 1.7f - 8 * u, pw_, fs * 1.7f, ground, 0.8f * a);
-            text(d, x + r.w - pw_ * 0.5f - 8 * u, y + r.h - 8 * u - fs * 0.55f, fs, 1, ink, a);
+            fill(x + r.w - pw_ - 8 * uw, y + r.h - fs * 1.7f - 8 * uw, pw_, fs * 1.7f, ground, 0.8f * a);
+            text(d, x + r.w - pw_ * 0.5f - 8 * uw, y + r.h - 8 * uw - fs * 0.55f, fs, 1, ink, a);
         }
-        if (i == s.sel && !zooming) ring(r, 4 * u, accent, a);
+        if (i == s.sel && !zooming) ring(r, 4 * uw, accent, a);
     };
     // ---- the live tile ----
     // Its hole is cleared, so it has to be drawn before anything that must cover
@@ -1664,9 +1667,9 @@ bool OSD::render_gallery(int W, int H) {
     // so they never sit over it.
     const float words_a = stats_zoomed ? 0.0f : std::max(0.0f, std::min(1.0f, (k - 0.5f) * 2.0f)) * (1.0f - pt);
     if (words_a > 0.003f) {
-        const float m = 48 * u;
-        text("GALLERY", m, 70 * u, 34 * u, 0, ink, words_a);
-        if (s.loading) text("READING THE CARD", W * 0.5f, 70 * u, 24 * u, 1, quiet, words_a);
+        const float m = 48 * uw;
+        text("GALLERY", m, 70 * uw, 34 * uw, 0, ink, words_a);
+        if (s.loading) text("READING THE CARD", W * 0.5f, 70 * uw, 24 * uw, 1, quiet, words_a);
 
 
         // what is selected
@@ -1685,17 +1688,17 @@ bool OSD::render_gallery(int W, int H) {
             snprintf(sz, sizeof(sz), "  -  %.0f MB", it.size / 1048576.0);
             l2 = Gallery::duration_label(it.duration) + sz;
         }
-        text(l1, W * 0.5f, 0.82f * H, 40 * u, 1, ink, words_a);
-        text(l2, W * 0.5f, 0.82f * H + 40 * u, 28 * u, 1, quiet, words_a);
+        text(l1, W * 0.5f, 0.82f * H, 40 * uw, 1, ink, words_a);
+        text(l2, W * 0.5f, 0.82f * H + 40 * uw, 28 * uw, 1, quiet, words_a);
         // The strip always holds the live and stats tiles: none of the rest.
         const bool none = std::none_of(items.begin(), items.end(),
                                        [](const Gallery::Item& x) { return !x.live && !x.stats; });
         if (none && !s.loading)
-            text("NO RECORDINGS YET", W * 0.5f, 0.82f * H + 76 * u, 24 * u, 1, quiet, words_a);
+            text("NO RECORDINGS YET", W * 0.5f, 0.82f * H + 76 * uw, 24 * uw, 1, quiet, words_a);
 
         const float cy = 0.42f * H;
-        if (s.sel > 0)        text("<", 0.025f * W, cy + 14 * u, 52 * u, 0, ink, words_a);
-        if (s.sel < n - 1)    text(">", 0.975f * W, cy + 14 * u, 52 * u, 2, ink, words_a);
+        if (s.sel > 0)        text("<", 0.025f * W, cy + 14 * uw, 52 * uw, 0, ink, words_a);
+        if (s.sel < n - 1)    text(">", 0.975f * W, cy + 14 * uw, 52 * uw, 2, ink, words_a);
     }
 
     // ---- "delete this recording?" ----
@@ -1706,19 +1709,19 @@ bool OSD::render_gallery(int W, int H) {
         const float panel_bg[3] = { ground[0] * 0.45f, ground[1] * 0.45f, ground[2] * 0.45f };
         fill(0, 0, (float)W, (float)H, black, 0.6f * a);                 // the strip steps back
         // two buttons and nothing else; the lit one is the answer, and it starts on Cancel
-        const float bw = 0.15f * W, bh = 66 * u, gx = 0.02f * W, pad = 0.03f * W;
+        const float bw = 0.15f * W, bh = 66 * uw, gx = 0.02f * W, pad = 0.03f * W;
         const float pw = 2 * bw + gx + 2 * pad, ph = bh + 2 * pad * 0.8f;
         const float px = (W - pw) * 0.5f, py = (H - ph) * 0.5f, by = py + (ph - bh) * 0.5f;
         fill(px, py, pw, ph, panel_bg, 0.98f * a);
-        ring(Gallery::Rect{ W * 0.5f, H * 0.5f, pw, ph }, 2 * u, quiet, a);
+        ring(Gallery::Rect{ W * 0.5f, H * 0.5f, pw, ph }, 2 * uw, quiet, a);
         const float kx = W * 0.5f - gx * 0.5f - bw, dx = W * 0.5f + gx * 0.5f;
         const bool del = s.delete_chosen;
         fill(kx, by, bw, bh, del ? panel_bg : accent, a);
-        ring(Gallery::Rect{ kx + bw * 0.5f, by + bh * 0.5f, bw, bh }, 2 * u, del ? quiet : accent, a);
-        text("CANCEL", kx + bw * 0.5f, by + bh * 0.5f + 11 * u, 30 * u, 1, del ? ink : ground, a);
+        ring(Gallery::Rect{ kx + bw * 0.5f, by + bh * 0.5f, bw, bh }, 2 * uw, del ? quiet : accent, a);
+        text("CANCEL", kx + bw * 0.5f, by + bh * 0.5f + 11 * uw, 30 * uw, 1, del ? ink : ground, a);
         fill(dx, by, bw, bh, del ? danger : panel_bg, a);
-        ring(Gallery::Rect{ dx + bw * 0.5f, by + bh * 0.5f, bw, bh }, 2 * u, del ? danger : quiet, a);
-        text("DELETE", dx + bw * 0.5f, by + bh * 0.5f + 11 * u, 30 * u, 1, del ? ground : ink, a);
+        ring(Gallery::Rect{ dx + bw * 0.5f, by + bh * 0.5f, bw, bh }, 2 * uw, del ? danger : quiet, a);
+        text("DELETE", dx + bw * 0.5f, by + bh * 0.5f + 11 * uw, 30 * uw, 1, del ? ground : ink, a);
     }
 
     // ---- playback ----
@@ -1738,24 +1741,29 @@ bool OSD::render_gallery(int W, int H) {
             } else if (since + 100000 >= kPlaybackUiHoldUs) ui_fading = true;   // the fade starts soon
         }
         const float a = std::max(0.0f, (pt - 0.5f) * 2.0f) * ui;
-        const float m = 48 * u;
+        const float m = 48 * uw;
         std::string title = Gallery::stamp_label(it.name);
         if (title.empty()) title = it.name;
-        pill(title, m, 36 * u, 26 * u, ground, 0.7f, ink, a);
+        pill(title, m, 36 * uw, 26 * uw, ground, 0.7f, ink, a);
 
         const float dur_ms = (float)std::max(1.0, it.duration * 1000.0);
         const float pos_ms = clip_player_ ? (float)clip_player_->position_ms() : 0.0f;
         const float frac = std::max(0.0f, std::min(1.0f, pos_ms / dur_ms));
-        const float bx = m + 90 * u, bw = W - 2 * m - 180 * u, by = H - 90 * u;
-        fill(m - 12 * u, by - 40 * u, W - 2 * m + 24 * u, 80 * u, ground, 0.7f * a);
-        fill(bx, by - 3 * u, bw, 6 * u, quiet, 0.5f * a);
-        fill(bx, by - 3 * u, bw * frac, 6 * u, accent, a);
-        text(Gallery::duration_label(pos_ms / 1000.0), bx - 14 * u, by + 9 * u, 26 * u, 2, ink, a);
-        text(Gallery::duration_label(it.duration), bx + bw + 14 * u, by + 9 * u, 26 * u, 0, quiet, a);
+        const float bx = m + 90 * uw, bw = W - 2 * m - 180 * uw, by = H - 90 * uw;
+        fill(m - 12 * uw, by - 40 * uw, W - 2 * m + 24 * uw, 80 * uw, ground, 0.7f * a);
+        fill(bx, by - 3 * uw, bw, 6 * uw, quiet, 0.5f * a);
+        fill(bx, by - 3 * uw, bw * frac, 6 * uw, accent, a);
+        text(Gallery::duration_label(pos_ms / 1000.0), bx - 14 * uw, by + 9 * uw, 26 * uw, 2, ink, a);
+        text(Gallery::duration_label(it.duration), bx + bw + 14 * uw, by + 9 * uw, 26 * uw, 0, quiet, a);
         const char* state = s.ended ? "ENDED - ENTER TO REPLAY" : (s.paused ? "PAUSED" : "");
-        if (state[0]) text(state, W * 0.5f, H * 0.5f, 40 * u, 1, ink, a);
-        text("LEFT / RIGHT  SEEK 5 S        ENTER  PAUSE        BACK  GALLERY",
-             W * 0.5f, by - 56 * u, 24 * u, 1, quiet, a);
+        if (state[0]) text(state, W * 0.5f, H * 0.5f, 40 * uw, 1, ink, a);
+        {
+            const char* keys = "LEFT / RIGHT  SEEK 5 S        ENTER  PAUSE        BACK  GALLERY";
+            float kf = 24 * uw;
+            const float kw = text_width(keys, kf);
+            if (kw > W - 2 * m) kf *= (W - 2 * m) / kw;
+            text(keys, W * 0.5f, by - 56 * uw, kf, 1, quiet, a);
+        }
     }
 
     canvas_->set_fade(1.0f);

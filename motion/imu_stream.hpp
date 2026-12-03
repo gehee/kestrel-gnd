@@ -68,7 +68,7 @@ private:
         Quat q;
         double w[3];   // camera-frame rate, rad/s
     };
-    void add_sample(int64_t t, const double gyro_rad[3], const double accel_g[3]);
+    void add_sample(int64_t t, const double gyro_rad[3], const double accel_g[3], int64_t rx_ms);
     void clear_locked();
 
     mutable std::mutex mu_;

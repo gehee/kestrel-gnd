@@ -8,7 +8,8 @@
 //
 // canopy (the default) takes the idle screen, the HUD, every tab of the
 // menu and the channel page, and with HUD_SHOT_DVR the gallery; the other
-// HUD styles the idle screen and the HUD. The render node is
+// HUD styles the idle screen and the HUD. Every style ends with the freestyle
+// tricks: a trick landed, a combo, the flight's card. The render node is
 // /dev/dri/renderD128 unless given.
 //
 // Not a ctest: it needs a GPU, and its pictures are this machine's (its
@@ -37,8 +38,10 @@
 #include "kestrel_gnd_config.h"
 #include "platform/platform.hpp"
 #include "radio/ar8030_sky.hpp"
+#include "base/time_util.h"
 #include "hud/osd.hpp"
 #include "hud/parts.hpp"
+#include "motion/tricks.hpp"
 #include "hud/settings.hpp"
 #include "region/zones.hpp"
 #include "render/gl_context.hpp"
@@ -104,6 +107,7 @@ struct FakeCamera : Fake<air::Camera> {
 struct FakeEncoder : Fake<air::Encoder> {
     Ticket set_max_bitrate(int kbps) override { return ask(kbps); }
     Ticket set_max_exposure(int us) override { return ask(us); }
+    Ticket set_antiflicker(int hz) override { return ask(hz); }
     Ticket set_strips(int n) override { return ask(n); }
 };
 struct FakeAirRadio : Fake<air::Radio> {
@@ -343,8 +347,31 @@ int main(int argc, char** argv) {
         r.video(1500);
         r.shot((style + "_weak").c_str());
     };
+    // HUD > Trick Score, last so the shots before it are as they were: armed, a double backflip
+    // landed, a roll after it (a combo of two, its time running), then disarmed - the card.
+    auto tricks = [&] {
+        auto& tk = motion::Tricks::get();
+        auto land = [&](motion::TrickKind kind, int turns, int dir) {
+            motion::Trick t;
+            t.kind = kind;
+            t.turns = turns;
+            t.dir = dir;
+            t.points = motion::trick_points(kind, turns);
+            motion::trick_name(kind, turns, dir, t.name, sizeof(t.name));
+            tk.test_land(t, (int64_t)get_time_ms());
+        };
+        tk.set_best(2400);
+        tk.set_armed(1, (int64_t)get_time_ms());
+        land(motion::TrickKind::kFlip, 2, 1);
+        r.shot((style + "_trick").c_str());
+        land(motion::TrickKind::kRoll, 1, 1);
+        r.shot((style + "_trick_combo").c_str());
+        tk.set_armed(0, (int64_t)get_time_ms());
+        r.shot((style + "_trick_card").c_str());
+    };
     if (style != "canopy") {
         weak_link();
+        tricks();
         stop = true;
         return 0;
     }
@@ -431,6 +458,7 @@ int main(int argc, char** argv) {
         r.key(kBack, 1500);
         r.shot("gallery_closed");
     }
+    tricks();
 
     stop = true;
     return 0;

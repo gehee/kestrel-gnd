@@ -9,6 +9,7 @@
 #include <map>
 
 #include "base/settings.hpp"
+#include "base/no_signal.hpp"
 #include "display/display.hpp"
 #include "display/hud_layer.hpp"
 #include "display/video_listener.hpp"
@@ -25,6 +26,7 @@
 #include "hud/link_view.hpp"
 #include "hud/parts.hpp"
 #include "render/canvas.hpp"
+#include "motion/trick_moves.hpp"
 
 namespace render { class CanvasGles; }
 
@@ -192,6 +194,13 @@ class OSD : public display::VideoListener {
         static constexpr float    kRevealMbps      = 5.0f;
         static constexpr uint64_t kRevealTimeoutUs = 5000000;
         uint64_t reveal_wait_us_ = 0;   // the first clean picture of the wait, 0 = none yet
+        // DISPLAY > No Signal (base::NoSignal). IDLE SCREEN: the picture gone
+        // for kNoSignalIdleAfterUs takes the HUD back to the idle screen
+        // (frame_video), and the next keyframe warps it in again at once -
+        // idle_return_: no wait for the bitrate, which is the first
+        // connection's (notify_video_frame).
+        std::atomic<int> no_signal_{base::kNoSignalIdle};
+        bool idle_return_ = false;
 
         BgVideoPlayer* bg_player_ = nullptr;
 
@@ -414,6 +423,9 @@ class OSD : public display::VideoListener {
         dvr::format_card::Result format_info_;
         std::string format_result_;
         void        format_card_enter();
+        // RADIO > Analog Receiver (kAnalogCtl): why it did not start, or that it is starting.
+        std::string analog_result_;
+        void        analog_enter();
         // DISPLAY > Screen Mode: 0 is Auto, then the connector's modes as
         // screen_modes() lists them. -1 until first read from screen_mode.
         int  menu_screen_mode = -1;
@@ -526,7 +538,8 @@ class OSD : public display::VideoListener {
         float    serial_bps_ = 0;               // bytes a second
         float    serial_rate_ = 0;             // frames a second
         int menu_ar_maxbr = 0;     // index into kArMaxBrVals (0 = AUTO, no cap)
-        int menu_ar_maxexp = 3;    // index into kArMaxExpVals (3 = 4 ms)
+        int menu_ar_maxexp = 8;    // index into kArMaxExpVals (8 = OFF)
+        int menu_ar_antiflicker = 0;   // index into kArAntiFlickerVals (0 = OFF)
         int menu_ar_strips = 1;    // index into kArStripsVals (1 = 2 strips)
         int menu_ar_maxbw = 4;     // index into kArMaxBwVals (0 = AUTO, 4 = 40 MHz)
         int menu_ar_frame = 0;     // index into kArFrameVals (0 = SHORT, mode 2)
@@ -598,6 +611,14 @@ class OSD : public display::VideoListener {
         // MEDIUM is the tuned default (see kBankGain/kMaxOffset in msp_osd).
         int  hud_reactivity = 2;
         bool hud_debug = false;   // HUD > Debug Info: a line of radio details under the right panel
+        // The trick HUD's effects (hud_tricks.cpp): sparks and embers in flight between frames, and
+        // which landing, bank and new best they were last fired for.
+        struct TrickSpark { float x, y, vx, vy, age, life, size, c[3]; int kind; };
+        std::vector<TrickSpark> fx_sparks_;
+        int64_t  fx_trick_ms_ = 0, fx_bank_ms_ = 0, fx_best_ms_ = 0, fx_ember_ms_ = 0;
+        uint64_t fx_us_ = 0;
+        int trick_mode_ = 1;     // HUD > Trick Score, a motion::Tricks::Mode: OFF, AUTO, ON (motion/tricks.hpp, hud_tricks.cpp)
+        uint32_t last_tricks_ver_ = 0;   // Tricks::version() last drawn (run)
 
         // A row is "modified but not committed" from the moment left/right
         // changes it until Enter applies it. Tracked as a flag per row rather
@@ -623,7 +644,7 @@ class OSD : public display::VideoListener {
         // so a listed index goes through disp_row(). Screen Mode, before them,
         // never moves (its pending choice is menu_dirty[3][kDispScreenMode]).
         enum DisplayRow {
-            kDispTheme = 0, kDispBgVideo, kDispPicture, kDispUiScale, kDispBrightness,
+            kDispTheme = 0, kDispBgVideo, kDispPicture, kDispUiScale, kDispBrightness, kDispNoSignal,
             kDispHdrAdvanced, kDispScreenMode, kDispRefreshSync, kDispSyncMargin, kDispFrameMode,
             kDispSyncSlice
         };
@@ -640,7 +661,7 @@ class OSD : public display::VideoListener {
         // HUD rows, in the order they are listed.
         enum HudRow {
             kHudRowStyle = 0, kHudRowBfOsd, kHudRowVoltage, kHudRowClock, kHudRowDynamic,
-            kHudRowDebug
+            kHudRowTricks, kHudRowLibrary, kHudRowDebug
         };
         // A row's help line, which for a few rows depends on the value it is
         // showing; everything else gets its MenuItem::help back.
@@ -665,8 +686,10 @@ class OSD : public display::VideoListener {
         void menu_log_applied(const char* how);
         bool menu_show_all_adapters = false;
         bool menu_bg_video = true;
+        int  menu_no_signal = base::kNoSignalIdle;
         int  menu_hud_reactivity = 2;
         bool menu_hud_debug = false;
+        int menu_trick_mode_ = 1;
         // DVR Source row: 0 FPV, 1 SCREEN at 30 captures/s, 2 SCREEN at 60.
         int  menu_dvr_source = 0;
         int  dvr_source_now() const;
@@ -781,6 +804,18 @@ class OSD : public display::VideoListener {
         // take its CanopyIn for the panel matrices.)
         void draw_side_panel(int side, float x, float y, float w, float h, float u);
 
+        // ---- the trick library (hud_trick_library.cpp): HUD > Trick Library, a page over the
+        // picture - each trick, a quad flying it, how it is flown, how often it has landed ----
+        bool     lib_open_ = false;
+        int      lib_sel_ = 0;
+        float    ui_lib_ = 0.0f;                 // its page, eased in and out
+        uint64_t lib_t0_us_ = 0;                 // when the chosen trick's animation started
+        std::vector<std::vector<motion::MovePose>> lib_paths_;   // each trick flown, 60 poses a second
+        void lib_open();
+        void lib_close();
+        void lib_key(int key);
+        // Draws the page in the picture's rectangle (pixels), t its fade in.
+        void draw_trick_library(int W, int H, float x, float y, float w, float h, float t);
         // ---- the channel page (osd_channel.cpp) ----
         int  chan_order_[64] = {};      // radio channel indices by frequency
         int  chan_order_n_ = 0;
@@ -814,6 +849,14 @@ class OSD : public display::VideoListener {
         float px_cx_ = 0, px_cy_ = 0, px_sc_ = 1, px_a_ = 1;
         float px_mvp_[16] = {};
         void  px_begin(int W, int H, float cx, float cy, float sc, float alpha);
+        // A transform of the page's pixels (y down): x' = a x + b y + tx, y' = c x + d y + ty.
+        // px_about: scaled by sx, sy then turned by rot (radians, clockwise) about a point;
+        // px_mul: p after q. px_begin_xf is px_begin with one (the freestyle tricks spin, flip
+        // and roll their words).
+        struct PxXf { float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0; };
+        static PxXf px_about(float cx, float cy, float sx, float sy, float rot);
+        static PxXf px_mul(const PxXf& p, const PxXf& q);
+        void  px_begin_xf(int W, int H, const PxXf& m, float alpha);
         std::vector<float> px_batch_;   // gathered flat shapes (px_flush draws them)
         void  px_flush();
         void  px_vertex(float x, float y, const float* c, float a);
@@ -823,9 +866,23 @@ class OSD : public display::VideoListener {
         void  px_frame(float x, float y, float w, float h, float t, const float* c, float a);
         void  px_hatch(float x, float y, float w, float h, const float* c, float a, float pitch, float stripe);
         float px_text(const char* s, float x, float baseline, float font_px, int align, const float* c, float a);
+        // Text that reads over anything: a dark outline round it, and a glow in `glow` (glow_a its
+        // strength, 0 none) under that.
+        float px_text_fx(const char* s, float x, float baseline, float font_px, int align, const float* c, float a,
+                         const float* glow = nullptr, float glow_a = 0.0f);
+        void  px_glow(float x, float y, float r, const float* c, float a);          // soft disc, a at the centre
+        void  px_line(float x0, float y0, float x1, float y1, float w, const float* c, float a);
+        void  px_arc(float x, float y, float r, float thick, float a0, float a1, const float* c, float a);
+        // A glow along the inside of a rectangle's edges, `depth` deep, a at the edge.
+        void  px_edge_glow(float x, float y, float w, float h, float depth, const float* c, float a);
         float px_text_w(const char* s, float font_px);
         float px_pill(const char* s, float x, float y, float font_px, const float* bg, const float* fg, float a, bool outline);
         bool  px_live(float x, float y, float w, float h);
+        // A whole number, its digits each drawn on its own at one width (so a count does not
+        // shift, and each digit is one string for the text cache), thousands split by commas,
+        // after `prefix` ("+"; null for none). Returns the width.
+        float px_number(int v, const char* prefix, float x, float baseline, float font_px, int align,
+                        const float* c, float a);
     public:
         int refresh_frequency_ms;
         // The renderer asks every frame: no lock.
@@ -1002,6 +1059,10 @@ class OSD : public display::VideoListener {
         void air_pwr_text(const gnd::LinkStats& link, char* out, size_t n) const;
         void draw_backdrop(Frame& f);            // hud_idle.cpp
         void draw_idle_title(Frame& f);
+        // The idle screen's label: the receiver ("HD", white) and its state
+        // ("Ready", the theme's accent; a state in the quiet grey while it is
+        // not ready).
+        void idle_label(const char** word, const char** state, bool* ready) const;
         void draw_shade(Frame& f);               // hud_strip.cpp
         void draw_top_strip(Frame& f);
         void draw_link_edge(Frame& f);
@@ -1010,6 +1071,7 @@ class OSD : public display::VideoListener {
         void draw_arena_right(Frame& f);
         void draw_canopy(Frame& f);              // hud_canopy.cpp
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
+        void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_menu(Frame& f);                // hud_menu.cpp
         // Video link warning level for this frame: 0 fine, 1 amber, 2 red.
         // Worse levels land at once; a better one has to hold before the

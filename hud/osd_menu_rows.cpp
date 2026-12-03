@@ -13,6 +13,9 @@ std::vector<std::pair<const char*, int>> OSD::ar_rf_items() const {
     // the tuning rows take over. Pairing is a baseband operation and does not
     // depend on the rf_caps bits, which only describe what the radio lets us
     // tune, so this row never looks at them.
+    // The receiver first, in both lists: which radio this is decides what the
+    // rest of the tab is.
+    if (analog_installed()) v.push_back({"Analog Receiver", 18});
     if (osd_vars.radio_link.state != 2) {
         v.push_back({"Bind", 9});
         // Also unlinked: a firmware that does not link is the time to switch.
@@ -168,6 +171,8 @@ void OSD::menu_action_status(int tab, int i, char* hint, size_t hcap,
                 default: break;
             }
         }
+        if (i < (int)rfi.size() && rfi[i].second == 18)
+            snprintf(status, scap, "%s", analog_result_.c_str());
     }
 }
 
@@ -301,9 +306,11 @@ int OSD::video_row(int shown) const {
     if (shown == 1) return 10;    // Max Bitrate
     const uint16_t feat = air_feat_.load();
     const int s = (feat & kAirStripsFeat) ? 1 : 0, e = (feat & kAirMaxExpFeat) ? 1 : 0;
+    const int k = (feat & kAirAntiFlickerFeat) ? 1 : 0;
     if (s && shown == 2) return 12;          // Strips
     if (e && shown == 2 + s) return 11;      // Max Exposure
-    const int first = 2 + s + e;             // Rotate, the first camera row
+    if (k && shown == 2 + s + e) return 13;  // Anti-Flicker
+    const int first = 2 + s + e + k;         // Rotate, the first camera row
     // Scene (row 2) not listed where the air unit does not apply it (the P1 Air).
     const bool scene = cam_row_ok(2);
     if (shown < first || shown >= first + (scene ? 9 : 8)) return -1;
@@ -319,6 +326,12 @@ int OSD::disp_row(int shown) const {
 }
 
 const char* OSD::menu_help_text(int tab, int i, const char* fallback) {
+    if (tab == 3 && disp_row(i) == kDispNoSignal) {
+        if (menu_no_signal == base::kNoSignalIdle)
+            return "While no picture comes: back to the idle screen after 1.5 s, "
+                   "and into the picture again with the first one.";
+        return "While no picture comes: the last picture stays on the screen.";
+    }
     if (tab == 3 && disp_row(i) == kDispFrameMode) {
         // Lowest latency first; what each one costs.
         switch (menu_frame_mode) {
@@ -439,6 +452,21 @@ const char* OSD::menu_help_text(int tab, int i, const char* fallback) {
         static std::string wifi;          // rebuilt each frame the row is selected
         wifi = wifi_ap_describe();
         return wifi.c_str();
+    }
+    if (tab == 2 && hud_row(i) == kHudRowTricks) {
+        // What it does, and the best flight it has seen.
+        static std::string tricks;
+        const int best = motion::Tricks::get().best();
+        tricks = "Flips, rolls, spins and loops, read from the camera's IMU (the Ascent Lite's), "
+                 "scored over the picture: tricks within 2.5 s of each other make a combo. "
+                 "Disarming shows the flight's score. AUTO scores only while armed; ON scores "
+                 "disarmed too, for trying it on the bench (put it down for 5 s to end the flight).";
+        if (best > 0) {
+            char b[48];
+            snprintf(b, sizeof(b), " Best flight: %d.", best);
+            tricks += b;
+        }
+        return tricks.c_str();
     }
     if (tab == 2 && i == kHudRowStyle && menu_hud_style == kHudCanopy)
         return "Battery, flight mode and GPS come from the flight controller "
@@ -567,7 +595,7 @@ std::vector<OSD::MenuItem> OSD::menu_items(int tab) const {
             // at all otherwise (video_row skips it then): Strips (row 12),
             // where both ends can, and Max Exposure (11), where the air
             // unit's kestrel-air takes it while it runs (maxexp=1: the P1 Air,
-            // the Lites).
+            // the Lites), then Anti-Flicker (13) likewise (antiflicker=1).
             const uint16_t feat = air_feat_.load();
             int at = 2;
             if (feat & kAirStripsFeat)
@@ -577,11 +605,22 @@ std::vector<OSD::MenuItem> OSD::menu_items(int tab) const {
                                                    "still, but less detail in each and more joins where they "
                                                    "meet. OFF: whole pictures."});
             if (feat & kAirMaxExpFeat)
-                items.insert(items.begin() + at,
+                items.insert(items.begin() + at++,
                              MenuItem{"Max Exposure", 1, "Longest exposure the camera's auto exposure may use. "
                                                          "Shorter: less motion blur and a fresher picture, the "
                                                          "gain making up the light, so more grain when dark. "
                                                          "OFF: the camera's own (the P1 Air: 10 ms indoors)."});
+            if (feat & kAirAntiFlickerFeat)
+                items.insert(items.begin() + at,
+                             MenuItem{"Anti-Flicker", 1, "Stops mains lighting from flickering or banding in the "
+                                                         "picture by holding the camera's exposure at whole mains "
+                                                         "half-cycles. Pick your mains frequency (50 Hz: Europe, "
+                                                         "most of Asia; 60 Hz: the Americas). Latency: none on the"
+                                                         " P1 Air and AIO, which only shorten the exposure; the "
+                                                         "Ascent Lite lengthens a short one to a half-cycle "
+                                                         "indoors: up to 4 ms more at 60 Hz, 5 ms at 50 Hz, and "
+                                                         "more motion blur. No effect in bright light, or with Max"
+                                                         " Exposure under 10 ms (50 Hz) or 8 ms (60 Hz)."});
         }
     } else if (tab == 1) { // RF Tab
         // Bind and Channel are actions (type 3): Enter does the thing, the
@@ -628,6 +667,12 @@ std::vector<OSD::MenuItem> OSD::menu_items(int tab) const {
                     "Each block the air radio has to send again takes the link one MCS "
                     "lower at once, and it climbs back only after 5 s without one: steadier "
                     "latency, less bitrate. OFF, the default: the MCS follows the signal."}); break;
+                case 18: items.push_back({it.first, 3,
+                    "Turns this VRX into an analog 5.8 GHz receiver (AnalogAscention). Back "
+                    "to HD in its menu returns here, and so does a restart unless its "
+                    "Start-up is REMEMBER. The radio's firmware is not changed: the analog "
+                    "one runs from RAM.",
+                    "ENTER: START"}); break;
                 default: items.push_back({it.first, 1}); break;
             }
         }
@@ -639,6 +684,10 @@ std::vector<OSD::MenuItem> OSD::menu_items(int tab) const {
             {"Canopy Voltage", 1, "The canopy's headline voltage: per cell reads the same on any pack size."},
             {"Clock", 1, "When the time is shown at the top of the screen, and how it is written."},
             {"Dynamic HUD", 1, "Let the panels move with the aircraft."},
+            // Help is built live by menu_help_text: the best flight so far.
+            {"Trick Score", 1, ""},
+            {"Trick Library", 3, "Every trick the score reads: a quad flying it, how it is flown, its points, "
+                                 "and how often you have landed it.", "ENTER: OPEN"},
             {"Debug Info", 1, "A line of radio details under the right panel, for field "
                               "tests: the radio's frame, and the mode it means."}
         };
@@ -655,6 +704,7 @@ std::vector<OSD::MenuItem> OSD::menu_items(int tab) const {
             {"Picture Size", 1, "Shrink the whole picture if your optics clip the edges."},
             {"UI Scaling", 1, "Size of the HUD's type. The panels stay put."},
             {"Brightness", 1, "Panel backlight. Lifts video and HUD together."},
+            {"No Signal", 1, ""},   // see menu_help_text
             // How pictures are timed onto the screen: worth leaving alone
             // unless chasing latency or smoothness. The screen's mode first,
             // as Refresh Sync can only hold one that suits the camera.
@@ -1082,6 +1132,10 @@ void OSD::menu_apply_change(int tab, int index, int dir) {
                    menu_ar_maxexp = menu_step(menu_ar_maxexp, dir, kArMaxExpCount);
                break;
            case 12: menu_ar_strips = menu_step(menu_ar_strips, dir, kArStripsCount); break;
+           case 13:
+               if (air_feat_.load() & kAirAntiFlickerFeat)
+                   menu_ar_antiflicker = menu_step(menu_ar_antiflicker, dir, kArAntiFlickerCount);
+               break;
            default: break;
        }
     } else if (menu_tab == 1) {
@@ -1168,6 +1222,17 @@ void OSD::menu_apply_change(int tab, int index, int dir) {
                 hud_reactivity = menu_hud_reactivity;
                 settings_.set(hud::setting::hud_reactivity, hud_reactivity);
             }
+        } else if (hud_row(menu_index) == kHudRowTricks) {
+            // AUTO, ON, OFF: the order the row steps through.
+            static const int kOrder[3] = { motion::Tricks::kAuto, motion::Tricks::kOn, motion::Tricks::kOff };
+            int at = 0;
+            while (at < 2 && kOrder[at] != menu_trick_mode_) at++;
+            menu_trick_mode_ = kOrder[menu_step(at, dir, 3)];
+            if (!menu_stepping_) {
+                trick_mode_ = menu_trick_mode_;
+                settings_.set(hud::setting::trick_mode, trick_mode_);
+                motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(trick_mode_));
+            }
         } else if (hud_row(menu_index) == kHudRowDebug) {
             menu_hud_debug = menu_step(menu_hud_debug ? 1 : 0, dir, 2) != 0;
             if (!menu_stepping_) {
@@ -1206,6 +1271,14 @@ void OSD::menu_apply_change(int tab, int index, int dir) {
             }
         } else if (row == kDispBgVideo) {
             menu_bg_video = menu_step(menu_bg_video ? 1 : 0, dir, 2) != 0;
+        } else if (row == kDispNoSignal) {
+            // IDLE SCREEN or LAST PICTURE, applied as it is stepped.
+            const int was = menu_no_signal == base::kNoSignalIdle ? 0 : 1;
+            menu_no_signal = menu_step(was, dir, 2) == 0 ? base::kNoSignalIdle : base::kNoSignalLast;
+            if (!menu_stepping_) {
+                no_signal_ = menu_no_signal;
+                settings_.set(base::setting::no_signal, menu_no_signal);
+            }
         } else if (row == kDispTheme) {
             int n = hud_theme_count();
             menu_hud_theme = menu_step(menu_hud_theme, dir, n);
@@ -1363,6 +1436,7 @@ void OSD::menu_value_text(int tab, int i, char* val_buf, size_t cap) {
                 break;
             case 11: snprintf(val_buf, cap, "< %s >", kArMaxExpLabels[menu_ar_maxexp]); break;
             case 12: snprintf(val_buf, cap, "< %s >", kArStripsLabels[menu_ar_strips]); break;
+            case 13: snprintf(val_buf, cap, "< %s >", kArAntiFlickerLabels[menu_ar_antiflicker]); break;
             default: break;
         }
     } else if (menu_tab == 1) { // AR8030 RF items
@@ -1455,6 +1529,9 @@ void OSD::menu_value_text(int tab, int i, char* val_buf, size_t cap) {
                 const char* react_labels[4] = { "OFF", "SMALL", "MEDIUM", "EXTREME" };
                 int r = (menu_hud_reactivity >= 0 && menu_hud_reactivity < 4) ? menu_hud_reactivity : 2;
                 snprintf(val_buf, cap, "< %s >", react_labels[r]);
+            } else if (hud_row(i) == kHudRowTricks) {
+                static const char* kTrickModes[3] = { "OFF", "AUTO", "ON" };
+                snprintf(val_buf, cap, "< %s >", kTrickModes[(menu_trick_mode_ >= 0 && menu_trick_mode_ < 3) ? menu_trick_mode_ : 1]);
             } else if (hud_row(i) == kHudRowDebug) {
                 snprintf(val_buf, cap, "< %s >", menu_hud_debug ? "ON" : "OFF");
             }
@@ -1471,6 +1548,8 @@ void OSD::menu_value_text(int tab, int i, char* val_buf, size_t cap) {
                 snprintf(val_buf, cap, "< %.1fx >", menu_ui_scale);
             } else if (row == kDispBgVideo) {
                 snprintf(val_buf, cap, "< %s >", menu_bg_video ? "ON" : "OFF");
+            } else if (row == kDispNoSignal) {
+                snprintf(val_buf, cap, "< %s >", menu_no_signal == base::kNoSignalIdle ? "IDLE SCREEN" : "LAST PICTURE");
             } else if (row == kDispTheme) {
                 snprintf(val_buf, cap, "< %s >", hud_theme_at(menu_hud_theme).name);
             } else if (row == kDispPicture) {

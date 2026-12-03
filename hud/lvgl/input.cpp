@@ -191,6 +191,7 @@ void Input::poll(Controller& controller, uint64_t now) {
             const std::string command(data, size_t(size));
             Key key;
             if (command == "status") response = model.describe();
+            else if (command == "screenshot") { model.screenshot_requested = true; response = "OK /tmp/kestrel-shot.pam"; }
             else if (parse_key(command, key)) { controller.key(key); response = model.describe(); }
             else ++model.rejected_inputs;
         } else ++model.rejected_inputs;
@@ -199,7 +200,7 @@ void Input::poll(Controller& controller, uint64_t now) {
     }
 }
 std::string send_control(const std::string& path, const std::string& command) {
-    if (command != "status") { Key key; if (!parse_key(command, key)) throw std::invalid_argument("Unknown menu key"); }
+    if (command != "status" && command != "screenshot") { Key key; if (!parse_key(command, key)) throw std::invalid_argument("Unknown menu key"); }
     if (path.empty()) throw std::invalid_argument("Invalid local control socket path");
     // The server resolves the reply address in its own working directory.
     // Bind an absolute client path even when --control was given relatively.

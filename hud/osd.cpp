@@ -40,6 +40,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     parts_.air_unit.watch(&hud_wake_);
     parts_.camera.watch(&hud_wake_);
     parts_.fc.watch(&hud_wake_);
+    // A trick landed, a combo banked, a flight over: the IMU thread wakes it too.
+    motion::Tricks::get().watch(&hud_wake_);
     tid_dvr_menu_active = false;
     tid_dvr_menu = 0;
     
@@ -81,8 +83,20 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     menu_dvr_source = dvr_source_now();
     show_all_adapters = true;
     bg_video_enabled = settings_.get(hud::setting::bg_video_enabled);
+    no_signal_ = settings_.get(base::setting::no_signal);
     link_edge_on_ = settings_.get(hud::setting::link_edge_warning);
     hud_debug = settings_.get(hud::setting::hud_debug);
+    // The freestyle tricks: on or off, and the best flight so far.
+    trick_mode_ = settings_.get(hud::setting::trick_mode);
+    if (trick_mode_ < 0 || trick_mode_ > 2) trick_mode_ = 1;
+    motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(trick_mode_));
+    motion::Tricks::get().set_best(settings_.get(hud::setting::trick_best));
+    {
+        const std::vector<motion::TrickMove>& moves = motion::trick_moves();
+        for (size_t i = 0; i < moves.size(); i++)
+            motion::Tricks::get().set_move_stat((int)i, { settings_.get(hud::setting::trick_landed(moves[i].id)),
+                                                          settings_.get(hud::setting::trick_turns(moves[i].id)) });
+    }
     // 0=OFF 1=SMALL 2=MEDIUM 3=EXTREME. This was a bool before the intensity
     // levels existed, so migrate the stored "true"/"false" rather than letting
     // getInt() fail to parse them - stoi throws on both and would hand back the
@@ -173,6 +187,7 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     }
     menu_hud_reactivity = hud_reactivity;
     menu_hud_debug = hud_debug;
+    menu_trick_mode_ = trick_mode_;
 
     // Restore picture size. 100 is the untouched full-screen path.
     int saved_scale = settings_.get(hud::setting::picture_scale);
@@ -193,6 +208,7 @@ void OSD::on_flip() {
 }
 
 OSD::~OSD() {
+    motion::Tricks::get().watch(nullptr);
     dev->set_flip_hook(nullptr, nullptr);
     canvas_->bind_thread();   // the images go here, what it draws with with the canvas
     canvas_->free_image(fps_tex);
@@ -330,8 +346,10 @@ void OSD::run() {
         // grid is current before it is drawn.
         drain_msp();
         uint32_t msp_ver = msp_osd.content_version();
-        if (!requested && !heartbeat && msp_ver == last_msp_ver_)
+        const uint32_t tricks_ver = motion::Tricks::get().version();
+        if (!requested && !heartbeat && msp_ver == last_msp_ver_ && tricks_ver == last_tricks_ver_)
             continue;   // MSP arrived, nothing the HUD shows changed
+        last_tricks_ver_ = tricks_ver;
         bool timed_out = heartbeat && !requested;
 
         if (timed_out) prof::wake(prof::kWakeTimeout);

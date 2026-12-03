@@ -38,6 +38,42 @@ void OSD::px_begin(int W, int H, float cx, float cy, float sc, float alpha) {
     canvas_->set_fade(1.0f);
 }
 
+OSD::PxXf OSD::px_about(float cx, float cy, float sx, float sy, float rot) {
+    const float c = std::cos(rot), s = std::sin(rot);
+    PxXf m;
+    m.a = c * sx; m.b = -s * sy;
+    m.c = s * sx; m.d = c * sy;
+    m.tx = cx - (m.a * cx + m.b * cy);
+    m.ty = cy - (m.c * cx + m.d * cy);
+    return m;
+}
+
+OSD::PxXf OSD::px_mul(const PxXf& p, const PxXf& q) {
+    PxXf m;
+    m.a = p.a * q.a + p.b * q.c; m.b = p.a * q.b + p.b * q.d;
+    m.c = p.c * q.a + p.d * q.c; m.d = p.c * q.b + p.d * q.d;
+    m.tx = p.a * q.tx + p.b * q.ty + p.tx;
+    m.ty = p.c * q.tx + p.d * q.ty + p.ty;
+    return m;
+}
+
+// px_begin with any transform of the page's pixels. The pieces are laid out in GL's y-up
+// pixels (y' = H - y), so the transform is turned into those, then into clip space.
+void OSD::px_begin_xf(int W, int H, const PxXf& m, float alpha) {
+    px_flush();
+    px_W_ = W; px_H_ = H;
+    px_cx_ = 0; px_cy_ = 0; px_sc_ = 1; px_a_ = alpha;
+    const float w = (float)W, h = (float)H;
+    const float g[16] = { 2.0f * m.a / w, -2.0f * m.c / h, 0, 0,
+                          -2.0f * m.b / w, 2.0f * m.d / h, 0, 0,
+                          0, 0, 1, 0,
+                          2.0f * (m.b * h + m.tx) / w - 1.0f, 2.0f * (h - m.d * h - m.ty) / h - 1.0f, 0, 1 };
+    std::copy(g, g + 16, px_mvp_);
+    canvas_->blend_over();
+    canvas_->set_transform(px_mvp_);
+    canvas_->set_fade(1.0f);
+}
+
 // The gathered shapes, in one draw: x, y and the premultiplied colour per vertex.
 void OSD::px_flush() {
     if (px_batch_.empty()) return;
@@ -127,6 +163,66 @@ float OSD::px_text(const char* s, float x, float baseline, float font_px, int al
     px_flush();                         // what was gathered goes under the text
     const float scale = font_px * 1.6f;
     return canvas_->text_quad(s, x, px_H_ - (baseline + 0.25f * scale), scale, align, c, a);
+}
+
+float OSD::px_text_fx(const char* s, float x, float baseline, float font_px, int align, const float* c, float a,
+                      const float* glow, float glow_a) {
+    static const float kDark[3] = { 0.0f, 0.03f, 0.055f };
+    static const float kDir[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+                                      { 0.71f, 0.71f }, { -0.71f, 0.71f }, { 0.71f, -0.71f }, { -0.71f, -0.71f } };
+    if (!s || !s[0] || a * px_a_ <= 0.003f) return 0.0f;
+    if (glow && glow_a > 0.0f) {
+        const float g = font_px * 0.12f;
+        for (const auto& d : kDir) px_text(s, x + d[0] * g, baseline + d[1] * g, font_px, align, glow, a * glow_a * 0.16f);
+    }
+    const float r = std::max(1.5f, font_px * 0.06f);
+    for (const auto& d : kDir) px_text(s, x + d[0] * r, baseline + d[1] * r, font_px, align, kDark, a * 0.7f);
+    return px_text(s, x, baseline, font_px, align, c, a);
+}
+
+void OSD::px_glow(float x, float y, float r, const float* c, float a) {
+    a *= px_a_;
+    if (a <= 0.003f || r <= 0.5f) return;
+    const int n = 20;
+    for (int i = 0; i < n; i++) {
+        const float a0 = i * 6.2831853f / n, a1 = (i + 1) * 6.2831853f / n;
+        px_vertex(x, y, c, a);
+        px_vertex(x + r * std::cos(a0), y + r * std::sin(a0), c, 0.0f);
+        px_vertex(x + r * std::cos(a1), y + r * std::sin(a1), c, 0.0f);
+    }
+}
+
+void OSD::px_line(float x0, float y0, float x1, float y1, float w, const float* c, float a) {
+    const float dx = x1 - x0, dy = y1 - y0, l = std::sqrt(dx * dx + dy * dy);
+    if (l < 0.01f) return;
+    const float nx = -dy / l * w * 0.5f, ny = dx / l * w * 0.5f;
+    const float p[8] = { x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny };
+    px_quad(p, c, a);
+}
+
+void OSD::px_arc(float x, float y, float r, float thick, float a0, float a1, const float* c, float a) {
+    if (a1 < a0) std::swap(a0, a1);
+    const int n = std::max(2, (int)((a1 - a0) / 0.1f));
+    const float h = thick * 0.5f;
+    for (int i = 0; i < n; i++) {
+        const float t0 = a0 + (a1 - a0) * i / n, t1 = a0 + (a1 - a0) * (i + 1) / n;
+        const float p[8] = { x + (r - h) * std::cos(t0), y + (r - h) * std::sin(t0), x + (r - h) * std::cos(t1), y + (r - h) * std::sin(t1),
+                             x + (r + h) * std::cos(t1), y + (r + h) * std::sin(t1), x + (r + h) * std::cos(t0), y + (r + h) * std::sin(t0) };
+        px_quad(p, c, a);
+    }
+}
+
+void OSD::px_edge_glow(float x, float y, float w, float h, float d, const float* c, float a) {
+    a *= px_a_;
+    if (a <= 0.003f) return;
+    // Each edge a strip from a (outside) to nothing (inside), mitred at the corners.
+    const float o[4][2] = { { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } };
+    const float i[4][2] = { { x + d, y + d }, { x + w - d, y + d }, { x + w - d, y + h - d }, { x + d, y + h - d } };
+    for (int k = 0; k < 4; k++) {
+        const int m = (k + 1) % 4;
+        px_vertex(o[k][0], o[k][1], c, a); px_vertex(o[m][0], o[m][1], c, a); px_vertex(i[m][0], i[m][1], c, 0.0f);
+        px_vertex(o[k][0], o[k][1], c, a); px_vertex(i[m][0], i[m][1], c, 0.0f); px_vertex(i[k][0], i[k][1], c, 0.0f);
+    }
 }
 
 // A word on a small plate, top-left at (x, y). Outlined: a frame in bg and the

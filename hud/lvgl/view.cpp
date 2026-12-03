@@ -164,6 +164,16 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_set_pos(debug_object_,w*2/3,h-h/30);lv_obj_set_size(debug_object_,w/3,h/30);
     lv_obj_remove_flag(debug_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(debug_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    // The freestyle tricks: over the HUD and the menu (hidden while it is open), under the gallery.
+    tricks_obj_=lv_obj_create(screen_);lv_obj_remove_style_all(tricks_obj_);
+    lv_obj_set_size(tricks_obj_,w,h);lv_obj_remove_flag(tricks_obj_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(tricks_obj_,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(tricks_obj_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    library_obj_=lv_obj_create(screen_);lv_obj_remove_style_all(library_obj_);
+    lv_obj_set_size(library_obj_,w,h);lv_obj_remove_flag(library_obj_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(library_obj_,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(library_obj_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    lv_obj_add_flag(library_obj_,LV_OBJ_FLAG_HIDDEN);
     gallery_=lv_obj_create(screen_);lv_obj_remove_style_all(gallery_);
     lv_obj_set_size(gallery_,w,h);lv_obj_remove_flag(gallery_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(gallery_,draw_event,LV_EVENT_DRAW_MAIN,this);
@@ -339,6 +349,8 @@ void View::draw_event(lv_event_t* e) {
     else if(target==self->debug_object_) self->text_.canvas(layer,self->debug_text_,self->width_-18,self->height_-12,
         18.0f*self->height_/1080,true,hud_theme_at(self->model_.theme).quiet,1);
     else if(target==self->gallery_) self->draw_gallery(layer);
+    else if(target==self->tricks_obj_) self->draw_tricks(layer);
+    else if(target==self->library_obj_) self->draw_library(layer);
     else if(target==self->fps_object_) self->text_.canvas(layer,self->fps_text_,self->width_-18,32.0f*self->height_/1080,
         20.0f*self->height_/1080,true,hud_theme_at(self->model_.theme).text,1);
     else for (size_t i = 0; i < self->hud_objects_.size(); ++i) if (target == self->hud_objects_[i]) { self->draw_hud(layer, i); break; }
@@ -919,9 +931,9 @@ void View::update(uint64_t now) {
     const int menu_w = lv_obj_get_width(menu_);
     const int mx = right_side ? width_ - menu_w : 0;
     if (moving || old_tab_ != model_.tab || model_.menu_version != menu_version_) lv_obj_set_pos(menu_, mx, 0);
-    hidden(menu_, next <= 0 || model_.channel_open);
+    hidden(menu_, next <= 0 || model_.channel_open || model_.library_open);
     // The picker fades back in as the blade folds into the canopy.
-    hidden(picker_, model_.channel_open || menu_progress_ == 1 || (!model_.menu_open && menu_progress_ == 0));
+    hidden(picker_, model_.channel_open || model_.library_open || menu_progress_ == 1 || (!model_.menu_open && menu_progress_ == 0));
     hidden(channel_,!model_.channel_open);
     if(model_.channel_open && (old_channel_!=model_.channel_open || channel_revision_!=model_.backend.channels.revision ||
                               menu_version_!=model_.menu_version || old_theme_!=model_.theme)) lv_obj_invalidate(channel_);
@@ -991,6 +1003,8 @@ void View::update(uint64_t now) {
     rejected_inputs_ = model_.rejected_inputs;
     flight_version_ = model_.backend.flight_version; old_flight_fresh_ = flight_fresh;
     hud_revision_ = hud_->revision();
+    update_tricks(now);
+    update_library(now);
     plan_solid_ground();
 }
 } // namespace kestrel_ui
