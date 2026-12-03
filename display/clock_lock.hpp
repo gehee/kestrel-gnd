@@ -83,7 +83,17 @@ class ClockLock {
         // inside [0, refresh), never round it. As fast as can still be undone
         // in time at the trim's slew (stopping distance v^2 / 2a), slower near
         // the target.
-        const double err = c_.target_slack_us - slack_us;
+        double err = c_.target_slack_us - slack_us;
+        // Near the 0 / refresh_us wrap boundary, phase jitter can flip slack
+        // across 0 and reverse err's sign every second, pinning the loop on
+        // the worst phase. Latch one escape direction until clear of the edge.
+        const double edge = refresh_us * 0.15;
+        if (slack_us < edge || slack_us > refresh_us - edge) {
+            if (escape_dir_ == 0) escape_dir_ = (err >= 0) ? 1 : -1;
+            err = escape_dir_ * (refresh_us * 0.5);
+        } else if (std::fabs(err) < refresh_us * 0.30) {
+            escape_dir_ = 0;
+        }
         const double room = std::sqrt(2 * c_.slew_ppm_per_s * std::fabs(err)) * 0.7;
         const double drift =
             std::copysign(std::min({c_.max_drift_ppm, room, c_.gain_per_s * std::fabs(err)}), err);
@@ -103,6 +113,7 @@ class ClockLock {
     void reset() {
         have_ = false;
         estimated_ = false;
+        escape_dir_ = 0;
         history_.clear();
         updates_ = 0;
     }
@@ -135,6 +146,7 @@ class ClockLock {
     double trim_, base_;
     bool have_ = false, estimated_ = false;
     double last_t_ = 0, last_slack_ = 0, phase_ = 0, integral_ = 0;
+    int escape_dir_ = 0;
     unsigned updates_ = 0;
     std::deque<Sample> history_;
 };
