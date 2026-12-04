@@ -73,6 +73,7 @@ namespace {
 std::atomic<uint64_t> g_alive{0};
 std::atomic<bool> g_socket_open{false};
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_suspended{false};   // the analog session has the radio (bb_watchdog_suspend)
 
 uint64_t now_s() {
     struct timespec ts;
@@ -285,6 +286,7 @@ int deadline_s() {
 bool wedged() {
     int d = deadline_s();
     if (d <= 0) return false;                 // observing only
+    if (g_suspended.load()) return false;     // no AR8030 link to watch
     uint64_t last = g_alive.load();
     return last != 0 && now_s() - last >= (uint64_t)d;
 }
@@ -441,6 +443,11 @@ void bb_watchdog_socket_open() {
     // uptime later starts its own budget rather than inheriting a spent one.
     g_attempts.store(0);
     g_socket_open.store(true);
+}
+
+void bb_watchdog_suspend(bool on) {
+    if (!on && g_alive.load()) g_alive.store(now_s());   // (zero stays zero: not started yet)
+    g_suspended.store(on);
 }
 
 void bb_watchdog_stop() { g_stop.store(true); }

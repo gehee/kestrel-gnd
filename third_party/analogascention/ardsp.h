@@ -42,16 +42,48 @@ int ardsp_frame_knots(ardsp_t *d, ardsp_tb_t *tb, const uint16_t *s, int n, cons
                       const int *kidx, int nk, float *vt, float *vv, uint8_t *ok, int cap);
 
 // Stage 1 for stream v3 ('AAS3', mcycle stamps): nl lines of 16 u16 (stamp + 15 samples), 32-bit end stamp.
-typedef struct { int have; uint64_t hi; uint32_t raw_last; double t_next; int mode, ant; } ardsp_tb3_t;   // mode: the frame's stream mode (header byte 24), set by the caller
+typedef struct { int have; uint64_t hi; uint32_t raw_last; double t_next; int mode, ant, perline, plmask; } ardsp_tb3_t;   // mode: the frame's stream mode (header byte 24), set by the caller; ant: its receive chain (header byte 26 bit 0); perline: header byte 26 bit 1, the radio switches the chain in the line pauses; plmask: then 0x100 | header byte 40
+// (bit k: the chain after the frame's line pause k + 1; the pauses are where the stamps jump); without 0x100 (recordings
+// of the first per-line image, cbc47579) each stream line's chain is bit 0 of its stamp
 // One demodulated grid sample: tracking and video value (MHz, sync tip highest), complex chroma, validity.
-typedef struct { float vt, vv, cu, cv, ps; uint16_t pc, ok; } ardsp_smp_t;
+typedef struct { float vt, vv, cu, cv, ps; uint16_t pc, ok; } ardsp_smp_t;   // ok: bit 0 data, bit 1 next to a step filled in across a pause, bit 2 from a stream line of uncertain timing (ARDSP_POSTPAUSE: line timing only, not the picture)
 int ardsp_frame_v3(ardsp_t *d, ardsp_tb3_t *tb, const uint16_t *lines, int nl, uint32_t endstamp, ardsp_smp_t *out, int cap);
 // The same in two parts, for several demod threads: plan() in frame order (cheap), work() anywhere.
-typedef struct { int nl, m_pre, m_main, dI, dQ, vsmooth, chroma, lev_ok; uint32_t kn; float gk[8], f_lo, f_hi; int32_t a2thr, a2rec; int dbg_m, fill, qa, qb, edgedir; float g; int nsz; float zlo[2], zhi[2], ylo[3], yhi[3], zt0[16], zt1[16]; int32_t Ct, over, bright; float tr0, fstep; int64_t t0; int64_t nxt[256]; int osdfix; float osd_b20, osd_w30; uint32_t *wl; float wt[4]; } ardsp_v3plan_t;   // wl, wt: the white-extent statistic (frame_v3.inc)
+typedef struct { int nl, m_pre, m_main, dI, dQ, vsmooth, chroma, lev_ok; uint32_t kn; float gk[8], f_lo, f_hi; int32_t a2thr, a2rec; int dbg_m, fill, qa, qb, edgedir; float g; int nsz; float zlo[2], zhi[2], ylo[3], yhi[3], zt0[16], zt1[16]; int32_t Ct, over, bright; float tr0, fstep; int64_t t0; int64_t nxt[256]; int osdfix; float osd_b20, osd_w30; uint32_t *wl; float wt[4]; int lowcn; float amp2; int perline, dIc[2], dQc[2], hold, cr, l5x; uint8_t chl[256]; int rc; uint8_t lbad[256]; int nbad; int palimg; uint8_t ppb[256]; int npb; int narrow; } ardsp_v3plan_t;   // (lowcn .. l5x: reception options, frame_v3.inc; rc: the frame's read period in cycles, 46 or chain B's; lbad, nbad: ARDSP_LHOLD's stream lines left out; palimg: PAL, the chroma's image taken out; ppb, npb: ARDSP_POSTPAUSE's stream lines kept out of the picture)   // wl, wt: the white-extent statistic (frame_v3.inc)
 typedef struct ardsp_v3scratch ardsp_v3scratch_t;
 ardsp_v3scratch_t *ardsp_v3_scratch_new(void);
 int ardsp_v3_plan(ardsp_t *d, ardsp_tb3_t *tb, const uint16_t *lines, int nl, uint32_t endstamp, ardsp_v3plan_t *pl, int cap);
 int ardsp_v3_work(ardsp_v3scratch_t *sc, const ardsp_v3plan_t *pl, const uint16_t *lines, ardsp_smp_t *out);
+
+// Stage 1 for the DMA stream ('AAD1', radio image variant 121c035b; engine/frame_dma.inc): one frame of k tap samples read
+// by the radio's DMA (16.15 MS/s, no pauses; filter codes 0-3 repeat 31 % of the values, which are dropped on a tracked
+// hold grid). Same output as v3: grid samples for ardsp_consume / ardsp_push_block. plan() in frame order (time base,
+// de-duplication, levels), work() in any worker.
+typedef struct { uint32_t seq, k, first, mcycle, items, lost, busy, r9f8; int mode, chain, flags, level, maxgap, maxfill, bad; } ardsp_dmahdr_t;   // the AAD1 header's fields
+// parse one AAD1 frame (len bytes at p): 1 and the header, *smp = its k samples (I low byte, Q high); 0 if it is not one
+int ardsp_dma_parse(const uint8_t *p, int len, ardsp_dmahdr_t *h, const uint16_t **smp);
+typedef struct {
+    int have, s_have, mc_have, chain, narrow, npre, nt_have, gh; uint64_t s_hi, mc_hi; uint32_t s_last, mc_last;
+    double T, T0, A; int64_t S, s_next, it_p, mc_p; int nst;   // read period (cycles; T0: a start value), anchor: sample S was read at A; last stamp
+    uint16_t pre_s[64]; double pre_t[64];                  // the frame before's last samples, their times (for filters and vote)
+    double Tn, pr; float zr, zi, psi; uint16_t xp;        // narrow codes: hold (cycles, reads), the repeats' phase (see the plan), last read
+    double t_next;                                         // output grid: the next sample's time (cycles)
+    volatile float c_abs;                                  // wide: native sample of a read at t = floor(7 t / 125 + c_abs); -1 unknown
+    double tcn, Th; int hc_have, hc_age, zrun, cn_skip; int64_t pre_i[64];        // narrow: the hold count's time of the next kept sample (cycles), hold period; the pre tail's reads
+} ardsp_tbd_t;
+typedef struct {
+    int n, npre, wide, chain, m_pre, m_main, fill, hold, narrow, lev_ok, vsmooth, cr, lowcn, chroma, palimg;
+    int64_t t0; float T, Tn, tr0, fstep, g, qa, qb, dI, dQ, wtop, a2rec, c_prev; double sc0, fsc; float fir[9];
+    int c_ok; volatile float *c_out;                       // (wide: the native clock's phase, from and for the frames around)
+    int unif; float tu0;                                   // narrow: the samples are uniform, tt[i] = tu0 + i Tn (the hold count)
+} ardsp_dplan_t;
+typedef struct ardsp_dscratch ardsp_dscratch_t;
+ardsp_dscratch_t *ardsp_dma_scratch_new(void);
+// buf, tt: room for k + 64 samples and their times (filled by the plan, read by the work); returns the grid samples
+int ardsp_dma_plan(ardsp_t *d, ardsp_tbd_t *tb, const ardsp_dmahdr_t *h, const uint16_t *s, ardsp_dplan_t *pl,
+                   uint16_t *buf, float *tt, int cap);
+int ardsp_dma_work(ardsp_dscratch_t *sc, const ardsp_dplan_t *pl, const uint16_t *buf, const float *tt, ardsp_smp_t *out);
+int ardsp_frame_dma(ardsp_t *d, ardsp_tbd_t *tb, const ardsp_dmahdr_t *h, const uint16_t *s, ardsp_smp_t *out, int cap);
 
 // Stage 2 (DSP thread): grid samples -> sync, levels, fields, callbacks.
 void ardsp_push_block(ardsp_t *d, const ardsp_smp_t *s, int n);
@@ -78,6 +110,21 @@ typedef struct {
     double burst_mhz;                         // colour burst amplitude seen (0 = none)
     double cn_db;                             // carrier-to-noise estimate from the envelope ripple (dB)
     double amp, clip_pct;                     // mean I/Q amplitude (0..180) and % of clipped samples
+    int weak_active;                          // the low-C/N processing is acting now (video SNR below its threshold: click repair, and the weak-signal assist when it is on)
+    uint64_t held_frames;                     // stream frames held by the fade hold so far
+    uint64_t fallbacks;                       // times the line loop fell back from the sync edge to the template
+    const char *lost_why;                     // reason of the last lock loss (hlost), "" before the first
+    double amp_ch[2];                         // mean I/Q amplitude per receive chain (A, B), each over its own stream lines
+    int narrow, rf_pending;                   // the narrow-filter picture profile is in use; a filter / LO change is pending
+    uint64_t rf_moves;                        // filter / LO changes taken over so far (ardsp_set_rxfilter)
+    int stage, vlock;                         // acquisition stage (0 boot statistics, 1 settle, 2 acquisition, 3 tracking); vertical lock
+    int fade; uint64_t fades;                 // coasting through a fade on the lock's timing (locked is 0 meanwhile); fades so far
+    // Sync quality, per line (the fade flywheel's vote: tip and back porch at the lock's levels where the lock puts the
+    // pulse): syncq = the share of the last ~64 voting lines that had it (0 when not tracking), sync32 = of the last 32,
+    // syncq_n = votes so far
+    // edgeq = the share of the last ~64 picture lines (outside the vertical interval, the loop on the edge) whose sync
+    // edge was measured within 2.5 samples of the loop (0 when not tracking): what the loop lives on
+    float syncq, edgeq; int sync32; uint64_t syncq_n;
 } ardsp_stats_t;
 void ardsp_stats(const ardsp_t *d, ardsp_stats_t *st);
 // Sweep mode: number of receiver-off holes seen so far (one per restart of the radio's measurement step); for the
@@ -91,6 +138,24 @@ int ardsp_line_timing(const ardsp_t *d, double *t, double *per, int *field_line,
 // The radio was tuned to another channel: drop the lock and everything learned about the old signal (levels,
 // line and field timing, colour reference) and acquire afresh. May be called from any thread.
 void ardsp_retune(ardsp_t *d);
+// The radio's receive filter or LO was changed without a retune (aa_engine.c: the narrow filter, the LO's AFC). The
+// change reaches the samples at the radio's next measurement-step restart (the sweep hole, in the vertical blanking),
+// which the caller cannot time to the sample: the tracker finds it in the signal itself. lo_shift_mhz: how far the LO
+// moved (new - old, MHz; every level moves by as much: vt = LO - f). narrow: the narrow filter's picture profile from
+// that moment (1) or the normal one (0). The lock, the line and field timing and the colour reference are kept; the
+// levels, the window centres and the sync's references are moved by lo_shift_mhz in the vertical blanking. A shift of
+// 0.6 MHz or more is found on the sync tips of the lines that follow (two lines in a row 0.7 x the shift away from the
+// old level and near the new); a smaller one is taken at field line 19 of the field after the one the call came in
+// (the caller writes the radio right after a sweep hole, see aa_engine.c); without a lock it is taken a field later
+// and acquisition starts afresh. Until then the demodulator's ranges cover both. One change at a time: a call while
+// one is pending replaces it. May be called from any thread.
+void ardsp_set_rxfilter(ardsp_t *d, int narrow, double lo_shift_mhz);
+// The same, with the sweep hole the radio takes it at (the count ardsp_hole() will report for it: the caller wrote the
+// radio right after hole N was reported, so N + 1): the levels move on the first line that starts after that hole (the
+// demodulator's own reading of the moment, above, stays as a fall-back when the hole is not seen); not locked, the
+// acquisition starts afresh there. hole 0: as ardsp_set_rxfilter.
+void ardsp_set_rxfilter_at(ardsp_t *d, int narrow, double lo_shift_mhz, int hole);
+int  ardsp_rxfilter_pending(const ardsp_t *d);
 // What is shown while there is no lock: 0 = black-and-white snow from the demodulator on a free-running raster
 // (as an analog receiver does), 1 = black, 2 = nothing (the last picture stays).
 void ardsp_set_nosignal(ardsp_t *d, int mode);
@@ -98,23 +163,52 @@ void ardsp_set_nosignal(ardsp_t *d, int mode);
 // NTSC and PAL), 1 = NTSC only, 2 = PAL only. Takes effect at the next block; a lock on the other standard is dropped.
 // May be called from any thread.
 void ardsp_set_standard(ardsp_t *d, int mode);
-// Picture settings done in the decoder: sharpness 0 (soft) .. 3 (crisp; 2 = default), temporal noise reduction
-// on / off, colour on / off (off = black and white).
+// Picture settings done in the decoder: sharpness 0 (soft) .. 7 (strong peaking; 2 = default; ARDSP_SHARP_LEVELS),
+// temporal noise reduction on / off, colour on / off (off = black and white).
+#define ARDSP_SHARP_LEVELS 8
 void ardsp_set_sharpness(ardsp_t *d, int level);
 void ardsp_set_noise_reduction(ardsp_t *d, int on);
 void ardsp_set_colour(ardsp_t *d, int on);
+// Reception options (research/reception). Weak-signal assist: 0 = off, 1 = automatic (below about 15 dB of video SNR,
+// the estimated C/N plus a term for the measured deviation, so a low-deviation VTX gets it ~2.8 dB of C/N earlier;
+// ARDSP_RXCN, frame_v3.inc v3_rx_weak(): a softer luma filter, a stronger noise filter over time, the repair of alias
+// "clicks"; nothing changes above it). Fade hold: 0 = off, else the longest time (ms) a fade (carrier more than ARDSP_HOLD_DB, 10, dB below its
+// running level) or a lost lock keeps the last picture on screen instead of noise / snow.
+void ardsp_set_weak_assist(ardsp_t *d, int mode);
+void ardsp_set_fade_hold(ardsp_t *d, int ms);
+// The weak-signal decoder's parts (each acts only below its C/N threshold; -1 = the built-in default, which is on; an
+// ARDSP_RLEV / ARDSP_CR / ARDSP_LOWSYNC variable wins): rlev robust tracker levels 0 off / 1 on; cr click repair 0 the
+// older rule, with the weak-signal assist only / 1 the median rule; lowsync low-C/N sync acquisition 0 with the narrow
+// filter only / 1 with both filters. 0, 0, 0 is the decoder of before 2026-12-04 (the receiver's menu default).
+void ardsp_set_weak_decoder(ardsp_t *d, int rlev, int cr, int lowsync);
+// Colour with the narrow receive filter: 0 black and white (the built-in default), 1 colour (pale, hue-corrected,
+// killed by the burst's coherence as with the wide filter). ARDSP_NCOLOUR wins.
+void ardsp_set_narrow_colour(ardsp_t *d, int on);
 // The picture: how luma and colour are made from the composite signal (docs/COLOUR.md). STANDARD (the only mode the
 // menu has) decodes by the standard: black from the back porch plus the setup, white = 100 IRE (NTSC) / 700 mV (PAL)
 // from the sync height, colour against the line's own burst (phase locked to it, amplitude from it: ACC), the BT.601
 // full-range matrix. LEGACY is version 0.1.0's look, for comparing old recordings only (environment ARDSP_PICMODE=2).
-// The adjustments, neutral values in brackets: setup -1 = by the standard (NTSC 7.5 IRE, PAL 0), else tenths of IRE
-// (0, 75) [-1]; brightness -30..30 output levels added [0]; contrast 50..150 % gain around black, luma and colour [100];
-// saturation 0..200 % [100]; hue -30..30 degrees, NTSC [0]; gamma -5..5, the luma curve's exponent 2^(-gamma / 10) [0];
-// highlights 0 = clipped at 100 IRE, 1 = rolled off above it (100 IRE at 245, 120 IRE at 254), 2 = rolled off more
-// (100 IRE at 227) [1]. May be called from any thread; the tracker takes it over at its next line. Costs nothing per
-// pixel or line: the luma curve is a table, the colour gains and the hue per-line constants made when it changes.
+// The adjustments, neutral values in brackets (a 0 in gamma or white also counts as neutral):
+//   setup       -1 = by the standard (NTSC 7.5 IRE, PAL 0), else tenths of IRE -100 .. 200 [-1]
+//   brightness  -100 .. 100 output levels added [0]
+//   contrast    0 .. 300 %: gain around black, luma and colour [100]
+//   saturation  0 .. 400 % [100]
+//   hue         -180 .. 180 degrees, NTSC [0]
+//   gamma       30 .. 300: the gamma in hundredths, out = in^(100 / gamma) between black and white (> 100 lighter
+//               mid-tones) [100]
+//   highlights  0 = clipped at 100 IRE, 1 = rolled off above it (100 IRE at 245, 120 IRE at 254), 2 = rolled off more
+//               (100 IRE at 227) [1]
+//   white       50 .. 150: the signal level (IRE; PAL: % of 700 mV) that becomes white, luma and colour scaled with
+//               it; the highlights roll off above it [100]
+//   temp        -50 .. 50: colour temperature, an offset of Cb / Cr along the amber (-) .. blue (+) axis [0]
+//   tint        -50 .. 50: an offset of Cb / Cr along the green (-) .. magenta (+) axis [0]
+//   levelfix    1 = the level table: the colour's gain and turn against the instantaneous frequency (the receiver's
+//               LO notch, docs/COLOUR.md), as ARDSP_CLUT=1 [0]
+// May be called from any thread; the tracker takes it over at its next line. Costs nothing per pixel or line: the
+// luma curve is a table, the colour gains, the hue and the Cb / Cr offsets per-line constants made when it changes;
+// the level table is a per-cell table look-up the colour loop has anyway (one extra multiply pair per cell when on).
 enum { ARDSP_PIC_STANDARD = 0, ARDSP_PIC_LEGACY = 2 };
-typedef struct { int mode, setup, brightness, contrast, saturation, hue, gamma, highlights; } ardsp_picture_t;
+typedef struct { int mode, setup, brightness, contrast, saturation, hue, gamma, highlights, white, temp, tint, levelfix; } ardsp_picture_t;
 void ardsp_set_picture(ardsp_t *d, const ardsp_picture_t *p);
 // Colour diagnostics (the tracker's view of the burst): subcarrier against the receiver's clock (Hz; the camera's and
 // the radio's crystals), burst amplitude against half the sync height in the colour path (1.0 = a chain that is flat

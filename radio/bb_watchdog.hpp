@@ -31,6 +31,13 @@ struct BringupGuard {
     ~BringupGuard() { bb_watchdog_open_end(); }
 };
 void bb_watchdog_socket_open();        // the video socket opened
+// The analog receiver's session (analog/receiver.cpp) has the radio instead of
+// the AR8030 link: no run loop to report, and none of the ladder's remedies
+// is for it (a re-exec or a daemon restart in the middle of its radio reload
+// would leave the radio on the analog image and the system as the session set
+// it). Not watched from bb_watchdog_suspend(true) to (false); the time since
+// the last sign of life starts again at the (false).
+void bb_watchdog_suspend(bool on);
 void bb_watchdog_stop();               // shutting down on purpose
 
 #endif

@@ -6,6 +6,7 @@
 #include "hud/osd.hpp"
 #include "motion/imu_reader.hpp"
 #include "radio/ar8030_link.hpp"
+#include "radio/bb_watchdog.hpp"
 #include "radio/model.hpp"
 
 #include <thread>
@@ -60,7 +61,10 @@ void run_radio(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
         if (analog && analog->wants_analog()) {
             // The HD link has closed the radio: the analog session reloads it
             // with the analog image, and with its own firmware on the way back.
+            // The bring-up watchdog watches the HD link only: not meanwhile.
+            bb_watchdog_suspend(true);
             analog->run(*stop);
+            bb_watchdog_suspend(false);
             continue;
         }
         run_hd(model, cfg, settings, codec, vdec, osd, stop, slot, port, strip_decoder, strip_joiner, analog);

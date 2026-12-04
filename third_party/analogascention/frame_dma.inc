@@ -1,0 +1,1202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Part of AnalogAscention.
+// ---------------------------------------------------------------- stage 1, DMA stream ('AAD1', radio image variant 121c035b)
+// Included by ardsp.c after the v3 stage 1 (it uses that one's options and helpers; nothing of v3 is changed).
+// sessions/2026-12-04/dmastream/ENGINE_INTERFACE.md has the stream; sessions/2026-12-04/dmaengine/NOTES.md the design
+// and its measurements.
+//
+// The radio's DMA reads one chain's tap without any pause, every ~24.77 cycles (16.15 MS/s), with no stamp per read: a
+// frame's header gives the radio's cycle counter against the number of items written, so read times come from a
+// smoothed line through those (ardsp_dma_plan). The tap itself runs at
+//   - 22.4 MS/s (filter code 4, "wide"): each read is 1 or 2 native samples after the one before (k), on a pattern
+//     fixed by the reads' timing against the native clock (7 samples every 125 cycles). The reads are not on a rigid
+//     grid (bus arbitration: the timing walks by several cycles over a few hundred reads), so the pattern is found from
+//     the data (dma_kvote): each step whose two candidate frequencies (k = 1, 2) differ enough against the step before
+//     is "told" (decision feedback); a read-phase interval of the native clock is tracked forwards and backwards
+//     through the told steps (allowing DMA_DRIFT a read) and intersected, and each step takes the k of that phase,
+//     unless its own tell is clear (ARDSP_DMATOLD MHz). Residual: ~5 % of k wrong at the measured read jitter.
+//   - ~11.16 MS/s (codes 0-3, "narrow"): the DMA reads 31 % of the values twice. The repeats are dropped where the
+//     hold grid (followed in read units from the repeats' phase, as tools/dedup.py) says one is due, and each kept
+//     sample gets the time of the hold boundary before it: one native sample a step, the alias 11.16 MHz apart (the
+//     filter passes +-5.1 MHz), nothing to decide. The hold period follows the drift of the repeats' phase.
+// Per step: phase advance -> frequency on the step's own alias (k = 1: 22.4 MHz, k = 2: 11.2, narrow: 11.16) inside the
+// window of the levels, click repair as in v3 (ARDSP_CR=3), weak samples and the sweep hole as in v3. Then the
+// frequency is integrated to phase at the native sample times and differenced over a uniform fine grid of twice the
+// output rate (16.8 MS/s, each fine value the mean frequency over its 59.5 ns), filtered there (the luma filter: v3's
+// response up to 4 MHz, nothing above 4.6 MHz, so the output grid's 8.4 MS/s gets no alias; the tracking path: a 357 ns
+// mean as v3's three steps; chroma: v3's products and gate over a 1 us box) and taken at every second fine sample.
+// The output is v3's: ardsp_smp_t on the 8.4 MS/s grid, so the tracker (stage 2) is the same for both sample paths.
+#define DMA_PRE 64                                 // samples of the frame before kept in front of each frame (filter support, vote)
+#define DMA_MAXS (4096 + DMA_PRE + 8)
+#define DMA_FL 8                                   // luma filter: 2 DMA_FL + 1 taps on the fine grid
+#define DMA_WOFF 8.93f                             // read lag against the native sample, mean (half a 22.4 MS/s sample): the CPU path's convention
+#define DMA_NF (2 * 8192 + 64)                      // fine grid samples a frame, at most
+struct ardsp_dscratch {
+    float a2[DMA_MAXS], f[DMA_MAXS]; uint8_t v[DMA_MAXS], stv[DMA_MAXS];          // (narrow uses only these)
+    float I[DMA_MAXS], Q[DMA_MAXS], re[DMA_MAXS], im[DMA_MAXS], th[DMA_MAXS], tau[DMA_MAXS];
+    uint8_t kk[DMA_MAXS], dv[DMA_MAXS], dm[DMA_MAXS];
+    double ph[DMA_MAXS];
+    float g[DMA_NF]; uint8_t gv[DMA_NF];
+    float pr[DMA_MAXS], pi[DMA_MAXS], pw[DMA_MAXS];                    // (wide: the k vote's scratch)
+};
+#ifdef ARDSP_DMA_PROF                               // (tools/dmaperf: time of each pass of the work, summed; single thread)
+double ardsp_dma_prof[32]; const char *ardsp_dma_prof_name[32];
+static double dprof_t;
+static double dprof_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e6 + (double)t.tv_nsec / 1e3; }
+#define DPROF0() (dprof_t = dprof_now())
+#define DPROF(k, nm) do { const double t_ = dprof_now(); ardsp_dma_prof[k] += t_ - dprof_t; dprof_t = t_; ardsp_dma_prof_name[k] = nm; } while (0)
+#else
+#define DPROF0() ((void)0)
+#define DPROF(k, nm) ((void)0)
+#endif
+// four floats as one value (gcc's generic vectors: NEON on the box, the same operations everywhere)
+typedef float dma_v4 __attribute__((vector_size(16)));
+typedef int32_t dma_v4i __attribute__((vector_size(16)));
+static inline dma_v4 dma_ld4(const float *p) { dma_v4 v; memcpy(&v, p, sizeof v); return v; }
+static inline void dma_st4(float *p, dma_v4 v) { memcpy(p, &v, sizeof v); }
+static inline dma_v4 dma_bc4(float x) { const dma_v4 v = {x, x, x, x}; return v; }
+static inline dma_v4 dma_scan4(dma_v4 x) {                              // running sum inside the four
+    const dma_v4 z = {0, 0, 0, 0};
+    x += __builtin_shuffle(z, x, (dma_v4i){0, 4, 5, 6});
+    x += __builtin_shuffle(z, x, (dma_v4i){0, 1, 4, 5});
+    return x;
+}
+static inline uint32_t dma_u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+int ardsp_dma_parse(const uint8_t *p, int len, ardsp_dmahdr_t *h, const uint16_t **smp) {
+    if (len < 46 || memcmp(p, "AAD1", 4)) return 0;
+    h->seq = dma_u32(p + 4); h->k = dma_u32(p + 8); h->first = dma_u32(p + 12); h->mcycle = dma_u32(p + 16); h->items = dma_u32(p + 20);
+    h->mode = p[24]; h->chain = p[25]; h->flags = p[26]; h->level = p[27]; h->lost = dma_u32(p + 28); h->busy = dma_u32(p + 32);
+    h->r9f8 = dma_u32(p + 36); h->maxgap = p[40] | p[41] << 8; h->maxfill = p[42] | p[43] << 8; h->bad = p[44] | p[45] << 8;
+    if (h->k > 8192 || 46 + 2 * (int)h->k > len) return 0;
+    *smp = (const uint16_t *)(const void *)(p + 46);                 // (little-endian hosts; 2-aligned when p is)
+    return 1;
+}
+ardsp_dscratch_t *ardsp_dma_scratch_new(void) { return calloc(1, sizeof(struct ardsp_dscratch)); }
+
+// the luma filter on the fine grid (16.8 MS/s): least squares against v3's five-tap response (taps a, b, c at 8.696 MS/s,
+// its null on the NTSC subcarrier) up to 4.0 MHz, divided by the fine samples' own mean (sinc), zero from 4.6 MHz on
+static void dma_design(float a5, float b5, float c5, float *h) {
+    enum { NF = 400 }; const int L = DMA_FL; double A[DMA_FL + 1][DMA_FL + 2]; memset(A, 0, sizeof A);
+    const double fsr = 400.0 / V3_READ_CYC, ff = 16.8;
+    for (int q = 0; q <= NF; q++) {
+        const double fr = 8.4 * q / NF; double t, w;
+        if (fr <= 4.0) {
+            const double x = 2 * M_PI * fr / fsr, s = fr > 0 ? sin(M_PI * fr / ff) / (M_PI * fr / ff) : 1;
+            t = (c5 + 2 * b5 * cos(x) + 2 * a5 * cos(2 * x)) / s; w = 1;
+        } else if (fr >= 4.6) { t = 0; w = 4; } else continue;
+        double bas[DMA_FL + 1]; bas[0] = 1; for (int k = 1; k <= L; k++) bas[k] = 2 * cos(2 * M_PI * fr * k / ff);
+        for (int i = 0; i <= L; i++) { for (int j = 0; j <= L; j++) A[i][j] += w * bas[i] * bas[j]; A[i][L + 1] += w * bas[i] * t; }
+    }
+    for (int c = 0; c <= L; c++) {                                   // (Gauss-Jordan; the matrix is well conditioned)
+        int p = c; for (int r = c + 1; r <= L; r++) if (fabs(A[r][c]) > fabs(A[p][c])) p = r;
+        for (int k = 0; k <= L + 1; k++) { const double t = A[c][k]; A[c][k] = A[p][k]; A[p][k] = t; }
+        for (int r = 0; r <= L; r++) if (r != c) { const double m = A[r][c] / A[c][c]; for (int k = c; k <= L + 1; k++) A[r][k] -= m * A[c][k]; }
+    }
+    double s = 0; for (int k = 0; k <= L; k++) { h[k] = (float)(A[k][L + 1] / A[k][k]); s += k ? 2 * h[k] : h[k]; }
+    for (int k = 0; k <= L; k++) h[k] = (float)(h[k] / s);           // (exactly 1 at DC)
+}
+
+static inline int64_t dma_unwrap(uint64_t *hi, uint32_t *last, int *have, uint32_t v) {
+    if (*have && v < *last && *last - v > 0x80000000u) *hi += 1ull << 32;
+    *last = v; *have = 1;
+    return (int64_t)(*hi | v);
+}
+
+// ---- narrow codes: de-duplication on the hold grid, and the times of the kept samples from the hold count
+// The tap holds each value p reads (35.85 cycles / the read period: ~1.447), so a read repeats the one before exactly
+// where no hold boundary fell between them. The grid is followed in read units, as tools/dedup.py does
+// (sessions/2026-12-04/dmastream): psi = n / p mod 1, and z the running mean (1/8) of e^(2 pi i psi) over the repeats,
+// whose angle mu is the middle of the band of psi where repeats happen. A read equal to the one before is dropped when
+// psi is within 1 / 2p of mu (due: cos 2 pi (psi - mu) > cos pi / p, tested on z itself, no angle), kept when not (a
+// real pair of equal values). The receiver's off time (all zeros) is dropped whole and put back from the times below.
+// Times. The tap's holds are a rigid clock (the radio's), the DMA's reads are not: they wander by bus arbitration, tens
+// of cycles over a few hundred reads (rxbench models 12.6 cycles rms). Every hold is read once or twice (35.85 > 24.77),
+// so the kept samples are consecutive holds, and kept sample j took its value at tc + j Th: the hold count, exact where
+// the reads' own times (the time base, less the hold's mean lead T / 2 on its first read) are off by the wander and by
+// where in the hold the read fell. The count goes wrong where an equal pair is judged wrongly (a real pair of equal
+// values dropped, a repeat kept: rxbench, clean picture, several a frame, often in runs where the carrier sits near the
+// LO and many holds are equal). So each equal read, and each end of a run of the off time, is checked against the
+// times: the mean offset of the reads' times from the count over the DMA_W kept samples after it, less that over the
+// DMA_W before, is a step of whole holds where the count went wrong there, and within the wander's few cycles of 0
+// where it did not. Steps are taken largest first (several equal reads see part of the same step; a run of equal holds
+// can lose several), each one's share in its neighbours' windows taken out, until none over half a hold is left; each
+// is undone (a dropped value put back: equal to the sample before; a repeat taken out; the off time's holds put back as
+// zeros). tc then follows the reads' mean offset (a type 2 loop, settled: 1/8 of it a frame, Th 1/4096), so the wander
+// itself does not reach the picture. (ARDSP_DMACOUNT=0: the reads' own times, no count. Scratch is static: one plan at a time.)
+#define DMA_W 16
+static double dma_k1 = -1, dma_k2, dma_k1s, dma_k2s;                     // (the anchor's gains: at the start, and settled)
+static int dma_narrow(ardsp_tbd_t *tb, const uint16_t *s, int k, int64_t s0, int64_t t0, double T, int contig,
+                      uint16_t *buf, float *tt, int n, int cap, ardsp_dplan_t *pl) {
+    static int32_t ri[DMA_MAXS], ri2[DMA_MAXS], R[DMA_MAXS + 1]; static uint16_t b2[DMA_MAXS];
+    static int16_t cand[DMA_MAXS], act[DMA_MAXS], clo[DMA_MAXS], chi[DMA_MAXS], cpos[256], cdel[256]; static uint8_t ctyp[DMA_MAXS], ctp[256]; static float cdd[DMA_MAXS];
+    static int cnt_on = -1; if (cnt_on < 0) cnt_on = getenv("ARDSP_DMACOUNT") ? atoi(getenv("ARDSP_DMACOUNT")) : 1;
+    // (test hooks: ARDSP_DMATRUTH = rxbench RXB_TRUTH's file, each read's true holds: counts of what the count still gets
+    // wrong; ARDSP_DMAORACLE=1 the true decisions and hold times, 2 the same on the true times, 3 the true decisions on the count)
+    static int dtr = -1, orc; static FILE *tru; static int64_t orh_last = -1, orc_h = -1; static int64_t orh[DMA_MAXS], orh2[DMA_MAXS];
+    static uint64_t sl_p, sl_m, sl_fr, te_n, te_bad, te_bad2; static double te_s2;
+    if (dtr < 0) { tru = getenv("ARDSP_DMATRUTH") ? fopen(getenv("ARDSP_DMATRUTH"), "rb") : NULL; dtr = tru != NULL; orc = dtr && getenv("ARDSP_DMAORACLE") ? atoi(getenv("ARDSP_DMAORACLE")) : 0; }
+    if (!tb->nt_have || !contig) { tb->zr = tb->zi = 0; tb->xp = s[0] ^ 1; tb->psi = 0; tb->nt_have = 1; tb->hc_have = 0; tb->zrun = 0; if (!(tb->pr > 1.3 && tb->pr < 1.6)) tb->pr = 35.85 / T; }
+    const float ip = (float)(1.0 / tb->pr), cdue = cosf((float)M_PI * ip), cd2 = cdue * cdue, psi0 = tb->psi;
+    float zr = tb->zr, zi = tb->zi;
+    int havez = zr * zr + zi * zi > 0.04f, nrep = 0, non = 0, nca = 0, zrun = tb->zrun;
+    const int havez0 = havez; const float mu0 = havez ? (float)atan2_u(zi, zr) * (1.0f / 65536.0f) : 0;
+    const int n0 = n;
+    // ---- pass 1: the decisions. (a) the reads equal to the one before (and whether a long run of the off time ended
+    // since the equal read before); (b) the grid's decision on each of those, in order; (c) the kept samples, and the
+    // candidates for the count (the equal reads and the ends of runs of the off time, in order). (a) and (c) eight reads
+    // at a time where the eight have no zero (NEON: bit masks and table lookups; else read by read, as ARDSP_SCALAR)
+    static int16_t eqi[DMA_MAXS + 16], ngrp[DMA_MAXS / 8 + 2], hcp[DMA_MAXS]; static uint8_t eqh[DMA_MAXS + 16], gnz[DMA_MAXS / 8 + 2], gkm[DMA_MAXS / 8 + 2], drp[DMA_MAXS];
+    static uint8_t pc8[256], pcl[256][8], ctb[256][16];                 // (popcount; popcount of the lanes below; compaction shuffle)
+    if (!pc8[255]) for (int msk = 0; msk < 256; msk++) {
+        int o = 0;
+        for (int b = 0; b < 8; b++) { pcl[msk][b] = (uint8_t)o; if (msk >> b & 1) { ctb[msk][2 * o] = (uint8_t)(2 * b); ctb[msk][2 * o + 1] = (uint8_t)(2 * b + 1); o++; } }
+        for (int o2 = o; o2 < 8; o2++) ctb[msk][2 * o2] = ctb[msk][2 * o2 + 1] = 0xff;
+        pc8[msk] = (uint8_t)o;
+    }
+    const int ng = (k + 7) >> 3;
+    int ne = 0;
+    {
+        int zc = zrun, lf = 0, ne_ = 0, non_ = 0; uint16_t xp = tb->xp;
+        int16_t *restrict ei = eqi; uint8_t *restrict eh = eqh;
+        for (int gi = 0; gi < ng; gi++) {
+            const int i0 = gi << 3, i1 = i0 + 8 < k ? i0 + 8 : k;
+            unsigned nzm = 0;
+#ifdef V3_NEON
+            if (i1 - i0 == 8 && zc == 0) {
+                static const uint16_t bw[8] = {1, 2, 4, 8, 16, 32, 64, 128}, ln[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+                const uint16x8_t vb = vld1q_u16(bw), vx = vld1q_u16(s + i0), vp = vextq_u16(vdupq_n_u16(xp), vx, 7);
+                const uint16x8_t nz = vtstq_u16(vx, vx), eq = vandq_u16(vceqq_u16(vx, vp), nz);
+                if (vaddvq_u16(vandq_u16(nz, vb)) == 0xff) {              // (no zero: the equal reads' indices, compacted)
+                    const unsigned em = vaddvq_u16(vandq_u16(eq, vb)), c = pc8[em];
+                    const uint16x8_t li = vaddq_u16(vld1q_u16(ln), vdupq_n_u16((uint16_t)i0));
+                    vst1q_u16((uint16_t *)ei + ne_, vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(li), vld1q_u8(ctb[em]))));
+                    vst1_u8(eh + ne_, vdup_n_u8(0)); eh[ne_] = (uint8_t)lf;
+                    ne_ += (int)c; lf = c ? 0 : lf;
+                    non_ += 8; gnz[gi] = 0xff; xp = s[i1 - 1];
+                    continue;
+                }
+            }
+#endif
+            for (int i = i0; i < i1; i++) {
+                const uint16_t x = s[i];
+                const int nz = x != 0, eq = nz & (x == xp);
+                lf |= nz & (zc > 32); zc = nz ? 0 : zc + 1; xp = x;
+                ei[ne_] = (int16_t)i; eh[ne_] = (uint8_t)lf; ne_ += eq; lf &= !eq;
+                non_ += nz; nzm |= (unsigned)nz << (i - i0);
+            }
+            gnz[gi] = (uint8_t)nzm;
+        }
+        ne = ne_; non = non_;
+    }
+    nrep = ne;
+    DPROF(2, "p1a");
+    // (b): the grid's phase of each equal read first (independent), then the decisions in order
+    {
+        uint16_t *restrict ex = (uint16_t *)hcp;                          // (scratch: hcp is not used yet)
+        for (int e = 0; e < ne; e++) {
+            float psi = psi0 + (float)(eqi[e] + 1) * ip; psi -= floorf(psi);
+            ex[e] = (uint16_t)((unsigned)(int)(psi * 1024.0f) & 1023u);
+        }
+        memset(drp, 0, (size_t)k);
+        for (int e = 0; e < ne; e++) {
+            if (eqh[e]) { zr = zi = 0; }                                  // (a long run of the off time: the grid learnt again; the
+            const unsigned ix = ex[e];                                    // reads wander against the holds, a third of a hold in a few hundred)
+            const float c = CL[ix], sn = CL[(ix - 256u) & 1023u], z2 = zr * zr + zi * zi;
+            const float dt = c * zr + sn * zi;                            // |z| cos 2 pi (psi - mu)
+            // a repeat (dropped, and the grid learns from it) where due: cos 2 pi (psi - mu) > cos pi / p, which is negative
+            // (p is kept in 1.40 .. 1.50); a real pair of equal values (kept) where not, or no grid yet (|z| <= 0.2)
+            const int keep = (z2 > 0.04f) & (dt < 0) & (dt * dt >= cd2 * z2);
+            const float nzr = 0.875f * zr + 0.125f * c, nzi = 0.875f * zi + 0.125f * sn;
+            zr = keep ? zr : nzr; zi = keep ? zi : nzi;
+            drp[eqi[e]] = (uint8_t)!keep;
+        }
+    }
+    havez = zr * zr + zi * zi > 0.04f;
+    DPROF(3, "p1b");
+    // (c): the kept samples; for each group of eight its first sample and kept lanes; the ends of the off time's runs
+    int nh = 0, istop = k;                                                // (istop: the reads taken, short of k only at cap)
+    if (__builtin_expect(dtr, 0)) {                                       // (test: the true holds; the oracle's decisions. Read by read)
+        int e = 0;
+        for (int i = 0; i < k; i++) {
+            if (n >= cap) { istop = i; break; }
+            const uint16_t x = s[i]; int c = x ? 1 : 0;
+            if (e < ne && eqi[e] == i) { c = drp[i] ? 3 : 2; e++; }
+            int keep = c == 1 || c == 2;
+            const int t_ = fgetc(tru);
+            if (orc_h < 0) orc_h = (int64_t)floor((tb->A + (double)(s0 + i - tb->S) * T) / 35.85); else if (t_ != EOF) orc_h += t_;
+            if (orc && t_ != EOF) keep = t_ != 0;
+            orh[n] = orc_h;
+            if (orc && !x) { buf[n] = 0; ri[n] = i; n += keep; continue; }   // (the oracle: the off time's holds as they were)
+            if (!c) { zrun++; continue; }
+            if (keep && zrun) {                                           // (the end of a run of the off time: the equal reads in it are its)
+                while (nca && cand[nca - 1] == n) nca--;
+                cand[nca] = (int16_t)n; ctyp[nca++] = 3; zrun = 0;
+            }
+            cand[nca] = (int16_t)n; ctyp[nca] = (uint8_t)(c == 3 ? 1 : 2); nca += c >= 2;
+            buf[n] = x; ri[n] = i; n += keep;
+        }
+    } else {
+        uint16_t *restrict bo = buf; int32_t *restrict ro = ri;
+        for (int gi = 0; gi < ng; gi++) {
+            const int i0 = gi << 3, i1 = i0 + 8 < k ? i0 + 8 : k;
+            ngrp[gi] = (int16_t)n;
+            if (gnz[gi] == 0xff && !zrun && i1 - i0 == 8 && n + 8 <= cap) {
+#ifdef V3_NEON
+                static const uint16_t ln[8] = {0, 1, 2, 3, 4, 5, 6, 7}; static const uint8_t bw8[8] = {1, 2, 4, 8, 16, 32, 64, 128};
+                const unsigned km = 0xffu & ~(unsigned)vaddv_u8(vand_u8(vtst_u8(vld1_u8(drp + i0), vld1_u8(drp + i0)), vld1_u8(bw8)));
+                const uint8x16_t sh = vld1q_u8(ctb[km]);
+                vst1q_u16(bo + n, vreinterpretq_u16_u8(vqtbl1q_u8(vld1q_u8((const uint8_t *)(s + i0)), sh)));
+                const uint16x8_t li = vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(vld1q_u16(ln)), sh));
+                const int32x4_t base = vdupq_n_s32(i0);
+                vst1q_s32(ro + n, vaddq_s32(base, vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(li)))));
+                vst1q_s32(ro + n + 4, vaddq_s32(base, vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(li)))));
+#else
+                unsigned km = 0; for (int b = 0; b < 8; b++) km |= (unsigned)!drp[i0 + b] << b;
+                { int o = n; for (int b = 0; b < 8; b++) { bo[o] = s[i0 + b]; ro[o] = i0 + b; o += km >> b & 1; } }
+#endif
+                gkm[gi] = (uint8_t)km; n += pc8[km];
+                continue;
+            }
+            unsigned km = 0;
+            for (int i = i0; i < i1; i++) {
+                if (n >= cap) { istop = i; break; }
+                const uint16_t x = s[i];
+                if (!x) { zrun++; continue; }
+                const int keep = !drp[i];
+                if (keep && zrun) { hcp[nh++] = (int16_t)n; zrun = 0; }   // (the end of a run of the off time)
+                bo[n] = x; ro[n] = i; n += keep; km |= (unsigned)keep << (i - i0);
+            }
+            gkm[gi] = (uint8_t)km;
+            if (istop < k) break;
+        }
+        // the candidates in order: each equal read at the sample it went to (kept: its own; dropped: the next), each end
+        // of the off time at its first sample; an equal read at the same sample as an end of the off time is that end's
+        int h = 0, e0 = 0;
+        if (nh == 0 && istop == k) {                                     // (no end of the off time: the equal reads only)
+            for (; e0 < ne; e0++) {
+                const int i = eqi[e0], gi = i >> 3, b = i & 7, km = gkm[gi];
+                cand[nca + e0] = (int16_t)(ngrp[gi] + pcl[km][b]); ctyp[nca + e0] = (uint8_t)(1 + (km >> b & 1));
+            }
+            nca += ne;
+        }
+        for (int e = e0; e < ne; e++) {
+            const int i = eqi[e]; if (i >= istop) break;
+            const int gi = i >> 3, b = i & 7, km = gkm[gi], p = ngrp[gi] + pcl[km][b];
+            while (h < nh && hcp[h] <= p) { while (nca && cand[nca - 1] == hcp[h]) nca--; cand[nca] = hcp[h++]; ctyp[nca++] = 3; }
+            if (h > 0 && hcp[h - 1] == p) continue;
+            cand[nca] = (int16_t)p; ctyp[nca++] = (uint8_t)((km >> b & 1) ? 2 : 1);
+        }
+        for (; h < nh; h++) { while (nca && cand[nca - 1] == hcp[h]) nca--; cand[nca] = hcp[h]; ctyp[nca++] = 3; }
+    }
+    tb->zr = zr; tb->zi = zi; tb->xp = s[k - 1]; tb->zrun = zrun;
+    { float psi = psi0 + (float)k * ip; tb->psi = psi - floorf(psi); }
+    const float mu = havez ? (float)atan2_u(zi, zr) * (1.0f / 65536.0f) : 0;
+    // p: the repeats' phase mu drifts by (1/p_true - 1/p) a read; followed as a loop (gain 1/4 a frame). (The share of
+    // repeats would say it too, but a carrier near the LO repeats by itself, and that biases it.)
+    if (havez0 && havez && k > 1000) {
+        float dmu = mu - mu0; dmu -= floorf(dmu + 0.5f);
+        const double ipn = 1.0 / tb->pr + 0.25 * (double)dmu / (double)k, pm = 1.0 / ipn;
+        if (pm > 1.40 && pm < 1.50) tb->pr = pm;
+    } else if (non > 1000 && !havez0) { const double rf = (double)nrep / non, pm = 1.0 / (1.0 - rf); if (pm > 1.40 && pm < 1.50) tb->pr += 0.05 * (pm - tb->pr); }
+    DPROF(11, "plan pass 1");
+    // ---- the count: the reads' offsets from it (the pre tail's again, on this frame's time base)
+    const double tbase = tb->A + (double)(s0 - tb->S) * T - 0.5 * T - (double)t0;   // (kept read i: its hold began about tbase + i T)
+    if (!(tb->Th > 30 && tb->Th < 42) || n - n0 < 2 * DMA_W) tb->hc_have = 0;
+    if (!tb->hc_have) tb->Th = tb->pr * T;
+    const double Th = tb->Th; const float Thf = (float)Th;
+    for (int j = 0; j < n0; j++) ri[j] = (int32_t)(tb->pre_i[64 - n0 + j] - s0);
+    double tc = tb->tcn - (double)t0;
+    if (!tb->hc_have) {
+        double sm = 0; for (int j = n0; j < n; j++) sm += T * ri[j] - Th * (j - n0);
+        tc = tbase + (n > n0 ? sm / (n - n0) : 0);
+    }
+    // kept sample j's offset from the count: rho_j = c0 + T ri_j - Th j. Their sums from the running sum of the read
+    // indices, exact (R_j = ri_0 + .. + ri_(j-1)): DMA_SR(a, b), the offsets of samples a .. b-1 summed
+    const double c0 = tbase - tc + Th * n0;
+    { int32_t a = 0; R[0] = 0; for (int j = 0; j < n; j++) { a += ri[j]; R[j + 1] = a; } }
+#define DMA_SR(a, b) ((double)((b) - (a)) * c0 + T * (double)(R[b] - R[a]) - 0.5 * Th * ((double)(b) * (double)((b) - 1) - (double)(a) * (double)((a) - 1)))
+    int ncor = 0;
+    if (cnt_on && orc != 1 && orc != 2 && n - n0 >= 2 * DMA_W) {
+        // the step at each sample: mean offset of the DMA_W after it less that of the DMA_W before (where both fit; then
+        // T (R_(p+W) + R_(p-W) - 2 R_p) / W - Th W)
+        const int lo0 = tb->hc_have ? 0 : n0;                            // (the pre tail's offsets: on this count only if it went on)
+        const float dW = (float)(T / DMA_W), thW = (float)(Th * DMA_W);
+        DPROF(21, "steps S/D");
+        // (the end of a run of the off time: its windows stop at the next run's either side, as few as one sample: two
+        // runs close together would otherwise share their holds)
+        int na = 0, hprev = lo0; const float on = 0.4f * Thf;
+        for (int c = 0; c < nca; c++) {
+            const int p = cand[c], ty = ctyp[c];
+            if (__builtin_expect(ty != 3 && p >= lo0 + DMA_W && p + DMA_W <= n, 1)) {   // (most: as below, without branches)
+                const float d0 = dW * (float)(R[p + DMA_W] + R[p - DMA_W] - 2 * R[p]) - thW;
+                act[na] = (int16_t)c; clo[na] = (int16_t)(p - DMA_W); chi[na] = (int16_t)(p + DMA_W); cdd[na] = d0;
+                na += ty == 2 ? d0 < -on : d0 > on;
+                continue;
+            }
+            float dd; int lo = p - DMA_W > lo0 ? p - DMA_W : lo0, hi = p + DMA_W < n ? p + DMA_W : n;
+            if (ctyp[c] == 3) {
+                int hn = n; for (int c2 = c + 1; c2 < nca; c2++) if (ctyp[c2] == 3) { hn = cand[c2]; break; }
+                if (lo < hprev) lo = hprev;
+                if (hi > hn) hi = hn;
+                hprev = p;
+                if (p - lo < 1 || hi - p < 1) continue;
+                dd = (float)(DMA_SR(p, hi) / (hi - p) - DMA_SR(lo, p) / (p - lo));
+            } else if (p >= lo0 + DMA_W && p + DMA_W <= n) dd = dW * (float)(R[p + DMA_W] + R[p - DMA_W] - 2 * R[p]) - thW;
+            else {
+                if (p - lo < 4 || hi - p < 4) continue;
+                dd = (float)(DMA_SR(p, hi) / (hi - p) - DMA_SR(lo, p) / (p - lo));
+            }
+            if (ctyp[c] == 2 ? dd < -on : dd > on) { act[na] = (int16_t)c; clo[na] = (int16_t)lo; chi[na] = (int16_t)hi; cdd[na++] = dd; }
+        }
+        DPROF(22, "steps cand");
+        // largest first, in whole holds; its share in the neighbours' steps taken out
+        for (int it = 0; it < 256 && ncor < 256 && na; it++) {
+            int bi = -1; float bv = 0.5f * Thf;
+            for (int a2 = 0; a2 < na; a2++) { const float dd = ctyp[act[a2]] == 2 ? -cdd[a2] : cdd[a2]; if (dd > bv) { bv = dd; bi = a2; } }
+            if (bi < 0) break;
+            const int c = act[bi], p = cand[c];
+            int del = (int)floorf(cdd[bi] / Thf + 0.5f);
+            del = ctyp[c] == 1 ? (del > 1 ? 1 : del) : ctyp[c] == 2 ? -1 : (del > 1024 ? 1024 : del);   // (a dropped read hides one hold at most)
+            if (del <= 0 && ctyp[c] != 2) { cdd[bi] = 0; continue; }
+            int q = ncor++; while (q > 0 && cpos[q - 1] > p) { cpos[q] = cpos[q - 1]; ctp[q] = ctp[q - 1]; cdel[q] = cdel[q - 1]; q--; }
+            cpos[q] = (int16_t)p; ctp[q] = ctyp[c]; cdel[q] = (int16_t)del;
+            const float sh = -(float)del * Thf;
+            for (int a2 = 0; a2 < na; a2++) {
+                const int p2 = cand[act[a2]], lo = clo[a2], hi = chi[a2];
+                if (p >= hi || p <= lo) continue;
+                cdd[a2] += p >= p2 ? sh * (float)(hi - p) / (float)(hi - p2) : sh * (float)(p - lo) / (float)(p2 - lo);   // (R from p on / R all, L from p on)
+            }
+            cdd[bi] = 0;                                                 // (each candidate once: its read, or its run of the off time)
+        }
+    }
+    DPROF(12, "plan steps");
+    // ---- the corrections applied, in order (a value put back is the sample before, again; the off time's, zeros; a
+    // sample put in gets the offset of the one after it and a read index to match, for the next frame's pre tail)
+    double se = 0; int ns = 0, m = n;
+    if (!ncor) { se = DMA_SR(n0, n); ns = n - n0; }
+    else {
+        const int f0 = cpos[0]; double sh = 0; int jn = f0;
+        se = DMA_SR(n0, f0); ns = f0 - n0; m = f0;
+        for (int q = 0; q <= ncor; q++) {
+            const int p = q < ncor ? cpos[q] : n;
+            if (jn < p) {                                                 // (the samples up to the correction, shifted)
+                int len = p - jn; if (len > cap - m) len = cap - m;
+                if (len > 0) {
+                    memcpy(b2 + m, buf + jn, (size_t)len * sizeof *b2); memcpy(ri2 + m, ri + jn, (size_t)len * sizeof *ri2);
+                    if (dtr) memcpy(orh2 + m, orh + jn, (size_t)len * sizeof *orh2);
+                    se += DMA_SR(jn, jn + len) + sh * len; ns += len; m += len;
+                }
+                jn = p;
+            }
+            if (q == ncor) break;
+            const int dl = cdel[q];
+            sh -= dl * Th;
+            if (dl > 0) for (int a = 0; a < dl && m < cap; a++) {
+                const int pp = p < n ? p : n - 1;
+                b2[m] = ctp[q] == 3 || !m ? 0 : (m > f0 ? b2[m - 1] : buf[m - 1]); if (dtr) orh2[m] = -1;
+                ri2[m] = (int32_t)lrint((T * ri[pp] - Th * pp + sh + Th * m) / T); m++;
+            }
+            else if (ctp[q] == 2 && jn == p) jn = p + 1;                 // (a repeat kept: out)
+        }
+        memcpy(buf + f0, b2 + f0, (size_t)(m - f0) * sizeof *buf); memcpy(ri + f0, ri2 + f0, (size_t)(m - f0) * sizeof *ri);
+        if (dtr) memcpy(orh + f0, orh2 + f0, (size_t)(m - f0) * sizeof *orh);
+    }
+#undef DMA_SR
+    DPROF(23, "apply copy");
+    // (ri now: each sample's read index, for the pre tail; one put in has the read its count says)
+    if (zrun && cnt_on && orc != 1 && orc != 2 && ns) {
+        // the frame ends in the off time: its holds put in now (one in doubt left out: the next frame's first sample
+        // checks it), from the last read's time against the count, less the mean offset of the last samples
+        double eL = 0; int nl = 0;
+        for (int j = m - 1; j >= n0 && nl < DMA_W; j--) if (buf[j]) { eL += (double)(tbase + T * ri[j] - (tc + Th * (j - n0))); nl++; }
+        eL = nl ? eL / nl : 0;
+        const double x = (tbase + 0.5 * T + T * (k - 1) - (tc + Th * (m - 1 - n0) + eL)) / Th;
+        int mz = (int)floor(x - 0.3); if (mz < 0) mz = 0; if (mz > cap - m) mz = cap - m;
+        for (int a = 0; a < mz; a++) { buf[m] = 0; ri[m] = (int32_t)lrint((eL + tc + Th * (m - n0) - tbase) / T); if (dtr) orh[m] = -1; m++; }
+    }
+    n = m;
+    const int N = n - n0;
+    const double e = ns > 0 ? se / ns : 0;
+    // ---- the times: this frame on the count as it stands; the anchor then follows the mean offset (a type 2 loop)
+    pl->unif = 1; pl->tu0 = (float)(tc - (double)n0 * Th);
+    for (int i = 0; i < n; i++) tt[i] = pl->tu0 + (float)i * Thf;      // (the pre tail too: on the same count)
+    if (__builtin_expect(dtr, 0)) {
+        if (orc == 1 || orc == 2) {                                      // (oracle: the true holds' times)
+            for (int i = n0; i < n; i++) tt[i] = (float)((double)orh[i] * 35.85 - (double)t0);
+            if (orc == 1) { pl->tu0 = tt[n0] - (float)n0 * 35.85f; tb->Th = 35.85; for (int i = 0; i < n; i++) tt[i] = pl->tu0 + (float)i * 35.85f; } else pl->unif = 0;
+        } else {                                                         // (holds the count still misses (+) or counts twice (-); times off)
+            int64_t lh = orh_last, lj = -1; double mo = 0; int no = 0;
+            for (int j = n0; j < n; j++) if (orh[j] >= 0) {
+                if (lh >= 0) { const int64_t dd_ = (orh[j] - lh) - (j - (lj < 0 ? n0 - 1 : lj)); if (dd_ > 0) sl_p += (uint64_t)dd_; else sl_m += (uint64_t)-dd_; }
+                lh = orh[j]; lj = j; mo += tt[j] - ((double)orh[j] * 35.85 - (double)t0); no++;
+            }
+            orh_last = lh; sl_fr++; mo = no ? mo / no : 0;
+            for (int j = n0; j < n; j++) if (orh[j] >= 0) { const double er = tt[j] - ((double)orh[j] * 35.85 - (double)t0) - mo; te_n++; te_bad += fabs(er) > 18; te_bad2 += fabs(er) > 54; te_s2 += er * er; }
+            if ((s0 & 0xfffff) < (uint64_t)k && te_n)
+                fprintf(stderr, "count truth: %llu frames, holds missed %llu, counted twice %llu (a frame %.2f); times: off > Th/2 %.3f %%, > 1.5 Th %.3f %%, rms %.2f cycles\n",
+                        (unsigned long long)sl_fr, (unsigned long long)sl_p, (unsigned long long)sl_m, (double)(sl_p + sl_m) / sl_fr, 100.0 * te_bad / te_n, 100.0 * te_bad2 / te_n, sqrt(te_s2 / te_n));
+        }
+    }
+    double de = 0;
+    if (dma_k1 < 0) {
+        dma_k1 = 0.25; dma_k2 = 1.0 / 64; dma_k1s = getenv("ARDSP_DMAK1") ? atof(getenv("ARDSP_DMAK1")) : 1.0 / 8; dma_k2s = getenv("ARDSP_DMAK2") ? atof(getenv("ARDSP_DMAK2")) : 1.0 / 4096;
+    }
+    if (fabs(e) > 40 * Th) tb->hc_have = 0;
+    else {
+        // (a type 2 loop: fast for its first frames, to take up the hold period's first guess, then slow: the holds are
+        // rigid, so the frame's mean offset is mostly the reads' wander, which is not to reach the picture)
+        if (!tb->hc_have) tb->hc_age = 0;
+        const int ag = tb->hc_age++; const double k1 = ag < 32 ? dma_k1 : ag < 128 ? 0.5 * (dma_k1 + dma_k1s) : dma_k1s, k2 = ag < 32 ? dma_k2 : ag < 128 ? 0.25 * dma_k2 : dma_k2s;
+        de = k1 * e; tb->Th += k2 * e / (N > 0 ? N : 1); tb->hc_have = 1;
+    }
+    tb->tcn = tc + (double)N * Th + de + (double)t0;
+    { const int p = n < 64 ? n : 64; for (int i = 0; i < p; i++) tb->pre_i[64 - p + i] = s0 + ri[n - p + i]; }
+    if (!cnt_on) { pl->unif = 0; for (int i = n0; i < n; i++) tt[i] = (float)(tbase + T * ri[i]); }   // (ARDSP_DMACOUNT=0: the reads' own times)
+    static int dbg2 = -1; if (dbg2 < 0) dbg2 = getenv("ARDSP_DMADBG") && atoi(getenv("ARDSP_DMADBG")) >= 2;
+    if (dbg2) fprintf(stderr, "dma narrow: kept %d of %d, p %.4f, Th %.4f, offset %.1f cycles, corrections %d\n", N, k, tb->pr, Th, e, ncor);
+    tb->Tn = Th;
+    DPROF(13, "plan apply");
+    return n;
+}
+
+static int dma_tb_slow(void) { static int v = -1; if (v < 0) v = !getenv("ARDSP_DMATB") || atoi(getenv("ARDSP_DMATB")) != 0; return v; }
+int ardsp_dma_plan(ardsp_t *d, ardsp_tbd_t *tb, const ardsp_dmahdr_t *h, const uint16_t *s, ardsp_dplan_t *pl,
+                   uint16_t *buf, float *tt, int cap) {
+    DPROF0();
+    v3_rx_init();
+    if (v3_l5c == 0) { const char *e = getenv("ARDSP_L5"); v3_set_l5(e ? atof(e) : 0.85); v3_l5g = (float)(e ? atof(e) : 0.85); }
+    const int k = (int)h->k;
+    pl->n = 0; pl->m_pre = pl->m_main = 0; pl->fill = 0; pl->hold = 0; pl->unif = 0; pl->tu0 = 0;
+    if (h->flags & 4) { tb->have = 0; tb->npre = 0; return 0; }     // (error frame: the stream is over)
+    if (k < 32 || k > 4096) return 0;
+    // ---- time base: absolute sample index and radio time; t(s) = A + (s - S) T, A a smoothed anchor on the frame stamps
+    const int64_t s0 = dma_unwrap(&tb->s_hi, &tb->s_last, &tb->s_have, h->first);
+    const int64_t mc = dma_unwrap(&tb->mc_hi, &tb->mc_last, &tb->mc_have, h->mcycle);
+    const int64_t it = s0 + (int64_t)(uint32_t)(h->items - h->first);      // (items written, on the same 64-bit count)
+    int contig = tb->have && s0 == tb->s_next && !(h->flags & 8) && h->chain == tb->chain;
+    // (the stamps: mcycle is when `items` samples were written; the rate from consecutive stamps, smoothed; the anchor
+    // follows each stamp a quarter of the way: the stamps jitter by the packing's delay, the reads themselves wander)
+    if (!tb->have || tb->T < 15 || tb->T > 40) {
+        if (!(tb->T >= 15 && tb->T <= 40)) { tb->T = tb->T0 > 0 ? tb->T0 : 24.766; tb->c_abs = -1; }
+        tb->A = (double)mc; tb->S = it; tb->it_p = it; tb->mc_p = mc; tb->nst = 0;
+    } else if (tb->nst >= 16 && dma_tb_slow()) {
+        // (settled: a type 2 loop on the stamps, slow. The stamps jitter far more than the reads: on the owner's VTX
+        // (2026-12-04, sample path DMA from the menu) by 1063 cycles sd, in a swing of +-2000 every ~30 frames, while the
+        // reads were steady to 0.9 holds (32 cycles) a frame by the hold count. At a quarter a frame that swing went
+        // into the picture's time axis: the flywheel saw sync pulses tens of samples off and acquired afresh, a lock
+        // lost every few seconds (the live recording replayed: 9 fades and 4 lock losses in 0.75 s before, 1 and 1 now,
+        // the same as with the stamps replaced by a straight line). Now the anchor 1/128 a frame, the rate g1^2 / 4
+        // (critically damped); faster for its first frames. ARDSP_DMATB=0: the earlier smoothing; ARDSP_DMATBG: 1/g1.)
+        const int ag = tb->nst++; static double gs = -1; if (gs < 0) gs = getenv("ARDSP_DMATBG") ? atof(getenv("ARDSP_DMATBG")) : 128;
+        const double g1 = ag < 64 ? 1.0 / 16 : ag < 256 ? 1.0 / 64 : 1.0 / gs, g2 = g1 * g1 / 4;
+        const int64_t di = it - tb->S;
+        const double pred = tb->A + (double)di * tb->T, err = (double)mc - pred;
+        if (fabs(err) > 20000.0 || di > 4000000 || di <= 0) { tb->A = (double)mc; tb->nst = 0; }   // (a jump: start afresh)
+        else {
+            tb->A = pred + g1 * err;
+            const double Tn_ = tb->T + g2 * err / (double)di;
+            if (Tn_ >= 15 && Tn_ <= 40) tb->T = Tn_;
+        }
+        tb->S = it; tb->it_p = it; tb->mc_p = mc;
+    } else {
+        const int64_t di = it - tb->it_p;
+        if (di > 500 && di < 4000000) {
+            const double Tm = (double)(mc - tb->mc_p) / (double)di;
+            if (Tm >= 15 && Tm <= 40) { tb->T = tb->nst == 0 ? Tm : tb->nst < 4 ? 0.5 * (tb->T + Tm) : tb->T + 0.05 * (Tm - tb->T); tb->nst++; }
+        }
+        tb->it_p = it; tb->mc_p = mc;
+        const double pred = tb->A + (double)(it - tb->S) * tb->T, err = (double)mc - pred;
+        if (fabs(err) > 20000.0 || it - tb->S > 4000000 || it <= tb->S) tb->A = (double)mc;   // (a jump: start afresh)
+        else tb->A = pred + 0.25 * err;
+        tb->S = it;
+    }
+    const double T = tb->T;
+    pl->chain = h->chain & 1; pl->T = (float)T;
+    // ---- wide or narrow: the share of repeated values among the receiver-on reads
+    int nrep = 0, non = 0, i_ = 1;
+#ifdef V3_NEON
+    {   // (eight reads at a time: lane counts, at most k / 8 each)
+        uint16x8_t an = vdupq_n_u16(0), ar = vdupq_n_u16(0);
+        for (; i_ + 8 <= k; i_ += 8) {
+            const uint16x8_t x = vld1q_u16(s + i_), nz = vtstq_u16(x, x);
+            an = vsubq_u16(an, nz); ar = vsubq_u16(ar, vandq_u16(nz, vceqq_u16(x, vld1q_u16(s + i_ - 1))));
+        }
+        non = (int)vaddlvq_u16(an); nrep = (int)vaddlvq_u16(ar);
+    }
+#endif
+    for (int i = i_; i < k; i++) { const int nz = s[i] != 0; non += nz; nrep += nz & (s[i] == s[i - 1]); }
+    const int narrow = non > 200 && nrep * 100 > non * 15;
+    if (narrow != tb->narrow) contig = 0, tb->npre = 0;
+    tb->narrow = narrow; pl->wide = !narrow;
+    // ---- the frame's samples with their times (cycles from t0); first the kept tail of the frame before
+    int64_t t0 = (int64_t)floor(tb->A + (double)(s0 - tb->S) * T);
+    int n = 0;
+    if (contig && tb->npre > 0) {
+        for (int i = 0; i < tb->npre; i++) { buf[n] = tb->pre_s[i]; tt[n] = (float)(tb->pre_t[i] - (double)t0); n++; }
+    } else tb->npre = 0;
+    pl->npre = n;
+    if (!narrow) {
+        for (int i = 0; i < k && n < cap; i++) { buf[n] = s[i]; tt[n] = (float)((double)(s0 + i - tb->S) * T + tb->A - (double)t0); n++; }
+        tb->nt_have = 0;
+    } else { DPROF(10, "plan start"); n = dma_narrow(tb, s, k, s0, t0, T, contig, buf, tt, n, cap, pl); }
+    pl->n = n; pl->t0 = t0; pl->Tn = narrow ? (float)tb->Tn : V3_NATIVE_CYC;
+    {   // the native clock's phase the frames before found (a starting point for this one's; written back by the work)
+        const double cr = (double)tb->c_abs + (double)t0 * (7.0 / 125.0);
+        pl->c_prev = tb->c_abs >= 0 ? (float)(cr - floor(cr)) : 0.5f; pl->c_ok = 0; pl->c_out = &tb->c_abs;
+    }
+    tb->s_next = s0 + k; tb->chain = h->chain & 1; tb->have = 1;
+    {   // the tail for the next frame
+        const int p = n < DMA_PRE ? n : DMA_PRE;
+        for (int i = 0; i < p; i++) { tb->pre_s[i] = buf[n - p + i]; tb->pre_t[i] = (double)tt[n - p + i] + (double)t0; }
+        tb->npre = p;
+    }
+    if (n < 16) { pl->n = 0; return 0; }
+    // ---- level diagnostics, DC offset, sweep holes (from the new samples)
+    const double fr_cyc = (double)k * T;                                // (the frame's span; v3's frames: ~174.6k cycles)
+    const float al = (float)(fr_cyc / 174570.0);
+    // (the tracker's levels are circular with the period wrap_mhz: v3's is its mean step's 8.7 MHz; here the step's own
+    // alias, 11.2 MHz (two native samples, or one of the narrow codes' 11.16 MS/s), the window the values are put in)
+    { static float wr = -1; if (wr < 0) wr = getenv("ARDSP_DMAWRAP") ? (float)atof(getenv("ARDSP_DMAWRAP")) : V3_FS_MHZ / 2; d->unit_mhz = wr / 65536.0f; d->wrap_mhz = wr; }
+    float fr_amp = 0, fr_rip = -1;
+    {
+        int cl = 0, cnt = 0, dn = 0; float am = 0, si = 0, sq = 0, thr = 0.4f * d->amp; const float off = 0.25f * d->amp;
+        const int c = pl->chain;
+        for (int b = 0; b + 32 <= k; b += 32) {
+            int weak = 0;
+            for (int j = b + 5; j < b + 32; j += 10) {
+                const uint16_t x = s[j]; const int I = (int8_t)(x & 0xff), Q = (int8_t)(x >> 8), ai = abs(I), aq = abs(Q);
+                const float a = (ai > aq ? ai + 0.4f * aq : aq + 0.4f * ai);
+                cl += (ai >= 126 || aq >= 126); am += a; cnt++; weak += a < off;
+                if (x != s[j - 1] && a > thr) { si += I; sq += Q; dn++; }
+            }
+            // Sweep hole: as v3's six sampled stream lines (22 us) of no signal; nine (31 us) inside the broad pulses' lines
+            const int64_t tb_ = t0 + (int64_t)tt[pl->npre + (narrow ? 0 : b)];
+            if (weak == 3) {
+                if (d->hole_run++ == 0) d->hole_t0 = narrow ? (int64_t)(tb->A + (double)(s0 + b - tb->S) * T) : tb_;
+                if (d->hole_run == 16 && d->hole_qk < 8) { d->hole_qt[d->hole_qk] = d->hole_t0; d->hole_qn[d->hole_qk++] = 9; }
+            } else {
+                if (d->hole_run >= 11 && d->hole_run < 16 && d->hole_qk < 8) { d->hole_qt[d->hole_qk] = d->hole_t0; d->hole_qn[d->hole_qk++] = 6; }
+                d->hole_run = 0;
+            }
+        }
+        if (cnt) {
+            d->amp += 0.05f * al * (am / cnt - d->amp); d->clip += 0.05f * al * (100.0f * cl / cnt - d->clip);
+            d->amp_ch[c] += 0.05f * al * (am / cnt - d->amp_ch[c]);
+            if (dn > 50) { float *o = d->dcx[c]; o[0] += 0.02f * al * (si / dn - o[0]); o[1] += 0.02f * al * (sq / dn - o[1]); }
+            fr_amp = am / cnt;
+        }
+    }
+    DPROF(20, "plan levels");
+    const float al_fr = al;
+    {   // C/N from the envelope ripple, I/Q balance: as v3, over windows of 15 samples about as far apart as the CPU's reads
+        // (wide: every second read; narrow: the kept samples). One window in 60 samples (the reader's time: ~40 windows a
+        // frame, the ripple's spread the same; a frame's median from fewer)
+        // Without the fade hold (which needs each frame's ripple) every second frame only, its updates twice as large.
+        int hist[64] = {0}, tot = 0; const int st = narrow ? 1 : 2, c = pl->chain, cn_now = d->hold_ms > 0 || !(tb->cn_skip++ & 1);
+        const float al = d->hold_ms > 0 ? al_fr : 2 * al_fr;
+        const float qa = d->iqbal ? d->iq_a : 0, qb = d->iqbal ? d->iq_b : 0, oi = d->dcx[c][0], oq = d->dcx[c][1];
+        double sii = 0, sqq = 0, siq = 0; int sn = 0;
+        // (eight windows at a time: their samples gathered sixteen to a window, the sixteenth a pad, then the sums as
+        // plain loops the vectorizer takes)
+        for (int wb = cn_now ? pl->npre : n; wb + 15 * st <= n; ) {
+            float A1[128], A2[128], LI[128], LQ[128], LX[128]; uint8_t ZC[128]; uint16_t xb[128]; int nw = 0;
+            for (; nw < 8 && wb + 15 * st <= n; nw++, wb += 60 * st) {
+                for (int j = 0; j < 15; j++) xb[16 * nw + j] = buf[wb + j * st];
+                xb[16 * nw + 15] = 0;
+            }
+            for (int u = 0; u < 16 * nw; u++) {
+                const uint16_t x = xb[u]; const int ri = (int8_t)(x & 0xff), rq = (int8_t)(x >> 8);
+                const float mk = (u & 15) != 15;
+                const float I = (float)ri - oi, Q0 = (float)rq - oq, Q = Q0 + qa * Q0 + qb * I, a = sqrtf(I * I + Q * Q) * mk;
+                A1[u] = a; A2[u] = a * a; LI[u] = I * I * mk; LQ[u] = Q0 * Q0 * mk; LX[u] = I * Q0 * mk;
+                ZC[u] = (uint8_t)(((x == 0) | (ri >= 126) << 1 | (ri <= -126) << 1 | (rq >= 126) << 1 | (rq <= -126) << 1) & ((u & 15) != 15 ? 3 : 0));
+            }
+            for (int w = 0; w < nw; w++) {
+                float s1 = 0, s2 = 0, li = 0, lq = 0, lx = 0; unsigned zf = 0;
+                for (int j = 0; j < 16; j++) { const int u = 16 * w + j; s1 += A1[u]; s2 += A2[u]; li += LI[u]; lq += LQ[u]; lx += LX[u]; zf |= ZC[u]; }
+                const float mean = s1 * (1.0f / 15), var = s2 * (1.0f / 15) - mean * mean;
+                if ((zf & 1) || mean < 4) continue;
+                if (!(zf & 2) && mean > 0.6f * d->amp) { sii += li; sqq += lq; siq += lx; sn += 15; }
+                int b = (int)(sqrtf(var > 0 ? var : 0) / mean * 200.0f); if (b > 63) b = 63;
+                hist[b]++; tot++;
+            }
+        }
+        if (tot >= 20) {
+            int acc = 0, b = 0;
+            while (b < 63 && (acc += hist[b]) * 5 < tot) b++;
+            d->ripple += 0.02f * al * (((float)b + 0.5f) / 200.0f - d->ripple); fr_rip = ((float)b + 0.5f) / 200.0f;
+        }
+        if (d->iqbal == 2 && sn >= 300 && sqq > 0 && sii > 0) {
+            const double r = sii / sqq, x = siq / sqrt(sii * sqq);
+            if (r > 0.8 && r < 1.3 && x > -0.2 && x < 0.2) {
+                d->iq_r += 0.002 * al * (r - d->iq_r); d->iq_x += 0.002 * al * (x - d->iq_x);
+                const double g = sqrt(d->iq_r), cc = sqrt(1.0 - d->iq_x * d->iq_x);
+                d->iq_a = (float)(g / cc - 1.0); d->iq_b = (float)(-d->iq_x / cc);
+            }
+        }
+    }
+    DPROF(14, "plan C/N");
+    if (d->hold_ms > 0) {   // fade hold: as v3
+        if (d->amp_ref <= 0) d->amp_ref = fr_amp;
+        const int bad = fr_rip > v3_hold_rip || (fr_rip < 0 && fr_amp < 0.1f * d->amp_ref);
+        if (d->lev_init && bad && fr_amp < d->amp_ref * (float)pow(10.0, -v3_hold_db / 20.0)) {
+            d->hold_us += fr_cyc / 400.0; pl->hold = d->hold_us <= 1000.0 * d->hold_ms; d->held_frames += (uint64_t)pl->hold;
+        } else { d->hold_us = 0; if (!bad) d->amp_ref += 0.002f * al * (fr_amp - d->amp_ref); }
+    } else d->amp_ref = 0;
+    // ---- levels snapshot (the tracker may be moving them: ardsp_set_rxfilter), as v3
+    double Sc_; int32_t Ct_; int rf_pend, nar; double rf_dl;
+    for (;;) {
+        const int q0 = __atomic_load_n(&d->rf_seq, __ATOMIC_ACQUIRE);
+        if (q0 & 1) continue;
+        Sc_ = d->Sc; Ct_ = d->Ct; nar = d->narrow;
+        rf_pend = __atomic_load_n(&d->rf_gen, __ATOMIC_ACQUIRE) != __atomic_load_n(&d->rf_done, __ATOMIC_ACQUIRE);
+        rf_dl = rf_pend ? d->rf_dmhz : 0;
+        if (__atomic_load_n(&d->rf_seq, __ATOMIC_ACQUIRE) == q0) break;
+    }
+    { static int np = -1; if (np < 0) np = getenv("ARDSP_NPROFILE") ? atoi(getenv("ARDSP_NPROFILE")) != 0 : 1; nar = nar && np; }
+    pl->narrow = nar;
+    pl->lev_ok = d->lev_init && d->lev_good >= 60 && d->g > 0.8;
+    pl->g = (float)d->g; pl->vsmooth = d->vsmooth;
+    pl->qa = d->iqbal ? d->iq_a : 0; pl->qb = d->iqbal ? d->iq_b : 0;
+    pl->dI = d->dc_off ? 0 : d->dcx[pl->chain][0]; pl->dQ = d->dc_off ? 0 : d->dcx[pl->chain][1];
+    {   // the window each step's frequency is placed in (MHz, vt = LO - f): its top, from the sync tip with room for the
+        // sync edge's overshoot; before the levels, around the window centre the tracker's boot found (Ct)
+        const double G = d->g > 0.5 ? d->g : 1.8;
+        double top = pl->lev_ok ? Sc_ + 1.1 * G + 0.1 : Ct_ * (double)d->unit_mhz + 0.5 * d->wrap_mhz;
+        if (rf_pend) top += 0.5 * rf_dl;
+        pl->wtop = (float)top;
+    }
+    {   // reception options: as v3
+        const int wk = d->weak_assist, weak = v3_rx_weak(d);
+        d->lowsnr_now = weak;
+        pl->cr = v3_cr >= 0 ? v3_cr : 3;
+        static float ncr_rip = -1;
+        if (ncr_rip < 0) ncr_rip = (float)pow(10.0, -((getenv("ARDSP_NCR_CN") ? atof(getenv("ARDSP_NCR_CN")) : 10.5) + 3.0) / 20.0);
+        if (nar && v3_cr < 0 && !(d->ripple > ncr_rip)) pl->cr = 0;
+        const int l5on = v3_l5low_env ? v3_l5low_on : wk;
+        pl->lowcn = (pl->cr || l5on || d->nrauto || wk) && weak;
+        int l5x = l5on && pl->lowcn; d->weak_active = pl->lowcn;
+        static int nl5 = -1; if (nl5 < 0) nl5 = getenv("ARDSP_NLUMA") ? atoi(getenv("ARDSP_NLUMA")) : 1;
+        if (nar && (nl5 == 1 || (nl5 == 2 && weak))) l5x = 1;
+        // the luma filter for the fine grid (made again when the sharpness or the choice changes)
+        static float key[2][3] = {{-1, -1, -1}, {-1, -1, -1}}, tab[2][DMA_FL + 1];
+        const float a5 = l5x ? v3_l5low[0] : v3_l5a, b5 = l5x ? v3_l5low[1] : v3_l5b, c5 = l5x ? v3_l5low[2] : v3_l5c;
+        if (key[l5x][0] != a5 || key[l5x][1] != b5 || key[l5x][2] != c5) { dma_design(a5, b5, c5, tab[l5x]); key[l5x][0] = a5; key[l5x][1] = b5; key[l5x][2] = c5; }
+        memcpy(pl->fir, tab[l5x], sizeof pl->fir);
+    }
+    { float t = d->recgate * d->amp; pl->a2rec = t * t; }
+    pl->chroma = d->colour;
+    pl->fsc = d->pal ? 4.43361875 : 3.579545;
+    pl->palimg = d->pal && !d->legacy && (d->palcol & 4);
+    // ---- grid bookkeeping, as v3: the output continues exactly from the frame before; after a hole in the stream the
+    // missing stretch is filled with empty samples (pl->fill), so that line and field timing stay right
+    const double step = 400e6 / d->fs, hf = 0.5 * step;
+    const double margin = (DMA_FL + 4) * hf;                             // (the filters' reach on the fine grid)
+    const double tfirst = (double)tt[0] + margin + (pl->npre ? 0 : hf), tend = (double)tt[n - 1] - margin;
+    double tg = tb->gh ? tb->t_next : (double)t0 + tfirst;
+    {
+        const double need = ((double)t0 + tfirst - tg) / step;
+        // (time gone back: the grid past the first new sample. Not the first of the pre tail: in the narrow codes its
+        // span varies, 64 kept samples of a stretch of no signal are some 200 reads)
+        const double need_new = ((double)t0 + (double)tt[pl->npre] - tg) / step;
+        if (need > 840000.0 || need_new < -64.0) tg = (double)t0 + tfirst;
+        else if (need > 1024.0) { pl->fill = (int)need - 32; tg += (double)pl->fill * step; }
+    }
+    int m_pre = (int)ceil(((double)t0 + tfirst - tg) / step); if (m_pre < 0) m_pre = 0; if (m_pre > 8192) m_pre = 8192;
+    const double tr0 = tg + m_pre * step - (double)t0;
+    int m_main = (int)floor((tend - tr0) / step) + 1; if (m_main < 0) m_main = 0; if (m_main > 8192 - m_pre) m_main = 8192 - m_pre;
+    pl->m_pre = m_pre; pl->m_main = m_main; pl->tr0 = (float)tr0; pl->fstep = (float)step;
+    pl->sc0 = fmod(((double)t0 + tr0) * (pl->fsc / 400.0), 1.0);          // subcarrier phase (turns) at the first output sample
+    // sweep holes found above: their place in the field (ardsp_hole), with v3's rule for the broad pulses
+    for (int q = 0; q < d->hole_qk; q++) {
+        const int64_t ht = d->hole_qt[q];
+        if (ht - d->hole_last <= 800000) continue;
+        int valid = 0; float pos = 0;
+        const double e = ((double)(ht - t0) - tr0) / step + (double)d->w_n + pl->fill + m_pre;
+        if (d->state == ST_TRACK && d->vlock && d->line_len > 100) {
+            const double ll = d->line_len;
+            const int base = (d->pal ? 312 : 262); int len0 = base + (d->pub_tg & 1), len1 = 2 * base + 1 - len0;
+            double p = (e - d->pub_ls) / ll + d->pub_fl;
+            for (int it2 = 0; it2 < 4 && p >= len0; it2++) { p -= len0; const int t_ = len0; len0 = len1; len1 = t_; }
+            if (p < 0) p += len1;
+            if (p >= 0 && p < base + 1) { pos = (float)p; valid = 1; }
+        }
+        if (valid && pos >= 2.0f && pos < 7.0f && d->hole_qn[q] < 9) continue;
+        d->hole_last = ht; d->hole_pos = e;
+        d->hole_fl = pos; d->hole_valid = valid; d->hole_cnt++;
+    }
+    d->hole_qk = 0;
+    if (d->state == ST_TRACK && d->line_len > 100) {
+        const int steady = d->pll_fast == 0 && d->pll_age > 400;
+        d->lt_t = (double)t0 + tr0 + (d->pub_ls - ((double)d->w_n + pl->fill + m_pre)) * step;
+        d->lt_per = d->line_len * step; d->lt_fl = steady && d->vlock ? d->pub_fl : -1; d->lt_n++;
+    } else d->lt_fl = -2;
+    tb->t_next = tg + (m_pre + m_main) * step; tb->gh = 1;
+    DPROF(15, "plan rest");
+    return m_pre + m_main;
+}
+
+// wide: the native-sample count k of each step (1 or 2) and the native samples' times.
+// A read at time t (cycles) holds native sample floor(7 t / 125 + c); the reads' times are known only to a few cycles
+// (the time base is a line through the frame stamps, the reads themselves wander by bus arbitration), so c is found
+// from the data and followed as it wanders. Each step whose two candidate frequencies (k = 1: angle x 22.4 MHz; k = 2:
+// x 11.2, on the alias nearest the step before) differ enough tells its own k against the step before's frequency
+// (wrong on ~2 % of the told steps in clean picture: edges); a told k puts c in an interval (k = 2 exactly when
+// frac(7 t / 125 + c) of the step's earlier read lies within 2 - r of 1, r = native samples per read). c is the
+// intersection of the recent intervals, each widened by DMA_DRIFT per read for the wander; forward and backward over
+// the frame, the two intersected (an interval does not count twice by being in both). Three told steps in a row that
+// do not fit start afresh from the last one (a step of the timing).
+#define DMA_DRIFT 0.012f
+static void dma_kvote(struct ardsp_dscratch *sc, const ardsp_dplan_t *pl, int n) {
+    const float *th = sc->th; const float r7 = 7.0f / 125.0f;
+    uint8_t *dv = sc->dv;
+    {   // told steps: k where its two candidates differ enough, against the step before's frequency (decision feedback)
+        float fref = 0; int have = 0; const float P2 = V3_FS_MHZ / 2;
+        dv[0] = 0;
+        for (int i = 1; i < n; i++) {
+            dv[i] = 0;
+            if (!sc->stv[i]) { have = 0; continue; }
+            const float f1 = th[i] * V3_FS_MHZ;                         // k = 1 (turns -0.5 .. 0.5: the one alias in 22.4 MHz)
+            if (!have) { fref = f1; have = 1; continue; }               // (no reference: the first step after a gap)
+            float f2 = th[i] * P2; f2 += P2 * floorf((fref - f2) / P2 + 0.5f);   // k = 2, nearest alias to the reference
+            const float d1 = fabsf(f1 - fref), d2 = fabsf(f2 - fref);
+            if (fabsf(d1 - d2) > 0.9f && (d1 < 1.6f || d2 < 1.6f)) { dv[i] = d1 < d2 ? 1 : 2; const float m = fabsf(d1 - d2) * 10.0f; sc->dm[i] = (uint8_t)(m > 255 ? 255 : m); }
+            fref = d1 < d2 ? f1 : f2;
+        }
+    }
+    float *lo_f = sc->pr, *hi_f = sc->pi;                               // (scratch: the forward pass's interval per read)
+    const float c0 = pl->c_prev;
+    float lo = pl->c_ok ? c0 - 0.25f : c0 - 0.5f, hi = pl->c_ok ? c0 + 0.25f : c0 + 0.5f; int conf = 0;
+    lo_f[0] = lo; hi_f[0] = hi;
+    for (int i = 1; i < n; i++) {
+        lo -= DMA_DRIFT; hi += DMA_DRIFT;
+        if (hi - lo > 1.0f) { const float m = 0.5f * (lo + hi); lo = m - 0.5f; hi = m + 0.5f; }
+        if (dv[i]) {
+            const float p = sc->tau[i - 1] * r7, lim = 2.0f - (sc->tau[i] - sc->tau[i - 1]) * r7;
+            float a = dv[i] == 2 ? lim - p : -p, b = dv[i] == 2 ? 1.0f - p : lim - p;
+            const float sh = floorf(0.5f * (lo + hi) - 0.5f * (a + b) + 0.5f); a += sh; b += sh;
+            const float nl = a > lo ? a : lo, nh = b < hi ? b : hi;
+            if (nl <= nh) { lo = nl; hi = nh; conf = 0; }
+            else if (++conf >= 3) { lo = a; hi = b; conf = 0; }
+        }
+        lo_f[i] = lo; hi_f[i] = hi;
+    }
+    // backward, intersected with the forward pass: c per read (the middle of what both allow)
+    float *cr = sc->pw;
+    {
+        float bl = lo, bh = hi; int bc = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            float l = lo_f[i] > bl ? lo_f[i] : bl, hh = hi_f[i] < bh ? hi_f[i] : bh;
+            if (l > hh) {                                               // (the two disagree: the shift that brings them nearest)
+                const float s = floorf(0.5f * (lo_f[i] + hi_f[i]) - 0.5f * (bl + bh) + 0.5f);
+                l = lo_f[i] - s > bl ? lo_f[i] - s : bl; hh = hi_f[i] - s < bh ? hi_f[i] - s : bh;
+                if (l > hh) { l = hh = 0.25f * (lo_f[i] + hi_f[i] - 2 * s + bl + bh); }
+            }
+            cr[i] = 0.5f * (l + hh);
+            if (i == 0) break;
+            bl -= DMA_DRIFT; bh += DMA_DRIFT;
+            if (bh - bl > 1.0f) { const float m = 0.5f * (bl + bh); bl = m - 0.5f; bh = m + 0.5f; }
+            if (dv[i]) {
+                const float p = sc->tau[i - 1] * r7, lim = 2.0f - (sc->tau[i] - sc->tau[i - 1]) * r7;
+                float a = dv[i] == 2 ? lim - p : -p, b = dv[i] == 2 ? 1.0f - p : lim - p;
+                const float sh = floorf(0.5f * (bl + bh) - 0.5f * (a + b) + 0.5f); a += sh; b += sh;
+                const float nl = a > bl ? a : bl, nh = b < bh ? b : bh;
+                if (nl <= nh) { bl = nl; bh = nh; bc = 0; }
+                else if (++bc >= 3) { bl = a; bh = b; bc = 0; }
+            }
+        }
+    }
+    // (c for the next frame: the last read's, in absolute time)
+    if (pl->c_out) { const double ca = (double)cr[n - 1] - (double)pl->t0 * (7.0 / 125.0); *pl->c_out = (float)(ca - floor(ca)); }
+    // native index of every read: floor(p + c), never fewer or more native samples a step than the read rate allows
+    const double r = (double)pl->T * (7.0 / 125.0); const int kmin = r < 1.001 ? 1 : (int)floor(r + 1e-3), kmax = (int)ceil(r - 1e-3) > kmin ? (int)ceil(r - 1e-3) : kmin;
+    for (int i = 0; i < n; i++) {
+        double x = floor((double)sc->tau[i] * (7.0 / 125.0) + (double)cr[i]);
+        if (i) { if (x < sc->ph[i - 1] + kmin) x = sc->ph[i - 1] + kmin; else if (x > sc->ph[i - 1] + kmax) x = sc->ph[i - 1] + kmax; }
+        sc->ph[i] = x;
+    }
+    // a step told clearly enough keeps its own k where c says otherwise (the read's own timing jitter, which c cannot
+    // follow read by read): it moves that read's native index (and only it, so the next step's k changes the other way)
+    static float told = -1; if (told < 0) told = getenv("ARDSP_DMATOLD") ? (float)atof(getenv("ARDSP_DMATOLD")) : 2.0f;
+    for (int i = 1; i + 1 < n; i++) {
+        if (!dv[i] || (float)sc->dm[i] < told * 10.0f) continue;
+        const int k = (int)(sc->ph[i] - sc->ph[i - 1]);
+        if (k == dv[i] || dv[i] < kmin || dv[i] > kmax) continue;
+        const double x = sc->ph[i - 1] + dv[i];
+        if (x + kmin <= sc->ph[i + 1] && x + kmax >= sc->ph[i + 1]) sc->ph[i] = x;   // (only where the next step stays possible)
+    }
+    sc->kk[0] = 1;
+    for (int i = 1; i < n; i++) { const int kx = (int)(sc->ph[i] - sc->ph[i - 1]); sc->kk[i] = (uint8_t)(kx < 0 ? 0 : kx > 7 ? 7 : kx); }
+    // the native sample's time: its index back to cycles (c taken out), plus the mean read lag
+    for (int i = 0; i < n; i++) sc->tau[i] = (float)((sc->ph[i] - (double)cr[i]) * (125.0 / 7.0)) + DMA_WOFF;
+}
+
+// angle of (x, y) in turns, whole arrays: atan2_u's polynomial in float, written for the vectorizer (NEON on the box)
+static void dma_angles(const float *restrict y, const float *restrict x, float *restrict out, int n) {
+    for (int i = 0; i < n; i++) {
+        const float xx = x[i], yy = y[i], ax = fabsf(xx), ay = fabsf(yy);
+        const float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
+        const float q = mn / (mx + 1e-30f), s = q * q;
+        float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * q + q;
+        r = ay > ax ? 1.57079637f - r : r;
+        r = xx < 0 ? 3.14159274f - r : r;
+        r = yy < 0 ? -r : r;
+        out[i] = r * (float)(0.5 / M_PI);
+    }
+}
+// click repair (ARDSP_CR=3, as v3 pass 3b): a step far from the median of the up to four steps around it (two before,
+// already repaired, two after) takes the alias nearest that median, if within ARDSP_CR_NEAR of it. P: the alias (MHz) of
+// every step (Pc > 0), or of each step from its duration (Pc = 0). (Far from the median is far from one of the steps
+// too, so v3's test "far from any" is not made first.)
+static void dma_click(struct ardsp_dscratch *sc, int n, float Pc) {
+    float *restrict f = sc->f; const uint8_t *restrict stv = sc->stv;
+    const float big = v3_cr_big, near = v3_cr_near;
+    for (int q = 1; q < n; q++) {
+        if (!stv[q]) continue;
+        const int va = q - 2 >= 1 && stv[q - 2], vb = stv[q - 1], vc = q + 1 < n && stv[q + 1], vd = q + 2 < n && stv[q + 2];
+        float pr;
+        if (va & vb & vc & vd) {                                        // (the usual case: the median of four, no sort)
+            const float a = f[q - 2], b = f[q - 1], c = f[q + 1], d = f[q + 2];
+            const float lo1 = a < b ? a : b, hi1 = a < b ? b : a, lo2 = c < d ? c : d, hi2 = c < d ? d : c;
+            const float mn = lo1 < lo2 ? lo1 : lo2, mx = hi1 > hi2 ? hi1 : hi2;
+            pr = 0.5f * (a + b + c + d - mn - mx);
+        } else {
+            float v[4]; int nv = 0;
+            if (va) v[nv++] = f[q - 2];
+            if (q - 1 >= 1 && vb) v[nv++] = f[q - 1];
+            if (vc) v[nv++] = f[q + 1];
+            if (vd) v[nv++] = f[q + 2];
+            if (nv < 2) continue;
+            for (int a_ = 1; a_ < nv; a_++) { const float t = v[a_]; int b_ = a_ - 1; while (b_ >= 0 && v[b_] > t) { v[b_ + 1] = v[b_]; b_--; } v[b_ + 1] = t; }
+            pr = nv & 1 ? v[nv >> 1] : 0.5f * (v[(nv >> 1) - 1] + v[nv >> 1]);
+        }
+        const float P = Pc > 0 ? Pc : 400.0f / (sc->tau[q] - sc->tau[q - 1]), x = f[q], dv_ = x - pr;
+        if (fabsf(dv_) <= big * P) continue;
+        const float alt = x - P * floorf(dv_ / P + 0.5f);
+        if (fabsf(alt - pr) < near * P) f[q] = alt;
+    }
+}
+
+// the same for the narrow samples (one alias P): first, for every sample, the usual case (four valid neighbours) from
+// the values as they came, and whether the sample is that far from them; then in order, as above, with that where no
+// neighbour before was just changed
+static void dma_click_n(struct ardsp_dscratch *sc, int n, float P) {
+    float *restrict f = sc->f, *restrict pm = sc->re; uint8_t *restrict far_ = sc->kk; const uint8_t *restrict stv = sc->stv;
+    const float bigP = v3_cr_big * P, nearP = v3_cr_near * P;
+    for (int q = 2; q + 2 < n; q++) {
+        const float a = f[q - 2], b = f[q - 1], c = f[q + 1], d = f[q + 2];
+        const float lo1 = a < b ? a : b, hi1 = a < b ? b : a, lo2 = c < d ? c : d, hi2 = c < d ? d : c;
+        const float mn = lo1 < lo2 ? lo1 : lo2, mx = hi1 > hi2 ? hi1 : hi2, pr = 0.5f * (a + b + c + d - mn - mx);
+        pm[q] = pr; far_[q] = (uint8_t)(fabsf(f[q] - pr) > bigP);
+    }
+    int lm = -8;                                                         // (the last sample changed)
+    for (int q = 1; q < n; q++) {
+        if (!stv[q]) continue;
+        const int va = q - 2 >= 1 && stv[q - 2], vb = stv[q - 1], vc = q + 1 < n && stv[q + 1], vd = q + 2 < n && stv[q + 2];
+        float pr;
+        if (va & vb & vc & vd) {
+            if (q - lm > 2) { if (!far_[q]) continue; pr = pm[q]; }
+            else {
+                const float a = f[q - 2], b = f[q - 1], c = f[q + 1], d = f[q + 2];
+                const float lo1 = a < b ? a : b, hi1 = a < b ? b : a, lo2 = c < d ? c : d, hi2 = c < d ? d : c;
+                const float mn = lo1 < lo2 ? lo1 : lo2, mx = hi1 > hi2 ? hi1 : hi2;
+                pr = 0.5f * (a + b + c + d - mn - mx);
+            }
+        } else {
+            float v[4]; int nv = 0;
+            if (va) v[nv++] = f[q - 2];
+            if (q - 1 >= 1 && vb) v[nv++] = f[q - 1];
+            if (vc) v[nv++] = f[q + 1];
+            if (vd) v[nv++] = f[q + 2];
+            if (nv < 2) continue;
+            for (int a_ = 1; a_ < nv; a_++) { const float t = v[a_]; int b_ = a_ - 1; while (b_ >= 0 && v[b_] > t) { v[b_ + 1] = v[b_]; b_--; } v[b_ + 1] = t; }
+            pr = nv & 1 ? v[nv >> 1] : 0.5f * (v[(nv >> 1) - 1] + v[nv >> 1]);
+        }
+        const float x = f[q], dv_ = x - pr;
+        if (fabsf(dv_) <= bigP) continue;
+        const float alt = x - P * floorf(dv_ / P + 0.5f);
+        if (fabsf(alt - pr) < nearP) { f[q] = alt; lm = q; }
+    }
+}
+
+// the receiver's off time and its recovery (as v3, in time): v[i] = 0 for the samples not to be used
+static void dma_valid(struct ardsp_dscratch *sc, int n, float a2rec, int nlow, int ngood, int nback) {
+    uint8_t *restrict v = sc->v; const float *restrict a2 = sc->a2; const float a2off = 0.5f * a2rec;
+    if (!(a2rec > 0)) { memset(v, 1, (size_t)n); return; }
+    int strong = 0, lowrun = 0, good = 0; const int nn = n < 12 ? n : 12;
+    for (int j = 0; j < nn; j++) strong += a2[j] > a2rec;
+    int rec = strong < 5;
+    for (int i = 0; i < n; i++) {
+        const float p = a2[i]; int vi = 1;
+        if (p < a2off) {
+            if (++lowrun == nlow) { rec = 1; good = 0; for (int bk = 1; bk <= nback && i - bk >= 0; bk++) v[i - bk] = 0; }
+        } else lowrun = 0;
+        if (rec) { if (p > a2rec) { if (++good >= ngood) rec = 0; } else good = 0; vi = 0; }
+        v[i] = (uint8_t)vi;
+    }
+}
+// atan2 (turns) of one step's phase advance, as dma_angles
+static inline float dma_turns(float yy, float xx) {
+    const float ax = fabsf(xx), ay = fabsf(yy), mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
+    const float q = mn / (mx + 1e-30f), s = q * q;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * q + q;
+    r = ay > ax ? 1.57079637f - r : r;
+    r = xx < 0 ? 3.14159274f - r : r;
+    r = yy < 0 ? -r : r;
+    return r * (float)(0.5 / M_PI);
+}
+// The tail, from the fine grid to the output, in chunks of DMA_CM output samples: everything a chunk needs (its fine
+// samples and DMA_CR either side) stays in the first-level cache (32 KB on the box's cores: passes over whole frames
+// ran at the speed of the shared cache). Narrow: the fine samples are made here too, from the uniform samples.
+#ifndef DMA_CM
+#define DMA_CM 192
+#endif
+#define DMA_CR 12
+#define DMA_CN (2 * DMA_CM + 2 * DMA_CR + 1)
+int ardsp_dma_work(ardsp_dscratch_t *sc, const ardsp_dplan_t *pl, const uint16_t *buf, const float *tt, ardsp_smp_t *restrict out) {
+    static const ardsp_smp_t none = {0, 0, 0, 0, 0, 0, 0};
+    const int n = pl->n, M = pl->m_pre + pl->m_main;
+    if (pl->hold || n < 16) { for (int m = 0; m < M; m++) out[m] = none; return M; }
+    const int J0 = DMA_FL + 4, NF = 2 * (M - pl->m_pre) + 2 * J0 + 1;
+    if (NF > DMA_NF) return 0;
+    DPROF0();
+    const float rate = pl->wide ? 400.0f / pl->T : 400.0f / pl->Tn;   // (MS/s of the samples)
+    const int nlow = (int)lrintf(0.69f * rate), ngood = (int)lrintf(1.84f * rate), nback = (int)lrintf(0.92f * rate);
+    const float dI = pl->dI, dQ = pl->dQ, qa = pl->qa, qb = pl->qb;
+    const float h = 0.5f * pl->fstep;                                    // (fine grid: twice the output rate)
+    const float Th = pl->Tn, P = 400.0f / Th;
+    if (!pl->wide) {
+        // ---- narrow: power and frequency of every step in one pass (the phase advance on the one alias P, inside the
+        // window [wtop - P, wtop)); samples uniform in time (the hold count)
+        float *restrict a2 = sc->a2, *restrict f = sc->f;
+        const float base = pl->wtop / P - 1.0f;
+        {
+            const uint16_t x = buf[0]; const float I = (float)(int8_t)(x & 0xff) - dI, Q0 = (float)(int8_t)(x >> 8) - dQ, Q = Q0 + qa * Q0 + qb * I;
+            a2[0] = I * I + Q * Q; f[0] = 0;
+        }
+        for (int i = 1; i < n; i++) {
+            const uint16_t x = buf[i], y = buf[i - 1];
+            const float I = (float)(int8_t)(x & 0xff) - dI, Q0 = (float)(int8_t)(x >> 8) - dQ, Q = Q0 + qa * Q0 + qb * I;
+            const float Ip = (float)(int8_t)(y & 0xff) - dI, Qp0 = (float)(int8_t)(y >> 8) - dQ, Qp = Qp0 + qa * Qp0 + qb * Ip;
+            const float t = dma_turns(Q * Ip - I * Qp, Q * Qp + I * Ip);
+            a2[i] = I * I + Q * Q; f[i] = (t - floorf(t - base)) * P;
+        }
+        DPROF(1, "samples+angles");
+        dma_valid(sc, n, pl->a2rec, nlow, ngood, nback);
+        { uint8_t *restrict stv = sc->stv; const uint8_t *restrict v = sc->v; stv[0] = 0; for (int i = 1; i < n; i++) stv[i] = v[i] & v[i - 1]; }
+        DPROF(0, "valid");
+        if (pl->lowcn && pl->cr >= 3) dma_click_n(sc, n, P);
+        DPROF(4, "click");
+    } else {
+        // ---- samples: I, Q (offsets and balance out), power; validity
+        {
+            float *restrict I = sc->I, *restrict Q = sc->Q, *restrict a2 = sc->a2;
+            for (int i = 0; i < n; i++) {
+                const uint16_t x = buf[i];
+                const float Ii = (float)(int8_t)(x & 0xff) - dI, Q0 = (float)(int8_t)(x >> 8) - dQ, Qi = Q0 + qa * Q0 + qb * Ii;
+                I[i] = Ii; Q[i] = Qi; a2[i] = Ii * Ii + Qi * Qi;
+            }
+        }
+        dma_valid(sc, n, pl->a2rec, nlow, ngood, nback);
+        DPROF(0, "valid");
+        // ---- phase advance of each step (turns; flipped: sync tip highest, as v3)
+        {
+            const float *restrict I = sc->I, *restrict Q = sc->Q; float *restrict re = sc->re, *restrict im = sc->im;
+            for (int i = 1; i < n; i++) { re[i] = Q[i] * Q[i - 1] + I[i] * I[i - 1]; im[i] = Q[i] * I[i - 1] - I[i] * Q[i - 1]; }
+            dma_angles(im + 1, re + 1, sc->th + 1, n - 1); sc->th[0] = 0;
+        }
+        DPROF(1, "samples+angles");
+        // ---- native samples per step and the native samples' times
+        for (int i = 0; i < n; i++) sc->tau[i] = tt[i];
+        sc->stv[0] = 0;
+        for (int i = 1; i < n; i++) sc->stv[i] = sc->v[i] & sc->v[i - 1] & (uint8_t)(tt[i] > tt[i - 1]);
+        dma_kvote(sc, pl, n);
+        static int dbg = -1; static FILE *tru; static uint64_t t_n, t_bad, t_dbad, t_dn, t_kd, t_runs; static int t_run;
+        if (dbg < 0) { dbg = getenv("ARDSP_DMADBG") ? atoi(getenv("ARDSP_DMADBG")) : 0; tru = getenv("ARDSP_DMATRUTH") ? fopen(getenv("ARDSP_DMATRUTH"), "rb") : NULL; }
+        if (tru) {                                                      // (test: the synthetic stream's true k of every read, rxbench RXB_TRUTH)
+            for (int i = pl->npre; i < n; i++) {
+                const int k = fgetc(tru); if (k == EOF) break;
+                if (i == 0 || !sc->stv[i]) continue;
+                t_n++; t_bad += sc->kk[i] != k; t_dbad += sc->dv[i] && sc->dv[i] != k; t_dn += sc->dv[i] != 0; t_kd += sc->dv[i] && sc->kk[i] != k; t_run = sc->kk[i] != k ? t_run + 1 : 0; if (t_run == 20) t_runs++;
+            }
+            if (dbg) fprintf(stderr, "dma truth: steps %llu told %.1f %% k wrong %.3f %% (told steps %.3f %%) told wrong %.3f %% runs of 20 wrong %llu\n", (unsigned long long)t_n, 100.0 * t_dn / (t_n ? t_n : 1), 100.0 * t_bad / (t_n ? t_n : 1), 100.0 * t_kd / (t_dn ? t_dn : 1), 100.0 * t_dbad / (t_dn ? t_dn : 1), (unsigned long long)t_runs);
+        }
+        if (dbg) {
+            int hk[8] = {0}, agree = 0, dis = 0, nv = 0;
+            for (int i = 1; i < n; i++) { if (!sc->stv[i]) continue; nv++; hk[sc->kk[i] & 7]++; if (sc->dv[i]) { if (sc->dv[i] == sc->kk[i]) agree++; else dis++; } }
+            fprintf(stderr, "dma: n %d wide %d T %.3f valid %d k0 %d k1 %d k2 %d k3+ %d vote agree %d dis %d wtop %.2f lev %d\n", n, pl->wide, pl->T, nv, hk[0], hk[1], hk[2], hk[3] + hk[4] + hk[5] + hk[6] + hk[7], agree, dis, pl->wtop, pl->lev_ok);
+        }
+        DPROF(2, "k");
+        // ---- frequency of each step on its own alias, inside the window [wtop - P, wtop) (P = the alias, MHz)
+        const float wtop = pl->wtop;
+        for (int i = 1; i < n; i++) {
+            if (!sc->stv[i] || !sc->kk[i]) { sc->stv[i] = 0; sc->f[i] = 0; continue; }
+            const float dur = sc->tau[i] - sc->tau[i - 1];
+            if (dur <= 1.0f || dur > 80.0f) { sc->stv[i] = 0; sc->f[i] = 0; continue; }
+            const float Pk = 400.0f / dur;                              // (k = 1: 22.4 MHz; k = 2: 11.2)
+            float x = sc->th[i] * Pk;
+            x -= Pk * floorf((x - (wtop - Pk)) / Pk);
+            sc->f[i] = x;
+        }
+        DPROF(3, "freq");
+        if (pl->lowcn && pl->cr >= 3) dma_click(sc, n, 0);
+        DPROF(4, "click");
+        // ---- phase (turns) at the native sample times, restarted after every invalid step
+        for (int i = 0; i < n; i++) sc->ph[i] = i && sc->stv[i] ? sc->ph[i - 1] + (double)sc->f[i] * (double)(sc->tau[i] - sc->tau[i - 1]) * (1.0 / 400.0) : 0;
+        DPROF(5, "phase");
+        // ---- fine grid: fine sample j is the mean frequency over [u_j - h/2, u_j + h/2), u_j = tr0 + (j - J0) h
+        int i = 1;
+        double pa = 0; int va = 0;                                       // phase at the bin's left edge, valid
+        for (int j = 0; j <= NF; j++) {
+            const float b = pl->tr0 + ((float)(j - J0) - 0.5f) * h;     // (edge between fine j-1 and j)
+            while (i < n - 1 && sc->tau[i] <= b) i++;
+            int vb = 0; double pb = 0;
+            if (b >= sc->tau[i - 1] && b < sc->tau[i] && sc->stv[i]) { vb = 1; pb = sc->ph[i - 1] + (double)sc->f[i] * (double)(b - sc->tau[i - 1]) * (1.0 / 400.0); }
+            if (j > 0) {
+                // valid when both edges are and no invalid step lies between them (the phase is restarted there)
+                int run_ok = va && vb;
+                if (run_ok) { for (int q = i; q > 0 && sc->tau[q - 1] > b - 2 * h; q--) if (!sc->stv[q]) { run_ok = 0; break; } }
+                sc->g[j - 1] = run_ok ? (float)((pb - pa) * 400.0 / (double)h) : 0; sc->gv[j - 1] = (uint8_t)run_ok;
+            }
+            pa = pb; va = vb;
+        }
+        DPROF(6, "fine grid");
+    }
+    // ---- the tail, chunk by chunk. Narrow fine grid: fine sample j is the mean frequency over [u_j - h/2, u_j + h/2),
+    // u_j = tr0 + (j - J0) h. In hold units from sample 0 the bin is [x_j, x_j + r), r = h / Th < 1: within step
+    // k = floor(x_j) + 1 (from sample k-1 to k), and into step k+1 by w = (frac(x_j) + r - 1) / r of it when it reaches
+    // that far. Tracking path (357 ns: trapezoid over seven fine samples, all valid); chroma: the high pass (fine value
+    // less the tracking value) times the subcarrier, summed over the colour box (17 fine samples, 1 us) at each output
+    // sample, with its gate; luma: the fine grid's filter at each output sample. (Written as plain loops over small
+    // arrays where the vectorizer can take them: on the box's in-order cores the passes with gathers or a carried
+    // dependency are the slow ones.)
+    const int Mo = M - pl->m_pre;
+    for (int m = 0; m < pl->m_pre; m++) out[m] = none;
+    float gl_[DMA_CN + 8], wl[DMA_CN], pt[DMA_CN + 8], o7[DMA_CN + 8];
+    float sr[DMA_CN + 8], si[DMA_CN + 8], sw[DMA_CN + 8], se[DMA_CN + 8], yv[DMA_CM], cu[DMA_CM], cv[DMA_CM];
+    int32_t kl[DMA_CN]; uint8_t gvl_[DMA_CN], a3[DMA_CN], a7[DMA_CN], a17[DMA_CN]; float ge[DMA_CN / 2 + 1], go[DMA_CN / 2 + 1];
+    const float r = h / Th, ir = 1.0f / r, xa = (pl->tr0 - ((float)J0 + 0.5f) * h - pl->tu0) / Th;
+    const double kf = pl->fsc * h / 400.0, sc0 = pl->sc0 - kf * J0;     // subcarrier turns per fine sample, at fine sample 0
+    const float gcomp = (float)(1.0 / (sin(M_PI * pl->fsc * 2 * h / 400.0) / (M_PI * pl->fsc * 2 * h / 400.0)));
+    // (the subcarrier e^(-2 pi i phase) by rotation: four lanes a step of four fine samples, each chunk started afresh
+    // from the frame's start by whole chunks, in double)
+    const double w0 = 2 * M_PI * sc0, wst = 2 * M_PI * kf;
+    double czr = cos(w0 + 3 * wst), czi = sin(w0 + 3 * wst);            // (fine sample 3 of the first chunk)
+    const double cchr = cos(2 * DMA_CM * wst), cchi = sin(2 * DMA_CM * wst);
+    const float r4r = (float)cos(4 * wst), r4i = (float)sin(4 * wst);
+    float l1r[4], l1i[4]; for (int l = 0; l < 4; l++) { l1r[l] = (float)cos(l * wst); l1i[l] = (float)sin(l * wst); }
+    const float *restrict fir = pl->fir; const int chroma = pl->chroma, vs = pl->vsmooth;
+    double ps = 0; unsigned pc = 0;
+    for (int m0 = 0; m0 < Mo; m0 += DMA_CM) {
+        const int m1 = m0 + DMA_CM < Mo ? m0 + DMA_CM : Mo, L0 = J0 + 2 * m0 - DMA_CR, LN = 2 * (m1 - m0 - 1) + 2 * DMA_CR + 1, MC = m1 - m0;
+        const float *restrict g; const uint8_t *restrict gv;
+        if (!pl->wide) {
+            const float *restrict f = sc->f; const uint8_t *restrict stv = sc->stv;
+            for (int u = 0; u < LN; u++) {                                // (where: vectorized)
+                const float x = xa + (float)(L0 + u) * r, fl = floorf(x), a = x - fl;
+                float w = (a + r - 1.0f) * ir; w = w < 0 ? 0 : w > 1 ? 1 : w;
+                int k = (int)fl + 1; k = k < 1 ? 0 : k + 1 >= n ? 0 : k;  // (0: outside the samples; stv[0] is 0)
+                kl[u] = k; wl[u] = w;
+            }
+#pragma GCC unroll 4
+            for (int u = 0; u < LN; u++) {                                // (the values: gathers)
+                const int k = kl[u]; const float w = wl[u], f0 = f[k], f1 = f[k + 1];
+                gl_[u] = f0 + w * (f1 - f0);
+                gvl_[u] = (uint8_t)(stv[k] & ((w <= 0) | stv[k + 1]));
+            }
+            g = gl_; gv = gvl_;
+        } else { g = sc->g + L0; gv = sc->gv + L0; }
+        DPROF(6, "fine grid");
+        // (all valid in u-1 .. u+1, u-3 .. u+3, u-8 .. u+8: the luma filter's reach)
+#if DMA_FL != 8
+#error "a17 below is the luma filter's reach"
+#endif
+        for (int u = 1; u + 1 < LN; u++) a3[u] = gv[u - 1] & gv[u] & gv[u + 1];
+        for (int u = 3; u + 3 < LN; u++) a7[u] = a3[u - 2] & a3[u] & a3[u + 2];
+        for (int u = 8; u + 8 < LN; u++) a17[u] = a7[u - 5] & a7[u] & a7[u + 5];
+        for (int u = 3; u + 3 < LN; u++) {
+            const float tv = (0.5f * (g[u - 3] + g[u + 3]) + g[u - 2] + g[u - 1] + g[u] + g[u + 1] + g[u + 2]) * (1.0f / 6.0f);
+            const int ok7 = a7[u];
+            pt[u] = ok7 ? tv : g[u]; o7[u] = (float)ok7;
+        }
+        for (int u = LN - 3; u < LN + 5; u++) pt[u] = o7[u] = 0;        // (the chroma's last four read past the end)
+        DPROF(7, "track");
+        if (chroma) {
+            const int U = LN - 6;                                         // (fine samples 3 .. LN - 4)
+            // (four fine samples at a time: the high pass times the subcarrier (rotated four steps at a time), its power and
+            // the count of valid ones, and their running sums)
+            dma_v4 zr, zi;
+            for (int l = 0; l < 4; l++) { zr[l] = (float)czr * l1r[l] - (float)czi * l1i[l]; zi[l] = (float)czr * l1i[l] + (float)czi * l1r[l]; }
+            const dma_v4 rr = dma_bc4(r4r), rI = dma_bc4(r4i), gc = dma_bc4(gcomp);
+            dma_v4 cr = dma_bc4(0), ci = cr, cw = cr, ce = cr;
+            sr[3] = si[3] = sw[3] = se[3] = 0;
+            for (int b = 0; b < U; b += 4) {
+                const int u = 3 + b;
+                const dma_v4 ok = dma_ld4(o7 + u), hp = ok * (dma_ld4(g + u) - dma_ld4(pt + u)) * gc;
+                dma_v4 xr = hp * zr, xi = -hp * zi, xe = hp * hp, xw = ok;
+                xr = dma_scan4(xr) + cr; xi = dma_scan4(xi) + ci; xw = dma_scan4(xw) + cw; xe = dma_scan4(xe) + ce;
+                dma_st4(sr + u + 1, xr); dma_st4(si + u + 1, xi); dma_st4(sw + u + 1, xw); dma_st4(se + u + 1, xe);
+                cr = dma_bc4(xr[3]); ci = dma_bc4(xi[3]); cw = dma_bc4(xw[3]); ce = dma_bc4(xe[3]);
+                const dma_v4 t_ = zr * rr - zi * rI; zi = zr * rI + zi * rr; zr = t_;
+            }
+            { const double t_ = czr * cchr - czi * cchi; czi = czr * cchi + czi * cchr; czr = t_; }
+            DPROF(18, "ch sums");
+            for (int q = 0; q < MC; q++) {                                // (the box and its gate at each output sample)
+                const int lo = 2 * q + DMA_CR - 8, hi = 2 * q + DMA_CR + 9;
+                const float w = sw[hi] - sw[lo], sr_ = sr[hi] - sr[lo], si_ = si[hi] - si[lo], en = se[hi] - se[lo];
+                const int enough = w >= 8; const float D = w * en + 1e-9f, r1 = 1.0f / (D * (enough ? w : 1.0f));   // (one division: 1 / D w)
+                float gate = ((sr_ * sr_ + si_ * si_) * (w * r1) - 0.2f) * 6.67f;
+                gate = gate < 0 ? 0 : gate > 1 ? 1 : gate;
+                const float s_ = enough ? gate * (D * r1) : 0;
+                cu[q] = sr_ * s_; cv[q] = si_ * s_;
+            }
+        }
+        DPROF(8, "ch gate");
+        if (vs == 2) {
+            // (the outputs are every second fine sample: the even and the odd fine samples apart, each tap is then a
+            // plain run of either; the same sums in the same order)
+            const int NH = LN / 2;
+            for (int v = 0; v < NH; v++) { ge[v] = g[2 * v]; go[v] = g[2 * v + 1]; }
+            const int c0 = DMA_CR / 2;                                    // (output q: fine sample 2 (q + c0), even)
+            for (int q = 0; q < MC; q++) {
+                const int e = q + c0;
+                float y = fir[0] * ge[e];
+                y += fir[1] * (go[e - 1] + go[e]);
+                y += fir[2] * (ge[e - 1] + ge[e + 1]);
+                y += fir[3] * (go[e - 2] + go[e + 1]);
+                y += fir[4] * (ge[e - 2] + ge[e + 2]);
+                y += fir[5] * (go[e - 3] + go[e + 2]);
+                y += fir[6] * (ge[e - 3] + ge[e + 3]);
+                y += fir[7] * (go[e - 4] + go[e + 3]);
+                y += fir[8] * (ge[e - 4] + ge[e + 4]);
+                yv[q] = y;
+            }
+        }
+        for (int m = m0; m < m1; m++) {
+            const int q = m - m0, u = 2 * q + DMA_CR;                     // (fine sample J0 + 2 m)
+            ardsp_smp_t *o = &out[pl->m_pre + m];
+            if (!a3[u]) { *o = none; o->ps = (float)ps; o->pc = (uint16_t)pc; continue; }
+            o->vt = pt[u];
+            o->vv = vs == 2 && a17[u] ? yv[q] : vs ? 0.25f * (g[u - 1] + g[u + 1]) + 0.5f * g[u] : g[u];
+            o->cu = chroma ? cu[q] : 0; o->cv = chroma ? cv[q] : 0;
+            ps += o->vt; pc++;
+            o->ps = (float)ps; o->pc = (uint16_t)pc; o->ok = 1;
+        }
+        DPROF(9, "output");
+    }
+    return M;
+}
+
+// single-threaded convenience wrapper (file replay)
+int ardsp_frame_dma(ardsp_t *d, ardsp_tbd_t *tb, const ardsp_dmahdr_t *h, const uint16_t *s, ardsp_smp_t *out, int cap) {
+    static ardsp_dscratch_t *sc; static ardsp_dplan_t pl; static uint16_t buf[DMA_MAXS]; static float tt[DMA_MAXS];
+    if (!sc) sc = ardsp_dma_scratch_new();
+    if (!sc || !ardsp_dma_plan(d, tb, h, s, &pl, buf, tt, DMA_MAXS)) return 0;
+    (void)cap;
+    for (int left = pl.fill; left > 0; ) {
+        static ardsp_smp_t empty[4096];
+        const int k = left > 4096 ? 4096 : left;
+        ardsp_push_block(d, empty, k); left -= k;
+    }
+    return ardsp_dma_work(sc, &pl, buf, tt, out);
+}

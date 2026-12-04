@@ -10,7 +10,13 @@
 //   firmware loader pointed at it), the governors at performance and the busy
 //   interrupts moved off core 0; leave(): all of it as it was and the radio
 //   brought up with its normal firmware. A radio that does not come up with
-//   the image: everything put back, the normal firmware again.
+//   the image: everything put back, the normal firmware again. A kestrel-gnd
+//   gone in ANALOG without leave(): the next one puts back the values from
+//   before (saved in the state directory), not the box as it was left, as it
+//   starts (the Receiver made), whether in HD (the radio reloaded with its
+//   normal firmware) or in ANALOG (the radio left for enter()).
+//   Leaving as kestrel-gnd stops: everything put back at once, the radio's
+//   reload not waited for.
 // - The Receiver starts in the receiver it was last set to, only when the
 //   analog image is there; a switch is saved; a switch to analog without the
 //   image is refused and saves nothing.
@@ -18,6 +24,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -128,8 +135,10 @@ int main() {
     // firmware loader's directory then) and comes up with the image it was
     // given - or, when told to fail, with the normal one.
     const std::string calls = d + "/calls", seen = d + "/seen.json", fail = d + "/fail";
+    const std::string saved = p.state_dir + "/" + p.saved_name, slow = d + "/slow";
     put(p.bringup,
         "#!/bin/sh\n"
+        "[ -e " + slow + " ] && sleep 2\n"
         "echo \"fw=${BB_FW:-} cfg=${BB_CFG:-} path=$(cat " + p.fw_path + ")\" >> " + calls + "\n"
         "[ -n \"${BB_CFG:-}\" ] && cp \"" + p.state_dir + "/$BB_CFG\" " + seen + "\n"
         "if [ -n \"${BB_FW:-}\" ] && [ ! -e " + fail + " ]; then echo \"$BB_FW\" > " + p.fw_name + ";"
@@ -173,6 +182,7 @@ int main() {
         CHECK(aff("45") == "2");      // the card: core 1
         CHECK(aff("46") == "2");      // the video decoder: core 1
         CHECK(aff("50") == "f");      // not one of them
+        CHECK(exists(saved));         // the values from before, on disk too
 
         CHECK(analog::leave(st, p).empty());
         CHECK(slurp(calls) == "fw=" + p.image + " cfg=analog.json path=" + p.state_dir + "\n"
@@ -183,7 +193,99 @@ int main() {
         CHECK(trimmed(p.cpufreq + "/policy4/scaling_governor") == "ondemand");
         CHECK(aff("23") == "f" && aff("45") == "f" && aff("46") == "f" && aff("50") == "f");
         CHECK(!exists(p.state_dir + "/" + p.config_name));
+        CHECK(!exists(saved));
         CHECK(st.governors.empty() && st.irqs.empty() && !st.fwpath_saved);
+    }
+    // Gone in ANALOG without leave() (a crash, a kill): the next kestrel-gnd's
+    // enter() takes the values to put back from the file, not from the box as
+    // the last one left it; so does a leave() with nothing in memory.
+    {
+        auto as_before = [&] {
+            return trimmed(p.fw_path).empty() && trimmed(p.cpufreq + "/policy0/scaling_governor") == "schedutil" &&
+                   trimmed(p.cpufreq + "/policy4/scaling_governor") == "ondemand" && aff("23") == "f" &&
+                   aff("45") == "f" && aff("46") == "f" && !exists(saved);
+        };
+        {
+            analog::SystemState gone;
+            CHECK(analog::enter(gone, 5725000, p).empty());
+        }
+        CHECK(trimmed(p.cpufreq + "/policy0/scaling_governor") == "performance" && aff("23") == "8");
+        analog::SystemState st;
+        CHECK(analog::enter(st, 5740000, p).empty());
+        CHECK(st.fwpath_saved && st.fwpath.empty());
+        CHECK(analog::leave(st, p).empty());
+        CHECK(as_before());
+        {
+            analog::SystemState gone;
+            CHECK(analog::enter(gone, 5725000, p).empty());
+        }
+        analog::SystemState empty;
+        CHECK(analog::leave(empty, p).empty());
+        CHECK(as_before());
+    }
+    // Gone in ANALOG, and the next kestrel-gnd starts: put back as it starts.
+    // In HD the radio is reloaded with its normal firmware too; in ANALOG it
+    // is left on the image for enter(), which then saves the box as it is.
+    {
+        const std::string file = d + "/start.yaml";
+        auto as_before = [&] {
+            return trimmed(p.fw_path).empty() && trimmed(p.cpufreq + "/policy0/scaling_governor") == "schedutil" &&
+                   trimmed(p.cpufreq + "/policy4/scaling_governor") == "ondemand" && aff("23") == "f" &&
+                   aff("45") == "f" && aff("46") == "f" && !exists(saved) &&
+                   !exists(p.state_dir + "/" + p.config_name);
+        };
+        auto gone_in_analog = [&] {
+            analog::SystemState gone;
+            CHECK(analog::enter(gone, 5725000, p).empty());
+            CHECK(exists(saved) && trimmed(p.fw_name) == p.image && aff("23") == "8" &&
+                  trimmed(p.cpufreq + "/policy0/scaling_governor") == "performance");
+            unlink(calls.c_str());
+        };
+        gone_in_analog();
+        {
+            put(file, "analog_receiver: false\n");
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);      // HD
+            CHECK(!r.wants_analog());
+        }
+        CHECK(as_before());
+        CHECK(slurp(calls) == "fw= cfg= path=\n");
+        CHECK(trimmed(p.fw_name) == "normal.img");
+        gone_in_analog();
+        {
+            put(file, "analog_receiver: true\n");
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);      // ANALOG
+            CHECK(r.wants_analog());
+        }
+        CHECK(as_before());
+        CHECK(!exists(calls) && trimmed(p.fw_name) == p.image);
+        analog::SystemState st;
+        CHECK(analog::enter(st, 5740000, p).empty());
+        CHECK(st.fwpath_saved && st.fwpath.empty() && exists(saved));
+        CHECK(analog::leave(st, p).empty());
+        CHECK(as_before() && trimmed(p.fw_name) == "normal.img");
+        unlink(calls.c_str());
+        CHECK(!analog::recover(true, p));                   // nothing saved: nothing done
+        CHECK(!exists(calls));
+    }
+    // Leaving as kestrel-gnd stops: the system put back at once, the radio's
+    // reload (here 2 s) not waited for, but done.
+    {
+        analog::SystemState st;
+        CHECK(analog::enter(st, 5725000, p).empty());
+        unlink(calls.c_str());
+        put(slow, "1");
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(analog::leave(st, p, false).empty());
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+        CHECK(trimmed(p.fw_path).empty() && trimmed(p.cpufreq + "/policy0/scaling_governor") == "schedutil" &&
+              aff("23") == "f" && !exists(saved));
+        for (int i = 0; i < 100 && slurp(calls).empty(); i++) usleep(50000);
+        CHECK(slurp(calls) == "fw= cfg= path=\n");
+        unlink(slow.c_str());
     }
     // The radio does not come up with the image: put back at once.
     {
@@ -198,6 +300,7 @@ int main() {
         CHECK(trimmed(p.cpufreq + "/policy0/scaling_governor") == "schedutil");
         CHECK(aff("23") == "f");
         CHECK(!exists(p.state_dir + "/" + p.config_name));
+        CHECK(!exists(saved));
         unlink(fail.c_str());
     }
     // Not installed: nothing run.

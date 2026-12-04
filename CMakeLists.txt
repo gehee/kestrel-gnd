@@ -182,7 +182,7 @@ kestrel_module(display FOLDERS display DEPS hal
 # The analog receiver: AnalogAscention's engine (third_party/analogascention,
 # its demodulator built as its own Makefile builds it) on the radio's client.
 set(_aa_srcs third_party/analogascention/aa_engine.c third_party/analogascention/ardsp.c
-             third_party/analogascention/aa_latdbg.c)
+             third_party/analogascention/aa_latdbg.c third_party/analogascention/aa_rxlog.c)
 set(_aa_flags "-O3 -ffast-math -w")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     string(APPEND _aa_flags " -mcpu=cortex-a55")

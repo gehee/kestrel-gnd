@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <cstdio>
 #include <cstring>
@@ -157,6 +158,11 @@ Receiver::Receiver(Settings& settings, const hal::Scanout* scanout, bool lowest_
     // starts analog first when this is set). Without the analog radio image
     // the box is an HD receiver, whatever the setting says.
     want_ = st_.installed && settings_.get(setting::analog_receiver);
+    // A kestrel-gnd before this one gone in ANALOG (a crash, a kill -9): the
+    // box put back now, also when this one starts in HD; the radio left on
+    // the analog image only when this one starts in ANALOG (enter() reloads
+    // it anyway).
+    recover(!want_, paths_);
 }
 
 Receiver::~Receiver() {
@@ -292,7 +298,9 @@ void Receiver::apply_picture() {
     p.contrast = opt(gnd::kOptContrast);
     p.saturation = opt(gnd::kOptSaturation);
     p.hue = opt(gnd::kOptHue);
-    p.gamma = opt(gnd::kOptGamma);
+    // Gamma -5 .. 5 is the exponent 2^(-g/10); the engine takes the gamma in
+    // hundredths (out = in^(100/gamma)): the same curve.
+    p.gamma = (int)std::lround(100.0 * std::pow(2.0, opt(gnd::kOptGamma) / 10.0));
     p.highlights = opt(gnd::kOptHighlights);
     aa_set_picture(&p);
 }
@@ -665,8 +673,14 @@ void Receiver::run(const std::atomic<bool>& stop) {
     // time); the HD link that comes next needs it.
     arlink_set_heartbeat(120);
     sink_->request_flush();   // the pictures in flight let go of our buffers
-    const std::string back = leave(sys_, paths_);
+    // kestrel-gnd stopping (S70kestrel stop: SIGINT, kill -9 6 s later): the
+    // system put back now, the radio's reload (bb_only.sh, seconds) left to
+    // finish on its own - the rest of the shutdown (the recording closed, the
+    // settings written) must not wait for it.
+    const bool stopping = stop;
+    const std::string back = leave(sys_, paths_, !stopping);
     if (!back.empty()) fprintf(stderr, "analog: %s\n", back.c_str());
+    else if (stopping) printf("analog: stopping - the radio is reloaded with its normal firmware in the background\n");
     want_ = false;
     publish([&](gnd::AnalogState& s) {
         s.mode = gnd::ANALOG_OFF;

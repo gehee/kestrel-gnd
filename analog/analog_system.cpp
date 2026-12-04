@@ -11,6 +11,7 @@
 #include <fstream>
 #include <regex>
 #include <sstream>
+#include <vector>
 
 namespace analog {
 namespace {
@@ -46,18 +47,17 @@ std::string flat(const std::string& s) {
     return std::regex_replace(t, std::regex("\"freq\":\\[[0-9,]*\\]"), "\"freq\":[]");
 }
 
-void save_and_set_governors(SystemState& st, const SystemPaths& p) {
-    if (st.governors.empty()) {
-        DIR* d = opendir(p.cpufreq.c_str());
-        if (d) {
-            while (dirent* e = readdir(d)) {
-                if (std::string(e->d_name).rfind("policy", 0) != 0) continue;
-                const std::string g = p.cpufreq + "/" + e->d_name + "/scaling_governor";
-                if (exists(g)) st.governors.emplace_back(g, trim(read_file(g)));
-            }
-            closedir(d);
-        }
+void record_governors(SystemState& st, const SystemPaths& p) {
+    DIR* d = opendir(p.cpufreq.c_str());
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        if (std::string(e->d_name).rfind("policy", 0) != 0) continue;
+        const std::string g = p.cpufreq + "/" + e->d_name + "/scaling_governor";
+        if (exists(g)) st.governors.emplace_back(g, trim(read_file(g)));
     }
+    closedir(d);
+}
+void set_governors(const SystemState& st) {
     for (auto& g : st.governors) write_file(g.first, "performance");
 }
 
@@ -65,26 +65,80 @@ void save_and_set_governors(SystemState& st, const SystemPaths& p) {
 // engine and video codec to core 1: core 0 belongs to the receiver's tracking
 // thread (AnalogAscention measured twice the dropped blocks with a recording's
 // interrupts on core 0).
-void save_and_move_irqs(SystemState& st, const SystemPaths& p) {
-    if (st.irqs.empty()) {
-        std::ifstream f(p.interrupts);
-        std::string line;
-        while (std::getline(f, line)) {
-            const size_t colon = line.find(':');
-            if (colon == std::string::npos) continue;
-            const std::string irq = trim(line.substr(0, colon));
-            if (irq.empty() || !std::isdigit((unsigned char)irq[0])) continue;
-            const char* mask = nullptr;
-            if (line.find("ehci_hcd:usb1") != std::string::npos || line.find("dwc3") != std::string::npos) mask = "8";
-            else for (const char* n : {"dw-mci", "rga2", "rkvenc", "rkvdec", "vepu", "vdpu"})
-                if (line.find(n) != std::string::npos) { mask = "2"; break; }
-            if (!mask) continue;
-            const std::string a = p.irq_dir + "/" + irq + "/smp_affinity";
-            if (!exists(a)) continue;
-            st.irqs.emplace_back(a, trim(read_file(a)) + " " + mask);
-        }
+void record_irqs(SystemState& st, const SystemPaths& p) {
+    std::ifstream f(p.interrupts);
+    std::string line;
+    while (std::getline(f, line)) {
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string irq = trim(line.substr(0, colon));
+        if (irq.empty() || !std::isdigit((unsigned char)irq[0])) continue;
+        const char* mask = nullptr;
+        if (line.find("ehci_hcd:usb1") != std::string::npos || line.find("dwc3") != std::string::npos) mask = "8";
+        else for (const char* n : {"dw-mci", "rga2", "rkvenc", "rkvdec", "vepu", "vdpu"})
+            if (line.find(n) != std::string::npos) { mask = "2"; break; }
+        if (!mask) continue;
+        const std::string a = p.irq_dir + "/" + irq + "/smp_affinity";
+        if (!exists(a)) continue;
+        st.irqs.emplace_back(a, trim(read_file(a)) + " " + mask);
     }
+}
+void move_irqs(const SystemState& st) {
     for (auto& i : st.irqs) write_file(i.first, i.second.substr(i.second.find(' ') + 1));
+}
+
+// SystemState in state_dir, one value a line: "fwpath<TAB>value",
+// "governor<TAB>file<TAB>value", "irq<TAB>file<TAB>value mask". Written whole
+// (a temporary file renamed over it), read back only when complete.
+std::string saved_path(const SystemPaths& p) { return p.state_dir + "/" + p.saved_name; }
+bool save_state(const SystemState& st, const SystemPaths& p) {
+    std::string out = "fwpath\t" + st.fwpath + "\n";
+    for (auto& g : st.governors) out += "governor\t" + g.first + "\t" + g.second + "\n";
+    for (auto& i : st.irqs) out += "irq\t" + i.first + "\t" + i.second + "\n";
+    const std::string f = saved_path(p), tmp = f + ".tmp";
+    if (!write_file(tmp, out)) { unlink(tmp.c_str()); return false; }
+    return rename(tmp.c_str(), f.c_str()) == 0;
+}
+bool load_state(SystemState& st, const SystemPaths& p) {
+    std::ifstream f(saved_path(p));
+    if (!f) return false;
+    SystemState s;
+    std::string line;
+    while (std::getline(f, line)) {
+        std::vector<std::string> v(1);   // (a value may be empty: "fwpath<TAB>")
+        for (char c : line) {
+            if (c == '\t') v.emplace_back();
+            else v.back() += c;
+        }
+        if (v.size() == 2 && v[0] == "fwpath") { s.fwpath = v[1]; s.fwpath_saved = true; }
+        else if (v.size() == 3 && v[0] == "governor") s.governors.emplace_back(v[1], v[2]);
+        else if (v.size() == 3 && v[0] == "irq") s.irqs.emplace_back(v[1], v[2]);
+    }
+    if (!s.fwpath_saved) return false;
+    st = s;
+    return true;
+}
+
+// What enter() changes, as it is before: from state_dir if a session that did
+// not leave() saved it there (the box is still as that one left it), else from
+// the box, saved there before anything changes. Once: an enter() after an
+// enter() without leave() keeps what the first saved.
+std::string record(SystemState& st, const SystemPaths& p) {
+    if (st.fwpath_saved) return std::string();
+    if (load_state(st, p)) {
+        fprintf(stderr, "analog: %s is there - an analog session ended without putting the system back; "
+                        "its values are the ones put back\n", saved_path(p).c_str());
+        return std::string();
+    }
+    st.fwpath = trim(read_file(p.fw_path));
+    st.fwpath_saved = true;
+    record_governors(st, p);
+    record_irqs(st, p);
+    if (!save_state(st, p)) {
+        st = SystemState();
+        return "could not write " + saved_path(p);
+    }
+    return std::string();
 }
 
 void restore_cpu(SystemState& st) {
@@ -132,10 +186,14 @@ std::string enter(SystemState& st, int start_khz, const SystemPaths& p) {
     mkdir(p.state_dir.c_str(), 0755);
     const std::string why = make_radio_config(p.hd_config, p.state_dir + "/" + p.config_name, start_khz);
     if (!why.empty()) return "radio config: " + why;
+    const std::string saved = record(st, p);
+    if (!saved.empty()) {
+        unlink((p.state_dir + "/" + p.config_name).c_str());
+        return "saving the system's settings: " + saved;
+    }
     // The firmware loader looks in its one extra directory first, then in
     // /lib/firmware: the config made now is found there, the image in
     // /lib/firmware.
-    if (!st.fwpath_saved) { st.fwpath = trim(read_file(p.fw_path)); st.fwpath_saved = true; }
     write_file(p.fw_path, p.state_dir);
     const std::string cmd = "BB_FW=" + p.image + " BB_CFG=" + p.config_name + " " + p.bringup +
                             " < /dev/null > " + p.radio_log + " 2>&1";
@@ -145,16 +203,44 @@ std::string enter(SystemState& st, int start_khz, const SystemPaths& p) {
         leave(st, p);
         return r;
     }
-    save_and_set_governors(st, p);
-    save_and_move_irqs(st, p);
+    set_governors(st);
+    move_irqs(st);
     return std::string();
 }
 
-std::string leave(SystemState& st, const SystemPaths& p) {
+bool recover(bool reload_radio, const SystemPaths& p) {
+    if (!exists(saved_path(p))) return false;
+    SystemState st;
+    load_state(st, p);
+    fprintf(stderr, "analog: %s is there - the last kestrel-gnd stopped in ANALOG without putting the system back; "
+                    "put back now\n", saved_path(p).c_str());
     restore_cpu(st);
     restore_fwpath(st, p);
     unlink((p.state_dir + "/" + p.config_name).c_str());
+    unlink(saved_path(p).c_str());
+    if (reload_radio && trim(read_file(p.fw_name)) == p.image) {
+        const std::string cmd = p.bringup + " < /dev/null > " + p.radio_log + " 2>&1";
+        if (run_shell(cmd.c_str()) != 0)
+            fprintf(stderr, "analog: the radio did not come back with its normal firmware (see %s)\n",
+                    p.radio_log.c_str());
+    }
+    return true;
+}
+
+std::string leave(SystemState& st, const SystemPaths& p, bool wait_for_radio) {
+    if (!st.fwpath_saved) load_state(st, p);   // (a session of a kestrel-gnd before this one)
+    restore_cpu(st);
+    restore_fwpath(st, p);
+    unlink((p.state_dir + "/" + p.config_name).c_str());
+    unlink(saved_path(p).c_str());
     const std::string cmd = p.bringup + " < /dev/null > " + p.radio_log + " 2>&1";
+    if (!wait_for_radio) {
+        // In the background, without kestrel-gnd's descriptors (run_shell): it
+        // outlives the process. bb_only.sh takes its lock, so a bring-up asked
+        // for meanwhile (the next kestrel-gnd's) waits for it.
+        if (run_shell((cmd + " &").c_str()) != 0) return "the radio's reload did not start";
+        return std::string();
+    }
     if (run_shell(cmd.c_str()) != 0) return "the radio did not come back with its normal firmware (see " + p.radio_log + ")";
     return std::string();
 }
