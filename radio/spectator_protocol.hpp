@@ -9,7 +9,7 @@ using Request = int (*)(uint32_t,const void*,uint32_t,void*,uint32_t,uint32_t*,i
 inline bool available(Request request) {
     if (!request) return false;
     uint8_t reply[28]{}; uint32_t got=0;
-    return request(0x0c5a0037,nullptr,0,reply,sizeof reply,&got,2000)==0 && got==sizeof reply &&
+    return request(0x0c5a0040,nullptr,0,reply,sizeof reply,&got,2000)==0 && got==sizeof reply &&
         !std::memcmp(reply,"LST1",4) && reply[4]==2 && (reply[8]&0x20);
 }
 inline int start(Request request,const gnd::Spectator& config) {
@@ -27,7 +27,7 @@ inline int start(Request request,const gnd::Spectator& config) {
 struct FollowState { uint32_t active=0, khz=0, bandwidth=0, hops=0, widths=0, rejected=0; };
 inline bool state(Request request, FollowState& s) {
     uint8_t data[32]{}; uint32_t got=0;
-    if (!request || request(0x0c5a0038,nullptr,0,data,sizeof data,&got,2000) || got!=sizeof data) return false;
+    if (!request || request(0x0c5a0041,nullptr,0,data,sizeof data,&got,2000) || got!=sizeof data) return false;
     auto u32=[&](unsigned p) {return uint32_t(data[p])|uint32_t(data[p+1])<<8|uint32_t(data[p+2])<<16|uint32_t(data[p+3])<<24;};
     s={u32(0),u32(4),u32(8),u32(12),u32(16),u32(20)};
     return s.active==1 && s.khz>=4915000 && s.khz<=6400000 && s.bandwidth>=2 && s.bandwidth<=5;
@@ -47,7 +47,7 @@ inline bool tx_held(Request request) {
     if (!hold_bit(request)) return false;
     uint32_t got=0;
     uint8_t counters[28]{};
-    if (request(0x0c5a0037,nullptr,0,counters,sizeof counters,&got,2000)!=0 || got!=sizeof counters) return false;
+    if (request(0x0c5a0040,nullptr,0,counters,sizeof counters,&got,2000)!=0 || got!=sizeof counters) return false;
     for(unsigned i=12;i<sizeof counters;++i) if(counters[i]) return false;
     return true;
 }

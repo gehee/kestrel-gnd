@@ -69,3 +69,7 @@ Followed controls cannot enable association, ACKs or uplink. Channel/width
 transitions can lose pictures; this is not a seamless-handover guarantee. A
 missed announcement or an unannounced air restart can require manual retuning.
 Automatic initial discovery remains outstanding.
+
+The rebased protocol uses capability request `0x0c5a0040` and state request
+`0x0c5a0041`, avoiding upstream steady-latency and link-profile request IDs.
+Use matching firmware; the earlier experimental request IDs are not probed.

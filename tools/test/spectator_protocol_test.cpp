@@ -9,11 +9,11 @@ static int request(uint32_t id,const void* in,uint32_t n,void* out,uint32_t,uint
     ++calls;code=id;payload.clear();
     if(n) payload.assign((const uint8_t*)in,(const uint8_t*)in+n);
     assert(timeout>0);
-    if(id==0x0c5a0037) {
+    if(id==0x0c5a0040) {
         if(!supported) return -95;
         uint8_t caps[28]={'L','S','T','1',2,0,0,0,32,0,0,0};
         caps[16]=tx; std::memcpy(out,caps,28);*got=28;
-    } else if(id==0x0c5a0038) {
+    } else if(id==0x0c5a0041) {
         uint32_t state[8]={1,5839000,4,3,2,0,0,40};std::memcpy(out,state,sizeof state);*got=sizeof state;
     } else if(id==0x0c5a0018) {std::memset(out,0,4);((uint8_t*)out)[0]=held?4:0;*got=4;}
     return 0;
