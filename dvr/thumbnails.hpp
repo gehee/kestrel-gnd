@@ -18,6 +18,12 @@ public:
     void cancel();
     void capture(std::shared_ptr<DecodedUnit> frame);
     std::shared_ptr<const media::Thumbnail> get(const std::string& name,int width,int height);
+    // The gallery has closed: the decoded previews it asked for (up to 12,
+    // ~230 KiB each at 320x180) and the loads still queued for it go. A load
+    // the worker is on finds no entry and is dropped; an armed or pending
+    // capture of the recording is left as it is.
+    void drop();
+    size_t cached() const;   // previews held, loaded or loading
     static std::shared_ptr<media::Thumbnail> sample(const DecodedUnit&,int width,int height);
 private:
     struct Job {std::string name,key; int width=0,height=0;std::shared_ptr<media::Thumbnail> image;std::shared_ptr<DecodedUnit> frame;uint64_t check_generation=0;};
@@ -26,7 +32,7 @@ private:
     std::string directory_,armed_;
     uint64_t decoded_after_us_=0,tick_=0,generation_=0;
     std::atomic<bool> wanted_{false};
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Job> jobs_;
     std::map<std::string,Entry> cache_;

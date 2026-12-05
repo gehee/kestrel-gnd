@@ -30,6 +30,16 @@ int main(){try {
         dvr::Thumbnails thumbnails(dir);std::shared_ptr<const media::Thumbnail> image;
         for(int i=0;i<1000 && !image;++i){image=thumbnails.get("clip.mp4",320,180);std::this_thread::sleep_for(2ms);}
         check(bool(image),"cached thumbnail survives process lifetime");
+        check(thumbnails.cached()>0,"a loaded preview is cached");
+        thumbnails.drop();
+        check(thumbnails.cached()==0,"drop() empties the preview cache");
+        image.reset();
+        for(int i=0;i<1000 && !image;++i){image=thumbnails.get("clip.mp4",320,180);std::this_thread::sleep_for(2ms);}
+        check(image && thumbnails.cached()==1,"a dropped preview loads again when asked for");
+        // A load queued or under way when the gallery closes leaves nothing behind.
+        thumbnails.drop();check(!thumbnails.get("clip.mp4",160,90),"a new size is loaded, not at once");
+        thumbnails.drop();std::this_thread::sleep_for(30ms);
+        check(thumbnails.cached()==0,"a load finishing after drop() is not cached");
         thumbnails.arm("removed.mp4");
         for(int i=0;i<20;++i){thumbnails.capture(std::make_shared<DecodedUnit>(frame));std::this_thread::sleep_for(2ms);}
     }
