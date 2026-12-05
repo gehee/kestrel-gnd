@@ -35,16 +35,19 @@ const FontAtlas* PerspectiveText::native_font(float pixels) const {
     const int n=int(std::lround(pixels));
     if(bank_.empty() || n<8 || n>48)return nullptr;
     auto& font=native_fonts_[n];
-    font.used=frames_;
+    font.frame=frames_; font.used=++font_calls_;
     if(font.atlas)return font.atlas.get();
     font.atlas=shared_atlas(bank_+"/font-"+std::to_string(n)+".kuf");
     // A text that begin_frame rarely runs for still holds no more than the
-    // most: the least recently drawn other size goes (only this call uses
-    // an atlas pointer, and cached text keeps its own pixels).
+    // most: the least recently asked for size not drawn in this frame goes
+    // (only this call uses an atlas pointer, and cached text keeps its own
+    // pixels). A frame drawing more sizes than that keeps them all, rather
+    // than reading one again from the card in the middle of the draw.
     while(native_fonts_.size()>kNativeFontsMost) {
         auto oldest=native_fonts_.end();
         for(auto it=native_fonts_.begin();it!=native_fonts_.end();++it)
-            if(it->first!=n && (oldest==native_fonts_.end() || it->second.used<oldest->second.used))oldest=it;
+            if(it->second.frame!=frames_ && (oldest==native_fonts_.end() || it->second.used<oldest->second.used))oldest=it;
+        if(oldest==native_fonts_.end())break;
         native_fonts_.erase(oldest);
     }
     return font.atlas.get();
@@ -72,7 +75,7 @@ void PerspectiveText::begin_frame() {
     ++frames_;
     while (native_fonts_.size() > kNativeFontsKept) {
         auto oldest = std::min_element(native_fonts_.begin(), native_fonts_.end(), [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
-        if (native_fonts_.size() <= kNativeFontsMost && frames_ - oldest->second.used < kNativeFontIdleFrames) break;
+        if (native_fonts_.size() <= kNativeFontsMost && frames_ - oldest->second.frame < kNativeFontIdleFrames) break;
         native_fonts_.erase(oldest);
     }
 }
