@@ -35,7 +35,8 @@ int main() {
             check(selected,"Only playback source accepts playback packets");
             check(p.size()>6 && p[0]==0 && p[1]==0 && p[2]==0 && p[3]==1,"Playback packets are Annex B");
             if(nal>=32)++parameters;
-            else {if(active){auto sample=active->telemetry_at(ts);check(sample && sample->values.at("battery_v")==16.4,"Recorded telemetry accompanies video PTS");}
+            else {if(active){auto sample=active->telemetry_at(ts);check(sample && sample->values.at("battery_v")==16.4,"Recorded telemetry accompanies video PTS");
+                check(active->telemetry_held()>0,"Playback keeps the HUD samples it presents");}
                 std::lock_guard<std::mutex> lock(mutex);timestamps.push_back(ts);
                 check(p==recording_frames[pictures%recording_frames.size()],"Indexed sample offset preserves encoded picture bytes");
                 if(pictures++==0)check(key,"First picture is random access");}
@@ -44,6 +45,7 @@ int main() {
         dvr::StreamPlayer player(path,output,64,64);active=&player;
         player.play(name);wait([&]{return !player.state().busy;});
         check(player.state().error.empty(),"Valid recording plays without error");
+        check(player.telemetry_held()==0 && !player.telemetry_at(0),"A finished clip's HUD samples go with it");
         check(!selected && pictures==8 && parameters==3,"Playback sends eight pictures and all parameter sets then returns live");
         check(timestamps.front()==0,"Playback PTS are relative to the MP4 timeline");
         check(timestamps.back()-timestamps.front()>116000 && timestamps.back()-timestamps.front()<117000,"Original capture pacing retained");
@@ -53,6 +55,11 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));const auto paused=pictures.load();
         std::this_thread::sleep_for(std::chrono::milliseconds(50));check(pictures==paused && player.state().paused,"Paused stream stops producing pictures");
         player.pause();wait([&]{return !player.state().busy;});check(pictures==8,"Resume completes the clip");
+        pictures=0;player.play(name);player.pause();wait([&]{return pictures>0;});
+        check(player.telemetry_held()>0,"A paused clip keeps its HUD samples");
+        player.stop();
+        check(player.telemetry_held()==0 && !player.telemetry_at(0),"Stopped playback drops its HUD samples at once");
+        wait([&]{return !selected;});
         player.play(name);player.stop();check(!player.state().busy,"Cancelling queued playback clears busy state");
         bool rejected=false;try{player.play("../escape.mp4");}catch(const std::invalid_argument&){rejected=true;}check(rejected,"Traversal rejected");
         {

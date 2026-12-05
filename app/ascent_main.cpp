@@ -3,6 +3,7 @@
 #include <atomic>
 // Shared native AR9311 composition root: existing radio, software HUD, platform media.
 #include "base/ltrace.hpp"
+#include "base/video_pool.hpp"
 #include "display/mode_trial.hpp"
 #include "dvr/format_card.hpp"
 #include "display/settings.hpp"
@@ -409,7 +410,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // the DVR tab opens; a first OK arms it, a second within 5 s starts it.
         dvr::format_card::Result format_info=dvr::format_card::check();
         std::string temperature_path, supply_path;
-        uint64_t temperature_next=0,temperature_search=0;
+        uint64_t temperature_next=0,temperature_search=0,pool_trim_next=0;
         uint64_t format_armed_until=0,format_armed_at=0;
         int format_armed_tab=-1,format_armed_row=-1;
         bool formatting=false;
@@ -548,7 +549,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if(model.focus_row("screen_mode",start)) model.stage=kestrel_ui::MenuStage::Browse;
         }
         uint64_t drawn = 0, frame_deadline=start;
-        bool was_browsing=false; int recording_listed=0;
+        bool was_browsing=false,was_gallery=false; int recording_listed=0;
+        std::string recording_listed_file;
         int previous_bind = gnd::BIND_IDLE;
         std::string recording_error,telemetry_error,thumbnail_session,unsupported_video,held_notice;
         // How a format (which restarted us) went, said once the screen is up.
@@ -643,6 +645,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // channel: ar9311_temp's in0_input (Ascent VRX), or vin_hwmon's
             // (P1 ground units), millivolts; RX SUPPLY on the HUD. Each is
             // found and shown on its own: one missing never hides the other.
+            // Video buffers a stall or a relink filled go back to the kernel
+            // once free again; steady video cycles through the first few.
+            if(now>=pool_trim_next) {pool_trim_next=now+5000000;video_pool::trim(8);}
             if(now>=temperature_next) {
                 temperature_next=now+1000000;
                 if((temperature_path.empty() || supply_path.empty()) && now>=temperature_search) {
@@ -814,8 +819,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // not twice a second from boot.
             const bool browsing=model.menu_open || model.scene==kestrel_ui::SceneMode::GalleryBrowse;
             const int listed_state=(recording.recording?1:0)|(recording.finishing?2:0);
-            if((browsing && !was_browsing) || listed_state!=recording_listed) player.refresh();
-            was_browsing=browsing; recording_listed=listed_state;
+            // A recording that went on in a new file (the camera's mode
+            // changed under it) lists the one it finished.
+            if((browsing && !was_browsing) || listed_state!=recording_listed ||
+               (recording.recording && recording.file!=recording_listed_file)) player.refresh();
+            was_browsing=browsing; recording_listed=listed_state; recording_listed_file=recording.file;
             const auto thumbnail_id=recording.recording && recording.frames?recording.file:std::string();
             if(thumbnail_id!=thumbnail_session) {
                 thumbnails.cancel();thumbnail_session=thumbnail_id;
@@ -828,6 +836,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     clip.thumbnail=i>=first && i<first+6?thumbnails.get(clip.name,320*screen_h/1080,180*screen_h/1080):nullptr;
                 }
             }
+            // The gallery closed: its decoded previews (up to 12 at 320x180
+            // ARGB) go, not only at the next capture.
+            const bool in_gallery=model.scene==kestrel_ui::SceneMode::GalleryBrowse ||
+                                  model.scene==kestrel_ui::SceneMode::GalleryPlayback;
+            if(was_gallery && !in_gallery) {
+                for(auto& clip:model.backend.recordings) clip.thumbnail=nullptr;
+                thumbnails.drop();
+            }
+            was_gallery=in_gallery;
             model.backend.media.recording_known=true; model.backend.media.recording=recording.recording;
             model.backend.media.recording_id=recording.file;
             auto& rec=model.backend.controls["record"]; rec={};rec.known=true;rec.action=true;

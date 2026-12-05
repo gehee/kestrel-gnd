@@ -42,6 +42,7 @@ public:
     void refresh();
     State state() const;
     std::shared_ptr<const media::TelemetrySample> telemetry_at(uint64_t position_us) const;
+    size_t telemetry_held() const;   // the playing clip's HUD samples kept (none once it ends)
 private:
     void run();
     void play_file(const std::string&,uint64_t generation);
