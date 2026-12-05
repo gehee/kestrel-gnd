@@ -109,6 +109,24 @@ int main(int argc, char** argv) {
             if (kestrel_ui::PerspectiveText::loaded_fonts() > 4)
                 throw std::runtime_error("the HUD still holds atlases of sizes it no longer draws");
         }
+        {
+            // A frame drawing more sizes than the cap (an edited row's value
+            // shrunk to fit, the tricks screen) keeps them all for the frame:
+            // none is read from the card again mid-draw. Later frames drawing
+            // fewer let the rest go.
+            kestrel_ui::PerspectiveText text(std::string(argv[1]) + "/canopy-font.kuf", 1920, 1080);
+            text.begin_frame();
+            for (int pass = 0; pass < 2; ++pass)
+                for (int px = 10; px < 22; ++px) text.canvas_advance("ARM 12.6V", float(px));
+            if (kestrel_ui::PerspectiveText::loaded_fonts() != 12)
+                throw std::runtime_error("a size drawn in this frame was let go in the middle of it");
+            for (int frame = 0; frame < 40; ++frame) {
+                text.begin_frame();
+                for (int px = 10; px < 14; ++px) text.canvas_advance("ARM 12.6V", float(px));
+            }
+            if (kestrel_ui::PerspectiveText::loaded_fonts() != 4)
+                throw std::runtime_error("sizes no longer drawn were kept");
+        }
         std::puts("OK");
         return 0;
     } catch (const std::exception& e) {
