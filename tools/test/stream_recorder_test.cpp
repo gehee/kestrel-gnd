@@ -4,16 +4,53 @@
 #include "dvr/writer.hpp"
 #include "third_party/minimp4.h"
 #include "recording_fixture.hpp"
+#include "recording_fixture_mode2.hpp"
+#include "dvr/telemetry_track.hpp"
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <csignal>
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <stdexcept>
 #include <thread>
 #include <unistd.h>
 namespace {
 void check(bool ok,const char* message) {if(!ok)throw std::runtime_error(message);}
 template<class F> void wait(F f) {for(int i=0;i<2000;++i) {if(f())return;std::this_thread::sleep_for(std::chrono::milliseconds(2));}throw std::runtime_error("Recorder timeout");}
+// A recording as minimp4's demuxer reads it: its size, its pictures, and the
+// parameter sets of its one hvcC (Annex-B, in the order there).
+struct Clip {unsigned width=0,height=0,samples=0;std::vector<std::vector<uint8_t>> sets;std::vector<uint8_t> first;};
+Clip demux(const std::string& path) {
+    FILE* f=fopen(path.c_str(),"rb");check(f,"Recording exists");
+    fseek(f,0,SEEK_END);const auto size=ftell(f);
+    MP4D_demux_t m{};
+    check(MP4D_open(&m,[](int64_t off,void* buf,size_t n,void* ctx)->int {FILE* f=static_cast<FILE*>(ctx);return fseek(f,off,SEEK_SET)||fread(buf,1,n,f)!=n;},f,size),"Recording can be demuxed");
+    Clip c;
+    const auto& t=m.track[0];
+    c.width=t.SampleDescription.video.width;c.height=t.SampleDescription.video.height;c.samples=t.sample_count;
+    check(m.track_count==1 && t.dsi_bytes>=23,"One HEVC track with its hvcC");
+    unsigned at=23;
+    for(unsigned a=0;a<t.dsi[22];++a) {
+        check(at+3<=t.dsi_bytes,"hvcC array header");
+        const unsigned count=(t.dsi[at+1]<<8)|t.dsi[at+2];at+=3;
+        for(unsigned i=0;i<count;++i) {
+            check(at+2<=t.dsi_bytes,"hvcC unit size");
+            const unsigned n=(t.dsi[at]<<8)|t.dsi[at+1];at+=2;
+            check(at+n<=t.dsi_bytes,"hvcC unit");
+            std::vector<uint8_t> p{0,0,0,1};p.insert(p.end(),t.dsi+at,t.dsi+at+n);c.sets.push_back(std::move(p));at+=n;
+        }
+    }
+    if(c.samples) {
+        unsigned bytes=0,dur=0,ts=0;
+        const auto off=MP4D_frame_offset(&m,0,0,&bytes,&ts,&dur);
+        std::vector<uint8_t> s(bytes);fseek(f,(long)off,SEEK_SET);check(fread(s.data(),1,bytes,f)==bytes && bytes>4,"Read first sample");
+        c.first={0,0,0,1};c.first.insert(c.first.end(),s.begin()+4,s.end());
+    }
+    MP4D_close(&m);fclose(f);
+    return c;
+}
 }
 int main(int argc,char** argv) {
  try {
@@ -63,6 +100,67 @@ int main(int argc,char** argv) {
         check(before>.51 && before<.52 && after>.016 && after<.018,"The picture before a gap holds through it, the one after does not");
         MP4D_close(&gm);fclose(g);
         check(std::filesystem::path(files[0]).filename().string().rfind("fpvOS_",0)==0,"Recordings take the VRX Pro's names");
+    }
+    // A camera mode change under a recording (gehee/fpvOS#35): the file with
+    // the first mode's pictures is finished, and the recording goes on in a
+    // new one - each with its own mode's VPS/SPS/PPS, once.
+    {
+        dvr::StreamRecorder rec(dir,VideoCodec::H265,64,64,60);
+        rec.set_parameter_sets(recording_ps);
+        rec.toggle();wait([&]{return rec.state().recording;});
+        auto telemetry=std::make_shared<media::TelemetrySample>();telemetry->values["battery_v"]=15.2;
+        rec.set_telemetry(telemetry);
+        for(size_t i=0;i<recording_frames.size();++i)
+            rec.feed(std::make_shared<std::vector<uint8_t>>(recording_frames[i]),1000000+i*16667);
+        wait([&]{return rec.state().frames==recording_frames.size();});
+        const std::string first=rec.state().file;
+        rec.set_parameter_sets(recording_ps);   // the same sets again: nothing changes
+        for(size_t i=0;i<recording_frames.size();++i)
+            rec.feed(std::make_shared<std::vector<uint8_t>>(recording_frames[i]),1200000+i*16667);
+        wait([&]{return rec.state().frames==2*recording_frames.size();});
+        check(rec.state().file==first,"The same parameter sets again keep the file");
+        rec.set_parameter_sets(mode2_ps);
+        // A picture of the new mode before its keyframe: the new file does not start on it.
+        rec.feed(std::make_shared<std::vector<uint8_t>>(mode2_frames[1]),1390000);
+        for(size_t i=0;i<mode2_frames.size();++i)
+            rec.feed(std::make_shared<std::vector<uint8_t>>(mode2_frames[i]),1400000+i*16667);
+        wait([&]{const auto s=rec.state();return s.frames+s.dropped==2*recording_frames.size()+mode2_frames.size()+1;});
+        const auto during=rec.state();
+        check(during.recording && during.file!=first,"The recording goes on in a new file");
+        check(during.frames==2*recording_frames.size()+mode2_frames.size() && during.dropped==1,
+              "The new file takes no picture before its keyframe; the recording counts on across files");
+        check(std::filesystem::path(during.file).filename().string().rfind("fpvOS_",0)==0,"The new file takes the recordings' name");
+        rec.stop();wait([&]{const auto s=rec.state();return !s.recording && !s.finishing;});
+        check(rec.state().error.empty(),"A mode change is not an error");
+        const Clip a=demux(first),b=demux(during.file);
+        check(a.samples==2*recording_frames.size() && a.width==64 && a.height==64,"The first file keeps the first mode's pictures and size");
+        check(a.sets==recording_ps,"The first file has the first mode's VPS/SPS/PPS, once each");
+        check(a.first==recording_frames[0],"The first file starts on its keyframe");
+        check(b.samples==mode2_frames.size() && b.width==64 && b.height==32,"The second file has the new mode's pictures and size");
+        check(b.sets==mode2_ps,"The second file has the new mode's VPS/SPS/PPS, once each");
+        check(b.first==mode2_frames[0],"The second file starts on the new mode's keyframe");
+        for(const auto& f:{first,during.file}) {
+            dvr::TelemetryReader t(f);const auto s=t.at(0);
+            check(s && s->us==0 && s->sample.values.at("battery_v")==15.2,"Each file's telemetry starts with its first picture");
+        }
+        files.push_back(first);files.push_back(during.file);
+    }
+    // New sets before the recording's first picture (it started on the mode
+    // before's): they replace the file's, no second file.
+    {
+        dvr::StreamRecorder rec(dir,VideoCodec::H265,64,64,60);
+        rec.set_parameter_sets(recording_ps);
+        rec.toggle();wait([&]{return rec.state().recording;});
+        const std::string started=rec.state().file;
+        rec.set_parameter_sets(mode2_ps);
+        for(size_t i=0;i<mode2_frames.size();++i)
+            rec.feed(std::make_shared<std::vector<uint8_t>>(mode2_frames[i]),2000000+i*16667);
+        wait([&]{return rec.state().frames==mode2_frames.size();});
+        check(rec.state().file==started,"Sets before the first picture keep the file");
+        rec.stop();wait([&]{const auto s=rec.state();return !s.recording && !s.finishing;});
+        const Clip c=demux(started);
+        check(c.samples==mode2_frames.size() && c.width==64 && c.height==32 && c.sets==mode2_ps,"The file has only the sets its pictures use, sized from them");
+        files.push_back(started);
     }
     {
         dvr::StreamRecorder missing(std::string(dir)+"/missing",VideoCodec::H265,64,64,60);
@@ -157,6 +255,40 @@ int main(int argc,char** argv) {
     {
         dvr::TelemetryReader telemetry(files.front());const auto first=telemetry.at(0);
         check(first && first->us==0 && first->sample.values.at("battery_v")==16.4,"Telemetry starts at first MP4 sample, independent of source clock");
+    }
+    // The card stops taking a recording part way (here a file size limit,
+    // EFBIG): the muxer cannot make the file plain, so the recorder
+    // finalizes what reached the card - the clip plays now, not only after
+    // the next start's recovery.
+    {
+        const auto cut=std::filesystem::path(dir)/"cut";std::filesystem::create_directory(cut);
+        dvr::StreamRecorder rec(cut.string(),VideoCodec::H265,64,64,60);
+        rec.set_parameter_sets(recording_ps);
+        rec.toggle();wait([&]{return rec.state().recording;});
+        for(size_t i=0;i<recording_frames.size();++i)
+            rec.feed(std::make_shared<std::vector<uint8_t>>(recording_frames[i]),1000000+i*16667);
+        wait([&]{return rec.state().frames==recording_frames.size();});
+        const std::string clip=rec.state().file;
+        struct rlimit was{};check(!getrlimit(RLIMIT_FSIZE,&was),"Read the file size limit");
+        std::signal(SIGXFSZ,SIG_IGN);
+        struct rlimit cap=was;cap.rlim_cur=64*1024;check(!setrlimit(RLIMIT_FSIZE,&cap),"Limit file sizes");
+        // A picture the limit cuts off part way, and one after it to send it.
+        auto big=std::make_shared<std::vector<uint8_t>>(recording_frames[1]);big->insert(big->end(),100000,0x55);
+        rec.feed(big,1000000+8*16667);
+        rec.feed(std::make_shared<std::vector<uint8_t>>(recording_frames[2]),1000000+9*16667);
+        wait([&]{return rec.state().frames==recording_frames.size()+2;});
+        // Written out as REC stops (the writer buffers): the limit cuts the big picture there.
+        rec.stop();wait([&]{const auto s=rec.state();return !s.recording && !s.finishing;});
+        check(!setrlimit(RLIMIT_FSIZE,&was),"Restore the file size limit");
+        std::signal(SIGXFSZ,SIG_DFL);
+        check(!rec.state().error.empty(),"The card failure is reported");
+        const Clip c=demux(clip);
+        check(c.samples==recording_frames.size() && c.sets==recording_ps,"What reached the card plays, the cut-off picture dropped");
+        std::ifstream in(clip,std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+        check(bytes.size()>16,"The cut recording has its boxes");
+        const size_t ftyp=(size_t(uint8_t(bytes[0]))<<24)|(size_t(uint8_t(bytes[1]))<<16)|(size_t(uint8_t(bytes[2]))<<8)|uint8_t(bytes[3]);
+        check(ftyp+8<=bytes.size() && bytes.compare(ftyp+4,4,"free")==0,"The cut recording is plain: its fragmented moov set aside");
     }
     std::filesystem::remove_all(dir);
     puts("PASS: HEVC MP4 samples/timing, collision-free names, missing/full storage, keyframe recovery");return 0;

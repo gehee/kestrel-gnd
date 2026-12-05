@@ -1,4 +1,5 @@
 #include "dvr/dvr_sink.hpp"
+#include "dvr/param_sets.hpp"
 
 #include <pthread.h>
 
@@ -114,6 +115,12 @@ void DvrSink::run() {
 
 void DvrSink::take(Item& it) {
     if (it.kind == Item::Params) {
+        // A set changed (a new camera mode): the recording goes on in a new
+        // file (StreamRecorder, DVR::next_file) whose track takes no picture
+        // before a keyframe - one waited for and asked for, as at REC start.
+        // A set only added (another PPS id) goes into the same file.
+        if (last_ps_ && RecordingParamSets::changed(codec_ == VideoCodec::H265, *last_ps_, *it.ps)) keyed_ = false;
+        last_ps_ = it.ps;
         target_.set_parameter_sets(*it.ps);
         if (codec_ == VideoCodec::H265) repair_.set_parameter_sets(*it.ps);
         return;
