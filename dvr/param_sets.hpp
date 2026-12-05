@@ -47,6 +47,26 @@ public:
         latest_[{k, id(k, p, n)}].assign(p, p + n);
     }
 
+    // The stream's whole list of sets, as a receiver hands it over each time
+    // it changes (StreamRecorder): the sets it no longer has are forgotten.
+    void replace(const std::vector<std::vector<uint8_t>>& sets) {
+        latest_.clear();
+        for (const auto& s : sets) seen(s.data(), s.size());
+    }
+
+    // Whether going from BEFORE to AFTER changes a set under the same kind
+    // and id - what starts a new file. A set only added, or gone, is not.
+    static bool changed(bool hevc, const std::vector<std::vector<uint8_t>>& before,
+                        const std::vector<std::vector<uint8_t>>& after) {
+        RecordingParamSets a(hevc), b(hevc);
+        a.replace(before); b.replace(after);
+        for (const auto& l : b.latest_) {
+            const auto f = a.latest_.find(l.first);
+            if (f != a.latest_.end() && f->second != l.second) return true;
+        }
+        return false;
+    }
+
     enum class Before {
         Nothing,   // the file has the stream's sets
         Write,     // to_write() first: the file has no picture yet, or a set is new

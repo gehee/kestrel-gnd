@@ -74,6 +74,7 @@ private:
     uint64_t session_ = 0;
     std::function<bool()> screen_rec_;
     bool keyed_ = false;            // the recording running has had its keyframe
+    ParamSets last_ps_;             // the stream's sets last handed to the target
     bool rec_was_ = false;          // a recording was running at the last picture
     HevcRepair repair_;             // its lost pictures and slices replaced by copies
     uint64_t idr_asked_ms_ = 0;     // the last keyframe asked for it
