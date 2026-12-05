@@ -481,6 +481,21 @@ int MP4E_set_sps(MP4E_mux_t *mux, int track_id, const void *sps, int bytes);
 int MP4E_set_pps(MP4E_mux_t *mux, int track_id, const void *pps, int bytes);
 
 /**
+*   fpvOS: forget the track's VPS/SPS/PPS, for a set that replaces them before
+*   the track's first sample (the decoder configuration is written with it).
+*
+*   return error code MP4E_STATUS_*
+*/
+int MP4E_clear_parameter_sets(MP4E_mux_t *mux, int track_id);
+
+/**
+*   fpvOS: the video track's picture size, before its first sample.
+*
+*   return error code MP4E_STATUS_*
+*/
+int MP4E_set_video_size(MP4E_mux_t *mux, int track_id, int width, int height);
+
+/**
 *   Set or replace ASCII test comment for the file. Set comment to NULL to remove comment.
 *
 *   return error code MP4E_STATUS_*
@@ -994,6 +1009,26 @@ int MP4E_set_pps(MP4E_mux_t *mux, int track_id, const void *pps, int bytes)
     track_t* tr = ((track_t*)mux->tracks.data) + track_id;
     assert(tr->info.track_media_kind == e_video);
     return append_mem(&tr->vpps, pps, bytes) ? MP4E_STATUS_OK : MP4E_STATUS_NO_MEMORY;
+}
+
+int MP4E_clear_parameter_sets(MP4E_mux_t *mux, int track_id)
+{
+    track_t* tr = ((track_t*)mux->tracks.data) + track_id;
+    assert(tr->info.track_media_kind == e_video);
+    tr->vvps.bytes = 0;
+    tr->vsps.bytes = 0;
+    tr->vpps.bytes = 0;
+    return MP4E_STATUS_OK;
+}
+
+int MP4E_set_video_size(MP4E_mux_t *mux, int track_id, int width, int height)
+{
+    track_t* tr = ((track_t*)mux->tracks.data) + track_id;
+    if (tr->info.track_media_kind != e_video || width <= 0 || height <= 0)
+        return MP4E_STATUS_BAD_ARGUMENTS;
+    tr->info.u.v.width = width;
+    tr->info.u.v.height = height;
+    return MP4E_STATUS_OK;
 }
 
 static unsigned get_duration(const track_t *tr)
@@ -1787,7 +1822,8 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                                 }
                             } else
                             {
-                                int numOfVPS  = items_count(&tr->vpps);
+                                // fpvOS: the VPS array's own count (upstream counted the PPS)
+                                int numOfVPS  = items_count(&tr->vvps);
                                 // fpvOS: from the (first) SPS; Main, 4:2:0, 8-bit if it will not parse
                                 hevc_sps_info_t sps = { { 1, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 1, 0, 0 };
                                 if (tr->vsps.bytes > 2)
