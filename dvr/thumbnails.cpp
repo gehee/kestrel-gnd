@@ -98,6 +98,13 @@ std::shared_ptr<const media::Thumbnail> Thumbnails::get(const std::string& name,
     }
     cache_[key]={nullptr,++tick_};jobs_.push_back({name,key,w,h,{}});wake_.notify_one();return {};
 }
+void Thumbnails::drop() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::map<std::string,Entry>().swap(cache_);
+    // Loads only (a key, nothing captured): captures and arm checks stay.
+    jobs_.erase(std::remove_if(jobs_.begin(),jobs_.end(),[](const Job& j){return !j.key.empty() && !j.frame && !j.image && !j.check_generation;}),jobs_.end());
+}
+size_t Thumbnails::cached() const {std::lock_guard<std::mutex> lock(mutex_);return cache_.size();}
 void Thumbnails::run() {
     pthread_setname_np(pthread_self(),"dvr-thumbs");sched_param p{};pthread_setschedparam(pthread_self(),SCHED_OTHER,&p);
     for(;;) {
