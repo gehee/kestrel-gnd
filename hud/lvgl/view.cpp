@@ -820,6 +820,15 @@ void View::update(uint64_t now) {
     const bool gallery=model_.scene==SceneMode::GalleryBrowse ||
         (model_.scene==SceneMode::GalleryPlayback && model_.playback_controls_visible);
     hidden(gallery_,!gallery);
+    // Out of the gallery, its six previews go too (the main loop empties
+    // the thumbnail cache then): kept, they held up to 1.4 MB for nothing.
+    // Hidden objects draw nothing, and update() runs between refreshes.
+    if(model_.scene!=SceneMode::GalleryBrowse && model_.scene!=SceneMode::GalleryPlayback)
+        for(int slot=0;slot<6;++slot) if(thumbnails_[slot]) {
+            lv_image_cache_drop(&thumbnail_images_[slot]);lv_image_header_cache_drop(&thumbnail_images_[slot]);
+            thumbnails_[slot].reset();thumbnail_images_[slot]={};
+            lv_obj_invalidate(gallery_);
+        }
     if(gallery) {
         const int first=std::max(0,model_.gallery_selected)/6*6;
         for(int slot=0;slot<6;++slot) {
