@@ -8,6 +8,7 @@
 #include <vector>
 #include <functional>
 #include <map>
+#include <algorithm>
 #include <ctime>
 
 namespace kestrel_ui {
@@ -36,6 +37,7 @@ struct UiPreferences {
     bool fps_counter = false;
     int battery = 0;        // the receiver's own pack: 0 LiPo, 1 Li-ion
     int battery_cells = 0;  // 0 inferred from the voltage, else 1-6
+    int voltage_offset_mv = 0;
 };
 struct MenuRow {
     std::string name, value;
@@ -79,7 +81,7 @@ public:
     int ui_scale = 10;
     bool link_edge_warning = true;
     bool fps_counter = false;
-    int battery = 0, battery_cells = 0;
+    int battery = 0, battery_cells = 0, voltage_offset_mv = 0;
     bool playback_hud_enabled = true;
     bool playback_controls_visible = true;
     bool show_details = true, key_repeat = true, show_hud = true, per_cell = true;
@@ -98,7 +100,8 @@ public:
     bool simulated = false;
     std::string hud_style = "canopy";
     canopy::LinkVisual visual;
-    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells}; }
+    int calibrated_voltage_mv() const { return backend.vrx.voltage_mv > 0 ? std::max(0, backend.vrx.voltage_mv + voltage_offset_mv) : 0; }
+    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv}; }
     std::string clock_text(std::time_t wall_time, uint64_t now) const;
     void set_preferences(const UiPreferences& p);
     std::vector<int> side_tabs() const;

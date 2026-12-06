@@ -196,6 +196,33 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
             "This receiver's own pack, for its low-supply warning: LiPo amber at 3.5 V a cell, red at 3.3 V; Li-ion amber at 3.3 V, red at 3.1 V."));
         result.push_back(choice("battery_cells", "Battery Cells", battery_cells, {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
             "Cells in this receiver's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool (a flat 4S reads as a healthy 3S): set it for Li-ion."));
+        {
+            const bool have_v = backend.vrx.local_fresh(now) && backend.vrx.voltage_mv > 0;
+            std::vector<std::string> offsets;
+            offsets.reserve(51);
+            for (int mv = -1000; mv <= 1500; mv += 50) {
+                char buf[24];
+                if (have_v) {
+                    const float shown = std::max(0, backend.vrx.voltage_mv + mv) / 1000.0f;
+                    if (mv < 0) std::snprintf(buf, sizeof(buf), "-%d.%02d (%.2fV)", (-mv) / 1000, ((-mv) % 1000) / 10, shown);
+                    else if (mv > 0) std::snprintf(buf, sizeof(buf), "+%d.%02d (%.2fV)", mv / 1000, (mv % 1000) / 10, shown);
+                    else std::snprintf(buf, sizeof(buf), "0.00 (%.2fV)", shown);
+                } else {
+                    if (mv < 0) std::snprintf(buf, sizeof(buf), "-%d.%02dV", (-mv) / 1000, ((-mv) % 1000) / 10);
+                    else if (mv > 0) std::snprintf(buf, sizeof(buf), "+%d.%02dV", mv / 1000, (mv % 1000) / 10);
+                    else std::snprintf(buf, sizeof(buf), "0.00V");
+                }
+                offsets.emplace_back(buf);
+            }
+            std::string help = "Offset added to the receiver's supply voltage reading to match a multimeter.";
+            if (have_v) {
+                char hbuf[80];
+                std::snprintf(hbuf, sizeof(hbuf), "Supply calibration offset (raw %.2fV -> %.2fV).",
+                    backend.vrx.voltage_mv / 1000.0f, calibrated_voltage_mv() / 1000.0f);
+                help = hbuf;
+            }
+            result.push_back(choice("voltage_offset", "Voltage Offset", (voltage_offset_mv + 1000) / 50, std::move(offsets), std::move(help)));
+        }
         result.push_back(choice("clock", "Clock", clock, {"OFF","IDLE ONLY 12H","IDLE ONLY 24H","ON 12H","ON 24H"}, "When the time is shown at the top of the screen, and how it is written."));
         result.push_back(choice("dynamic", "Dynamic HUD", dynamic, {"OFF","SMALL","MEDIUM","EXTREME"}, "Move the panels horizontally and vertically with the aircraft's camera IMU or flight-controller attitude, while keeping them level."));
         result.push_back(unavailable("trick_mode", "Trick Score", "Flips, rolls, spins and loops, read from the camera's IMU or the flight controller's, scored over the picture: tricks within 2.5 s of each other make a combo. AUTO scores only while armed; ON scores disarmed too, for the bench."));
@@ -296,6 +323,7 @@ int Model::setting(const std::string& id) const {
     if (id == "ui_scale") return ui_scale-5;
     if (id == "battery") return battery;
     if (id == "battery_cells") return battery_cells;
+    if (id == "voltage_offset") return (voltage_offset_mv + 1000) / 50;
     return 0;
 }
 void Model::set_setting(const std::string& id, int value) {
@@ -319,16 +347,18 @@ void Model::set_setting(const std::string& id, int value) {
     else if (id == "ui_scale") ui_scale=std::clamp(value+5,5,20);
     else if (id == "battery") battery=std::clamp(value,0,1);
     else if (id == "battery_cells") battery_cells=std::clamp(value,0,6);
+    else if (id == "voltage_offset") voltage_offset_mv=std::clamp(value,0,50)*50-1000;
 }
 void Model::set_preferences(const UiPreferences& p) {
     if (p.theme < 0 || p.theme >= hud_theme_count() || p.fps < 1 || p.fps > 60 || p.clock<0 || p.clock>4 || p.dynamic<0 || p.dynamic>3 || p.ui_scale<5 || p.ui_scale>20 ||
-        p.battery<0 || p.battery>1 || p.battery_cells<0 || p.battery_cells>6)
+        p.battery<0 || p.battery>1 || p.battery_cells<0 || p.battery_cells>6 ||
+        p.voltage_offset_mv<-1000 || p.voltage_offset_mv>1500 || (p.voltage_offset_mv%50)!=0)
         throw std::invalid_argument("Invalid UI preferences");
     theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud; per_cell = p.per_cell;
     clock=p.clock;
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;
-    battery=p.battery; battery_cells=p.battery_cells;
+    battery=p.battery; battery_cells=p.battery_cells; voltage_offset_mv=p.voltage_offset_mv;
 }
 std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};
