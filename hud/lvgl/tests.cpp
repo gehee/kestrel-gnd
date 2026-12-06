@@ -107,6 +107,12 @@ int main(int argc, char** argv) {
             check(alert(6400, 1, 2) == 1 && alert(6100, 1, 2) == 2, "2S Li-ion: amber at 3.2 V a cell, red at 3.05 V");
             check(alert(12300, 1, 0) == 0 && alert(12300, 1, 4) == 2, "A flat 4S Li-ion reads healthy as AUTO (3S), red when set to 4S");
             check(alert(3250, 0, 1) == 2 && alert(3250, 1, 1) == 1, "1S only when set");
+            local.backend.vrx.voltage_mv = 6560; local.battery = 1; local.battery_cells = 2; local.voltage_offset_mv = 900;
+            const auto cal = lc.hud_data(2000000, false);
+            check(cal.panels[0].supply_alert == 0 && cal.panels[0].detail2_tail.find("7.5V") != std::string::npos,
+                  "Voltage offset applies to supply alert and canopy voltage");
+            auto rv = std::find_if(cal.metrics.begin(), cal.metrics.end(), [](const HudMetric& x) { return x.id == HudMetricId::ReceiverVoltage; });
+            check(rv != cal.metrics.end() && rv->valid && rv->value == "7.46", "Voltage offset applies to ReceiverVoltage metric");
         }
         {
             // Armed colours both canopies' rules (the right one too, as on the
@@ -324,13 +330,24 @@ int main(int argc, char** argv) {
         check(loaded.theme == 2 && loaded.fps == 30 && !loaded.details && !loaded.repeat && !loaded.hud && !loaded.per_cell, "Local preferences round trip");
         check(loaded.dynamic==0,"Dynamic HUD OFF survives storage round trip");
         check(loaded.battery==1 && loaded.battery_cells==4,"Battery type and cells survive storage round trip");
+        check(loaded.voltage_offset_mv==0,"Default voltage offset stays 0");
+        persisted.voltage_offset_mv=850;
+        store_preferences(settings_path, persisted);
+        check(load_preferences(settings_path).voltage_offset_mv==850,"Voltage offset survives storage round trip");
         { std::ofstream old(settings_path); old << "KESTREL_UI_SETTINGS=1\ntheme=2\nfps=30\n"; }
         const auto older = load_preferences(settings_path);
         check(older.battery==0 && older.battery_cells==0,"A file from before the battery settings loads as LiPo, AUTO");
+        check(older.voltage_offset_mv==0,"A file from before voltage offset loads as 0 mV");
         { std::ofstream bad(settings_path); bad << "KESTREL_UI_SETTINGS=1\nbattery_cells=7\n"; }
         bool bad_cells = false;
         try { load_preferences(settings_path); } catch (const std::exception&) { bad_cells = true; }
         check(bad_cells,"Battery cells outside 0-6 are refused");
+        for (const char* line : {"voltage_offset_mv=1550", "voltage_offset_mv=-1050", "voltage_offset_mv=25"}) {
+            std::ofstream bad(settings_path); bad << "KESTREL_UI_SETTINGS=1\n" << line << "\n";
+            bool rejected = false;
+            try { load_preferences(settings_path); } catch (const std::exception&) { rejected = true; }
+            check(rejected, (std::string("Invalid voltage offset rejected: ") + line).c_str());
+        }
         { std::ofstream invalid(settings_path); invalid << "UNRELATED_USER_FILE=1\n"; }
         bool invalid_settings = false;
         try { load_preferences(settings_path); } catch (const std::runtime_error&) { invalid_settings = true; }
