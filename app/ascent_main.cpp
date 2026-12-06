@@ -8,6 +8,8 @@
 #include "display/settings.hpp"
 #include "platform/software.hpp"
 #include "platform/native_panel.hpp"
+#include "platform/battery_alarm.hpp"
+#include "render/software/canopy.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
 #include "radio/ar8030_link.hpp"
@@ -551,6 +553,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         bool was_browsing=false; int recording_listed=0;
         int previous_bind = gnd::BIND_IDLE;
         std::string recording_error,telemetry_error,thumbnail_session,unsupported_video,held_notice;
+        platform::BatteryAlarm vrx_alarm, quad_alarm;
         // How a format (which restarted us) went, said once the screen is up.
         // Not held for a disarmed flight controller as held_notice is: after
         // a format there is often none linked, and it would never be said.
@@ -903,6 +906,46 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 recording_error=recording.error;
                 if(!recording_error.empty()) {notice(recording_error.c_str());panel->beep(platform::PanelTone::Failure);}
             }
+            {
+                const auto alarm_now = kestrel_ui::monotonic_us();
+                const auto& vrx = model.backend.vrx;
+                int vrx_level = -1;
+                float vrx_cell_v = 0.0f;
+                const int vrx_mv = vrx.voltage_mv;
+                if (vrx.local_fresh(alarm_now) && vrx_mv > 0) {
+                    const float volts = vrx_mv / 1000.0f;
+                    const int cells = model.battery_cells > 0 ? model.battery_cells : canopy::supply_cells(volts);
+                    if (cells > 0) {
+                        vrx_cell_v = volts / cells;
+                        vrx_level = canopy::cell_alert(vrx_cell_v, model.battery == 1);
+                    }
+                }
+                const int vrx_trig = vrx_alarm.update(vrx_level, alarm_now);
+                if (vrx_trig > 0) printf("battery: VRX low %.2f V/cell level %d\n", vrx_cell_v, vrx_trig);
+
+                const auto& flt = model.backend.flight;
+                const bool flight_fresh = flt.stamp_us && (alarm_now <= flt.stamp_us || alarm_now - flt.stamp_us < 2000000);
+                int quad_level = -1;
+                float quad_cell_v = 0.0f;
+                if (flight_fresh) {
+                    if (flt.have_cell_v && flt.cell_v >= 2.5f) {
+                        quad_cell_v = flt.cell_v;
+                        quad_level = canopy::cell_alert(quad_cell_v, false);
+                    } else if (flt.have_pack_v && flt.pack_v >= 5.0f) {
+                        const int cells = canopy::supply_cells(flt.pack_v);
+                        if (cells > 0) {
+                            quad_cell_v = flt.pack_v / cells;
+                            quad_level = canopy::cell_alert(quad_cell_v, false);
+                        }
+                    }
+                }
+                const int quad_trig = quad_alarm.update(quad_level, alarm_now);
+                if (quad_trig > 0) printf("battery: quad low %.2f V/cell level %d\n", quad_cell_v, quad_trig);
+
+                const int beep_level = std::max(vrx_trig, quad_trig);
+                if (beep_level >= 2) panel->beep(platform::PanelTone::Critical);
+                else if (beep_level == 1) panel->beep(platform::PanelTone::Warning);
+            }
             for (const auto& event : panel->take()) {
                 if (event.repeat && !model.key_repeat) continue;
                 printf("panel: key=%s%s\n", bsp::ascent_panel::name(event.key), event.repeat ? " repeat" : "");
@@ -959,7 +1002,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 case gnd::BIND_FAILED:
                     printf("panel: binding failed\n");
                     panel->beep(platform::PanelTone::Failure); break;
-                case gnd::BIND_IDLE: printf("panel: binding ended\n"); break;
+                case gnd::BIND_IDLE: printf("panel: binding ended\n"); panel->quiet(); break;
                 default: break;
                 }
             }
