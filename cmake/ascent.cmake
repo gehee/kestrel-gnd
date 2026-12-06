@@ -101,6 +101,9 @@ if(KESTREL_TESTS)
         "platform: platform | hal bsp render display\nhud: hud/lvgl | render system\n"
         "motion: motion | system\nmsp: msp | motion\n"
         "dvr: dvr | platform hal system\napp: app | platform radio hud region dvr msp\n")
+    add_executable(battery_alarm_test tools/test/battery_alarm_test.cpp)
+    target_include_directories(battery_alarm_test PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME battery_alarm COMMAND battery_alarm_test)
     add_test(NAME layers COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR}
         -DLAYERS=${PROJECT_BINARY_DIR}/layers.txt -DNM=${CMAKE_NM} -DLIBDIR=${PROJECT_BINARY_DIR}
         -P ${PROJECT_SOURCE_DIR}/tools/check_layers.cmake)
