@@ -815,7 +815,7 @@ void View::draw_menu(lv_layer_t* layer) {
 }
 void View::update(uint64_t now) {
     menu_damage_applied_=false; frame_layout_.reset(); solid_stored_=false;
-    text_.begin_frame(); idle_.prepare(model_, now);
+    text_.begin_frame(); const bool idle_reloaded = idle_.prepare(model_, now);
     now_ = now;
     const bool gallery=model_.scene==SceneMode::GalleryBrowse ||
         (model_.scene==SceneMode::GalleryPlayback && model_.playback_controls_visible);
@@ -1001,7 +1001,8 @@ void View::update(uint64_t now) {
     const bool status_visible = model_.show_status(now);
     // Static artwork stays centered behind either menu; only visibility/theme or
     // acquisition text changes invalidate it.
-    if (appearance || status_visible != old_status_ || (valid && old_menu_ != model_.menu_open)) lv_obj_invalidate(idle_object_);
+    const bool idle_appearance = !initialized_ || old_fresh_ != fresh || old_valid_ != valid || old_details_ != model_.show_details || old_hud_visible_ != hud_visible;
+    if (idle_reloaded || idle_appearance || status_visible != old_status_ || (valid && old_menu_ != model_.menu_open)) lv_obj_invalidate(idle_object_);
     if (appearance || dimmer_changed || old_menu_ != model_.menu_open) lv_obj_invalidate(dimmer_);
     old_status_ = status_visible;
     presented_ = t; initialized_ = true;
