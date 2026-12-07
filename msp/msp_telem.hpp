@@ -11,7 +11,7 @@
 // slot is the honest state, not a zero.
 struct MspTelemState {
     // MSP_BATTERY_STATE
-    bool have_batt = false;  int cells = 0;  float pack_v = 0, amps = 0;  int mah_drawn = 0, capacity_mah = 0;
+    bool have_batt = false;  int cells = 0;  float pack_v = 0, amps = 0;  int mah_drawn = 0, capacity_mah = 0;  int batt_state = 0;
     // MSP_ALTITUDE
     bool have_alt = false;   float alt_m = 0, vario_ms = 0;
     // MSP_RAW_GPS

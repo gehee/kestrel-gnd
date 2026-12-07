@@ -83,7 +83,7 @@ std::vector<uint8_t> encode(const HudData& data) {
     if (data.theme < 0 || data.theme > 255) throw std::runtime_error("Invalid HUD theme");
     Writer w; w.flag(data.enabled); w.flag(data.details); w.flag(data.show_status); w.u(data.theme, 4); w.text(data.status);
     for (const auto& p : data.panels) {
-        w.flag(p.visible); w.flag(p.picked); w.flag(p.fresh); w.flag(p.armed); w.flag(p.detail1_quiet);
+        w.flag(p.visible); w.flag(p.picked); w.flag(p.fresh); w.flag(p.armed); w.flag(p.detail1_quiet); w.flag(p.primary_blink_dim);
         for (float v : {p.shade, p.rule, p.block, p.dim, p.rail_dim, p.upper_level, p.lower_level, p.state_opacity}) w.fraction(v);
         for (const auto* s : {&p.primary, &p.primary_unit, &p.secondary, &p.secondary_unit, &p.state, &p.upper_label, &p.lower_label, &p.detail1, &p.detail2}) w.text(*s);
     }
@@ -101,7 +101,7 @@ std::vector<uint8_t> encode(const HudData& data) {
     w.u(data.text_scale,1);
     for (const auto& p : data.panels) {
         for (const auto* text : {&p.detail1_tail, &p.detail2_tail, &p.recording}) w.text(*text);
-        for (int alert : {p.detail1_alert, p.detail2_alert, p.lower_alert, p.supply_alert}) {
+        for (int alert : {p.detail1_alert, p.detail2_alert, p.lower_alert, p.supply_alert, p.primary_alert, p.upper_alert, p.state_alert}) {
             if (alert < 0 || alert > 2) throw std::runtime_error("Invalid HUD alert");
             w.u(alert,1);
         }
@@ -113,7 +113,7 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
     data.theme = int(r.u(4)); if (data.theme < 0 || data.theme > 255) throw std::runtime_error("Invalid HUD theme");
     data.status = r.text();
     for (auto& p : data.panels) {
-        p.visible = r.flag(); p.picked = r.flag(); p.fresh = r.flag(); p.armed = r.flag(); p.detail1_quiet = r.flag();
+        p.visible = r.flag(); p.picked = r.flag(); p.fresh = r.flag(); p.armed = r.flag(); p.detail1_quiet = r.flag(); p.primary_blink_dim = r.flag();
         for (auto* v : {&p.shade, &p.rule, &p.block, &p.dim, &p.rail_dim, &p.upper_level, &p.lower_level, &p.state_opacity}) *v = r.fraction();
         for (auto* s : {&p.primary, &p.primary_unit, &p.secondary, &p.secondary_unit, &p.state, &p.upper_label, &p.lower_label, &p.detail1, &p.detail2}) *s = r.text();
     }
@@ -133,7 +133,7 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
     if(data.text_scale<5 || data.text_scale>20) throw std::runtime_error("Invalid HUD text scale");
     for (auto& p : data.panels) {
         for (auto* text : {&p.detail1_tail, &p.detail2_tail, &p.recording}) *text = r.text();
-        for (auto* alert : {&p.detail1_alert, &p.detail2_alert, &p.lower_alert, &p.supply_alert}) {
+        for (auto* alert : {&p.detail1_alert, &p.detail2_alert, &p.lower_alert, &p.supply_alert, &p.primary_alert, &p.upper_alert, &p.state_alert}) {
             *alert = int(r.u(1));
             if (*alert > 2) throw std::runtime_error("Invalid HUD alert");
         }

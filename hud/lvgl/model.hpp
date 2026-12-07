@@ -38,6 +38,7 @@ struct UiPreferences {
     int battery = 0;        // the receiver's own pack: 0 LiPo, 1 Li-ion
     int battery_cells = 0;  // 0 inferred from the voltage, else 1-6
     int voltage_offset_mv = 0;
+    bool hud_warnings = false;
 };
 struct MenuRow {
     std::string name, value;
@@ -84,7 +85,7 @@ public:
     int battery = 0, battery_cells = 0, voltage_offset_mv = 0;
     bool playback_hud_enabled = true;
     bool playback_controls_visible = true;
-    bool show_details = true, key_repeat = true, show_hud = true, per_cell = true;
+    bool show_details = true, key_repeat = true, show_hud = true, hud_warnings = false, per_cell = true;
     MenuStage stage = MenuStage::Pick;
     uint64_t menu_version = 0, key_count = 0, rejected_inputs = 0;
     std::string last_key = "--", input_sources = "stdin", control_path;
@@ -101,7 +102,7 @@ public:
     std::string hud_style = "canopy";
     canopy::LinkVisual visual;
     int calibrated_voltage_mv() const { return backend.vrx.voltage_mv > 0 ? std::max(0, backend.vrx.voltage_mv + voltage_offset_mv) : 0; }
-    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv}; }
+    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings}; }
     std::string clock_text(std::time_t wall_time, uint64_t now) const;
     void set_preferences(const UiPreferences& p);
     std::vector<int> side_tabs() const;

@@ -63,7 +63,18 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     left.state_opacity = 1;
     if (fresh && f.have_cell_v) {
         left.upper_level = std::clamp((f.cell_v - 3.3f) / 0.9f, 0.0f, 1.0f);
-        left.lower_level = std::clamp((cell_peak_ - f.cell_v) / 0.5f, 0.0f, 1.0f);
+        left.lower_level = cell_avg_ > 0 ? std::clamp((cell_avg_ - f.cell_v) / 0.5f, 0.0f, 1.0f) : 0.0f;
+    }
+    const int batt_alert = (m.hud_warnings && m.hud_style != "vector" && fresh) ? std::clamp(f.batt_alert, 0, 2) : 0;
+    if (batt_alert > 0) {
+        left.primary_alert = batt_alert;
+        left.upper_alert = batt_alert;
+        left.primary_blink_dim = (batt_alert == 2) && (((now / 200000ULL) % 2ULL) == 1ULL);
+        if (f.have_cell_v) left.upper_level = std::max(0.12f, left.upper_level);
+        if (left.state.empty() || ((now / 1200000ULL) % 2ULL) == 1ULL) {
+            left.state = (batt_alert == 2) ? "LAND NOW" : "LOW BATT";
+            left.state_alert = batt_alert;
+        }
     }
     // The rows read as on the VRX Pro's canopy (hud/hud_canopy.cpp): what is
     // known, nothing in place of what is not.

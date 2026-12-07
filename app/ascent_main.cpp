@@ -946,20 +946,12 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 const bool flight_fresh = flt.stamp_us && (alarm_now <= flt.stamp_us || alarm_now - flt.stamp_us < 2000000);
                 int quad_level = -1;
                 float quad_cell_v = 0.0f;
-                if (flight_fresh) {
-                    if (flt.have_cell_v && flt.cell_v >= 2.5f) {
-                        quad_cell_v = flt.cell_v;
-                        quad_level = canopy::cell_alert(quad_cell_v, false);
-                    } else if (flt.have_pack_v && flt.pack_v >= 5.0f) {
-                        const int cells = canopy::supply_cells(flt.pack_v);
-                        if (cells > 0) {
-                            quad_cell_v = flt.pack_v / cells;
-                            quad_level = canopy::cell_alert(quad_cell_v, false);
-                        }
-                    }
+                if (flight_fresh && (flt.have_cell_v || flt.have_pack_v)) {
+                    quad_cell_v = flt.have_cell_v ? flt.cell_v : flt.pack_v;
+                    quad_level = std::clamp(flt.batt_alert, 0, 2);
                 }
                 const int quad_trig = quad_alarm.update(quad_level, alarm_now);
-                if (quad_trig > 0) printf("battery: quad low %.2f V/cell level %d\n", quad_cell_v, quad_trig);
+                if (quad_trig > 0) printf("battery: quad low %.2f V level %d (FC)\n", quad_cell_v, quad_trig);
 
                 const int beep_level = std::max(vrx_trig, quad_trig);
                 if (beep_level >= 2) panel->beep(platform::PanelTone::Critical);

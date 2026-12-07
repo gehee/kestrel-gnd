@@ -44,5 +44,7 @@ struct BfTelem {
     bool  have_home     = false; int home_dist_m = 0, home_dir_deg = 0;   // to home
     // -1 unknown (nothing in the OSD says either way), 0 disarmed, 1 armed.
     int   arm = -1;
+    // Aircraft battery state from FC: 0 OK, 1 WARNING, 2 CRITICAL.
+    int   batt_alert = 0;
     uint64_t stamp_us = 0;      // when this screen was committed
 };

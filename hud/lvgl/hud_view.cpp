@@ -103,11 +103,19 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     };
     auto baseline = [&](float size) { return 512 - (canopy::kTextBig - size) * 0.25f / frame.U; };
     float state_x = left ? 60 : 150;
+    auto theme_alert_color = [&](int alert, const float* normal) {
+        return alert == 2 ? th.crit : alert == 1 ? th.warn : normal;
+    };
+    const float batt_alpha = content * (p.primary_blink_dim ? 0.22f : 1.0f);
     if (left) {
-        text_.panel(layer, p.primary, true, 14, 512, canopy::kTextBig, false, p.primary_unit.empty() ? th.quiet : th.text, content);
+        const float* primary_rgb = p.primary_unit.empty() ? th.quiet : theme_alert_color(p.primary_alert, th.text);
+        const float primary_alpha = p.primary_alert ? batt_alpha : content;
+        text_.panel(layer, p.primary, true, 14, 512, canopy::kTextBig, false, primary_rgb, primary_alpha);
         float x = 14 + digits_width(p.primary, canopy::kTextBig);
         if (!p.primary_unit.empty()) {
-            text_.panel(layer, p.primary_unit, true, x, baseline(canopy::kTextUnit), canopy::kTextUnit, false, th.text, content * 0.72f);
+            text_.panel(layer, p.primary_unit, true, x, baseline(canopy::kTextUnit), canopy::kTextUnit, false,
+                        p.primary_alert ? theme_alert_color(p.primary_alert, th.text) : th.text,
+                        p.primary_alert ? batt_alpha : content * 0.72f);
             x += text_.design_advance(p.primary_unit, canopy::kTextUnit);
         }
         if (!p.secondary.empty()) {
@@ -166,12 +174,17 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     const float label_width = left ? text_.design_advance(p.upper_label, canopy::kTextLabel) :
         std::max(text_.design_advance(p.upper_label, canopy::kTextLabel), text_.design_advance(p.lower_label, canopy::kTextLabel));
     const float start = 14 + label_width + 12;
-    text_.panel(layer, p.upper_label, left, 14, 527, canopy::kTextLabel, !left, th.text, content);
+    const float* upper_label_rgb = left ? theme_alert_color(p.upper_alert, th.text) : th.text;
+    const float* upper_track_rgb = left ? theme_alert_color(p.upper_alert, th.data) : th.data;
+    const float upper_alpha = left && p.upper_alert ? batt_alpha : content;
+    text_.panel(layer, p.upper_label, left, 14, 527, canopy::kTextLabel, !left, upper_label_rgb, upper_alpha);
     text_.panel(layer, p.lower_label, left, 14, 537, canopy::kTextLabel, !left, th.accent, content);
-    track(layer, left, start, 271, 525, 9, 20, p.upper_level, th.data, content, p.block);
+    track(layer, left, start, 271, 525, 9, 20, p.upper_level, upper_track_rgb, upper_alpha, p.block);
     track(layer, left, start, 271, 534, 4, left ? 20 : 7, p.lower_level, alert_color(p.lower_alert, th.accent), content, p.block);
     if (!p.state.empty()) text_.panel(layer, p.state, left, state_x, 456 + canopy::kTextState / frame.U / 2,
-        canopy::kTextState, !left, left && p.armed ? th.accent : th.quiet, left ? content * p.state_opacity : p.state_opacity);
+        canopy::kTextState, !left,
+        p.state_alert ? theme_alert_color(p.state_alert, th.accent) : (left && p.armed ? th.accent : th.quiet),
+        p.state_alert && p.primary_blink_dim ? content * 0.30f : (left ? content * p.state_opacity : p.state_opacity));
     if (!data_.details) return;
     auto row = [&](const std::string& body, const std::string& tail, float y, const float* body_color, const float* tail_color) {
         if (left) {

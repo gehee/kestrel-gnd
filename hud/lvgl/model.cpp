@@ -187,7 +187,9 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
     }
     if (tab == 2) {
         std::vector<MenuRow> result{
-            choice("hud", "HUD Style", show_hud ? 1 : 0, {"OFF", hud_style == "vector" ? "VECTOR" : "CANOPY"}, "Which overlay is drawn over the video."),
+            hud_style == "vector"
+                ? choice("hud", "HUD Style", show_hud ? 1 : 0, {"OFF", "VECTOR"}, "Which overlay is drawn over the video.")
+                : choice("hud", "HUD Style", !show_hud ? 0 : (hud_warnings ? 2 : 1), {"OFF", "CANOPY", "CANOPY+WARNINGS"}, "Which overlay is drawn over the video. CANOPY+WARNINGS adds Betaflight-driven low-battery alerts."),
             backend.bf_available?choice("bf_osd", "Betaflight OSD", bf_osd, {"OFF","ON"}, "Draw Betaflight's own OSD across the screen."):
                 reading("bf_osd","Betaflight OSD","ASSETS MISSING","Install the generated Betaflight glyph atlas.")};
         if (show_hud && hud_style != "vector") result.push_back(choice("per_cell", "Canopy Voltage", per_cell ? 0 : 1, {"PER CELL", "PACK"},
@@ -308,7 +310,7 @@ int Model::setting(const std::string& id) const {
         for (size_t i=0;i<c->second.choices.size();++i) if (c->second.choices[i].value==value) return int(i);
         return -1;
     }
-    if (id == "hud") return show_hud ? 1 : 0;
+    if (id == "hud") return !show_hud ? 0 : (hud_style != "vector" && hud_warnings ? 2 : 1);
     if (id == "per_cell") return per_cell ? 0 : 1;
     if (id == "theme") return theme;
     if (id == "details") return show_details ? 1 : 0;
@@ -332,7 +334,7 @@ void Model::set_setting(const std::string& id, int value) {
         else receiver_preview_.erase(id);
         return;
     }
-    if (id == "hud") show_hud = value != 0;
+    if (id == "hud") { show_hud = value != 0; hud_warnings = (hud_style != "vector" && value >= 2); }
     else if (id == "per_cell") per_cell = value == 0;
     else if (id == "theme") theme = value;
     else if (id == "details") show_details = value != 0;
@@ -354,7 +356,7 @@ void Model::set_preferences(const UiPreferences& p) {
         p.battery<0 || p.battery>1 || p.battery_cells<0 || p.battery_cells>6 ||
         p.voltage_offset_mv<-1000 || p.voltage_offset_mv>1500 || (p.voltage_offset_mv%50)!=0)
         throw std::invalid_argument("Invalid UI preferences");
-    theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud; per_cell = p.per_cell;
+    theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud; hud_warnings = p.hud_warnings; per_cell = p.per_cell;
     clock=p.clock;
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;

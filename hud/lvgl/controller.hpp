@@ -28,7 +28,8 @@ private:
     Model& model_;
     bool previous_ = false;
     uint64_t up_ = 0, down_ = 0;
-    float cell_peak_ = 0;
+    float cell_avg_ = 0;
+    uint64_t cell_avg_us_ = 0;
     LinkWarning warning_;
     uint64_t recording_since_ = 0, armed_since_ = 0;
     std::string recording_id_;

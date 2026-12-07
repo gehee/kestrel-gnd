@@ -8,6 +8,7 @@
 #include <vector>
 #include <cstdlib>
 #include <cctype>
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <unistd.h>
@@ -531,6 +532,7 @@ void MspOsd::scrape_locked() {
 
     bool saw_disarmed_glyph = false;
     bool saw_disarmed_text  = false;
+    int  osd_batt_alert     = 0;
 
     for (int r = 0; r < GRID_H; r++) {
         for (int c = 0; c < GRID_W; c++) {
@@ -571,6 +573,16 @@ void MspOsd::scrape_locked() {
                             // average-cell one. 5V splits them.
                             if (v > 0.0f && v < 5.0f)  { t.have_cell_v = true; t.cell_v = v; t.osd_src |= BfTelem::kElCellV; mark(r, batt ? lead : b, c, BfTelem::kElCellV); }
                             else if (v >= 5.0f)        { t.have_pack_v = true; t.pack_v = v; t.osd_src |= BfTelem::kElPackV; mark(r, batt ? lead : b, c, BfTelem::kElPackV); }
+                            if (v > 0.0f) {
+                                const int from = batt && lead >= 0 ? lead : b;
+                                for (int k = from; k <= c; k++) {
+                                    const uint8_t attr = grid[r][k].attr;
+                                    if (attr & kAttrBlink) {
+                                        const int sev = attr & 0x03;
+                                        osd_batt_alert = std::max(osd_batt_alert, sev == 3 ? 2 : 1);
+                                    }
+                                }
+                            }
                             break;
                         case BF_SYM_AMP_A:
                         case BF_SYM_AMP_B:
@@ -692,7 +704,10 @@ void MspOsd::scrape_locked() {
             saw_disarmed_text = true;
             mark(r, (int)(dz - line), (int)(dz - line) + 7, BfTelem::kElArm);
         }
+        if (strstr(line, "LAND NOW")) osd_batt_alert = 2;
+        else if (strstr(line, "LOW BATTERY") && osd_batt_alert < 1) osd_batt_alert = 1;
     }
+    t.batt_alert = osd_batt_alert;
     if (timer_r >= 0) mark(timer_r, timer_b, timer_e, BfTelem::kElTimer);
 
     // Arm state. The flight timer is the only element that is unambiguous
@@ -815,6 +830,7 @@ BfTelem MspOsd::get_telem() {
                 int pct = 100 - (int)((100LL * s.mah_drawn) / s.capacity_mah);
                 t.have_batt_pct = true; t.batt_pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
             }
+            t.batt_alert = (s.batt_state == 2) ? 2 : (s.batt_state == 1) ? 1 : 0;
         }
         if (s.have_alt && fresh(MspTelem::G_ALT, 2000)) { t.have_alt = true; t.alt_m = s.alt_m; }
         if (s.have_gps && fresh(MspTelem::G_GPS, 4000)) {
