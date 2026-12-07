@@ -8,6 +8,10 @@ namespace hud::setting {
 // The HUD: OFF, CANOPY, ARENA, ARENA FULL (hud_overlay; -1: not chosen yet,
 // then the older hud_detail and hud_style decide it, once).
 inline constexpr Setting<int> hud_overlay{"hud_overlay", -1};
+// HUD Style while the receiver is ANALOG, apart from HD's: 0 OFF, 1 CANOPY
+// (the signal and the channel in panels at the bottom), 2 WINGS (at the
+// sides, in the bars beside a 4:3 picture).
+inline constexpr Setting<int> hud_analog{"hud_analog", 1};
 inline constexpr Setting<int> hud_detail{"hud_detail", 2};   // older: 0 MINIMAL 1 MEDIUM 2 FULL
 inline constexpr Setting<int> hud_style{"hud_style", 1};     // older: 0 LEGACY 1 CANOPY
 inline constexpr Setting<int> hud_theme{"hud_theme", 0};

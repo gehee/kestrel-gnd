@@ -25,6 +25,11 @@ inline constexpr Setting<int> dvr_screen_kbps{"dvr_screen_kbps", 30000};
 inline constexpr Setting<std::string> dvr{"dvr", ""};
 inline constexpr Setting<std::string> dvr_format{"dvr_format", "fmp4"};
 inline constexpr Setting<int> dvr_framerate{"dvr_framerate", 0};
+// DVR > REC Mark: the HUD's REC and its time while recording (in a screen
+// recording too); DVR > When Signal Lost: 0 KEEP recording, 1 PAUSE while the
+// analog receiver has no picture.
+inline constexpr Setting<bool> dvr_rec_mark{"dvr_rec_mark", true};
+inline constexpr Setting<int> dvr_on_loss{"dvr_on_loss", 0};
 // The web view's screen encoder: frames a second, and its ceiling, kbps.
 inline constexpr Setting<int> web_fps{"web_fps", 30};
 inline constexpr Setting<int> web_kbps{"web_kbps", 5000};

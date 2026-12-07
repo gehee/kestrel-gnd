@@ -12,6 +12,7 @@
 #include "app/options.hpp"
 #include "app/signals.hpp"
 #include "app/wiring.hpp"
+#include "analog/receiver.hpp"
 #include "base/ltrace.hpp"
 #include "base/restart.hpp"
 #include "base/sd_log.hpp"
@@ -24,6 +25,7 @@
 #include "hud/osd.hpp"
 #include "hud/settings.hpp"
 #include "kestrel_gnd_config.h"
+#include "kestrel_gnd_features.h"
 #include "platform/platform.hpp"
 #include "radio/ar8030_sky.hpp"
 #include "radio/bb_watchdog.hpp"
@@ -140,9 +142,17 @@ int main(int argc, char **argv)
 	// The radio's model, which implements the parts the radio carries, never
 	// freed: the HUD and the web view may call them after the radio has stopped.
 	radio::Model& radio_model = *new radio::Model(g_settings);
+	// The analog receiver (AnalogAscention's engine on this radio), where the
+	// box has a screen and the analog image is installed: never freed, as the
+	// model.
+	analog::Receiver* analog_rx = nullptr;
+#if KESTREL_BOARD_VRXPRO
+	if (dev && !simulation_mode && analog::installed())
+		analog_rx = new analog::Receiver(g_settings, dev.get(), render_mode == FrontBuffer);
+#endif
 	const hud::Parts parts{radio_model.camera(), radio_model.encoder(), radio_model.air_radio(),
 	                       radio_model.air_unit(), radio_model.fc(), radio_model.radio(),
-	                       radio_model.timing()};
+	                       radio_model.timing(), analog_rx};
 	input_set_radio(&radio_model.radio());
 
 	std::shared_ptr<OSD> osd;
@@ -176,6 +186,7 @@ int main(int argc, char **argv)
 		renderer = platform::make_presenter(dev, render_mode, g_settings, on_frame_size, osd, &signal_stop,
 		                                    console_stats);
 		vdec = platform::make_decoder(codec, decoder_name, renderer, dev, &signal_stop);
+		if (analog_rx) analog_rx->set_sink(renderer);
 	}
 
     // 2. Start Video/UI threads IMMEDIATELY
@@ -294,7 +305,7 @@ int main(int argc, char **argv)
 		strip_joiner = [renderer, dev] { return platform::make_strip_joiner(renderer, dev); };
 	}
 	run_radio(radio_model, ar_cfg, g_settings, codec, vdec, osd, &signal_stop, o.ar8030_slot, o.ar8030_port,
-	          std::move(strip_decoder), std::move(strip_joiner));
+	          std::move(strip_decoder), std::move(strip_joiner), analog_rx);
 
 	////////////////////////////////////////////// MPI CLEANUP
 	bb_watchdog_stop();   // a deliberate exit is not a wedge

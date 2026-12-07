@@ -94,7 +94,8 @@ void OSD::handle_key(int key) {
         return;
     }
     if (menu_open && menu_scan_open) {
-        chan_key(key);
+        if (analog_on()) achan_key(key);
+        else chan_key(key);
         render_requested = true;
         hud_wake_.poke();
         pthread_mutex_unlock(&osd_mutex);
@@ -181,6 +182,7 @@ void OSD::handle_key(int key) {
              menu_zone_gen_ = zones::generation();
              menu_licence_ = zones::licensed() ? 1 : 0;
              menu_hud_style = hud_style;
+             menu_analog_hud = analog_hud;
              menu_volt_mode = volt_mode;
              menu_ui_scale = osd_vars.ui_scale;
              menu_picture_scale = dev->picture_scale();
@@ -392,7 +394,10 @@ void OSD::handle_key(int key) {
         if (menu_open) {
             menu_mark_dirty(false);      // committing is what clears the marker
             menu_log_applied("enter");
-            if (menu_tab == 0) {
+            if (analog_tab(menu_tab)) {   // the analog receiver's VIDEO, RADIO and INFO
+                const auto rows = analog_items(menu_tab);
+                if (menu_index >= 0 && menu_index < (int)rows.size()) analog_row_enter(rows[menu_index].second);
+            } else if (menu_tab == 0) {
                 // 0x01 = video mode (routed to SET_CHN_RES in main); 0x300+n are
                 // the AR8030 camera settings, kept out of the kestrel-air id space.
                 // A camera row the air unit does not apply sends nothing.
@@ -490,7 +495,10 @@ void OSD::handle_key(int key) {
                             asked_.profile = parts_.radio.set_link_profile(menu_ar_profile);
                             break;
                         case 18:
-                            analog_enter();
+                            analog_switch();
+                            break;
+                        case 21:
+                            achan_open();
                             break;
                         case 9:
                             // Bind. Parked for the RX thread - the menu runs on the
@@ -535,7 +543,7 @@ void OSD::handle_key(int key) {
             } else if (menu_tab == kTabDvr) {
                 if (menu_index == 3) {
                     format_card_enter();
-                } else if (menu_index == 0) {
+                } else if (menu_index == 0 && !analog_on()) {   // (ANALOG: SCREEN only, nothing to apply)
                     // Just a mode flag now. The REC button owns starting and
                     // stopping; this used to spin up a second DVR of its own the
                     // moment it was switched on, which recorded to a fixed
@@ -545,7 +553,9 @@ void OSD::handle_key(int key) {
                     DvrRecorder::instance().set_screen_mode(dvr_screen);
                 }
             } else if (menu_tab == kTabSystem) {
-                if (menu_index == kSysWifi && platform::caps().wifi_ap) {
+                if (menu_index == sys_diag_row()) {
+                    if (parts_.analog) parts_.analog->diag_capture();
+                } else if (menu_index == kSysWifi && platform::caps().wifi_ap) {
                     wifi_ap_set(menu_wifi_ap != 0);   // for this session only
                 }
             }
@@ -607,30 +617,27 @@ void OSD::format_card_enter() {
     printf("menu: DVR > Format Card: %s\n", started.text.c_str());
 }
 
-// RADIO > Analog Receiver: hands the VRX to AnalogAscention's control script,
-// which stops kestrel-gnd. So it runs in a session of its own and is not
-// waited for: it has to outlive this process, and this process has to be free
-// to exit when S70kestrel tells it to (waiting here, under osd_mutex, would
-// hold that up until the kill -9). Not in the air and not while recording,
-// as Format: the picture goes, and with it the recording.
-void OSD::analog_enter() {
+// RADIO > Receiver: HD or ANALOG, as the row shows it. The switch is the
+// radio thread's (it stops one session and starts the other, the radio
+// reloaded in between), so this only asks. Not in the air and not while
+// recording, as Format: the picture goes for a few seconds.
+void OSD::analog_switch() {
+    if (!parts_.analog) return;
+    const bool want = an_rows_.rx != 0;
+    if (want == analog_on()) return;
     if (arm_seen_ == 1) { analog_result_ = "DISARM FIRST"; return; }
-    if (DvrRecorder::instance().is_recording()) { analog_result_ = "STOP RECORDING FIRST"; return; }
-    const std::string command = std::string("setsid ") + kAnalogCtl + " start </dev/null >/dev/null 2>&1 &";
-    // This is the key thread, real-time (SCHED_FIFO 10), and posix_spawn hands
-    // the calling thread's scheduling to the shell and everything it starts:
-    // the receiver's threads would run real-time, into the kernel's real-time
-    // limit, and stall once a second. Ordinary scheduling for the spawn (as
-    // DvrRecorder's OrdinaryScheduling does for a recording), back afterwards;
-    // run_shell does not wait for the detached script.
-    int policy = SCHED_OTHER;
-    struct sched_param was = {};
-    const bool rt = pthread_getschedparam(pthread_self(), &policy, &was) == 0 && policy != SCHED_OTHER;
-    if (rt) {
-        struct sched_param ordinary = {};
-        pthread_setschedparam(pthread_self(), SCHED_OTHER, &ordinary);
+    analog_result_.clear();
+    // Recording: that recording ends here (saved as it is) and the next starts
+    // once the other receiver is up (analog_dvr) - with its own source, the
+    // screen in ANALOG, DVR > Source in HD: one file cannot hold both.
+    if (DvrRecorder::instance().is_recording()) {
+        DvrRecorder::instance().toggle();
+        dvr_resume_ = 1;
+        dvr_resume_to_ = want ? gnd::ANALOG_ON : gnd::ANALOG_OFF;
+        dvr_resume_us_ = get_time_us();
+        printf("menu: REC stopped for the switch - recording again once it is done\n");
     }
-    analog_result_ = run_shell(command.c_str()) == 0 ? "STARTING" : "COULD NOT START";
-    if (rt) pthread_setschedparam(pthread_self(), policy, &was);
-    printf("menu: RADIO > Analog Receiver: %s\n", analog_result_.c_str());
+    if (menu_scan_open) menu_scan_open = false;
+    parts_.analog->set_analog(want);
+    printf("menu: RADIO > Receiver: %s\n", want ? "ANALOG" : "HD");
 }

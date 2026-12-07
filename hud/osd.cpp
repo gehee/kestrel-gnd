@@ -40,6 +40,7 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     parts_.air_unit.watch(&hud_wake_);
     parts_.camera.watch(&hud_wake_);
     parts_.fc.watch(&hud_wake_);
+    if (parts_.analog) parts_.analog->watch(&hud_wake_);
     // A trick landed, a combo banked, a flight over: the IMU thread wakes it too.
     motion::Tricks::get().watch(&hud_wake_);
     tid_dvr_menu_active = false;
@@ -77,6 +78,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     // main() does initialise from the same key) was in screen mode - two views
     // of one setting, silently disagreeing.
     dvr_screen = settings_.get(dvr::setting::dvr_screen);
+    menu_rec_mark = settings_.get(dvr::setting::dvr_rec_mark) ? 1 : 0;
+    menu_dvr_on_loss = settings_.get(dvr::setting::dvr_on_loss) != 0 ? 1 : 0;
     dvr_dir_ = settings_.get(dvr::setting::dvr_dir);
     menu_brightness = settings_.get(hud::setting::brightness);
     if (dev) dev->set_display_property("brightness", menu_brightness);
@@ -174,6 +177,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     }
     menu_bf_osd = bf_osd;
     menu_hud_style = hud_style;
+    analog_hud = std::clamp(settings_.get(hud::setting::hud_analog), 0, kAnalogHudCount - 1);
+    menu_analog_hud = analog_hud;
     menu_volt_mode = volt_mode;
     menu_wifi_ap = wifi_ap_on() ? 1 : 0;   // off after boot; see wifi_ap.hpp
     menu_show_all_adapters = true;
@@ -209,6 +214,7 @@ void OSD::on_flip() {
 
 OSD::~OSD() {
     motion::Tricks::get().watch(nullptr);
+    if (parts_.analog) parts_.analog->watch(nullptr);
     dev->set_flip_hook(nullptr, nullptr);
     canvas_->bind_thread();   // the images go here, what it draws with with the canvas
     canvas_->free_image(fps_tex);
@@ -295,6 +301,7 @@ void OSD::run() {
     // Each frame costs a full-screen GPU pass, and on battery the frames not
     // drawn are the saving.
     constexpr uint64_t kMinGapUs = 16000;
+    constexpr uint64_t kAnalogGapUs = 28000;   // (a 60 Hz flip cycle's second flip is due at 33.4 ms)
     while(!*signal_stop) {
         uint64_t interval = next_render_interval_us();
         // Phase-locked to the display's flips while the gallery animates: a flip starts the
@@ -310,6 +317,8 @@ void OSD::run() {
             return parts_.fc.pending() ? std::min<uint64_t>(due, last_msp_signal_us_ + 33000) : due;
         };
         sync_radio();   // what the radio published since (an event may ask for a frame)
+        analog_sched();
+        analog_dvr();
         uint64_t now = get_time_us();
         // Sleep on the waker, without the lock: every wake reason is a flag
         // (or queued data) set before its poke, and a poke that comes before
@@ -359,7 +368,12 @@ void OSD::run() {
         // Locked to the flips, the flip decides when a frame starts: the usual 16 ms minimum
         // is shorter than a 60 fps flip cycle, so any frame started a little late would set
         // the next by the clock and the phase would slide off the flips for good.
-        const uint64_t min_gap = lock_flips ? 12000 : kMinGapUs;
+        // ANALOG: at least kAnalogGapUs between frames, flips or not - the
+        // HUD shares cores 1 and 2 with the demodulator's workers (nice -20)
+        // there, and at the display's rate the stats screen alone took 39%
+        // of a core and waited for one another 29%: every frame was late,
+        // and the screen lagged. Every other flip (30 fps) fits.
+        const uint64_t min_gap = analog_sched_low_ ? kAnalogGapUs : lock_flips ? 12000 : kMinGapUs;
         if (now - loop_start_us_ < min_gap) usleep((useconds_t)(min_gap - (now - loop_start_us_)));
 
         last_msp_ver_ = msp_ver;

@@ -179,6 +179,18 @@ kestrel_module(display FOLDERS display DEPS hal
     SOURCES display/kms/drm.c display/screen_id.c display/screen_tap.cpp display/renderer.cpp
             display/display_lock.cpp display/drm.cpp
     LIBS ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
+# The analog receiver: AnalogAscention's engine (third_party/analogascention,
+# its demodulator built as its own Makefile builds it) on the radio's client.
+set(_aa_srcs third_party/analogascention/aa_engine.c third_party/analogascention/ardsp.c
+             third_party/analogascention/aa_latdbg.c)
+set(_aa_flags "-O3 -ffast-math -w")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    string(APPEND _aa_flags " -mcpu=cortex-a55")
+endif()
+set_source_files_properties(${_aa_srcs} PROPERTIES COMPILE_FLAGS "${_aa_flags}")
+kestrel_module(analog FOLDERS analog DEPS hal system
+    SOURCES analog/analog_system.cpp analog/receiver.cpp ${_aa_srcs}
+    LIBS ${_ar8030_libs} pthread m)
 # The box's backends, each picked here: a file per box (KESTREL_BOARD), and
 # what the boxes with KMS and GLES share.
 kestrel_module(platform FOLDERS platform DEPS hal bsp render display
@@ -190,13 +202,13 @@ kestrel_module(dvr FOLDERS dvr DEPS platform system
 kestrel_module(hud FOLDERS hud icons DEPS bsp render msp display platform dvr region system
     SOURCES hud/gallery.cpp hud/gallery_stats.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_keys.cpp
-            hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
-            hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp hud/hud_theme.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp
+            hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
+            hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp hud/hud_theme.cpp
+            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(web FOLDERS web DEPS hud
     SOURCES web/webstream.cpp)
-kestrel_module(app FOLDERS app DEPS web radio)
+kestrel_module(app FOLDERS app DEPS web radio analog)
 kestrel_module(splash FOLDERS splash DEPS display)
 
 # kestrel-gnd: main and the wiring, on every part.
@@ -295,6 +307,11 @@ if(KESTREL_TESTS)
     kestrel_test(display_lock_test)
     kestrel_test(gallery_stats_test hud)
     kestrel_test(link_view_test hud)
+    # The analog receiver: its menu rows, its channel plan, its side of the
+    # box (a stand-in system: no radio, /sys or /proc) and the kept mode.
+    kestrel_test(analog_rows_test hud)
+    kestrel_test(analog_channels_test)
+    kestrel_test(analog_receiver_test analog)
     kestrel_test(power_test)   # system/air/power.hpp: header only
     kestrel_test(ar8030_policy_test base)   # the saved RF policy both launchers load
     kestrel_test(bus_test base)

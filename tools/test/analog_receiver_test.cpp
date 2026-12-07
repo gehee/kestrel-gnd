@@ -1,0 +1,266 @@
+// Unit test of the analog receiver's side of the box (analog/analog_system.cpp)
+// and of RADIO > Receiver kept across restarts (analog/receiver.cpp), on a
+// stand-in system in a temporary directory: no radio, no /sys, no /proc.
+//
+// - The radio config made for analog: the HD config with its one "freq" list
+//   replaced by the start frequency, nothing else; refused when the list is
+//   missing, twice there, not numbers, or the result too large.
+// - installed(): the image, the HD config and the bring-up script there.
+// - enter(): the radio brought up with the analog image and that config (the
+//   firmware loader pointed at it), the governors at performance and the busy
+//   interrupts moved off core 0; leave(): all of it as it was and the radio
+//   brought up with its normal firmware. A radio that does not come up with
+//   the image: everything put back, the normal firmware again.
+// - The Receiver starts in the receiver it was last set to, only when the
+//   analog image is there; a switch is saved; a switch to analog without the
+//   image is refused and saves nothing.
+//   cmake -DKESTREL_TESTS=ON ... && ctest
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#include "analog/analog_system.hpp"
+#include "analog/receiver.hpp"
+#include "analog/settings.hpp"
+#include "base/settings.hpp"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+static std::string slurp(const std::string& path) {
+    std::ifstream f(path);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+static void put(const std::string& path, const std::string& text) {
+    std::ofstream f(path);
+    f << text;
+}
+static bool exists(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+static std::string trimmed(const std::string& path) {
+    std::string s = slurp(path);
+    while (!s.empty() && (s.back() == '\n' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+// An HD radio config in the shape of fpvOS's (bb_config_gnd_open8030.json).
+static const char* kHdConfig =
+    "{\n"
+    "  \"role\": \"dev\",\n"
+    "  \"rf\": {\"bw\": 4, \"power\": [20, 20],\n"
+    "         \"freq\": [5745000, 5765000, 5785000,\n"
+    "                  5805000]},\n"
+    "  \"mac\": \"00:11:22:33:44:55\"\n"
+    "}\n";
+
+int main() {
+    char tmpl[] = "/tmp/analog_receiver_test_XXXXXX";
+    const std::string d = mkdtemp(tmpl);
+
+    // ---- the radio config
+    {
+        const std::string src = d + "/hd.json", dst = d + "/analog.json";
+        put(src, kHdConfig);
+        CHECK(analog::make_radio_config(src, dst, 5725000).empty());
+        const std::string out = slurp(dst);
+        CHECK(out.find("\"freq\": [5725000]") != std::string::npos);
+        CHECK(out.find("5745000") == std::string::npos && out.find("5805000") == std::string::npos);
+        // the rest exactly as it was
+        std::string want = kHdConfig;
+        const size_t a = want.find("\"freq\""), b = want.find(']', a);
+        want.replace(a, b + 1 - a, "\"freq\": [5725000]");
+        CHECK(out == want);
+        CHECK(!exists(dst + ".tmp"));
+
+        // refused: nothing written
+        unlink(dst.c_str());
+        put(src, "{\"rf\": {\"bw\": 4}}");
+        CHECK(analog::make_radio_config(src, dst, 5725000).find("no \"freq\"") != std::string::npos);
+        put(src, "{\"freq\": [1], \"b\": {\"freq\": [2]}}");
+        CHECK(analog::make_radio_config(src, dst, 5725000).find("more than one") != std::string::npos);
+        put(src, "{\"freq\": [\"5745000\"]}");
+        CHECK(analog::make_radio_config(src, dst, 5725000).find("not a list of numbers") != std::string::npos);
+        put(src, "{\"freq\": [5745000], \"pad\": \"" + std::string(17000, 'x') + "\"}");
+        CHECK(analog::make_radio_config(src, dst, 5725000).find("16 KiB") != std::string::npos);
+        CHECK(!analog::make_radio_config(d + "/none.json", dst, 5725000).empty());
+        CHECK(!exists(dst));
+    }
+
+    // ---- a stand-in system
+    analog::SystemPaths p;
+    p.bringup = d + "/bb_only.sh";
+    p.image = "analog-test.img";
+    p.firmware_dir = d + "/firmware";
+    p.hd_config = d + "/hd.json";
+    p.state_dir = d + "/state";
+    p.config_name = "analog.json";
+    p.radio_log = d + "/radio.log";
+    p.fw_path = d + "/fw_path";
+    p.fw_name = d + "/fw_name";
+    p.cpufreq = d + "/cpufreq";
+    p.interrupts = d + "/interrupts";
+    p.irq_dir = d + "/irq";
+    put(p.hd_config, kHdConfig);
+
+    // installed()
+    {
+        mkdir(p.firmware_dir.c_str(), 0755);
+        CHECK(!analog::installed(p));                 // no image
+        put(p.firmware_dir + "/analog-test.img", "image");
+        CHECK(!analog::installed(p));                 // no bring-up script
+        put(p.bringup, "#!/bin/sh\nexit 0\n");
+        CHECK(!analog::installed(p));                 // not executable
+        chmod(p.bringup.c_str(), 0755);
+        CHECK(analog::installed(p));
+        unlink(p.hd_config.c_str());
+        CHECK(!analog::installed(p));                 // no HD config
+        put(p.hd_config, kHdConfig);
+        CHECK(analog::installed(p));
+    }
+
+    // The radio: notes each bring-up (the image and config it was given, the
+    // firmware loader's directory then) and comes up with the image it was
+    // given - or, when told to fail, with the normal one.
+    const std::string calls = d + "/calls", seen = d + "/seen.json", fail = d + "/fail";
+    put(p.bringup,
+        "#!/bin/sh\n"
+        "echo \"fw=${BB_FW:-} cfg=${BB_CFG:-} path=$(cat " + p.fw_path + ")\" >> " + calls + "\n"
+        "[ -n \"${BB_CFG:-}\" ] && cp \"" + p.state_dir + "/$BB_CFG\" " + seen + "\n"
+        "if [ -n \"${BB_FW:-}\" ] && [ ! -e " + fail + " ]; then echo \"$BB_FW\" > " + p.fw_name + ";"
+        " else echo normal.img > " + p.fw_name + "; fi\n"
+        "exit 0\n");
+    chmod(p.bringup.c_str(), 0755);
+    put(p.fw_path, "\n");
+    mkdir(p.cpufreq.c_str(), 0755);
+    mkdir((p.cpufreq + "/policy0").c_str(), 0755);
+    mkdir((p.cpufreq + "/policy4").c_str(), 0755);
+    mkdir((p.cpufreq + "/stats").c_str(), 0755);
+    put(p.cpufreq + "/policy0/scaling_governor", "schedutil\n");
+    put(p.cpufreq + "/policy4/scaling_governor", "ondemand\n");
+    put(p.cpufreq + "/stats/scaling_governor", "untouched\n");
+    put(p.interrupts,
+        "           CPU0       CPU1       CPU2       CPU3\n"
+        " 23:     100000          0          0          0     GICv3 102 Level     dwc3\n"
+        " 45:        500          0          0          0     GICv3  65 Level     dw-mci\n"
+        " 46:         20          0          0          0     GICv3  66 Level     fdf80200.rkvdec\n"
+        " 50:        900          0          0          0     GICv3  27 Level     eth0\n"
+        " 51:          1          0          0          0     GICv3  28 Level     rga2\n"
+        "IPI0:      1000       1000       1000       1000     Rescheduling interrupts\n");
+    mkdir(p.irq_dir.c_str(), 0755);
+    for (const char* n : {"23", "45", "46", "50"}) {   // (51: no affinity file - left alone)
+        mkdir((p.irq_dir + "/" + n).c_str(), 0755);
+        put(p.irq_dir + "/" + n + "/smp_affinity", "f\n");
+    }
+    auto aff = [&](const char* n) { return trimmed(p.irq_dir + "/" + n + "/smp_affinity"); };
+
+    // ---- enter() and leave()
+    {
+        analog::SystemState st;
+        CHECK(analog::enter(st, 5725000, p).empty());
+        CHECK(slurp(calls) == "fw=" + p.image + " cfg=analog.json path=" + p.state_dir + "\n");
+        CHECK(slurp(seen).find("\"freq\": [5725000]") != std::string::npos);
+        CHECK(trimmed(p.fw_name) == p.image);
+        CHECK(trimmed(p.cpufreq + "/policy0/scaling_governor") == "performance");
+        CHECK(trimmed(p.cpufreq + "/policy4/scaling_governor") == "performance");
+        CHECK(trimmed(p.cpufreq + "/stats/scaling_governor") == "untouched");
+        CHECK(aff("23") == "8");      // the radio's USB: core 3
+        CHECK(aff("45") == "2");      // the card: core 1
+        CHECK(aff("46") == "2");      // the video decoder: core 1
+        CHECK(aff("50") == "f");      // not one of them
+
+        CHECK(analog::leave(st, p).empty());
+        CHECK(slurp(calls) == "fw=" + p.image + " cfg=analog.json path=" + p.state_dir + "\n"
+                              "fw= cfg= path=\n");
+        CHECK(trimmed(p.fw_name) == "normal.img");
+        CHECK(trimmed(p.fw_path).empty());
+        CHECK(trimmed(p.cpufreq + "/policy0/scaling_governor") == "schedutil");
+        CHECK(trimmed(p.cpufreq + "/policy4/scaling_governor") == "ondemand");
+        CHECK(aff("23") == "f" && aff("45") == "f" && aff("46") == "f" && aff("50") == "f");
+        CHECK(!exists(p.state_dir + "/" + p.config_name));
+        CHECK(st.governors.empty() && st.irqs.empty() && !st.fwpath_saved);
+    }
+    // The radio does not come up with the image: put back at once.
+    {
+        unlink(calls.c_str());
+        put(fail, "1");
+        analog::SystemState st;
+        const std::string why = analog::enter(st, 5740000, p);
+        CHECK(why.find("did not come up") != std::string::npos);
+        CHECK(slurp(calls) == "fw=" + p.image + " cfg=analog.json path=" + p.state_dir + "\n"
+                              "fw= cfg= path=\n");
+        CHECK(trimmed(p.fw_path).empty());
+        CHECK(trimmed(p.cpufreq + "/policy0/scaling_governor") == "schedutil");
+        CHECK(aff("23") == "f");
+        CHECK(!exists(p.state_dir + "/" + p.config_name));
+        unlink(fail.c_str());
+    }
+    // Not installed: nothing run.
+    {
+        unlink(calls.c_str());
+        analog::SystemPaths none = p;
+        none.image = "missing.img";
+        analog::SystemState st;
+        CHECK(!analog::enter(st, 5740000, none).empty());
+        CHECK(!exists(calls));
+    }
+
+    // ---- RADIO > Receiver, kept
+    {
+        const std::string file = d + "/kestrel-gnd.yaml";
+        put(file, "analog_receiver: true\n");
+        analog::SystemPaths none = p;
+        none.image = "missing.img";
+        {
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, none);   // the image is not there: HD
+            CHECK(!r.state().installed && !r.wants_analog());
+            r.set_analog(true);
+            CHECK(!r.wants_analog() && std::string(r.state().error) == "NOT INSTALLED");
+            CHECK(s.get(analog::setting::analog_receiver));   // the choice as it was
+        }
+        {
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);      // installed: started in ANALOG
+            CHECK(r.state().installed && r.wants_analog());
+            r.set_analog(false);
+            CHECK(!r.wants_analog() && !s.get(analog::setting::analog_receiver));
+            s.flush();
+        }
+        {
+            Settings s;
+            s.load(file);
+            CHECK(!s.get(analog::setting::analog_receiver));   // on disk
+            analog::Receiver r(s, nullptr, false, p);
+            CHECK(!r.wants_analog());
+            r.set_analog(true);
+            CHECK(r.wants_analog() && s.get(analog::setting::analog_receiver));
+            s.flush();
+        }
+        {
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);
+            CHECK(r.wants_analog());
+        }
+        {
+            put(file, "");
+            Settings s;
+            s.load(file);
+            analog::Receiver r(s, nullptr, false, p);      // never set: HD
+            CHECK(!r.wants_analog());
+        }
+    }
+
+    std::system(("rm -rf '" + d + "'").c_str());
+    if (fails) { std::printf("%d failure(s)\n", fails); return 1; }
+    std::printf("analog_receiver_test: ok\n");
+    return 0;
+}

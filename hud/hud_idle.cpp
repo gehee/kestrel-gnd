@@ -291,7 +291,14 @@ void OSD::draw_idle_title(Frame& f) {
 }
 
 // The receiver and whether it is ready: HD, always ready here (what it waits
-// for is the link, which the HUD shows elsewhere).
+// for is the link, which the HUD shows elsewhere); ANALOG, ready once the
+// receiver runs - "Analog Starting" while it switches to it, "HD Starting"
+// while it switches back.
 void OSD::idle_label(const char** word, const char** state, bool* ready) const {
     *word = "HD"; *state = "Ready"; *ready = true;
+    if (!analog_on()) return;
+    if (analog_.mode == gnd::ANALOG_LEAVING) { *state = "Starting"; *ready = false; return; }
+    *word = "Analog";
+    if (analog_.mode == gnd::ANALOG_ENTERING) { *state = "Starting"; *ready = false; }
 }
+
