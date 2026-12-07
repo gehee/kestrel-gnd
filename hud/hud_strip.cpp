@@ -1,6 +1,7 @@
 // What every HUD style shares: the shade behind it, the strip along the top
 // (the clock, REC) - which also settles whether there is an aircraft - and
 // the edge glowing as the video link weakens.
+#include "platform/supply.hpp"
 #include "hud/osd_detail.hpp"
 #include "render/software/canopy.hpp"
 
@@ -69,24 +70,11 @@ void OSD::draw_top_strip(Frame& f) {
         static float    vrx_temp_c  = 0.0f;
         static uint64_t vrx_temp_ms = 0;
 
-        // This box's own supply voltage, from the ADC channel, divider and
-        // averaging its BSP gives (bsp/vrx_pro.cpp has where the VRX Pro's
-        // come from). It is NOT on the baseband, despite the AR8030 having an
-        // ADC - that channel is an NTC thermistor stock uses to drive the fan.
-        //
-        //   pin_mV    = raw * ref_mv / full_raw
-        //   avg       = mean of the last `average` pin_mV samples
-        //   supply_mV = avg * divider - offset_mv
-        //
-        // Stock samples about every 400ms and discards the first conversion
-        // of each cycle; both are copied here because a steep divider turns
-        // one bad count into many millivolts.
-        const bsp::SupplyAdc &supply = bsp::board().supply;
-        const int vavg = supply.average > 0 && supply.average <= 16 ? supply.average : 1;
-        static float    vrx_volts   = 0.0f;
-        static uint64_t vrx_volts_ms = 0;
-        static int      vbuf[16] = {0};
-        static int      vcount = 0, vhead = 0;
+        // This box's own supply voltage, from wherever its BSP says it is
+        // (platform/supply.hpp; bsp/vrx_pro.cpp has where the VRX Pro's comes
+        // from). It is NOT on the baseband, despite the AR8030 having an ADC -
+        // that channel is an NTC thermistor stock uses to drive the fan.
+        static platform::SupplyReader supply(bsp::board());
         uint64_t temp_now_ms = get_time_ms();
         if (temp_now_ms - vrx_temp_ms > 2000) {   // sysfs read - not every frame
             vrx_temp_ms = temp_now_ms;
@@ -98,30 +86,8 @@ void OSD::draw_top_strip(Frame& f) {
                 fclose(tf);
             }
         }
-        if (temp_now_ms - vrx_volts_ms > 400 && *supply.adc.path) {
-            vrx_volts_ms = temp_now_ms;
-            FILE *vf = fopen(supply.adc.path, "r");
-            if (vf) {
-                int raw = -1, first = -1;
-                // Discard the first conversion, as stock does.
-                if (fscanf(vf, "%d", &first) == 1) {
-                    rewind(vf);
-                    if (fscanf(vf, "%d", &raw) != 1) raw = first;
-                }
-                fclose(vf);
-                if (raw >= 0) {
-                    int pin_mv = bsp::adc_mv(supply.adc, raw);
-                    vbuf[vhead] = pin_mv;
-                    vhead = (vhead + 1) % vavg;
-                    if (vcount < vavg) vcount++;
-                    int sum = 0;
-                    for (int i = 0; i < vcount; i++) sum += vbuf[i];
-                    int avg = sum / vcount;          // live from the first sample
-                    int batt_mv = bsp::supply_mv(supply, avg);
-                    vrx_volts = batt_mv > 0 ? batt_mv / 1000.0f : 0.0f;
-                }
-            }
-        }
+        const int supply_mv = supply.millivolts(temp_now_ms);
+        const float vrx_volts = supply_mv > 0 ? supply_mv / 1000.0f : 0.0f;
         vrx_volts_cached_ = vrx_volts;
         // The strip is the IDLE state, not a permanent status bar. Distance
         // and both temperatures moved into the panels, where they sit beside

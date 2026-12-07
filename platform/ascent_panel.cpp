@@ -1,4 +1,6 @@
 #include "platform/ascent_panel.hpp"
+#include "platform/panel_beeper.hpp"
+#include "bsp/bsp.hpp"
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -32,16 +34,6 @@ struct Fd {
             close(value);
     }
 };
-// 0, or the errno of the failed open/write.
-int write_error(const std::string &path, unsigned value) {
-    Fd fd{open(path.c_str(), O_WRONLY | O_CLOEXEC)};
-    if (fd.value < 0)
-        return errno;
-    const auto text = std::to_string(value);
-    const ssize_t n = write(fd.value, text.data(), text.size());
-    return n == ssize_t(text.size()) ? 0 : n < 0 ? errno : EIO;
-}
-bool write_value(const std::string &path, unsigned value) { return write_error(path, value) == 0; }
 // Device-tree compatible list (NUL-separated); the panel is board wiring.
 bool board_is(const char *compatible) {
     std::ifstream file("/proc/device-tree/compatible", std::ios::binary);
@@ -85,61 +77,16 @@ PanelKey steadydigital_key(int fd, bool &ok) {
             return button.key;
     return PanelKey::None;
 }
-struct Pwm {
-    std::string chip, channel;
-    bool owned = false;
-    ~Pwm() {
-        if (owned) {
-            off();
-            if (!write_value(chip + "/unexport", board::gnd485::pwm_channel))
-                fprintf(stderr, "panel: PWM unexport failed\n");
-        }
-    }
-    bool off() {
-        const bool ok = write_value(channel + "/enable", 0);
-        if (!ok)
-            fprintf(stderr, "panel: PWM disable failed\n");
-        return ok;
-    }
-    // reclaim: this process holds the panel's lock (the ADC's flock), which no
-    // other kestrel-gnd can, so a channel found exported is a dead run's.
-    bool start(bool reclaim) {
-        std::error_code ec;
-        for (const auto &entry : std::filesystem::directory_iterator("/sys/class/pwm", ec)) {
-            auto device = std::filesystem::canonical(entry.path() / "device", ec);
-            if (ec || device.filename() != board::gnd485::pwm_controller)
-                continue;
-            chip = entry.path();
-            channel = chip + "/pwm" + std::to_string(board::gnd485::pwm_channel);
-            // An existing export belongs to someone else; never take it over -
-            // unless it is an earlier kestrel-gnd's: a crash or a SIGKILL
-            // leaves the channel exported with nobody to unexport it, and the
-            // beeper stayed silent until a reboot.
-            const int err = write_error(chip + "/export", board::gnd485::pwm_channel);
-            if (err == EBUSY && reclaim && std::filesystem::is_directory(channel, ec))
-                fprintf(stderr, "panel: reclaiming the beeper PWM an earlier run left exported\n");
-            else if (err)
-                return false;
-            owned = true;
-            return off() && write_value(channel + "/duty_cycle", 0) &&
-                   write_value(channel + "/period", board::gnd485::period_ns) &&
-                   write_value(channel + "/duty_cycle", board::gnd485::duty_ns);
-        }
-        return false;
-    }
-};
 } // namespace
 
 struct AscentPanel::Impl {
     Fd adc, gpio, keys;
-    Pwm pwm;
-    bool pwm_ready = false;
+    std::unique_ptr<PwmBeeper> beeper;
     std::mutex mutex;
     std::condition_variable wake;
     bool stop = false;
     std::vector<PanelEvent> events;
-    std::optional<PanelTone> tone;
-    std::thread inputs, sound;
+    std::thread inputs;
     Impl() {
         if (board_is(board::steadydigital::compatible)) {
             keys.value = open_evdev(board::steadydigital::keys_device);
@@ -156,8 +103,6 @@ struct AscentPanel::Impl {
         }
         try {
             inputs = std::thread([this] { poll(); });
-            if (pwm_ready)
-                sound = std::thread([this] { play(); });
         } catch (...) {
             finish();
             throw;
@@ -185,9 +130,11 @@ struct AscentPanel::Impl {
                 gpio.value = request.fd;
             break;
         }
-        pwm_ready = pwm.start(adc.value >= 0);
+        // The beeper (bsp/ascent.cpp): a channel found exported is taken back
+        // only by the run that holds the ADC, as no other kestrel-gnd can.
+        beeper = std::make_unique<PwmBeeper>(bsp::board().beeper, adc.value >= 0);
         printf("panel: ADC=%s LINK=%s beeper=%s\n", adc.value >= 0 ? "ready" : "unavailable",
-               gpio.value >= 0 ? "ready" : "unavailable", pwm_ready ? "ready" : "unavailable");
+               gpio.value >= 0 ? "ready" : "unavailable", beeper->available() ? "ready" : "unavailable");
     }
     ~Impl() { finish(); }
     void finish() {
@@ -197,8 +144,7 @@ struct AscentPanel::Impl {
         }
         wake.notify_all();
         // Sound stops independently, even if an I2C transaction is timing out.
-        if (sound.joinable())
-            sound.join();
+        beeper.reset();
         if (inputs.joinable())
             inputs.join();
     }
@@ -246,47 +192,6 @@ struct AscentPanel::Impl {
         if (events.size() < 32)
             events.push_back(*event);
     }
-    void play() {
-        std::unique_lock<std::mutex> lock(mutex);
-        while (!stop) {
-            wake.wait(lock, [this] { return stop || tone.has_value(); });
-            if (stop)
-                break;
-            const auto current = *tone;
-            tone.reset();
-            // Notifications preempt clicks; clicks during a notification are coalesced.
-            const int count = current == PanelTone::Success ? 3 : current == PanelTone::Notice ? 2 : 1;
-            for (int n = 0; n < count && !stop; ++n) {
-                const int length =
-                    current == PanelTone::Click                                                    ? 60
-                    : (current == PanelTone::Failure || (current == PanelTone::Success && n == 2)) ? 500
-                                                                                                   : 150;
-                if (!write_value(pwm.channel + "/enable", 1)) {
-                    stop_sound();
-                    return;
-                }
-                const bool interrupted = wake.wait_for(lock, std::chrono::milliseconds(length), [this] {
-                    return stop || (tone && *tone != PanelTone::Click);
-                });
-                if (!pwm.off()) {
-                    stop_sound();
-                    return;
-                }
-                if (interrupted)
-                    break;
-                if (n + 1 < count && wake.wait_for(lock, std::chrono::milliseconds(350), [this] {
-                        return stop || (tone && *tone != PanelTone::Click);
-                    }))
-                    break;
-            }
-        }
-        pwm.off();
-    }
-    void stop_sound() {
-        pwm.off();
-        pwm_ready = false;
-        tone.reset();
-    }
 };
 AscentPanel::AscentPanel() : impl_(std::make_unique<Impl>()) {}
 AscentPanel::~AscentPanel() = default;
@@ -301,13 +206,12 @@ std::vector<PanelEvent> AscentPanel::take() {
     return result;
 }
 void AscentPanel::beep(PanelTone tone) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (!impl_->pwm_ready || impl_->stop)
-        return;
-    if (!impl_->tone || tone != PanelTone::Click)
-        impl_->tone = tone;
-    impl_->wake.notify_all();
+    if (impl_->beeper) impl_->beeper->play(beeper_tone(tone));
 }
+void AscentPanel::quiet() {
+    if (impl_->beeper) impl_->beeper->quiet();
+}
+bool AscentPanel::has_buzzer() const { return impl_->beeper && impl_->beeper->available(); }
 std::string AscentPanel::sources() const {
     return std::string(impl_->adc.value >= 0 ? ", panel ADC" : "") +
            (impl_->gpio.value >= 0 ? ", LINK GPIO" : "") + (impl_->keys.value >= 0 ? ", panel keys" : "");

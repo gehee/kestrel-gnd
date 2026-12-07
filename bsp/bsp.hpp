@@ -49,6 +49,39 @@ struct SupplyAdc {
     int average;
 };
 
+// The box's supply as the kernel already gives it, in millivolts: a hwmon
+// device found by its name, and the input file in it. offset_mv is taken off
+// after. A box whose kernel has neither leaves name empty.
+struct SupplyHwmon {
+    const char *name;           // hwmon "name": "vin_hwmon", "ar9311_temp"
+    const char *input;          // "in1_input", "in0_input"
+    int offset_mv;
+};
+
+// A beeper on one PWM channel, driven through sysfs: the controller as its
+// device is named (/sys/class/pwm/pwmchipN/device), a channel, the tone's
+// period and the duty cycle that sets its loudness. alert_period_ns, when
+// set, is the higher pitch of the critical alarm. A box without one leaves
+// controller empty, and so does one whose device tree lacks the controller.
+struct BeeperPwm {
+    const char *controller;
+    unsigned channel;
+    unsigned period_ns;
+    unsigned duty_pct;
+    unsigned alert_period_ns;
+};
+
+// The box's beeper. A box whose variants wire it differently (the VRX Pro2)
+// names the ADC channel that tells them apart and, for a pin voltage in
+// [variant_min_mv, variant_max_mv), the beeper that variant has instead.
+struct Beeper {
+    BeeperPwm  pwm;
+    AdcChannel variant_adc;
+    int        variant_min_mv;
+    int        variant_max_mv;
+    BeeperPwm  variant_pwm;
+};
+
 struct Radio {
     // The Open8030 radio firmware this box uploads when Open8030 is chosen;
     // its presence on the unit is what makes Open8030 selectable.
@@ -68,6 +101,12 @@ struct Board {
     // max_brightness). Empty for a box on HDMI, whose brightness is the
     // monitor's own (platform/backlight.hpp).
     const char *backlight;
+    // The supply where the kernel gives it (platform/supply.hpp reads these,
+    // in order, when `supply` above has no ADC path), and the beeper
+    // (platform/pwm_beeper.hpp). One runtime serves every unit of a family:
+    // a unit without the hwmon device or the PWM controller has none.
+    SupplyHwmon supply_hwmon[2];
+    Beeper      beeper;
 };
 
 // Counts on `adc` to millivolts at the pin.

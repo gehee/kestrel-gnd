@@ -12,6 +12,8 @@ static const Board kPc = {
     "/sys/class/thermal/thermal_zone0/temp",
     { "" },
     "",
+    { { "", "", 0 }, { "", "", 0 } },
+    { { "", 0, 0, 0, 0 }, { "", 0, 1 }, 0, 0, { "", 0, 0, 0, 0 } },
 };
 
 const Board &pc() { return kPc; }

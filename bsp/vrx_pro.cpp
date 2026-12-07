@@ -43,6 +43,15 @@ static const Board kVrxPro = {
     { "/lib/firmware/open8030-vrxpro-usb.img" },
     // HDMI: brightness is the connector's picture control (hud/osd_menu_rows.cpp).
     "",
+    // No hwmon: the supply is the ADC channel above.
+    { { "", "", 0 }, { "", "", 0 } },
+    // The buzzer, as stock's /ar8030soc/pwm_ctl.sh sets it (18.21.10):
+    // pwmchip3 (fe6e0020.pwm) at 250 us, half duty - and pwmchip4
+    // (fe700010.pwm) on the VRX Pro2, which fpv_boardtype -product tells
+    // apart by SARADC channel 1 at 0.15 V a level: level 2 is the Pro2.
+    { { "fe6e0020.pwm", 0, 250000, 50, 0 },
+      { "/sys/bus/iio/devices/iio:device0/in_voltage1_raw", 1800, 1024 }, 300, 450,
+      { "fe700010.pwm", 0, 250000, 50, 0 } },
 };
 
 const Board &vrx_pro() { return kVrxPro; }

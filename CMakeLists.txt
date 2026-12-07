@@ -182,7 +182,7 @@ kestrel_module(display FOLDERS display DEPS hal
 # The box's backends, each picked here: a file per box (KESTREL_BOARD), and
 # what the boxes with KMS and GLES share.
 kestrel_module(platform FOLDERS platform DEPS hal bsp render display
-    SOURCES platform/caps.cpp platform/kms_gles.cpp platform/gles_hud_layer.cpp ${KESTREL_PLATFORM_SRC}
+    SOURCES platform/caps.cpp platform/kms_gles.cpp platform/gles_hud_layer.cpp platform/supply.cpp platform/pwm_beeper.cpp ${KESTREL_PLATFORM_SRC}
     LIBS ${GFX_LIBRARIES} ${DRM_LIBRARIES})
 kestrel_module(dvr FOLDERS dvr DEPS platform system
     SOURCES dvr/h264_cfr.cpp dvr/hevc_repair.cpp dvr/dvr.cpp dvr/dvr_sink.cpp dvr/writer.cpp dvr/mp4.cpp
@@ -288,6 +288,9 @@ if(KESTREL_TESTS)
     endfunction()
     # Both boxes' facts, whichever this build is for.
     kestrel_test(bsp_test base SOURCES bsp/board.cpp bsp/vrx_pro.cpp bsp/pc.cpp)
+    # Every box's supply and beeper, and the reader and beeper they share.
+    kestrel_test(board_feedback_test base SOURCES bsp/vrx_pro.cpp bsp/pc.cpp bsp/ascent.cpp bsp/p1_goggle.cpp
+                 platform/supply.cpp platform/pwm_beeper.cpp)
     kestrel_test(hal_test hal)
     kestrel_test(canvas_test render)
     kestrel_test(platform_test platform)
