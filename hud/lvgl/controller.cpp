@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include <cmath>
 #include <stdexcept>
 
 namespace kestrel_ui {
@@ -53,8 +54,19 @@ void Controller::tick(uint64_t now) {
     }
     m.visual = canopy::link_visual(m.backend.vrx.link_valid(now), now, previous_, up_, down_);
     const auto& f = m.backend.flight;
-    if (f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v)
-        cell_peak_ = std::max(cell_peak_, f.cell_v);
+    if (!m.backend.vrx.link_valid(now)) {
+        cell_avg_ = 0;
+        cell_avg_us_ = 0;
+    } else if (f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v && f.cell_v > 2.5f) {
+        if (cell_avg_us_ == 0 || now < cell_avg_us_ || (now - cell_avg_us_) >= 5000000ULL) {
+            cell_avg_ = f.cell_v;
+        } else {
+            const float dt = float(now - cell_avg_us_) * 1e-6f;
+            const float alpha = 1.0f - std::exp(-dt / 10.0f);
+            cell_avg_ += alpha * (f.cell_v - cell_avg_);
+        }
+        cell_avg_us_ = now;
+    }
     if (m.menu_open) {
         if (m.side == 1 && m.tab == 0 && !m.backend.vrx.link_valid(now)) {
             if (m.stage == MenuStage::Edit) cancel_edit();

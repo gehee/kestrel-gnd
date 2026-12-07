@@ -19,6 +19,8 @@ struct HudTheme {
     float accent[3];  // live state: armed rails, the sag track, VIDEO
     float ground[3];  // the wedge the panels are cut from
     float quiet[3];   // state words, track labels, anything qualifying a number
+    float warn[3];    // low battery warning (amber, or lemon on EMBER)
+    float crit[3];    // critical battery warning (red / crimson)
 };
 
 // How many themes exist, and the one in force. The index is clamped, so a

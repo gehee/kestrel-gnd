@@ -50,6 +50,7 @@ unsigned MspTelem::handle(uint16_t fn, const uint8_t* p, size_t n) {
         st_.capacity_mah = u16(p + 1);
         st_.mah_drawn = u16(p + 4);
         st_.amps = i16(p + 6) / 100.0f;
+        st_.batt_state = p[8];
         st_.pack_v = u16(p + 9) ? u16(p + 9) / 100.0f : p[3] / 10.0f;
         st_.have_batt = true;
         return G_BATT;
