@@ -1,5 +1,7 @@
 #include "idle_scene.hpp"
 #include "hud/hud_theme.hpp"
+#include <algorithm>
+#include <array>
 #include <fstream>
 #include <cstring>
 #include <stdexcept>
@@ -13,15 +15,16 @@ void IdleScene::drop_image() {
     lv_image_cache_drop(&image_); lv_image_header_cache_drop(&image_);
     pixels_.clear(); image_ = {};
 }
-void IdleScene::prepare(const Model& model, uint64_t now) {
+bool IdleScene::prepare(const Model& model, uint64_t now) {
     text_.begin_frame();
-    if (!model.hud_visible() || !model.show_status(now) || model.backend.vrx.link_valid(now)) return;
+    if (!model.hud_visible() || !model.show_status(now) || model.backend.vrx.link_valid(now)) return false;
     const std::string theme = hud_theme_at(model.theme).name;
-    if (loaded_theme_ == theme) return;
+    if (loaded_theme_ == theme) return false;
+    if (!loaded_theme_.empty() && model.pending("theme")) return false;
     // Replace only between synchronous LVGL refreshes, never in a draw callback.
     drop_image();
     std::ifstream file(path_, std::ios::binary);
-    if (!file) { loaded_theme_ = theme; return; } // Minimal installs show a text wordmark.
+    if (!file) { loaded_theme_ = theme; return true; } // Minimal installs show a text wordmark.
     uint8_t header[20]{};
     auto word = [&](int offset) { return uint32_t(header[offset]) | uint32_t(header[offset + 1]) << 8 |
         uint32_t(header[offset + 2]) << 16 | uint32_t(header[offset + 3]) << 24; };
@@ -43,18 +46,22 @@ void IdleScene::prepare(const Model& model, uint64_t now) {
             if (!file.read(reinterpret_cast<char*>(pixels_.data()), pixels_.size()))
                 throw std::runtime_error("Cannot read static idle artwork: " + path_);
             if (word(4) == 2 && i != 0) {
-                std::vector<uint8_t> base(bytes);
+                std::array<uint8_t, 65536> chunk{};
                 file.seekg(52); // Header, then the first theme's name.
-                if (!file.read(reinterpret_cast<char*>(base.data()),base.size()))
-                    throw std::runtime_error("Truncated base idle artwork: " + path_);
-                for (size_t j=0;j<pixels_.size();++j) pixels_[j] ^= base[j];
+                for (size_t off = 0; off < pixels_.size(); ) {
+                    const size_t n = std::min(chunk.size(), pixels_.size() - off);
+                    if (!file.read(reinterpret_cast<char*>(chunk.data()), std::streamsize(n)))
+                        throw std::runtime_error("Truncated base idle artwork: " + path_);
+                    for (size_t j = 0; j < n; ++j) pixels_[off + j] ^= chunk[j];
+                    off += n;
+                }
             }
             image_.header.magic = LV_IMAGE_HEADER_MAGIC;
             image_.header.cf = LV_COLOR_FORMAT_ARGB8888;
             image_.header.w = width_; image_.header.h = height_; image_.header.stride = width_ * 4;
             image_.data_size = pixels_.size(); image_.data = pixels_.data();
             loaded_theme_ = theme;
-            return;
+            return true;
         }
         file.seekg(bytes, std::ios::cur);
     }
