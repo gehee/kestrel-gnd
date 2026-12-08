@@ -16,6 +16,7 @@
 #include "bsp/vrx_buttons.hpp"
 #include "dvr/dvr.hpp"
 #include "hud/osd.hpp"
+#include "platform/box_beeper.hpp"
 #include "system/gnd/radio.hpp"
 // After the OSD: <linux/input.h> defines KEY_UP and the like as macros,
 // which its own key names are.
@@ -27,6 +28,34 @@ static gnd::Radio* g_radio = nullptr;
 
 void input_set_radio(gnd::Radio* r) { g_radio = r; }
 
+// The box's beeper (platform/box_beeper.hpp), owned by the front buttons'
+// thread: the buttons click, REC clicks (or sounds a failure when a recording
+// would not start), and the pairing window plays what every target plays for
+// it, whichever BIND button opened it. A box without a beeper (the PC) plays
+// nothing.
+namespace {
+
+// The pairing window's tones, from the radio's bind state when it changes.
+void follow_bind(platform::BoxBeeper& beeper, uint32_t& version) {
+	if (!g_radio) return;
+	const uint32_t v = g_radio->version();
+	if (v == version) return;
+	version = v;
+	beeper.follow_bind(g_radio->state().bind_state);
+}
+
+// REC: a click, or the failure tone when a recording was asked for and none started.
+void toggle_recording(platform::BoxBeeper& beeper, const char* who, OSD* osd) {
+	const bool was = DvrRecorder::instance().is_recording();
+	const bool on = DvrRecorder::instance().toggle();
+	printf("%s: rec -> %s\n", who, on ? "RECORDING" : "stopped");
+	fflush(stdout);
+	beeper.play(!was && !on ? platform::BoxBeeper::Tone::Failure : platform::BoxBeeper::Tone::Click);
+	if (osd) osd->signal_render(prof::kWakeInput);
+}
+
+}  // namespace
+
 // The VRX Pro's own front buttons are a SARADC resistor ladder, not an input
 // device (see bsp/vrx_buttons.hpp), so they need their own poller. Mapped onto
 // the same keys the keyboard path already uses, so menu behaviour is identical:
@@ -34,27 +63,26 @@ void input_set_radio(gnd::Radio* r) { g_radio = r; }
 //   left/right 'a'/'d'  change the selected value
 //   ok         Enter    apply; on the live picture, open the menu
 //   esc        Back     on the live picture, open the gallery; in the menu, close it
-//   rec        'r'      currently unbound in OSD::handle_key - the app has no
-//                       runtime record toggle yet, so this is a hook, not a
-//                       working record button.
+//   rec        -        starts or stops a recording (DvrRecorder), not a key
+// Each press clicks on the beeper; a held direction's repeats do not.
 void* vrx_button_thread_func(void* arg) {
 	OSD* osd = (OSD*)arg;
 	SchedulingHelper::set_thread_params_max_realtime("VRX_BTN", 10);
 	VrxButtons buttons(bsp::board().buttons);
+	platform::BoxBeeper beeper(bsp::board().beeper);
+	printf("VRX beeper: %s%s\n", beeper.available() ? "ready on " : "unavailable", beeper.controller().c_str());
+	uint32_t radio_version = 0;
 	// The signal handler only sets a flag: DvrRecorder::toggle() takes a lock
 	// and opens files, none of which is safe to do inside a signal.
 	auto service_rec_signal = [&]() {
-		if (!signals_take_rec_toggle()) return;
-		bool on = DvrRecorder::instance().toggle();
-		printf("SIGUSR1: rec -> %s\n", on ? "RECORDING" : "stopped");
-		fflush(stdout);
-		if (osd) osd->signal_render(prof::kWakeInput);
+		if (signals_take_rec_toggle()) toggle_recording(beeper, "SIGUSR1", osd);
 	};
 	if (!buttons.available()) {
 		printf("VRX buttons: no front-panel ADC channel on this board, front panel disabled\n");
 		// kill -USR1 still records: it is how the DVR is driven over ssh.
 		while (!signal_stop) {
 			service_rec_signal();
+			follow_bind(beeper, radio_version);
 			usleep(25000);
 		}
 		return nullptr;
@@ -70,6 +98,7 @@ void* vrx_button_thread_func(void* arg) {
 	       have_bind ? "active (ADC)" : "NOT readable - bind via the menu");
 	while (!signal_stop) {
 		service_rec_signal();
+		follow_bind(beeper, radio_version);
 		if (have_bind && bind_button.pressed()) {
 			// Binding is not a menu action - it has to work with the menu
 			// shut, which is the state anyone reaching for this button is in.
@@ -88,18 +117,16 @@ void* vrx_button_thread_func(void* arg) {
 				case VrxButtons::VB_RIGHT: key = 'd'; break;
 				case VrxButtons::VB_OK:    key = 13;  break;
 				case VrxButtons::VB_ESC:   key = OSD::kKeyBack; break;
-				case VrxButtons::VB_REC: {
+				case VrxButtons::VB_REC:
 					// Toggle recording directly: the OSD has no runtime record
 					// action, and routing this through handle_key would just be
 					// indirection. The indicator reads DvrRecorder's state.
-					bool on = DvrRecorder::instance().toggle();
-					printf("VRX buttons: rec -> %s\n", on ? "RECORDING" : "stopped");
-					if (osd) osd->signal_render(prof::kWakeInput);
+					toggle_recording(beeper, "VRX buttons", osd);
 					key = 0;
 					break;
-				}
 				default: break;
 			}
+			if (key && !buttons.repeated()) beeper.play(platform::BoxBeeper::Tone::Click);
 			if (key && osd) osd->handle_key(key);   // no OSD (--no-osd): only REC and BIND
 		}
 		usleep(25000);   // 25 ms; stock polls at 20 ms

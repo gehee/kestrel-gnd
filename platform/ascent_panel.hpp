@@ -14,7 +14,7 @@ class AscentPanel : public NativePanel {
     AscentPanel &operator=(const AscentPanel &) = delete;
     std::vector<PanelEvent> take() override;
     void beep(PanelTone tone = PanelTone::Click) override;
-    void quiet() override;
+    void follow_bind(int state) override;
     bool has_buzzer() const override;
     std::string sources() const override;
 

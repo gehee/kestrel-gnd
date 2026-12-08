@@ -992,18 +992,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 previous_bind = state.bind_state;
                 ++model.menu_version;
                 switch (state.bind_state) {
-                case gnd::BIND_RUNNING:
-                    printf("panel: binding (press LINK again to cancel)\n");
-                    panel->beep(platform::PanelTone::Notice); break;
-                case gnd::BIND_OK:
-                    printf("panel: binding succeeded\n");
-                    panel->beep(platform::PanelTone::Success); break;
-                case gnd::BIND_FAILED:
-                    printf("panel: binding failed\n");
-                    panel->beep(platform::PanelTone::Failure); break;
-                case gnd::BIND_IDLE: printf("panel: binding ended\n"); panel->quiet(); break;
+                case gnd::BIND_RUNNING: printf("panel: binding (press LINK again to cancel)\n"); break;
+                case gnd::BIND_OK: printf("panel: binding succeeded\n"); break;
+                case gnd::BIND_FAILED: printf("panel: binding failed\n"); break;
+                case gnd::BIND_IDLE: printf("panel: binding ended\n"); break;
                 default: break;
                 }
+                panel->follow_bind(state.bind_state);
             }
             const auto ui_now = kestrel_ui::monotonic_us();
             controller.tick(ui_now);

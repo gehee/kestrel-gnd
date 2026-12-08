@@ -32,7 +32,7 @@ class P1Panel final : public NativePanel {
     int fd_ = -1;
     PanelDebouncer debounce_;
     std::string path_;
-    std::unique_ptr<PwmBeeper> beeper_;
+    std::unique_ptr<BoxBeeper> beeper_;
   public:
     P1Panel() {
         std::error_code ec;
@@ -54,8 +54,8 @@ class P1Panel final : public NativePanel {
         // instance stays quiet. The stock goggles beep once as they come up;
         // so do these.
         if (fd_ >= 0) {
-            beeper_ = std::make_unique<PwmBeeper>(bsp::board().beeper, true);
-            beeper_->play(PwmBeeper::Tone::Startup);
+            beeper_ = std::make_unique<BoxBeeper>(bsp::board().beeper);
+            beeper_->play(BoxBeeper::Tone::Startup);
         }
     }
     ~P1Panel() override { if (fd_ >= 0) close(fd_); }
@@ -81,7 +81,7 @@ class P1Panel final : public NativePanel {
         return {};
     }
     void beep(PanelTone tone) override { if (beeper_) beeper_->play(beeper_tone(tone)); }
-    void quiet() override { if (beeper_) beeper_->quiet(); }
+    void follow_bind(int state) override { if (beeper_) beeper_->follow_bind(state); }
     bool has_buzzer() const override { return beeper_ && beeper_->available(); }
     std::string sources() const override { return fd_ >= 0 ? ", P1 keypad" : ""; }
 };

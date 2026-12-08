@@ -2,8 +2,10 @@
 // and one beeper every target shares (platform/supply.hpp, pwm_beeper.hpp),
 // against a sysfs tree of the test's own.
 #include "bsp/bsp.hpp"
+#include "platform/box_beeper.hpp"
 #include "platform/pwm_beeper.hpp"
 #include "platform/supply.hpp"
+#include "system/gnd/radio.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -177,11 +179,66 @@ static void test_beeper() {
     }
 }
 
+// `file` reads `want` throughout the next `ms`.
+static bool stays(const fs::path &file, const std::string &want, int ms) {
+    for (int i = 0; i < ms / 5; i++) {
+        if (get(file) != want) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
+static void test_box_beeper() {
+    unsetenv("KESTREL_BEEP_DUTY");
+    using Tone = platform::BoxBeeper::Tone;
+    // The pairing window plays the same on every target.
+    auto cue = platform::BoxBeeper::bind_cue(gnd::BIND_RUNNING);
+    CHECK(!cue.quiet && cue.tone == Tone::Binding);
+    cue = platform::BoxBeeper::bind_cue(gnd::BIND_OK);
+    CHECK(!cue.quiet && cue.tone == Tone::Success);
+    cue = platform::BoxBeeper::bind_cue(gnd::BIND_FAILED);
+    CHECK(!cue.quiet && cue.tone == Tone::Failure);
+    CHECK(platform::BoxBeeper::bind_cue(gnd::BIND_IDLE).quiet);
+    CHECK(platform::BoxBeeper::bind_cue(gnd::BIND_LINKED).quiet);   // linked on its own: the pattern ends
+
+    Sysfs s;
+    const auto ch = s.pwm(3, "fe6e0020.pwm");
+    s.adc(1, 15);                                    // a VRX Pro, not a Pro2
+    const std::string lock = (s.root / "beeper.lock").string();
+    {
+        // The first run takes the lock and drives the beeper; a second one
+        // does not take it, so would never reclaim the first one's channel.
+        platform::BoxBeeper first(bsp::vrx_pro().beeper, lock, s.root.string());
+        CHECK(first.available() && first.holds_lock() && first.controller() == "fe6e0020.pwm");
+        platform::BoxBeeper second(bsp::vrx_pro().beeper, lock, s.root.string());
+        CHECK(!second.holds_lock());
+
+        // follow_bind plays on a change only: the binding pattern starts...
+        first.follow_bind(gnd::BIND_RUNNING);
+        CHECK(settles(ch / "enable", "1", 100));
+        CHECK(settles(ch / "enable", "0", 300));
+        // ...and ends when the window does, however the radio closed it.
+        first.follow_bind(gnd::BIND_LINKED);
+        CHECK(stays(ch / "enable", "0", 700));   // the pattern repeats every 530 ms
+        // The same state again plays nothing.
+        first.follow_bind(gnd::BIND_LINKED);
+        CHECK(stays(ch / "enable", "0", 150));
+    }
+    // The lock goes with its run.
+    platform::BoxBeeper next(bsp::vrx_pro().beeper, lock, s.root.string());
+    CHECK(next.holds_lock());
+    // A box with no beeper takes no lock and plays nothing.
+    platform::BoxBeeper none(bsp::pc().beeper, lock, s.root.string());
+    CHECK(!none.available() && !none.holds_lock());
+    none.follow_bind(gnd::BIND_RUNNING);
+}
+
 int main() {
     test_board_facts();
     test_supply_hwmon();
     test_supply_adc();
     test_beeper();
+    test_box_beeper();
     std::printf("%s\n", fails ? "FAILED" : "OK");
     return fails ? 1 : 0;
 }

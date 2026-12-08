@@ -131,13 +131,19 @@ static void test_panel() {
     // UP held: one press, then repeats after 450 ms and every 140 ms.
     adc.set(FakeAdc::raw_for(l.adc, 800));
     CHECK(settle(b, t) == VrxButtons::VB_UP);
+    CHECK(!b.repeated());   // the press clicks, its repeats do not
     const uint64_t pressed = t - 25;
     int repeats = 0;
     while (t < pressed + 450 + 140 * 3 + 10) {
-        if (b.poll(t) == VrxButtons::VB_UP) repeats++;
+        if (b.poll(t) == VrxButtons::VB_UP) { repeats++; CHECK(b.repeated()); }
         t += 10;
     }
     CHECK(repeats == 4);   // at 450, 590, 730, 870 ms
+    adc.set(11); settle(b, t);
+    // The next press is a press again.
+    adc.set(FakeAdc::raw_for(l.adc, 800));
+    CHECK(settle(b, t) == VrxButtons::VB_UP);
+    CHECK(!b.repeated());
     adc.set(11); settle(b, t);
 }
 

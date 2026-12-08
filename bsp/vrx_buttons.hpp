@@ -46,6 +46,7 @@ class VrxButtons {
             if (cur == VB_NONE) { held_ = VB_NONE; return VB_NONE; }
             if (cur != held_) {                       // fresh press
                 held_ = cur;
+                repeat_ = false;
                 held_since_ = now_ms;
                 next_repeat_ = now_ms + kRepeatDelayMs;
                 return cur;
@@ -54,10 +55,14 @@ class VrxButtons {
             // fire menu actions over and over while the button is held.
             if (repeats(cur) && now_ms >= next_repeat_) {
                 next_repeat_ = now_ms + kRepeatRateMs;
+                repeat_ = true;
                 return cur;
             }
             return VB_NONE;
         }
+
+        // Whether the key poll() last returned was an auto-repeat, not a press.
+        bool repeated() const { return repeat_; }
 
         static const char *name(Key b) {
             switch (b) {
@@ -101,6 +106,7 @@ class VrxButtons {
         Key pending_ = VB_NONE;
         Key held_    = VB_NONE;
         int stable_  = 0;
+        bool repeat_ = false;
         uint64_t held_since_ = 0, next_repeat_ = 0;
 };
 

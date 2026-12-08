@@ -81,7 +81,7 @@ PanelKey steadydigital_key(int fd, bool &ok) {
 
 struct AscentPanel::Impl {
     Fd adc, gpio, keys;
-    std::unique_ptr<PwmBeeper> beeper;
+    std::unique_ptr<BoxBeeper> beeper;
     std::mutex mutex;
     std::condition_variable wake;
     bool stop = false;
@@ -130,9 +130,9 @@ struct AscentPanel::Impl {
                 gpio.value = request.fd;
             break;
         }
-        // The beeper (bsp/ascent.cpp): a channel found exported is taken back
-        // only by the run that holds the ADC, as no other kestrel-gnd can.
-        beeper = std::make_unique<PwmBeeper>(bsp::board().beeper, adc.value >= 0);
+        // The beeper (bsp/ascent.cpp), driven by the run holding its lock
+        // (platform/box_beeper.hpp).
+        beeper = std::make_unique<BoxBeeper>(bsp::board().beeper);
         printf("panel: ADC=%s LINK=%s beeper=%s\n", adc.value >= 0 ? "ready" : "unavailable",
                gpio.value >= 0 ? "ready" : "unavailable", beeper->available() ? "ready" : "unavailable");
     }
@@ -208,8 +208,8 @@ std::vector<PanelEvent> AscentPanel::take() {
 void AscentPanel::beep(PanelTone tone) {
     if (impl_->beeper) impl_->beeper->play(beeper_tone(tone));
 }
-void AscentPanel::quiet() {
-    if (impl_->beeper) impl_->beeper->quiet();
+void AscentPanel::follow_bind(int state) {
+    if (impl_->beeper) impl_->beeper->follow_bind(state);
 }
 bool AscentPanel::has_buzzer() const { return impl_->beeper && impl_->beeper->available(); }
 std::string AscentPanel::sources() const {
