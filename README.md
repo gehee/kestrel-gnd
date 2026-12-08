@@ -250,7 +250,7 @@ settings and those of the parts below it, and no others.
 | `splash/` | the boot splash program |
 | `tools/test/` | unit tests (`-DKESTREL_TESTS=ON`); `tools/vdec_test.cpp` is a by-hand decoder test, not built |
 | `tools/bench/` | `bus_bench` (`-DKESTREL_BENCH=ON`): a recorded stream through the old and the bus paths, and what each costs the radio thread |
-| `docs/` | the architecture diagram; the Ascent's and the P1 goggles' native UI; the freestyle tricks (`tricks.md`) |
+| `docs/` | the architecture diagram; the Ascent's and the P1 goggles' native UI; the freestyle tricks (`tricks.md`); where the receivers still differ (`receiver-parity.md`) |
 
 ## Building
 

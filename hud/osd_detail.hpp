@@ -63,6 +63,7 @@ std::string osd_asset(const char* name);
 #include "kestrel_gnd_config.h"
 #include "bsp/bsp.hpp"
 #include "platform/platform.hpp"
+#include "ui/trick_score.hpp"   // HUD > Trick Score, as every receiver keeps it
 
 // The menu's sections, by menu_tab: drawn on the tab strip, named in the log.
 inline constexpr const char* kTabNames[8] = { "VIDEO", "RADIO", "HUD", "DISPLAY", "DVR", "SYSTEM", "INFO", "SERIAL" };

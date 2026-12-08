@@ -35,7 +35,7 @@ add_library(kg_display STATIC display/ar9311_screen.cpp)
 target_include_directories(kg_display PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(kg_display PUBLIC kg_hal)
 add_library(kg_platform STATIC ${KESTREL_PLATFORM_SRC} ${KESTREL_PANEL_SRC} platform/status_led.cpp platform/backlight.cpp
-    platform/supply.cpp platform/pwm_beeper.cpp platform/box_beeper.cpp)
+    platform/supply.cpp platform/temperature.cpp platform/pwm_beeper.cpp platform/box_beeper.cpp)
 target_link_libraries(kg_platform PUBLIC kg_display kg_bsp)
 add_executable(ascent-planes-probe tools/test/ascent_planes_probe.cpp)
 target_link_libraries(ascent-planes-probe PRIVATE kg_display kg_hal)
@@ -99,7 +99,7 @@ if(KESTREL_TESTS)
         "utils: utils |\nbase: base | utils\nsystem: system | base\nhal: hal | base\n"
         "bsp: bsp | base\nregion: region | base\nrender: render | base\n"
         "radio: radio | hal region system\ndisplay: display | hal\n"
-        "platform: platform | hal bsp render display system\nui: ui | system region\nui_lvgl: ui_lvgl | ui system\n"
+        "platform: platform | hal bsp render display system\nui: ui | system region motion\nui_lvgl: ui_lvgl | ui system\n"
         "motion: motion | system\nmsp: msp | motion\n"
         "dvr: dvr | platform hal system\napp: app | platform radio ui ui_lvgl region dvr msp\n")
     add_executable(battery_alarm_test tools/test/battery_alarm_test.cpp)
@@ -128,7 +128,7 @@ if(KESTREL_TESTS)
     add_executable(ascent_panel_test tools/test/ascent_panel_test.cpp)
     add_test(NAME ascent_panel COMMAND ascent_panel_test)
     add_executable(board_feedback_test tools/test/board_feedback_test.cpp bsp/vrx_pro.cpp bsp/pc.cpp bsp/ascent.cpp
-        bsp/p1_goggle.cpp platform/supply.cpp platform/pwm_beeper.cpp platform/box_beeper.cpp)
+        bsp/p1_goggle.cpp platform/supply.cpp platform/temperature.cpp platform/pwm_beeper.cpp platform/box_beeper.cpp)
     target_include_directories(board_feedback_test PRIVATE ${PROJECT_SOURCE_DIR})
     target_link_libraries(board_feedback_test PRIVATE pthread)
     add_test(NAME board_feedback COMMAND board_feedback_test)

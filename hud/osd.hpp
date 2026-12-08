@@ -2,6 +2,7 @@
 #define OSD_H
 
 #include <atomic>
+#include <climits>
 #include <deque>
 #include <vector>
 #include <mutex>
@@ -19,6 +20,8 @@
 #include <functional>
 #include "system/air/power.hpp"
 #include "utils/math_utils.hpp"
+#include "ui/idle_screen.hpp"
+#include "ui/battery_alarm.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
 #include "hud/gallery.hpp"
@@ -376,42 +379,21 @@ class OSD : public display::VideoListener {
         std::atomic<int> link_distance_raw{-1};
         // The distance shown (gnd::RadioState::dist_m), metres: -1 none.
         int  dist_m_ = -1;
-        // Wall-clock readout, top centre. The time itself comes from the
-        // pcf8563 at boot (see /etc/init.d/S36rtc); this only displays
-        // whatever the system clock says.
-        // 0 = off, 1 = 12-hour ("3:11 PM"), 2 = 24-hour ("15:11").
-        // Two independent questions: clock_show is WHEN (0 off, 1 idle only,
-        // 2 always), clock_mode is WHAT FORMAT (1 = 12H, 2 = 24H).
-        // Which colour theme the HUD draws in. See hud_theme.hpp - the index
-        // is into that table, and is clamped on load.
-        int  hud_theme_idx = 0;
-        int  clock_show = 1;
-        int  clock_mode = 2;
-        // Which overlay is drawn over the video. One setting where there
-        // were three (detail level, layout, MSP on/off) whose combinations
-        // mostly did not exist: the canopy has one level, only the arena
-        // panels have a fuller one. Persisted as hud_layout; the old keys
-        // are migrated once at load.
-        // Listed in the order the value column cycles through: OFF first,
-        // since it is where a pilot who wants only their own FC's OSD lands
-        // fastest, then the two overlays from plainest to fullest. The
-        // ordinals are display order, not a default - see where hud_style is
-        // initialised and migrated for what a fresh goggle actually starts on.
+        // The HUD's preferences, as every receiver keeps them
+        // (kestrel_ui::UiPreferences, ui/preferences.hpp): read here, by the
+        // drawing and the menu alike, taken only by prefs_take and saved only
+        // by ui_save. Among them: the colour theme (hud_theme.hpp), HUD Style
+        // (the overlay over the video, HudStyle below), Betaflight's own OSD,
+        // the canopy's voltage per cell or for the pack, the clock (OFF, IDLE
+        // 12H/24H, ON 12H/24H - the time is the system clock's, from the
+        // pcf8563 at boot), Dynamic HUD, Debug Info, the link's screen-edge
+        // warning, CANOPY+WARNINGS, and the goggle's own supply (Battery Type,
+        // Cells, Voltage Offset).
+        kestrel_ui::UiPreferences prefs_;
+        // HUD Style's values, in the order the menu cycles through them: OFF
+        // first, since it is where a pilot who wants only their own FC's OSD
+        // lands fastest, then the two overlays from plainest to fullest.
         enum HudStyle { kHudOff = 0, kHudCanopy, kHudArena, kHudArenaFull, kHudStyleCount };
-        int  hud_style = kHudCanopy;
-        // Betaflight's own OSD canvas, drawn whole over whichever style is on.
-        bool bf_osd = true;
-        // Canopy headline voltage: 0 per cell, 1 whole pack. Per cell by
-        // default - it is the same number on every pack size, where a pack
-        // reading means nothing until you know the cell count.
-        int  volt_mode = 0;
-        // CANOPY+WARNINGS: the canopy says LOW BATT / LAND NOW when the flight
-        // controller does (UiPreferences::hud_warnings).
-        bool hud_warnings_ = false;
-        // HUD > Battery Type (0 LiPo, 1 Li-ion), Battery Cells (0 inferred) and
-        // Voltage Offset: the goggle's own supply, judged as every receiver
-        // does (kestrel_ui::supply_calibrated_mv, supply_alert).
-        int  supply_battery_ = 0, supply_cells_ = 0, supply_offset_mv_ = 0;
         // DVR > Format, as every receiver runs it (ui/format_card_flow.hpp).
         kestrel_ui::FormatCardFlow<dvr::format_card::Card> format_card_;
         // RADIO > Analog Receiver (kAnalogCtl): why it did not start, or that it is starting.
@@ -438,12 +420,16 @@ class OSD : public display::VideoListener {
         void refill_screen_modes();
         int  screen_mode_saved();              // screen_mode's menu index
         std::string screen_mode_label(int idx);
-        // Last sysfs read of this board's SoC temperature, cached by the top
-        // status row so the canopy panel does not read thermal_zone0 again.
+        // This board's SoC temperature as the top status row last read it
+        // (platform/temperature.hpp), so the canopy panel does not read it
+        // again: in degrees (the last good reading), and in millidegrees
+        // (INT_MIN, platform::TemperatureReader::none, while there is none).
         float vrx_temp_cached_ = 0.0f;
+        int vrx_temp_md_ = INT_MIN;
         // Same reason as vrx_temp_cached_: sampled on the status row's timer
         // so the canopy panel does not re-read the ADC every frame.
         float vrx_volts_cached_ = 0.0f;
+        kestrel_ui::BatteryAlarms battery_alarms_;   // battery_alarm(): the front buttons' thread only
         bool     hud_wifi_on_ = false;      // wifi_ap_on(), read once a second for the HUD
         uint64_t hud_wifi_us_ = 0;
         // Arm-transition wipe: the frame line is redrawn in the new state's
@@ -507,9 +493,7 @@ class OSD : public display::VideoListener {
         // screen is hostage to how fast the air unit dumps its startup buffer:
         // frames captured 16.7ms apart arrive 0-4ms apart, so ten of them land
         // inside a few milliseconds and the screen is gone before it is seen.
-        static constexpr uint64_t kLockMinUs  = 1200000;   // 1.2s on screen
-        static constexpr uint64_t kLockFadeUs = 400000;    // last 0.4s fades
-        uint64_t lock_hold_until_us_ = 0;
+        kestrel_ui::LockScreen lock_;   // the lock screen's when (ui/idle_screen.hpp)
         render::ImageId clock_tex = 0;   // canopy icons are vectors now (vec_icons.hpp)
         // Set by the radio, read by the HUD: atomics, no lock.
         std::atomic<float> vtx_cpu_c{0.0f};   // air-side SoC, cmd 0x05 byte 1
@@ -560,17 +544,12 @@ class OSD : public display::VideoListener {
 
         bool show_all_adapters = false; // Default OFF
         bool bg_video_enabled = true;   // Default ON — use background.mp4
-        // Reactive HUD intensity: 0=OFF 1=SMALL 2=MEDIUM 3=EXTREME.
-        // MEDIUM is the tuned default (see kBankGain/kMaxOffset in msp_osd).
-        int  hud_reactivity = 2;
-        bool hud_debug = false;   // HUD > Debug Info: a line of radio details under the right panel
         // The trick HUD's effects (hud_tricks.cpp): sparks and embers in flight between frames, and
         // which landing, bank and new best they were last fired for.
         struct TrickSpark { float x, y, vx, vy, age, life, size, c[3]; int kind; };
         std::vector<TrickSpark> fx_sparks_;
         int64_t  fx_trick_ms_ = 0, fx_bank_ms_ = 0, fx_best_ms_ = 0, fx_ember_ms_ = 0;
         uint64_t fx_us_ = 0;
-        int trick_mode_ = 1;     // HUD > Trick Score, a motion::Tricks::Mode: OFF, AUTO, ON (motion/tricks.hpp, hud_tricks.cpp)
         uint32_t last_tricks_ver_ = 0;   // Tricks::version() last drawn (run)
 
         // VIDEO, AR8030, HUD, DISPLAY, DVR, SYSTEM. DVR sits next to DISPLAY
@@ -581,15 +560,12 @@ class OSD : public display::VideoListener {
         static const int kMenuTabs = 8;
         static const int kTabDvr = 4, kTabSystem = 5, kTabAirInfo = 6, kTabAirSerial = 7;
         int  arm_seen_ = -1;      // the arm state last frame (frame_timers closes the menu on arming)
-        // The HUD tab: the rows every receiver lists (ui/menu_rows.hpp), on the
-        // menu's copy of the HUD's preferences (menu_hud_), stepped and drawn
-        // from there; a change is taken live (hud_take) and saved.
-        kestrel_ui::UiPreferences menu_hud_;
+        // The HUD tab: the rows every receiver lists (ui/menu_rows.hpp), on prefs_.
         kestrel_ui::HudCaps hud_caps() const;
         static kestrel_ui::UiPreferences hud_defaults();   // a fresh VRX Pro's
-        kestrel_ui::UiPreferences hud_live() const;        // what the HUD draws now
-        void hud_take(const kestrel_ui::UiPreferences& p);
-        void hud_save();
+        // prefs_ from `p`: HUD Style in range, CANOPY+WARNINGS only on the canopy,
+        // and the theme drawn in.
+        void prefs_take(const kestrel_ui::UiPreferences& p);
         kestrel_ui::DisplayCaps disp_caps() const;
         kestrel_ui::DvrCaps dvr_caps() const;
         bool menu_show_all_adapters = false;
@@ -918,7 +894,6 @@ class OSD : public display::VideoListener {
         // normally drive the repaint, and a stall - the thing being warned
         // about - is exactly when they stop.
         bool  link_watch_      = false;
-        bool  link_edge_on_    = true;   // settings: link_edge_warning
         // The video link's warning (osd_frame.cpp), as every receiver judges it:
         // no hold, the blocks and their colour follow the link as it is.
         kestrel_ui::LinkWarning link_warning_{0};
@@ -956,6 +931,11 @@ class OSD : public display::VideoListener {
         // A key as every receiver's UI takes it (the front panel's, via
         // platform::NativePanel).
         void handle_key(kestrel_ui::Key k);
+        // The low-battery alarm, as every receiver sounds it
+        // (ui/battery_alarm.hpp): this box's supply, calibrated and judged by
+        // HUD > Battery Type and Cells, and the quad's (its FC's batt_alert).
+        // The tone the front buttons' thread plays now: 0 none, 1 low, 2 critical.
+        int battery_alarm(uint64_t now_us);
         void set_ui_scale(float v);
         void set_decoder_name(std::string name) { decoder_name = name; }
         // The screen in use (display/screen_id.h, "" if none) and the settings

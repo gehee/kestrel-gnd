@@ -15,6 +15,8 @@ void Controller::tick(uint64_t now) {
         } else ++i;
     }
     const auto& media = m.backend.media;
+    // The lock screen: a radio link, no picture reported since it came up.
+    m.lock_view = m.lock.update_reported(now, m.backend.vrx.link_valid(now), media.video_stamp_us, m.menu_open);
     warning_.update(now, m.backend.vrx.link_valid(now), m.link_range(now).warning(),
                     media.video_monitored, media.video_stamp_us, m.backend.playback_busy);
     if (media.recording && (!was_recording_ || media.recording_id != recording_id_)) recording_since_ = now;

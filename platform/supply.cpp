@@ -1,6 +1,6 @@
 #include "platform/supply.hpp"
+#include "platform/hwmon.hpp"
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 
 namespace platform {
@@ -64,20 +64,9 @@ int SupplyReader::read_adc() {
 int SupplyReader::read_hwmon(uint64_t now_ms) {
     if (input_.empty() && (!searched_ || now_ms - search_ms_ >= 10000)) {
         searched_ = true; search_ms_ = now_ms;
-        std::string found[2];
-        std::error_code ec;
-        for (const auto &entry : std::filesystem::directory_iterator(sysfs_ + "/class/hwmon", ec)) {
-            std::ifstream name(entry.path() / "name");
-            std::string text;
-            if (!std::getline(name, text)) continue;
-            for (int i = 0; i < 2; i++) {
-                const auto &h = board_.supply_hwmon[i];
-                if (*h.name && text == h.name && std::filesystem::exists(entry.path() / h.input, ec))
-                    found[i] = (entry.path() / h.input).string();
-            }
-        }
         for (int i = 0; i < 2 && input_.empty(); i++) {
-            input_ = found[i];
+            const auto &h = board_.supply_hwmon[i];
+            input_ = find_hwmon_input(sysfs_, h.name, h.input);
             which_ = i;
         }
     }

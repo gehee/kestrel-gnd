@@ -17,71 +17,21 @@ void OSD::draw_backdrop(Frame& f) {
     auto& lock_fade = f.lock_fade;
     // Draw background or transition
     canvas_->set_transform(mvp_c);
-    // Acquiring: there is an aircraft, and no picture from it yet. Deliberately
-    // not gated on VideoState - that is one-way (BACKGROUND -> TRANSITION ->
-    // LIVE) and never returns, so keying off it meant the lock played on the
-    // first acquisition of a session and never again. A link that drops and
-    // comes back is acquiring video just as much as one that never had it.
-    //
-    // Reaching LIVE with stale frames is exactly the reacquire case: the video
-    // plane still holds the frozen last frame, and painting over it is right -
-    // that picture is history, and leaving it up while the radio hunts for a
-    // new one is the same lie as a panel at full brightness over a dead link.
-    //
-    // The lock screen then owns the whole frame. The background plate is
-    // scenery for an idle goggle; behind an acquisition it is just busy ground
-    // for thin rings and hairline brackets to lose themselves in.
-    //
-    // "Acquiring" is not the same as "no picture". On the way OUT of a link the
-    // video stops seconds before the HUD concedes the aircraft is gone - frames
-    // go stale after 1.5s, the three evidence sources need 3s, and the drop
-    // hold adds 1.5s more - so a rule of "connected and no video" would raise a
-    // lock screen on every dropout, on the way to IDLE_2. What separates the
-    // two is whether a frame has ever arrived from THIS connection.
+    // The lock screen, as every receiver decides it (ui/idle_screen.hpp,
+    // LockScreen): an aircraft here and no video worth the name from THIS
+    // connection yet (ten frames: one straggler ahead of the real stream is
+    // not a picture), the menu shut; then held to 1.2 s after the connection,
+    // fading. Not while the warp into the picture plays: that is the picture
+    // arriving, and a lock over it would be acquiring something we have.
     seen_this_link = frames_since_connect_ >= kFramesForVideo;
-    // Acquiring: connected, and no video worth the name yet.
-    //
-    // Deliberately NOT gated on video_active. That goes true on a single frame
-    // and stays true for 1.5s after it, so one straggler arriving ahead of the
-    // real stream was enough to drop the black ground - leaving the animation
-    // playing over the frozen last frame, then that one stale picture, and only
-    // then the black it should have had from the start.
-    //
-    // seen_this_link is the honest test and the one the rest of this already
-    // uses: ten frames from THIS connection. It also behaves correctly the
-    // other way round - once a connection has produced real video the black
-    // never returns, so a mid-flight stall dims the panels rather than blacking
-    // out a picture that is merely late.
-    // Not while the menu is up. The lock screen owns the centre of the frame
-    // and so does the menu; drawn together the reticle runs straight through
-    // the rows, which the first capture of the two at once showed plainly.
-    // The menu is the one the pilot is looking at, so it wins.
-    // Gated on vs==LIVE, not just "not TRANSITION": vs is one-way and
-    // BACKGROUND only until the very first connection's first keyframe ever
-    // decodes, so hud_connected_ can go true well before that (telemetry
-    // proves an aircraft while the decoder is still hunting for a clean
-    // frame). That gap used to raise the black panel and reticle before
-    // there was anything to acquire yet; now the plain background loop
-    // stays up through it, same as before there was ever an aircraft, and
-    // the warp takes over the instant
-    // video actually arrives, unfought (974c86e turned the warp off instead
-    // of fixing this fight; fixed here instead). Every later reconnect
-    // finds vs already at LIVE, since it never reverts, so acquiring still
-    // plays on every one of those - only the very first connection skips it.
-    acquiring = hud_connected_ && !seen_this_link && !is_menu_open &&
-                            vs == VideoState::LIVE;
-    // ...and once video does arrive, the screen still owes the eye a moment.
-    // It fades out over the live picture rather than being cut mid-animation,
-    // so nothing is ever hidden to buy the time.
-    const uint64_t lk_now = get_time_us();
-    holding = hud_connected_ && !acquiring && lk_now < lock_hold_until_us_ &&
-                          vs == VideoState::LIVE;
-    lock_screen = acquiring || holding;
-    lock_fade =
-        acquiring ? 1.0f
-                  : (lock_hold_until_us_ > lk_now
-                         ? fminf(1.0f, (float)(lock_hold_until_us_ - lk_now) / (float)kLockFadeUs)
-                         : 0.0f);
+    {
+        const kestrel_ui::LockScreen::View lv =
+            lock_.update(get_time_us(), hud_connected_, seen_this_link, is_menu_open, vs != VideoState::TRANSITION);
+        acquiring = lv.acquiring;
+        holding = lv.holding;
+        lock_screen = lv.on();
+        lock_fade = lv.fade;
+    }
     if (acquiring) {
         // Opaque black, drawn rather than left clear: the OSD plane is blended
         // over the video plane at scanout, and leaving it transparent shows
@@ -290,8 +240,10 @@ void OSD::draw_idle_title(Frame& f) {
     }
 }
 
-// The receiver and whether it is ready: HD, always ready here (what it waits
-// for is the link, which the HUD shows elsewhere).
+// The receiver and whether it is ready, in every receiver's words
+// (ui/idle_screen.hpp): always ready here (what it waits for is the link,
+// which the HUD shows elsewhere).
 void OSD::idle_label(const char** word, const char** state, bool* ready) const {
-    *word = "HD"; *state = "Ready"; *ready = true;
+    const kestrel_ui::IdleReady r = kestrel_ui::idle_ready();
+    *word = r.lead; *state = r.word; *ready = true;
 }

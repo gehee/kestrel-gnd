@@ -9,6 +9,7 @@
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_controls.hpp"
 #include "ui/channel_controls.hpp"
+#include "platform/supply.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -32,6 +33,9 @@ void OSD::ui_update(uint64_t now) {
     }
     const bool linked = osd_vars.radio_link.state == 2;
     b.service.connected = true;
+    // Betaflight's glyphs are drawn in code here (msp/betaflight_glyphs.cpp),
+    // never an atlas to install: HUD > Betaflight OSD is always a choice.
+    b.bf_available = true;
     b.vrx.stamp_us = now;
     b.vrx.connected = linked;
     b.vrx.mcs = linked ? 0 : -1;
@@ -39,6 +43,9 @@ void OSD::ui_update(uint64_t now) {
     // Offset's choices show what each gives (Model::hud_caps).
     b.vrx.voltage_mv = (int)lroundf(vrx_volts_cached_ * 1000.0f);
     if (b.vrx.voltage_mv > 0) b.vrx.local_stamp_us = now;
+    // Its SoC temperature, the status row's reading too.
+    b.vrx.cpu_temperature_x100 = vrx_temp_md_ == INT_MIN ? kestrel_ui::Telemetry::unavailable : vrx_temp_md_ / 10;
+    if (vrx_temp_md_ != INT_MIN) b.vrx.local_stamp_us = now;
     ui_rc_->update(b, now);
 
     // What this receiver's tabs offer, as its own menu has them.
@@ -71,7 +78,7 @@ void OSD::ui_update(uint64_t now) {
 
     ui_own_controls(b);
     try {
-        m.set_preferences(menu_open ? menu_hud_ : hud_live());
+        m.set_preferences(prefs_);
     } catch (const std::exception& e) {
         printf("ui: preferences not taken: %s\n", e.what());
     }
@@ -93,24 +100,17 @@ std::string OSD::ui_apply(const std::string& id, int value) {
     return said;
 }
 
+// A change to the HUD's preferences from the menu: taken, what follows them
+// set going, and saved, in the one place they are (ui/preferences.hpp).
 void OSD::ui_save(const kestrel_ui::UiPreferences& p) {
-    const kestrel_ui::UiPreferences was = hud_live();
-    menu_hud_ = p;
-    hud_take(p);
-    if (p.theme != was.theme) {
-        hud_theme_idx = p.theme;
-        hud_theme_set(hud_theme_idx);
-        settings_.set(hud::setting::hud_theme, hud_theme_idx);
+    const kestrel_ui::UiPreferences was = prefs_;
+    prefs_take(p);
+    if (prefs_.ui_scale != was.ui_scale) osd_vars.ui_scale = prefs_.ui_scale / 10.0f;
+    if (prefs_.debug != was.debug) {
+        sd_log::set_enabled(prefs_.debug);        // the logs follow it: the card's,
+        parts_.air_unit.set_logs(prefs_.debug);   // and the air unit's
     }
-    if (p.ui_scale != was.ui_scale) {
-        osd_vars.ui_scale = p.ui_scale / 10.0f;
-        settings_.set(hud::setting::ui_scale, osd_vars.ui_scale);
-    }
-    if (p.debug != was.debug) {
-        sd_log::set_enabled(hud_debug);        // the logs follow it: the card's,
-        parts_.air_unit.set_logs(hud_debug);   // and the air unit's
-    }
-    hud_save();
+    kestrel_ui::store_preferences(settings_, prefs_, hud_defaults());
 }
 
 void OSD::ui_key(kestrel_ui::Key k) {
@@ -213,4 +213,16 @@ void OSD::ui_from_osd() {
     if (m.stage == kestrel_ui::MenuStage::Edit && menu_focus != 2) m.stage = kestrel_ui::MenuStage::Browse;
     if (!lib_open_ && m.library_open) { m.library_open = false; ++m.menu_version; }   // closed here
     if (!menu_scan_open && m.channel_open) { m.channel_open = false; ++m.menu_version; }
+}
+
+int OSD::battery_alarm(uint64_t now_us) {
+    // Its own reading of the supply (the ADC, at most every 400 ms): the HUD's
+    // is taken only while it draws.
+    static platform::SupplyReader supply(bsp::board());
+    const int raw_mv = supply.millivolts(now_us / 1000);
+    pthread_mutex_lock(&osd_mutex);
+    const int cells = prefs_.battery_cells, battery = prefs_.battery, offset = prefs_.voltage_offset_mv;
+    pthread_mutex_unlock(&osd_mutex);
+    return battery_alarms_.update(now_us, kestrel_ui::supply_calibrated_mv(raw_mv, offset), cells, battery == 1,
+                                  msp_osd.get_telem());
 }

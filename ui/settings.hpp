@@ -44,5 +44,13 @@ inline constexpr Setting<bool> key_repeat{"key_repeat", true};
 inline constexpr Setting<int> rx_battery{"rx_battery", 0};
 inline constexpr Setting<int> rx_battery_cells{"rx_battery_cells", 0};
 inline constexpr Setting<int> rx_voltage_offset_mv{"rx_voltage_offset_mv", 0};
+// HUD > Trick Score: freestyle tricks read from the air unit's camera IMU, scored on the HUD
+// (motion/tricks.hpp); and the best flight's score, kept for the next.
+inline constexpr Setting<int> trick_mode{"trick_mode", 1};   // 0 OFF 1 AUTO (armed only) 2 ON (armed or not)
+inline constexpr Setting<int> trick_best{"trick_best", 0};
+// The trick library's record of each trick (motion::trick_moves()'s ids): times landed, and the most
+// turns landed with.
+inline MadeSetting<int> trick_landed(const char* id) { return {std::string("trick_landed_") + id, 0}; }
+inline MadeSetting<int> trick_turns(const char* id) { return {std::string("trick_turns_") + id, 0}; }
 
 }  // namespace hud::setting

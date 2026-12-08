@@ -31,6 +31,11 @@ int main() {
         {   // Nothing saved: the defaults given, untouched.
             Settings s; s.load(conf);
             check(load_preferences(s) == UiPreferences{}, "An empty settings file gives the defaults");
+            UiPreferences c;
+            bool clocks = true;
+            const int when[] = {0, 1, 1, 2, 2};
+            for (int i = 0; i <= 4; ++i) { c.clock = i; clocks &= c.clock_when() == when[i] && (i == 0 || c.clock_24h() == (i % 2 == 0)); }
+            check(clocks, "The clock's row as when (never, idle, always) and how (12H, 24H)");
             UiPreferences mine; mine.dynamic = 2; mine.clock = 2;
             check(load_preferences(s, mine) == mine, "A receiver's own defaults hold until the user picks");
         }

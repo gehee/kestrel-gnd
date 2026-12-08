@@ -53,7 +53,7 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
 
     osd_vars.ui_scale = 1.0f;
     osd_vars.slices_received = false;
-    menu_hud_.ui_scale = 10;
+    prefs_.ui_scale = 10;
     applied_ui_scale = 1.0f;
 
     bg_player_ = new BgVideoPlayer(osd_asset("background.mp4").c_str(), dev);
@@ -86,35 +86,19 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     // The HUD's preferences, as every receiver keeps them (ui/settings.hpp,
     // the older keys read as before): the style, Betaflight's OSD, the
     // canopy's voltage, the clock, Dynamic HUD, Debug Info, the link warning.
-    try { hud_take(kestrel_ui::load_preferences(settings_, hud_defaults())); }
+    try { prefs_take(kestrel_ui::load_preferences(settings_, hud_defaults())); }
     catch (const std::exception& e) {
         fprintf(stderr, "hud: preferences: %s; the defaults\n", e.what());
-        hud_take(hud_defaults());
+        prefs_take(hud_defaults());
     }
-    menu_hud_ = hud_live();
-    // The freestyle tricks: on or off, and the best flight so far.
-    trick_mode_ = settings_.get(hud::setting::trick_mode);
-    if (trick_mode_ < 0 || trick_mode_ > 2) trick_mode_ = 1;
-    motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(trick_mode_));
-    motion::Tricks::get().set_best(settings_.get(hud::setting::trick_best));
-    {
-        const std::vector<motion::TrickMove>& moves = motion::trick_moves();
-        for (size_t i = 0; i < moves.size(); i++)
-            motion::Tricks::get().set_move_stat((int)i, { settings_.get(hud::setting::trick_landed(moves[i].id)),
-                                                          settings_.get(hud::setting::trick_turns(moves[i].id)) });
-    }
+    // The freestyle tricks: their mode, the best flight and each trick's record.
+    kestrel_ui::trick_score::load(settings_);
     {
         // How far up the air unit's camera is tilted on the airframe: found each time the aircraft is
         // armed (it is level then), saved, and used to put the camera's rates into the aircraft's axes.
         msp_osd.set_cam_tilt(settings_.get(hud::setting::imu_cam_tilt_deg));
     }
 
-    {
-        int t = settings_.get(hud::setting::hud_theme);
-        hud_theme_idx = (t >= 0 && t < hud_theme_count()) ? t : 0;
-        hud_theme_set(hud_theme_idx);
-    }
-    menu_hud_.theme = hud_theme_idx;
     menu_open_at_start = s_menu_at_start;
     if (s_menu_start_tab >= 0 && s_menu_start_tab < kMenuTabs) menu_tab = s_menu_start_tab;
     menu_show_all_adapters = true;
@@ -191,7 +175,7 @@ void OSD::signal_render(prof::Wake why) {
 void OSD::set_ui_scale(float v) {
     pthread_mutex_lock(&osd_mutex);
     osd_vars.ui_scale = v;
-    menu_hud_.ui_scale = std::clamp((int)std::lround(v * 10), 5, 20);
+    prefs_.ui_scale = std::clamp((int)std::lround(v * 10), 5, 20);
     applied_ui_scale = v;
     pthread_mutex_unlock(&osd_mutex);
 }

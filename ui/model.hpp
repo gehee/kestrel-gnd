@@ -4,6 +4,7 @@
 #include "ui/hud_data.hpp"
 #include "ui/hud_battery.hpp"
 #include "ui/clock.hpp"
+#include "ui/idle_screen.hpp"
 #include "ui/menu_caps.hpp"
 #include "system/gnd/link_range.hpp"
 #include <string>
@@ -33,7 +34,7 @@ struct UiPreferences {
     bool details = true, repeat = true;
     int hud = 1;            // hud_overlay: 0 OFF, 1 CANOPY (VECTOR), 2 ARENA, 3 ARENA FULL (the VRX Pro's)
     bool per_cell = true;
-    int clock = 0;
+    int clock = 2;          // IDLE ONLY 24H, as the VRX Pro has always started
     bool bf_osd = false, debug = false;
     int dynamic = 0;
     int ui_scale = 10;
@@ -43,6 +44,10 @@ struct UiPreferences {
     int battery_cells = 0;  // 0 inferred from the voltage, else 1-6
     int voltage_offset_mv = 0;
     bool hud_warnings = false;
+    // The clock's one row (OFF, IDLE 12H, IDLE 24H, ON 12H, ON 24H) as its two
+    // questions: when (0 never, 1 idle only, 2 always) and how (24 hours or 12).
+    int clock_when() const { return clock <= 0 ? 0 : clock <= 2 ? 1 : 2; }
+    bool clock_24h() const { return clock % 2 == 0; }
     bool operator==(const UiPreferences& o) const {
         return theme == o.theme && fps == o.fps && details == o.details && repeat == o.repeat && hud == o.hud &&
                per_cell == o.per_cell && clock == o.clock && bf_osd == o.bf_osd && debug == o.debug &&
@@ -112,7 +117,7 @@ public:
     bool gallery_delete_chosen=false;
     int tab = 0, selected = 0, theme = 0;
     int side = 0, fps = 60;
-    int clock = 0;
+    int clock = 2;
     bool bf_osd = false, debug = false;
     int dynamic = 0;
     int ui_scale = 10;
@@ -127,6 +132,10 @@ public:
     std::string last_key = "--", input_sources = "stdin", control_path;
     std::string feedback;
     // Binding progress for the over-video bind overlay (gnd::BindState; 0 = idle).
+    // The lock screen, as every receiver decides it (ui/idle_screen.hpp),
+    // updated by Controller::tick.
+    LockScreen lock;
+    LockScreen::View lock_view;
     int bind_state = 0;
     int bind_secs_left = 0;
     unsigned bind_peer = 0;

@@ -174,7 +174,6 @@ void OSD::menu_seed_on_open() {
     menu_scan_open = false;
     lib_open_ = false;
     unknown_command(0xe, 0);
-    menu_hud_ = hud_live();
 }
 
 // RADIO > Analog Receiver: hands the VRX to AnalogAscention's control script,

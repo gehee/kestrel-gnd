@@ -18,6 +18,7 @@
 #include "ui/hud_theme.hpp"
 #include "ui/canopy.hpp"
 #include "ui/hud_battery.hpp"
+#include "ui/right_panel_text.hpp"
 #include "base/time_util.h"
 #include <cmath>
 #include <cstdio>
@@ -141,7 +142,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // calibrated by Voltage Offset (in.vrx_volts).
     auto volt_rgb = [&](float volts, float base_r, float base_g, float base_b,
                         float& r, float& g, float& b) {
-        alert_into(kestrel_ui::supply_alert((int)lroundf(volts * 1000.0f), supply_cells_, supply_battery_ == 1), base_r, base_g, base_b, r, g, b);
+        alert_into(kestrel_ui::supply_alert((int)lroundf(volts * 1000.0f), prefs_.battery_cells, prefs_.battery == 1), base_r, base_g, base_b, r, g, b);
     };
 
     // Panel height in real pixels, so the vector icons can be rasterized at
@@ -244,7 +245,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // the CELL track in the theme's warn or crit colour, LOW BATT / LAND NOW
     // in the state slot, the headline blinking when critical.
     canopy_sag_.update(now_us, in.link_up, bf_fresh && in.bf.have_cell_v, in.bf.cell_v);
-    const int batt_alert = kestrel_ui::pack_alert(hud_warnings_, bf_fresh, in.bf.batt_alert);
+    const int batt_alert = kestrel_ui::pack_alert(prefs_.hud_warnings, bf_fresh, in.bf.batt_alert);
     const float* batt_rgb = batt_alert == 2 ? TH.crit : batt_alert == 1 ? TH.warn : nullptr;
     const bool batt_blink = kestrel_ui::pack_blink_dim(batt_alert, now_us);
     if (batt_alert) signal_render(prof::kWakeAnim);   // the blink and the turns run on their own
@@ -454,8 +455,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     {
         float x    = LXo(kEdge);
         float base = MY(512.0f) + 0.25f * T_BIG;   // one baseline for the row
-        bool have_v = (volt_mode == 1) ? in.bf.have_pack_v : in.bf.have_cell_v;
-        float vv    = (volt_mode == 1) ? in.bf.pack_v      : in.bf.cell_v;
+        bool have_v = !prefs_.per_cell ? in.bf.have_pack_v : in.bf.have_cell_v;
+        float vv    = !prefs_.per_cell ? in.bf.pack_v      : in.bf.cell_v;
         if (have_v) {
             snprintf(buf, sizeof(buf), "%.2f", vv);
             if (batt_rgb) {
@@ -937,40 +938,22 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         float x    = RXo(kEdge) - iw;
         icon(VecIcon::Drone, x, base, lir, lig, lib);
         x -= igap;
-        char freq[16] = {0}, pw[16] = {0}, tp[16] = {0};
-        // The channel and how wide the video link is on it ("5839@20MHz"):
-        // the width moves at run time (the radio's own steps, 40 MHz).
-        if (in.link_freq_mhz > 0 && in.link_bw_idx >= 0 && in.link_bw_idx < 6)
-            snprintf(freq, sizeof(freq), "%d@%sMHz", in.link_freq_mhz, gnd::bw_step_label(in.link_bw_idx));
-        else if (in.link_freq_mhz > 0)
-            snprintf(freq, sizeof(freq), "%dMHz", in.link_freq_mhz);
-        if (in.vtx_pwr[0])        snprintf(pw,   sizeof(pw),   "%s", in.vtx_pwr);
-        if (in.vtx_temp_valid)    snprintf(tp,   sizeof(tp),   "%.0fC", in.vtx_temp_c);
-
-        // Frequency and power share one colour; join whichever of the two
-        // are present behind a single "VTX" label.
-        char lead[48] = {0};
-        if (freq[0] && pw[0]) snprintf(lead, sizeof(lead), "VTX %s \xE2\x80\xA2 %s", freq, pw);
-        else if (freq[0])     snprintf(lead, sizeof(lead), "VTX %s", freq);
-        else if (pw[0])       snprintf(lead, sizeof(lead), "VTX %s", pw);
-
+        // In every receiver's words (ui/right_panel_text.hpp): the channel and
+        // how wide the video link is on it ("5839@20MHz" - the width moves at
+        // run time), the power, the temperature.
+        const kestrel_ui::VtxLine vtx = kestrel_ui::vtx_line(in.link_freq_mhz, in.link_bw_idx, in.vtx_pwr,
+                                                             in.vtx_temp_valid, in.vtx_temp_c);
         float vtxr = ltr, vtxg = ltg, vtxb = ltb;
         if (in.vtx_temp_valid) temp_rgb(in.vtx_temp_c, ltr, ltg, ltb, vtxr, vtxg, vtxb);
         // Right-aligned, so the temperature - the segment that needs its own
         // colour - is drawn last and does not have to be cut out of a string
         // already coloured for the rest of the line.
-        if (lead[0] && tp[0]) {
+        if (!vtx.temp.empty()) {
             const float by = BL(base, T_ROW);
-            canvas_->text(tp, x, by, T_ROW, true, vtxr, vtxg, vtxb);
-            char with_sep[56];
-            snprintf(with_sep, sizeof(with_sep), "%s \xE2\x80\xA2 ", lead);
-            canvas_->text(with_sep, x - canvas_->text_width(tp, T_ROW), by, T_ROW, true, ltr, ltg, ltb);
-        } else if (lead[0]) {
-            canvas_->text(lead, x, BL(base, T_ROW), T_ROW, true, ltr, ltg, ltb);
-        } else if (tp[0]) {
-            char solo[24];
-            snprintf(solo, sizeof(solo), "VTX %s", tp);
-            canvas_->text(solo, x, BL(base, T_ROW), T_ROW, true, vtxr, vtxg, vtxb);
+            canvas_->text(vtx.temp.c_str(), x, by, T_ROW, true, vtxr, vtxg, vtxb);
+            canvas_->text(vtx.head.c_str(), x - canvas_->text_width(vtx.temp.c_str(), T_ROW), by, T_ROW, true, ltr, ltg, ltb);
+        } else if (!vtx.head.empty()) {
+            canvas_->text(vtx.head.c_str(), x, BL(base, T_ROW), T_ROW, true, ltr, ltg, ltb);
         }
     }
 
@@ -979,32 +962,11 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // two - 18 Mbps is generous at 1080p60 and thin at 1080p120, and neither
     // figure says anything about how long the picture takes to arrive.
     {
-        // The measured framerate snapped to a camera's (canopy::snapped_fps).
-        const int fps = canopy::snapped_fps(in.fps);
-        char mode[24] = "--", rate[24] = "--", lat[24] = "--";
-        if (in.v_h > 0 && fps > 0)    snprintf(mode, sizeof(mode), "%dp%d", in.v_h, fps);
-        else if (in.v_h > 0)          snprintf(mode, sizeof(mode), "%dp", in.v_h);
-        // What the video spends against what the link carries now
-        // ("11.2/44.9Mbps"): the headroom, which moves with the MCS and the
-        // step to 40 MHz.
-        if (in.mbps > 0.05f && in.link_mbps > 0.05f)
-            snprintf(rate, sizeof(rate), "%.1f/%.1fMbps", in.mbps, in.link_mbps);
-        else if (in.mbps > 0.05f)     snprintf(rate, sizeof(rate), "%.1fMbps", in.mbps);
-        if (in.have_lat)              snprintf(lat, sizeof(lat), "%.0fms", in.lat_med_ms);
-        // Each slice's own latency, top first, in every frame mode.
-        if (in.lat_nslices >= 2) {
-            // Each slice, top to bottom: 23|27ms, 22|24|26ms.
-            int o = 0;
-            for (int s = 0; s < in.lat_nslices && o < (int)sizeof(lat) - 8; s++)
-                o += snprintf(lat + o, sizeof(lat) - o, s ? "|%.0f" : "%.0f", in.lat_slice_ms[s]);
-            snprintf(lat + o, sizeof(lat) - o, "ms");
-        }
-        // Rate, latency, then mode - not mode first. The row is right-aligned,
-        // so whatever sits at the right end is the one thing that never moves;
-        // giving that slot to the video mode (which changes only when the
-        // camera does) stops the label sliding left and right every time the
-        // bitrate or latency figure gains or loses a digit.
-        snprintf(buf, sizeof(buf), "%s \xE2\x80\xA2 %s \xE2\x80\xA2 %s", rate, lat, mode);
+        // Rate, latency (each slice's, top first, in every frame mode), then
+        // mode - the mode at the right end, which never moves - in every
+        // receiver's words (ui/right_panel_text.hpp).
+        snprintf(buf, sizeof(buf), "%s", kestrel_ui::rate_line(in.mbps, in.link_mbps, in.have_lat ? in.lat_med_ms : -1.0f,
+                                                               in.lat_slice_ms, in.lat_nslices, in.v_h, in.fps).c_str());
 
         float base = MY(584.0f) + 0.25f * T_ROW;
         float x    = RXo(kEdge) - iw;
@@ -1085,7 +1047,7 @@ void OSD::draw_canopy(Frame& f) {
         canopy.vtx_low_power  = vtx_low_power;
         canopy.vrx_temp_c     = vrx_temp_cached_;
         canopy.vrx_volts      = kestrel_ui::supply_calibrated_mv((int)lroundf(vrx_volts_cached_ * 1000.0f),
-                                                                 supply_offset_mv_) / 1000.0f;
+                                                                 prefs_.voltage_offset_mv) / 1000.0f;
         {
             const uint64_t t = get_time_us();
             if (t - hud_wifi_us_ > 1000000) { hud_wifi_us_ = t; hud_wifi_on_ = wifi_ap_on(); }

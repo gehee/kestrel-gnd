@@ -4,6 +4,7 @@
 // link as measured.
 #include "hud/osd_detail.hpp"
 #include "system/gnd/link_range.hpp"
+#include "ui/right_panel_text.hpp"
 
 void OSD::render_frame() {
     if (!layer_ready_) return;
@@ -112,13 +113,13 @@ bool OSD::frame_begin(Frame& f) {
     // springing them about on whatever stale reading survived) reads as a
     // stuck HUD - so centre them and leave them still. hud_connected_ is a
     // frame behind here, which is not visible.
-    msp_osd.set_motion_wanted(hud_reactivity > 0 && hud_connected_);
-    if (hud_reactivity > 0 && hud_connected_) {
+    msp_osd.set_motion_wanted(prefs_.dynamic > 0 && hud_connected_);
+    if (prefs_.dynamic > 0 && hud_connected_) {
         // 1=SMALL 2=MEDIUM 3=EXTREME. MEDIUM is 1.0 - the amount tuned
         // against a real craft, so the other two hang off it.
         static const float kReactScale[4] = { 0.0f, 0.5f, 1.0f, 3.0f };
         bool moving = false;
-        msp_osd.get_hud_offset(hud_dx, hud_dy, hud_bank, kReactScale[hud_reactivity], moving);
+        msp_osd.get_hud_offset(hud_dx, hud_dy, hud_bank, kReactScale[std::clamp(prefs_.dynamic, 0, 3)], moving);
         // Still settling: keep frames coming until it is at rest.
         if (moving) signal_render(prof::kWakeAnim);
     } else {
@@ -304,20 +305,7 @@ void OSD::frame_take(Frame& f) {
             settings_.set(hud::setting::imu_cam_tilt_deg, tilt_deg);
             printf("hud: camera tilt %d deg, taken at arming, saved\n", tilt_deg);
         }
-        int best;
-        if (motion::Tricks::get().take_best_to_save(&best)) {
-            settings_.set(hud::setting::trick_best, best);
-            printf("hud: trick score %d, the best flight yet, saved\n", best);
-        }
-        if (const unsigned changed = motion::Tricks::get().take_move_stats_to_save()) {
-            const std::vector<motion::TrickMove>& moves = motion::trick_moves();
-            for (size_t i = 0; i < moves.size(); i++) {
-                if (!(changed & (1u << i))) continue;
-                const motion::Tricks::MoveStat st = motion::Tricks::get().move_stat((int)i);
-                settings_.set(hud::setting::trick_landed(moves[i].id), st.landed);
-                settings_.set(hud::setting::trick_turns(moves[i].id), st.turns);
-            }
-        }
+        kestrel_ui::trick_score::save(settings_);   // a new best, the tricks' records
     }
     if (menu_open_at_start) {
         // Straight onto the goggle's blade, unfolded: on DISPLAY > Screen Mode
@@ -326,7 +314,7 @@ void OSD::frame_take(Frame& f) {
         menu_open_at_start = false;
         if (screen_confirm_) {
             menu_tab = 3;
-            const auto rows = kestrel_ui::display_rows(menu_hud_, disp_caps());
+            const auto rows = kestrel_ui::display_rows(prefs_, disp_caps());
             menu_index = 0;
             for (int i = 0; i < (int)rows.size(); i++) if (rows[i].id == "screen_mode") menu_index = i;
         } else {
@@ -374,10 +362,10 @@ void OSD::frame_take(Frame& f) {
     // on `legacy_panels` while the shared measurements above them still run
     // - the canopy reads the same numbers. ARENA FULL adds the arena's
     // verbose rows; the canopy has no such level.
-    hud_panels     = (hud_style != kHudOff);
-    canopy_on      = (hud_style == kHudCanopy);
-    legacy_panels  = (hud_style == kHudArena || hud_style == kHudArenaFull);
-    hud_verbose    = (hud_style == kHudArenaFull);
+    hud_panels     = (prefs_.hud != kHudOff);
+    canopy_on      = (prefs_.hud == kHudCanopy);
+    legacy_panels  = (prefs_.hud == kHudArena || prefs_.hud == kHudArenaFull);
+    hud_verbose    = (prefs_.hud == kHudArenaFull);
     legacy_verbose = hud_verbose;
     (void)hud_panels;
 
@@ -548,7 +536,6 @@ void OSD::measure_link(Frame& f) {
             snprintf(canopy.rec_failed, sizeof(canopy.rec_failed), "%s", why.c_str());
     }
     {
-        auto pwr_text = [&](char* out, size_t n) { air_pwr_text(link_copy, out, n); };
         // Debounce the badge: the baseband's status RPC blips for a poll or two
         // while the radio reconfigures an MCS change — flashing IDLE for that
         // sub-second reads as "link dropped" when nothing was lost. Only show
@@ -635,7 +622,8 @@ void OSD::measure_link(Frame& f) {
         canopy.link_up  = connected;
         canopy.range_norm = range_norm;
         canopy.quality  = quality;
-        pwr_text(canopy.vtx_pwr, sizeof(canopy.vtx_pwr));
+        snprintf(canopy.vtx_pwr, sizeof(canopy.vtx_pwr), "%s",
+                 kestrel_ui::vtx_power_text(link_copy.air_pwr_mw, air_live_dbm(), vtx_low_power).c_str());
         canopy.vrx_pwr[0] = '\0';
         if (const int dbm = gnd_live_dbm(); dbm > 0) {
             const int mw = ar_pwr_mw_from_dbm(dbm);   // the VRX's own stock scale
@@ -652,7 +640,7 @@ void OSD::measure_link(Frame& f) {
         // and the mode that length is - each of the six is its own length:
         // short (2), standard (0), long (1), at 40 MHz and at 20 or narrower.
         canopy.debug[0] = 0;
-        if (hud_debug) {
+        if (prefs_.debug) {
             static const struct { float us; int mode; } kFrames[] = {
                 { 3250.56f, 2 }, { 4233.60f, 0 }, { 5398.40f, 1 },
                 { 4650.88f, 2 }, { 5633.92f, 0 }, { 7964.80f, 1 },
@@ -682,17 +670,8 @@ void OSD::measure_link(Frame& f) {
     // read 500mW while the menu said 25mW.
     //   (A) - auto: the air runs adaptive power capped at the shown level.
 void OSD::air_pwr_text(const gnd::LinkStats& link_copy, char* out, size_t n) const {
-        int cmd_mw = link_copy.air_pwr_mw;
-        if (cmd_mw <= 0) { snprintf(out, n, "--"); return; }
-        const ar_pwr_level &lv = kArPwrLevels[ar_pwr_index(cmd_mw)];
-        int mw = lv.automode ? lv.mw - 1 : lv.mw;   // 501 (auto cap 500) -> 500
-        // What the air unit says it transmits at (an Open8030 air radio),
-        // rather than what it was set to: AUTO moves it. An air radio that
-        // says nothing (the P1 Air's Open8030) while its unit reports standby
-        // is at kestrel-air's standby level, 13 dBm, not the level for flight.
-        if (const int dbm = air_live_dbm(); dbm > 0) mw = ar_air_mw_from_dbm(dbm);
-        else if (vtx_low_power) mw = ar_air_mw_from_dbm(13);
-        const char *aflag = lv.automode ? " (A)" : "";
-        if (mw >= 1000) snprintf(out, n, "%.1fW%s", mw / 1000.0f, aflag);
-        else            snprintf(out, n, "%dmW%s", mw, aflag);
+    // In every receiver's words (ui/right_panel_text.hpp): what the air unit
+    // says it transmits at, else what it was set to; "--" before a level is set.
+    const std::string s = kestrel_ui::vtx_power_text(link_copy.air_pwr_mw, air_live_dbm(), vtx_low_power);
+    snprintf(out, n, "%s", s.empty() ? "--" : s.c_str());
 }

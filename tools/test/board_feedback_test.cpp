@@ -1,10 +1,12 @@
-// Each target's supply and beeper facts (bsp/<box>.cpp), and the one reader
-// and one beeper every target shares (platform/supply.hpp, pwm_beeper.hpp),
+// Each target's supply, temperature and beeper facts (bsp/<box>.cpp), and the
+// readers and beeper every target shares (platform/supply.hpp,
+// temperature.hpp, pwm_beeper.hpp),
 // against a sysfs tree of the test's own.
 #include "bsp/bsp.hpp"
 #include "platform/box_beeper.hpp"
 #include "platform/pwm_beeper.hpp"
 #include "platform/supply.hpp"
+#include "platform/temperature.hpp"
 #include "system/gnd/radio.hpp"
 #include <chrono>
 #include <cstdio>
@@ -114,6 +116,37 @@ static void test_supply_adc() {
     CHECK(vrx.millivolts(100) == 796 * 16 - 300);
     const int two = vrx.millivolts(500);
     CHECK(two == 796 / 2 * 16 - 300);
+}
+
+static void test_temperature() {
+    using platform::TemperatureReader;
+    Sysfs s;
+    // The AR9311 receivers: ar9311_temp's temp1_input, beside its supply.
+    TemperatureReader ascent(bsp::ascent(), s.root.string());
+    CHECK(ascent.fitted() && TemperatureReader(bsp::p1_goggle()).fitted());
+    CHECK(ascent.millidegrees(0) == TemperatureReader::none);       // no device yet
+    s.hwmon(0, "vin_hwmon", "in1_input", 7650);
+    s.hwmon(1, "ar9311_temp", "temp1_input", 50988);
+    CHECK(ascent.millidegrees(5000) == TemperatureReader::none);    // looked for again only after 10 s
+    CHECK(ascent.millidegrees(10000) == 50988);
+    // Read at most once a second.
+    put(s.root / "class/hwmon/hwmon1/temp1_input", "52000\n");
+    CHECK(ascent.millidegrees(10500) == 50988);
+    CHECK(ascent.millidegrees(11000) == 52000);
+    // Out of range: none, and the device looked for again.
+    put(s.root / "class/hwmon/hwmon1/temp1_input", "200000\n");
+    CHECK(ascent.millidegrees(12000) == TemperatureReader::none);
+    put(s.root / "class/hwmon/hwmon1/temp1_input", "-5000\n");
+    CHECK(ascent.millidegrees(13000) == TemperatureReader::none);   // not before the 10 s
+    CHECK(ascent.millidegrees(22000) == -5000);
+    // The VRX Pro: its thermal zone, a fixed file.
+    TemperatureReader vrx(bsp::vrx_pro(), s.root.string());
+    CHECK(vrx.fitted() && vrx.millidegrees(0) == TemperatureReader::none);
+    put(s.root / "class/thermal/thermal_zone0/temp", "47500\n");
+    CHECK(vrx.millidegrees(1000) == 47500);
+    // The supply's hwmon search still takes the BSP's own input only.
+    platform::SupplyReader supply(bsp::p1_goggle(), s.root.string());
+    CHECK(supply.millivolts(0) == 7650);
 }
 
 static bool settles(const fs::path &file, const std::string &want, int ms) {
@@ -237,6 +270,7 @@ int main() {
     test_board_facts();
     test_supply_hwmon();
     test_supply_adc();
+    test_temperature();
     test_beeper();
     test_box_beeper();
     std::printf("%s\n", fails ? "FAILED" : "OK");

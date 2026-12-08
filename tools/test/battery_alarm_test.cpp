@@ -1,11 +1,11 @@
 #include <cstdio>
-#include "platform/battery_alarm.hpp"
+#include "ui/battery_alarm.hpp"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
 static void test_debounce_and_repeats() {
-    platform::BatteryAlarm a;
+    kestrel_ui::BatteryAlarm a;
     const uint64_t t0 = 10'000'000;
 
     // Healthy reading stays silent.
