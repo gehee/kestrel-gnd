@@ -20,7 +20,7 @@
 #include "hud/osd_detail.hpp"
 #include "hud/osd.hpp"
 #include "hud/vec_icons.hpp"
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
 #include "base/time_util.h"
 #include <cmath>
 #include <cstdio>

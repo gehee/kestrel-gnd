@@ -1,6 +1,6 @@
 #pragma once
-#include "hud/lvgl/controller.hpp"
-#include "hud/lvgl/hud_protocol.hpp"
+#include "ui/controller.hpp"
+#include "ui_lvgl/hud_protocol.hpp"
 #include "system/recorded_telemetry.hpp"
 #include "motion/imu_stream.hpp"
 namespace app {

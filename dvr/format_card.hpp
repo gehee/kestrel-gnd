@@ -75,4 +75,12 @@ inline std::string take_result() {
     return {};
 }
 
+// The helper as the menu's format flow takes it (ui/format_card_flow.hpp).
+struct Card {
+    static Result check() { return format_card::check(); }
+    static Result start() { return format_card::start(); }
+    static std::string take_result() { return format_card::take_result(); }
+    static constexpr unsigned arm_ms = kArmMs, gap_ms = kGapMs;
+};
+
 } // namespace dvr::format_card

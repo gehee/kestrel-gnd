@@ -4,27 +4,6 @@
 #include "hud/osd_detail.hpp"
 
 
-void OSD::apply_camera_config(int ev_x10, int sat, int contrast, int sharp,
-                              int scene, int awb, int angle,
-                              int dnr3d, int focus) {
-    for (int i = 0; i < kEvCount; i++)      if (kEvSteps[i]    == ev_x10)  menu_cam_ev      = i;
-    for (int i = 0; i < kWbCount; i++)      if (wb_kelvin(i)   == awb)     menu_cam_wb      = i;
-    if (awb == -1) menu_cam_wb = kWbLock;
-    menu_cam_sat      = std::min(kCamSatMax,      std::max(0, sat));
-    menu_cam_contrast = std::min(kCamContrastMax, std::max(0, contrast));
-    menu_cam_sharp    = std::min(kCamSharpMax,    std::max(0, sharp));
-    for (int i = 0; i < kSceneCount; i++) if (kSceneVals[i] == scene) menu_cam_scene = i;
-    menu_cam_flip = angle ? 1 : 0;
-    for (int i = 0; i < kDnrCount; i++)   if (kDnrVals[i]   == dnr3d) menu_cam_3dnr  = i;
-    if (dnr3d == 1) menu_cam_3dnr = 4;   // the old Off: the air runs the bin's, as Auto
-    menu_cam_focus = focus ? 1 : 0;
-}
-
-void OSD::apply_camera_dnr(int dnr3d) {
-    for (int i = 0; i < kDnrCount; i++) if (kDnrVals[i] == dnr3d) menu_cam_3dnr = i;
-    if (dnr3d == 1) menu_cam_3dnr = 4;   // the bin's own: Auto
-}
-
 void OSD::drain_msp() {
     air::FcChunk c;
     while (parts_.fc.take(c)) {
@@ -107,25 +86,10 @@ void OSD::sync_radio() {
 // follows its own values.
 void OSD::follow_air(const air::CameraState& c) {
     air::CameraState& seen = camera_seen_;
-    // The mode the air unit runs, or is about to be asked for: the row shows
-    // it rather than the built-in default.
-    if (c.mode_n != seen.mode_n && c.video_mode >= 0 && c.video_mode < (int)video_mode_names.size())
-        menu_video_mode = c.video_mode;
-    if (c.camera_n != seen.camera_n)
-        apply_camera_config(c.ev_x10, c.sat, c.contrast, c.sharp, c.scene, c.awb, c.angle, c.dnr3d, c.focus);
-    if (c.dnr_n != seen.dnr_n) apply_camera_dnr(c.dnr3d);
-    if (c.angle_n != seen.angle_n) menu_cam_flip = c.angle ? 1 : 0;
     seen = c;
     if (air_unit_.standby_n != standby_seen_n_) {
-        // The row in step with the air's own report - but not while the menu
-        // is open, so a force the user is dialling in is not clobbered.
         air_standby = air_unit_.standby;
-        if (!menu_open) menu_ar_standby = air_unit_.standby;
     }
     standby_seen_n_ = air_unit_.standby_n;
-    // Its power levels known: the TX Power row holds the power chosen, shown
-    // (and sent on Enter) fitted to this air unit - not before it has said
-    // what it is (a Lite+ would be offered a Lite's).
-    if (air_radio_.levels_n != levels_seen_n_ && !menu_open) menu_ar_power = link_view().tx_power_want_mw;
     levels_seen_n_ = air_radio_.levels_n;
 }

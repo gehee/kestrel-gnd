@@ -13,7 +13,7 @@
 
 #include "hud/osd_detail.hpp"
 #include "hud/osd.hpp"
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
 #include "hal/wifi_ap.hpp"
 #include "third_party/qrcodegen.h"
 #include <chrono>
@@ -38,21 +38,6 @@ int window_start(int sel, int count, int visible) {
     if (start < 0) start = 0;
     if (start > count - visible) start = count - visible;
     return start;
-}
-
-// "< 5px > *" reads as "5px *", or as "5px" where the mark does not belong:
-// the chevrons were for a widget that is gone, and the pending mark is lifted
-// off first or the chevron test cannot see the closing one under it.
-void tidy_value(char* t, bool keep_mark) {
-    size_t n = strlen(t);
-    bool marked = (n >= 2 && t[n-1] == '*' && t[n-2] == ' ');
-    if (marked) { t[n-2] = '\0'; n -= 2; }
-    if (n >= 4 && t[0] == '<' && t[1] == ' ' && t[n-2] == ' ' && t[n-1] == '>') {
-        memmove(t, t + 2, n - 4);
-        t[n - 4] = '\0';
-        n -= 4;
-    }
-    if (marked && keep_mark) { t[n] = ' '; t[n+1] = '*'; t[n+2] = '\0'; }
 }
 
 // A QR code's modules, row-major, 1 dark - made again only when its text
@@ -84,7 +69,7 @@ const Qr& qr_for(Qr& q, const std::string& text) {
 
 // side: 0 the goggle's blade, 1 the air unit's. x, y, w, h: the unfolded
 // blade, in pixels. u: pixels per 1080p pixel, with the UI scale in it.
-void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u) {
+void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u, const kestrel_ui::MenuView& v) {
     const HudTheme& T = hud_theme_current();
     const float amber[3] = { 0.95f, 0.79f, 0.30f };
     const float lit_bg[3] = { std::fmin(1.0f, T.ground[0] * 1.6f), std::fmin(1.0f, T.ground[1] * 1.6f),
@@ -103,7 +88,7 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u)
     float tx = x + pad;
     const float tab_base = y + pad + 52 * u;
     for (int t : tabs) {
-        const bool on = (t == menu_tab);
+        const bool on = (t == v.tab);
         const float tw = px_text(kTabNames[t], tx, tab_base, f_tab, 0, on ? T.text : T.quiet, on ? 1.0f : 0.8f);
         if (on) px_fill(tx, tab_base + 9 * u, tw, 3 * u, T.accent, 1.0f);
         tx += tw + 26 * u;
@@ -111,12 +96,12 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u)
     const float list_top = tab_base + 26 * u;
     px_fill(x + pad, list_top - 6 * u, w - 2 * pad, 1.2f * u, T.quiet, 0.3f);
 
-    std::vector<MenuItem> items = menu_items(menu_tab);
+    const std::vector<kestrel_ui::MenuRow>& items = v.rows;
     const int n = (int)items.size();
-    int sel = menu_index;
+    int sel = v.selected;
     if (sel < 0) sel = 0;
     if (sel > n - 1) sel = n > 0 ? n - 1 : 0;
-    const bool editing = (menu_focus == 2);
+    const bool editing = v.editing;
 
     // ---- what the selected row does, at the foot (worked out first: the list stops above it) ----
     enum { kHelpLines = 10 };
@@ -151,24 +136,16 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u)
     };
     const float help_col[3] = { T.text[0] * 0.70f, T.text[1] * 0.70f, T.text[2] * 0.70f };
     if (n) {
-        // What the arrows changed and OK has not sent, as "from -> to".
-        char pending[80] = {0};
-        if (menu_tab >= 0 && menu_tab < kMenuTabs && sel < kMenuRows &&
-            menu_dirty[menu_tab][sel] && menu_pending_from[menu_tab][sel][0]) {
-            char to[32];
-            menu_plain_value(menu_tab, sel, to, sizeof(to));
-            snprintf(pending, sizeof(pending), "Pending: %s -> %s. OK sends it.", menu_pending_from[menu_tab][sel], to);
-        }
-        if (pending[0]) wrap(pending, T.accent);
-        if (items[sel].type == 3) {                    // how an action is going
-            char hint[32], status[48];
-            menu_action_status(menu_tab, sel, hint, sizeof(hint), status, sizeof(status));
-            if (status[0]) wrap(status, T.accent);
-        }
-        const char* d = menu_help_text(menu_tab, sel, items[sel].help);
-        if (d && d[0]) wrap(d, help_col);
-        const char* warn = menu_help_warning(menu_tab, sel);
-        if (warn && warn[0]) wrap(warn, amber);
+        // The model's help: what the arrows changed and OK has not sent
+        // ("Pending: from -> to"), or what the last change said, then the
+        // row's own words; its warning in amber under them.
+        const std::string& help = v.help;
+        const size_t cut = help.rfind(". OK applies it.\n");
+        if (cut != std::string::npos) {
+            wrap(help.substr(0, cut + 16).c_str(), T.accent);
+            wrap(help.substr(cut + 17).c_str(), help_col);
+        } else if (!help.empty()) wrap(help.c_str(), help_col);
+        if (!items[sel].warning.empty()) wrap(items[sel].warning.c_str(), amber);
     }
     const float lh = f_help * 1.4f;
     const float help_top = y + h - pad - lh * (float)nlines;
@@ -182,7 +159,7 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u)
     // joins the network from the first code and opens the page from the
     // second. Above the help; the rows stop above them.
     float list_bottom = help_top - 20 * u;
-    if (n && menu_tab == kTabSystem && sel == kSysWifi && !editing && !menu_dirty[kTabSystem][kSysWifi] && wifi_ap_on()) {
+    if (n && items[sel].id == "wifi" && !editing && !v.pending[sel] && wifi_ap_on()) {
         static Qr qr_join, qr_page;
         // The network's name and password from their file, once a second.
         static std::string join_text, page_url;
@@ -239,26 +216,29 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u)
     if (visible > kVisibleMax) visible = kVisibleMax;
     const int start = window_start(sel, n, visible);
 
-    char cur_txt[64];
-    if (n) menu_value_text(menu_tab, sel, cur_txt, sizeof(cur_txt));
-    else cur_txt[0] = '\0';
-    tidy_value(cur_txt, false);
+    // The value being changed: the model's choice, its neighbours either side.
+    const std::vector<std::string>* opts = n ? &items[sel].options : nullptr;
+    const int cur = v.option;
+    const std::string cur_txt = !n ? std::string()
+        : (cur >= 0 && cur < (int)opts->size()) ? (*opts)[cur] : items[sel].value;
 
     float ry = list_top;
     for (int k = 0; k < visible && start + k < n; k++) {
         const int idx = start + k;
-        const MenuItem& it = items[idx];
-        if (it.type == 2) {                            // a group's name, not a row
-            px_text(it.label, x + pad, ry + row_h * 0.72f, f_hdr, 0, T.quiet, 0.9f);
+        const kestrel_ui::MenuRow& it = items[idx];
+        const char* label = it.name.c_str();
+        const bool off = it.disabled;
+        if (it.heading) {                              // a group's name, not a row
+            px_text(label, x + pad, ry + row_h * 0.72f, f_hdr, 0, T.quiet, 0.9f);
             px_fill(x + pad, ry + row_h * 0.86f, w - 2 * pad, 1.2f * u, T.quiet, 0.3f);
             ry += row_h;
             continue;
         }
         const bool on = (idx == sel);
-        if (it.type == 4) {                            // a list, wrapped where ", " allows
+        if (it.id == "caps") {                         // a list, wrapped where ", " allows
             const float lh = f_row * 1.4f, room = w - 2 * pad;
             std::vector<std::string> lines(1);
-            const std::string text = it.label;
+            const std::string text = it.value;
             for (size_t p = 0; p < text.size();) {
                 size_t e = text.find(", ", p);
                 const std::string part = text.substr(p, e == std::string::npos ? std::string::npos : e + 1 - p);
@@ -287,39 +267,35 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u)
         }
         const float base = ry + row_h * 0.5f + f_row * 0.36f;
         // A row the air unit does not take: dimmed, selected or not.
-        px_text(it.label, x + pad, base, f_row, 0, it.off ? T.quiet : scaled(T.text, on ? 1.0f : 0.82f), 1.0f);
+        px_text(label, x + pad, base, f_row, 0, off ? T.quiet : scaled(T.text, on ? 1.0f : 0.82f), 1.0f);
 
         if (open_row) {
             // The values either side of the one in force, as in the old value
             // column: earlier above, later below, fading with distance.
-            const bool have = (menu_lad_tab_ == menu_tab && menu_lad_idx_ == sel);
-            const int nlad = have ? menu_lad_n_ : 0, c = have ? menu_lad_cur_ : 0;
+            const int nlad = (int)opts->size(), c = cur;
             const float cy = ry + rh * 0.5f, vx = x + w - pad;
             const float f_cur = 30 * u, f_nb = 18 * u, step = 34 * u;
             for (int d = -1; d <= 1; d++) {
                 const int k2 = c + d;
                 if (d != 0 && (k2 < 0 || k2 >= nlad)) continue;
-                const char* txt = d == 0 ? cur_txt : menu_lad_[k2];
+                const char* txt = d == 0 ? cur_txt.c_str() : (*opts)[k2].c_str();
                 const float fs = d == 0 ? f_cur : f_nb;
                 px_text(txt, vx, cy + d * step + fs * 0.36f, fs, 2, d == 0 ? T.accent : T.quiet, d == 0 ? 1.0f : 0.8f);
             }
         } else {
-            char v[64];
-            if (on && it.type == 3) {
-                char hint[32], status[48];
-                menu_action_status(menu_tab, idx, hint, sizeof(hint), status, sizeof(status));
-                snprintf(v, sizeof(v), "%s", hint);
-            } else {
-                menu_value_text(menu_tab, idx, v, sizeof(v));
-                tidy_value(v, true);                   // "*": changed, not sent yet
-            }
-            if (v[0]) {
+            // An action selected says what OK does; a value stepped and not
+            // sent wears "*".
+            std::string val = on && it.action && !it.hint.empty() ? it.hint : it.value;
+            if (!val.empty() && v.pending[idx]) val += " *";
+            const char* vt = val.c_str();
+            if (vt[0]) {
                 float vs = f_val;
-                const float room = w - 2 * pad - px_text_w(it.label, f_row) - 16 * u;
-                const float vw = px_text_w(v, vs);
+                const float room = w - 2 * pad - px_text_w(label, f_row) - 16 * u;
+                const float vw = px_text_w(vt, vs);
                 if (vw > room && room > 0) vs = std::fmax(vs * room / vw, f_val * 0.6f);
-                const float* vc = it.off ? T.quiet : on ? T.accent : (it.type == 0 ? T.quiet : T.text);
-                px_text(v, x + w - pad, base, vs, 2, vc, on ? 1.0f : 0.85f);
+                const bool reading = !it.editable && !it.action;
+                const float* vc = off ? T.quiet : on ? T.accent : (reading ? T.quiet : T.text);
+                px_text(vt, x + w - pad, base, vs, 2, vc, on ? 1.0f : 0.85f);
             }
         }
         ry += rh;
@@ -342,13 +318,19 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
     const float fh = geo.frustum_h;
     // VIDEO needs a link: unlinked, the air unit's side holds RADIO (Bind) only.
     // Under the lock the keys take, the clamp too: menu_tab and menu_index are theirs as well.
+    // The model (ui/) moves with the link (VIDEO goes with it) and the rows
+    // that come and go; read in again a few times a second, and copied for
+    // this frame under the lock the keys take.
+    kestrel_ui::MenuView view;
     pthread_mutex_lock(&osd_mutex);
-    if (osd_vars.radio_link.state != 2 && menu_tab == 0) {
-        menu_tab = ui_side_tab_[1] = 1;
-        menu_index = menu_first_selectable_row(menu_tab);
-        menu_refresh_options();
+    {
+        const uint64_t now = kestrel_ui::monotonic_us();
+        ui_from_osd();
+        if (now - ui_refreshed_us_ > 250000) { ui_update(now); ui_refreshed_us_ = now; }
+        ui_ctl_.tick(now);
+        ui_to_osd();
+        view = ui_.view(now);
     }
-    if (menu_index < 0) menu_index = 0;
     pthread_mutex_unlock(&osd_mutex);
 
     const HudTheme& T = hud_theme_current();
@@ -387,7 +369,7 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
         px_fill(x, y, w, 3 * u0, T.accent, t);
         if (t > 0.5f) {
             px_begin(W, H, px + pw * 0.5f, py + ph * 0.5f, 1.0f, (t - 0.5f) * 2.0f);
-            draw_side_panel(side, x, y, w, h, u);
+            draw_side_panel(side, x, y, w, h, u, view);
             px_begin(W, H, px + pw * 0.5f, py + ph * 0.5f, 1.0f, 1.0f);
         }
     }

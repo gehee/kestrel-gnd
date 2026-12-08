@@ -187,44 +187,17 @@ void OSD::frame_timers() {
     if (arm >= 0) arm_seen_ = arm;
     // SYSTEM > Time Zone, picked in the menu or from a phone: its TZ goes into
     // force here, on the thread that draws the clock (setenv() must not race
-    // the time functions), and the menu's mirror follows a change made elsewhere.
+    // the time functions).
     zones::apply_pending_tz();
-    if (zones::generation() != menu_zone_gen_) {
-        menu_zone_gen_ = zones::generation();
-        if (menu_zone_ != zones::selected()) {
-            menu_zone_ = zones::selected();
-            menu_opt_tab_ = -1;
-            // A zone picked elsewhere (the web page) can take the Timezone row
-            // away from under the selection.
-            if (menu_open && menu_tab == kTabSystem) {
-                const int n = (int)menu_items(kTabSystem).size();
-                if (menu_index >= n) {
-                    menu_index = n - 1;
-                    if (menu_focus == 2) menu_focus = 1;
-                }
-            }
-            if (menu_open) menu_refresh_options();
-        }
-    }
     // Refresh Sync on trial that nobody kept: back to the kept value.
     if (sync_confirm_ && sync_confirm_left_s() <= 0) {
         sync_confirm_ = false;
         printf("menu: refresh sync %s not kept - back to %s\n", refresh_sync_label(refresh_sync().mode),
                refresh_sync_label(sync_confirm_prev_));
-        menu_refresh_sync = sync_confirm_prev_;
         if (dev) {
             dev->set_sync_mode(sync_confirm_prev_);
             dev->refollow();
         }
-        // Back to OFF takes the Sync Margin row away, maybe from under the selection.
-        if (menu_open && menu_tab == 3) {
-            const int n = (int)menu_items(3).size();
-            if (menu_index >= n) {
-                menu_index = n - 1;
-                if (menu_focus == 2) menu_focus = 1;
-            }
-        }
-        if (menu_open) menu_refresh_options();   // the list's position too, not just the row's label
         render_requested = true;
     }
     // A screen mode on trial that nobody kept: back to the screen's kept mode.
@@ -347,31 +320,23 @@ void OSD::frame_take(Frame& f) {
         }
     }
     if (menu_open_at_start) {
+        // Straight onto the goggle's blade, unfolded: on DISPLAY > Screen Mode
+        // for its question, else on SYSTEM.
         menu_open = true;
         menu_open_at_start = false;
-        if (screen_confirm_) {           // straight onto the question
-            menu_first_open_ = false;
+        if (screen_confirm_) {
             menu_tab = 3;
-            menu_index = kDispScreenMode;
-            menu_focus = 1;
-        }
-        if (menu_first_open_) {          // --menu with no tab named
-            menu_first_open_ = false;
+            const auto rows = kestrel_ui::display_rows(menu_hud_, disp_caps());
+            menu_index = 0;
+            for (int i = 0; i < (int)rows.size(); i++) if (rows[i].id == "screen_mode") menu_index = i;
+        } else {
             menu_tab = kTabSystem;
             menu_index = 0;
-            menu_focus = 0;
         }
-        // Straight onto the goggle's blade, unfolded: on DISPLAY for the
-        // screen mode's question, else on SYSTEM.
         ui_side_ = 0;
-        if (!screen_confirm_) menu_tab = kTabSystem;
         ui_side_tab_[0] = menu_tab;
         ui_stage_ = 1;
-        if (menu_focus == 0) menu_focus = 1;
-        // --menu opens without a keypress, so nothing has worked out the value
-        // column yet. Safe to do from here: this runs under the same lock the
-        // key handler takes, so no press can be halfway through a row.
-        menu_refresh_options();
+        menu_focus = 1;
     }
     if (menu_open && screen_modes_stale_) refill_screen_modes();
     // The canopy's motion (ui_* in osd.hpp), eased the way the gallery's zoom

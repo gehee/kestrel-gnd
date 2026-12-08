@@ -13,7 +13,7 @@
 #include "hud/osd.hpp"
 #include "dvr/dvr.hpp"
 #include "dvr/dvr_library.hpp"
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
 #include "hud/gallery_stats.hpp"
 #include "system/gnd/radio.hpp"
 #include "hal/picture.hpp"

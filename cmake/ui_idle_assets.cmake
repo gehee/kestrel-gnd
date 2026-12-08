@@ -29,12 +29,12 @@ if(KESTREL_UI_FONT OR KESTREL_UI_BACKGROUND)
     set(_ui_assets "${PROJECT_BINARY_DIR}/ui-assets")
     set(_idle_tool "${_host_tools}/kestrel-idle-bake")
     set(_idle_tool_inputs "${PROJECT_SOURCE_DIR}/tools/ui_idle_bake.cpp"
-        "${PROJECT_SOURCE_DIR}/hud/hud_theme.cpp" "${PROJECT_SOURCE_DIR}/hud/hud_theme.hpp")
+        "${PROJECT_SOURCE_DIR}/ui/hud_theme.cpp" "${PROJECT_SOURCE_DIR}/ui/hud_theme.hpp")
     set(_idle_output "${_ui_assets}/idle-scenes.kui")
     add_custom_command(OUTPUT "${_idle_tool}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_host_tools}"
         COMMAND "${KESTREL_HOST_CXX}" -std=c++17 -O2 "-I${PROJECT_SOURCE_DIR}"
-            "${PROJECT_SOURCE_DIR}/tools/ui_idle_bake.cpp" "${PROJECT_SOURCE_DIR}/hud/hud_theme.cpp"
+            "${PROJECT_SOURCE_DIR}/tools/ui_idle_bake.cpp" "${PROJECT_SOURCE_DIR}/ui/hud_theme.cpp"
             ${_idle_flags} -o "${_idle_tool}"
         DEPENDS ${_idle_tool_inputs}
         VERBATIM)
@@ -72,9 +72,9 @@ if(KESTREL_UI_FONT OR KESTREL_UI_BACKGROUND)
     add_custom_command(OUTPUT "${_profile_wedge}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_host_tools}"
         COMMAND "${KESTREL_HOST_CXX}" -std=c++17 -O2 "-I${PROJECT_SOURCE_DIR}"
-            "${PROJECT_SOURCE_DIR}/hud/lvgl/assetgen.cpp" -o "${_profile_wedge}"
-        DEPENDS "${PROJECT_SOURCE_DIR}/hud/lvgl/assetgen.cpp"
-            "${PROJECT_SOURCE_DIR}/render/software/canopy.hpp" VERBATIM)
+            "${PROJECT_SOURCE_DIR}/ui_lvgl/assetgen.cpp" -o "${_profile_wedge}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/ui_lvgl/assetgen.cpp"
+            "${PROJECT_SOURCE_DIR}/ui/canopy.hpp" VERBATIM)
     # The profile bake runs kestrel-idle-bake and kestrel-bf-bake for 1280x720 and 1920x1080.
     # Those tools belong to the two targets above: build after them, and rebake when the
     # tools' sources change (listing the tools themselves would copy their rules in here).

@@ -19,7 +19,7 @@ counts, 16.4 a deg/s; INAV's deg/s, told apart by `MSP_FC_VARIANT`).
 It is on every receiver: the VRX Pro draws it in its OpenGL HUD
 (`hud/hud_tricks.cpp`, `hud/hud_trick_library.cpp`), the AR9311 receivers (Ascent
 VRX, P1 goggles, Nano VRX, SteadyDigital) in their LVGL one
-(`hud/lvgl/view_tricks.cpp`) - the same look, kept to three small areas there,
+(`ui_lvgl/view_tricks.cpp`) - the same look, kept to three small areas there,
 the score band, the popup band and the card, each repainted only while it moves,
 as those receivers repaint a whole 1080p frame in about 30 ms. HUD > Trick
 Library is on both too.

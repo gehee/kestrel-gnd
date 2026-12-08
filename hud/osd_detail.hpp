@@ -34,7 +34,9 @@
 // An idle-screen asset's path (osd_set_assets_dir).
 std::string osd_asset(const char* name);
 #include "base/restart.hpp"
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
+#include "ui/preferences.hpp"
+#include "ui/region_controls.hpp"
 #include "dvr/dvr.hpp"
 #include "hal/wifi_ap.hpp"
 #include "hal/picture.hpp"

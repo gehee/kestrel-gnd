@@ -15,6 +15,7 @@
 #include "dvr/settings.hpp"
 #include "base/video_codec.hpp"
 #include "dvr/h264_cfr.hpp"
+#include "dvr/camera_track.hpp"
 #include "dvr/param_sets.hpp"
 #include "platform/platform.hpp"
 #include "base/bus.hpp"
@@ -59,6 +60,7 @@ class DVR {
         void make_writer();
         DvrFormat format;
 
+        // The screen recording's muxer.
         MP4E_mux_t *mux;
         // A muxer still open (init failed after opening it, or the thread
         // never ran): closed, and its writer with it. run_dvr nulls mux after
@@ -69,19 +71,22 @@ class DVR {
                 mp4_h26x_write_close(&mp4wr);
                 mux = nullptr;
             }
+            if (cam_) cam_->close();
             writer.reset();
         }
         mp4_h26x_writer_t mp4wr;
-        // The muxer and its writer for dvr_file, frm_width x frm_height: 0,
-        // or -1 with both closed.
+        // The camera recording's file (camera_track.hpp, as the AR9311s'
+        // StreamRecorder writes it): its muxer, the stream's parameter sets
+        // against the file's - a change under its pictures closes it and goes
+        // on in a new one (next_file), named from split_base_ like the first -
+        // and the pictures' durations. Made by open_mux.
+        std::unique_ptr<dvr::CameraTrack> cam_;
+        bool cam_open() const { return cam_ && cam_->is_open(); }
+        // The camera track and its writer for dvr_file, frm_width x frm_height
+        // unless the stream's SPS says otherwise: 0, or -1 with both closed.
         int open_mux(int frm_width, int frm_height);
-        int frame_w_ = 0, frame_h_ = 0;   // the open file's picture size
+        int frame_w_ = 0, frame_h_ = 0;   // the size open_mux was last asked for
 
-        // The stream's parameter sets against the open file's (param_sets.hpp):
-        // a change under its pictures closes it and goes on in a new one
-        // (next_file), named from split_base_ like the first.
-        RecordingParamSets params_{true};   // set for the codec as run_dvr starts
-        uint64_t file_samples = 0;     // pictures the open file has
         std::string split_base_;       // "<dir>/fpvOS.mp4" (set_split)
         std::function<void(const std::string&, const std::string&)> on_split_;
         bool next_file();

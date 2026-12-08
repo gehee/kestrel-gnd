@@ -53,7 +53,7 @@ binary. `--assets` selects their directory. No hardware-specific host addresses,
 serial ports, power-controller IDs or pairing addresses belong in the build.
 
 The idle screen is one static image generated during the build from the VRX Pro
-source font/background and `hud/hud_theme.cpp`. Configure these inputs once:
+source font/background and `ui/hud_theme.cpp`. Configure these inputs once:
 
 ```sh
 cmake -S . -B .local/build-ascent \
@@ -163,8 +163,11 @@ uplink runs a fixed 14 dBm (25 mW), and it asks for a 1080p60 stream; the air
 unit takes the TX Power chosen in the menu. Optional `--control PATH` provides a
 local UI socket, `--input DEVICE` reads Linux evdev buttons, and `SIGUSR1` toggles
 the menu. Send keys using a second invocation with `--control PATH --send-key
-enter` (or menu/up/down/left/right/back/quit). `--preferences FILE` persists visual
-preferences; without it they last for the session. `--vector` selects Vector.
+enter` (or menu/up/down/left/right/back/quit). Visual preferences are kept in the
+`--settings FILE` with the receiver's other settings, under the VRX Pro's keys
+(`ui/settings.hpp`); without it they last for the session. `--preferences FILE`
+names an older preferences file of its own, moved into the settings once (then
+renamed `FILE.migrated`). `--vector` selects Vector.
 `--replay FILE` plays a recorded framed radio stream without opening the radio.
 
 Ascent VRX and P1 goggles use the same 40 MHz default bandwidth cap as
@@ -214,7 +217,7 @@ For repeatable visual review, the host-built tool writes 1080p PAM screenshots
 with alpha, without opening hardware:
 
 ```sh
-.local/build-ascent-host/hud/lvgl/kestrel-ui-shot .local/assets .local/ui-shots
+.local/build-ascent-host/ui_lvgl/kestrel-ui-shot .local/assets .local/ui-shots
 ```
 
 Compare these with the original `hud_shot` tool using the same Chakra Petch font
@@ -394,7 +397,8 @@ video frame therefore does not reset the HDMI link. No application files or host
 are needed on the SD card. An unpaired receiver starts with the idle screen and
 binding controls; `--peer` remains a session-only diagnostic override.
 
-Writable SD state lives in `/mnt/sd/fpvos/kestrel`: `ui.conf`, `receiver.conf`,
+Writable SD state lives in `/mnt/sd/fpvos/kestrel`: `receiver.conf` (with the UI's
+preferences; an older `ui.conf` is moved into it, then kept as `ui.conf.migrated`),
 `peer`, and `ssh/`. `/var/lib/kestrel` points there. Recordings and their existing
 thumbnail/telemetry sidecars live under `/mnt/sd/fpvos/recordings`. For an existing
 manual installation, stop its app, copy its visual/receiver preferences, migrate

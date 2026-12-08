@@ -6,23 +6,26 @@
 #include "base/video_pool.hpp"
 #include "display/mode_trial.hpp"
 #include "dvr/format_card.hpp"
+#include "ui/format_card_flow.hpp"
+#include "ui/receiver_rows.hpp"
 #include "display/settings.hpp"
 #include "platform/software.hpp"
 #include "platform/native_panel.hpp"
 #include "platform/supply.hpp"
 #include "platform/battery_alarm.hpp"
-#include "render/software/canopy.hpp"
+#include "ui/canopy.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
 #include "radio/ar8030_link.hpp"
 #include "radio/native_pairing.hpp"
 #include "radio/ar8030_policy.hpp"
 #include "system/air/power.hpp"
-#include "hud/lvgl/display.hpp"
-#include "hud/lvgl/input.hpp"
-#include "hud/lvgl/preferences.hpp"
-#include "hud/lvgl/receiver_controls.hpp"
-#include "ascent_menu.hpp"
+#include "ui_lvgl/display.hpp"
+#include "ui_lvgl/input.hpp"
+#include "ui/preferences.hpp"
+#include "ui/receiver_controls.hpp"
+#include "ui/channel_controls.hpp"
+#include "ui/region_controls.hpp"
 #include "dvr/dvr_sink.hpp"
 #include "dvr/stream_recorder.hpp"
 #include "dvr/thumbnails.hpp"
@@ -39,8 +42,8 @@
 #include "dvr/stream_player.hpp"
 #include "dvr/export_job.hpp"
 #include "hal/v4l2/find_encoder.hpp"
-#include "hud/lvgl/view.hpp"
-#include "render/software/frame_cadence.hpp"
+#include "ui_lvgl/view.hpp"
+#include "ui/frame_cadence.hpp"
 #include <condition_variable>
 #include <csignal>
 #include <exception>
@@ -208,10 +211,10 @@ Options options(int argc, char **argv) {
                  "  --input /dev/input/eventN  Optional evdev buttons\n"
                  "  --control PATH      Optional local UI control socket\n"
                  "  --send-key KEY      Send menu/up/down/left/right/enter/back/quit to that socket\n"
-                 "  --preferences FILE  Save visual preferences (optional)\n"
+                 "  --preferences FILE  Older UI preferences, moved into --settings once\n"
                  "  --show-menu --vector --no-radio --seconds N\n"
                  "  --pairing FILE      Persistent native pairing file\n"
-                 "  --settings FILE     Save receiver and per-air-unit settings\n"
+                 "  --settings FILE     Save receiver, UI and per-air-unit settings\n"
                  "  --recordings DIR    Existing folder for received-stream MP4 recordings\n"
                  "  --profile           Log UI and display timing every five seconds\n"
                  "  --trace-dir DIR     Watch DIR/ltrace.req; write frame timing to DIR/ltrace.bin\n"
@@ -382,13 +385,20 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         model.backend.service.adapter = std::string("fpvOS native ") + bsp::board().name;
         model.backend.service.hardware_delegated = false;
         model.backend.vrx.freshness_us = 6000000; // native full radio poll is every three seconds
-        try { model.set_preferences(kestrel_ui::load_preferences(o.preferences)); }
+        // The UI's preferences are in the settings file, as on every receiver
+        // (ui/settings.hpp); the older file of their own moves in once.
+        if (!o.settings_file.empty()) {
+            try { if (kestrel_ui::migrate_preferences_file(o.preferences, settings, o.settings_file))
+                      fprintf(stderr,"preferences: %s moved into %s\n",o.preferences.c_str(),o.settings_file.c_str()); }
+            catch(const std::exception& error) { fprintf(stderr,"preferences: %s; left where it is\n",error.what()); }
+        }
+        try { model.set_preferences(kestrel_ui::load_preferences(settings)); }
         catch(const std::exception& error) {
             fprintf(stderr,"preferences: %s; starting with defaults\n",error.what());
         }
         kestrel_ui::Controller controller(model);
-        ascent::RegionMenu region_menu;
-        ascent::ChannelMenu channel_menu(radio_model.radio());
+        kestrel_ui::RegionControls region_menu(radio_model.radio());
+        kestrel_ui::ChannelControls channel_menu(radio_model.radio());
         dvr::StreamPlayer::State playback;
         uint64_t playback_checked=0;
         std::vector<kestrel_ui::ReceiverControls::VideoMode> video_modes;
@@ -413,17 +423,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         }
         // DVR > Format Card: what the firmware would erase, checked again when
         // the DVR tab opens; a first OK arms it, a second within 5 s starts it.
-        dvr::format_card::Result format_info=dvr::format_card::check();
+        kestrel_ui::FormatCardFlow<dvr::format_card::Card> format_card;
+        kestrel_ui::SerialRate serial_rate;
         std::string temperature_path;
         platform::SupplyReader supply(bsp::board());
         uint64_t temperature_next=0,temperature_search=0,pool_trim_next=0;
-        uint64_t format_armed_until=0,format_armed_at=0;
-        int format_armed_tab=-1,format_armed_row=-1;
-        bool formatting=false;
         controller.apply_receiver=[&](const std::string& id,int value) {
             // Nothing opens a file on the card while it is being formatted
             // under a receiver that keeps running.
-            if(formatting && (id=="record" || id.compare(0,5,"play:")==0 || id.compare(0,7,"delete:")==0 ||
+            if(format_card.formatting() && (id=="record" || id.compare(0,5,"play:")==0 || id.compare(0,7,"delete:")==0 ||
                               id.compare(0,7,"export:")==0))
                 throw std::runtime_error("Wait for the format to finish");
             if(id=="export_cancel") {exporter->cancel();return std::string("Canceling export...");}
@@ -434,7 +442,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     throw std::runtime_error("Stop recording/playback and finish screen changes before exporting");
                 if(access("/dev/ar9311-ge2d",R_OK|W_OK) || export_encoder.empty())
                     throw std::runtime_error("Hardware export needs updated fpvOS firmware");
-                exporter->start(id.substr(7),{assets_root.string(),o.preferences.empty()?"-":o.preferences,
+                exporter->start(id.substr(7),{assets_root.string(),o.settings_file.empty()?"-":o.settings_file,
                     o.platform.decoder_device,export_encoder,o.vector?"vector":"canopy"});
                 model.backend.export_busy=true;model.backend.export_percent=0;
                 model.backend.export_file=id.substr(7);model.backend.export_message="Preparing export";
@@ -463,29 +471,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 return "Brightness " + std::to_string(percent) + "%";
             }
             if(id=="format_card") {
-                if(formatting) throw std::runtime_error("Formatting; the receiver restarts when it is done");
-                if(recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting)
-                    throw std::runtime_error("Stop recording and playback before formatting");
                 const uint64_t t=kestrel_ui::monotonic_us();
-                if(controller.armed(t)) throw std::runtime_error("Disarm before formatting");
-                if(t>=format_armed_until) {
-                    format_info=dvr::format_card::check();
-                    if(!format_info.ok) throw std::runtime_error(format_info.text);
-                    format_armed_at=t;
-                    format_armed_until=t+uint64_t(dvr::format_card::kArmMs)*1000;
-                    format_armed_tab=model.tab;format_armed_row=model.selected;
-                    return "Erases everything on the "+format_info.text+". Press OK again within 5 seconds.";
-                }
-                // A double press is not a second answer: the warning stays up.
-                if(t<format_armed_at+uint64_t(dvr::format_card::kGapMs)*1000)
-                    return "Erases everything on the "+format_info.text+". Press OK again within 5 seconds.";
-                format_armed_until=0;
-                const auto started=dvr::format_card::start();
-                if(!started.ok) throw std::runtime_error(started.text);
-                formatting=true;
-                // The helper says when the receiver restarts for it; where it
-                // does not, this receiver reads the outcome (below).
-                return started.text+".";
+                const bool busy=recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting;
+                // Where the helper does not restart the receiver, it reads the outcome (below).
+                return format_card.enter(t,busy?"Stop recording and playback before formatting":
+                                         controller.armed(t)?"Disarm before formatting":"");
             }
             if(id=="record") {
                 if(player.state().deleting)throw std::runtime_error("Wait for recording deletion to finish");
@@ -526,9 +516,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if (id=="channel") return channel_menu.apply(value,model.backend);
             return controls.apply(id,value,kestrel_ui::monotonic_us());
         };
-        if (!o.preferences.empty())
+        if (!o.settings_file.empty())
             controller.save_preferences = [&](const auto &p) {
-                kestrel_ui::store_preferences(o.preferences, p);
+                kestrel_ui::store_preferences(settings, p);
             };
         kestrel_ui::Input input(o.input, o.control, false);
         auto panel = platform::make_native_panel();
@@ -563,9 +553,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // How a format (which restarted us) went, said once the screen is up.
         // Not held for a disarmed flight controller as held_notice is: after
         // a format there is often none linked, and it would never be said.
-        std::string start_notice=dvr::format_card::take_result();
-        uint64_t format_poll=0;
-        bool was_dvr_tab=false;
+        std::string start_notice=format_card.result();
         std::vector<uint8_t> playback_hud_bytes;
         std::shared_ptr<const kestrel_ui::HudData> playback_hud;
         uint64_t profile_start = start, profile_loops = 0, profile_drawn = 0, profile_presented = 0, profile_ui_flips = 0;
@@ -608,6 +596,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             model.backend.serial.frames=fc_counts.frames;
             model.backend.serial.bytes=fc_counts.bytes;
             if(fc_counts.frames!=fc_last_frames) model.backend.serial.stamp_us=now;
+            serial_rate.update(model.backend.serial,now);
             fc_last_frames=fc_counts.frames;
             model.backend.flight=flight_controller.get_telem();
             model.backend.flight_version=flight_controller.content_version();
@@ -731,8 +720,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             region_menu.update(model.backend);
             {
                 // HUD > Trick Library: its row, the tricks, and each one's record.
-                auto& lc=model.backend.controls["trick_library"];
-                lc={};lc.known=lc.enabled=lc.action=true;lc.text="ENTER: OPEN";
+                kestrel_ui::trick_controls(model.backend,(int)motion::Tricks::get().mode(),motion::Tricks::get().best());
                 model.backend.trick_library=trick_library;
                 {
                     const auto& moves=motion::trick_moves();
@@ -748,10 +736,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                         else s.best.clear();
                     }
                 }
-                // HUD > Trick Score: its row, what to draw, and what to save.
-                auto& c=model.backend.controls["trick_mode"];
-                c={};c.known=c.enabled=true;c.value=(int)motion::Tricks::get().mode();
-                c.choices={{1,"AUTO"},{2,"ON"},{0,"OFF"}};
+                // HUD > Trick Score: what to draw, and what to save.
                 const int64_t now_ms=int64_t(kestrel_ui::monotonic_us()/1000);
                 const motion::TrickView tv=motion::Tricks::get().view(now_ms);
                 auto& ts=model.backend.tricks;
@@ -844,37 +829,28 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             rec.enabled=recorder.is_recording() || (!playback.busy && recording.storage_ready && model.backend.media.video_fresh(now));
             rec.text=recorder.is_recording()?"STOP":recording.finishing?"SAVING":"START";
             rec.reason=recording.error.empty()?"Records the received video without re-encoding.":recording.error;
-            auto& folder=model.backend.controls["folder"];folder={};folder.known=true;folder.text=o.recordings;
+            kestrel_ui::dvr_source_control(model.backend,false,false);
+            kestrel_ui::dvr_storage_controls(model.backend,o.recordings,int64_t(recording.free_bytes),
+                recording.storage_ready?"":"Storage unavailable or less than 64 MiB free.");
             {
-                const bool dvr_tab=model.menu_open && model.side==0 && model.tab==4;
-                if(dvr_tab && !was_dvr_tab && !formatting) format_info=dvr::format_card::check();
-                was_dvr_tab=dvr_tab;
                 // Armed only while its row stays selected: leaving it, the tab
-                // or the menu takes the first press back.
-                if(format_armed_until && (!dvr_tab || model.tab!=format_armed_tab || model.selected!=format_armed_row))
-                    format_armed_until=0;
-                // The format ended while we kept running (the helper leaves a
-                // receiver up when nothing of its own is on the card), or failed
-                // before it stopped us: said, the row usable again, the gallery
-                // listing the new card.
-                if(formatting && now>=format_poll) {
-                    format_poll=now+500000;
-                    const std::string result=dvr::format_card::take_result();
-                    if(!result.empty()) {
-                        formatting=false;format_info=dvr::format_card::check();start_notice=result;
-                        player.refresh();playback_checked=0;
-                    }
+                // or the menu takes the first press back. A format that ended
+                // while we kept running (the helper leaves a receiver up when
+                // nothing of its own is on the card), or failed before it
+                // stopped us: said, the row usable again, the gallery listing
+                // the new card.
+                const bool dvr_tab=model.menu_open && model.side==0 && model.tab==4;
+                bool on_row=false;
+                if(dvr_tab && model.stage!=kestrel_ui::MenuStage::Pick) {
+                    const auto rows=model.rows(now);
+                    on_row=model.selected>=0 && model.selected<int(rows.size()) && rows[size_t(model.selected)].id=="format_card";
                 }
-                const bool armed=now<format_armed_until;
-                auto& fmt=model.backend.controls["format_card"];fmt={};fmt.known=true;fmt.action=true;
-                fmt.enabled=format_info.ok && !formatting;
-                fmt.text=formatting?"FORMATTING":armed?"ENTER: ERASE ALL":"ENTER: FORMAT";
-                fmt.reason=format_info.ok?"Erases the "+format_info.text+" and makes it one exFAT partition for recordings. "
-                    "Settings and pairing are kept.":format_info.text+".";
+                if(format_card.update(dvr_tab,on_row,now)) {
+                    start_notice=format_card.result();
+                    player.refresh();playback_checked=0;
+                }
+                format_card.control(model.backend,now);
             }
-            auto& space=model.backend.controls["space"];space={};space.known=true;
-            space.text=std::to_string(recording.free_bytes/(1024*1024))+" MiB";
-            space.reason=recording.storage_ready?"":"Storage unavailable or less than 64 MiB free.";
             input.poll(controller, now);
             // A notice opens the menu with it - but not over the picture in
             // flight: armed, the last one waits, and shows once disarmed.

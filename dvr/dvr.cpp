@@ -52,21 +52,11 @@ std::string DVR::comment_with(const char* kind, int w, int h, int fps) const {
 
 int DVR::open_mux(int frm_width, int frm_height) {
 	make_writer();
-	mux = MP4E_open(0 /*sequential_mode*/, format == DvrFormat::FMP4, writer.get(), write_callback);
-	// Fragmented while recording, so a power cut loses a second at most;
-	// plain once stopped, so it plays anywhere - phone browsers will not
-	// play a fragmented file from its URL.
-	if (mux && format == DvrFormat::FMP4)
-		MP4E_set_finalize(mux);
-	// The camera's 100-144 fps: QuickTime played it as slow motion, slowed
-	// down between a normal-speed first and last few seconds.
-	if (mux)
-		MP4E_set_full_frame_rate(mux);
-	if (mux && !comment_.empty())   // the camera's rate is on the Refresh Sync line
-		MP4E_set_text_comment(mux, comment_with("camera", frm_width, frm_height, 0).c_str());
-	// MP4E_open returns NULL when the file refuses its first write (a full
-	// card), and add_track would dereference it before checking.
-	if (!mux || MP4E_STATUS_OK != mp4_h26x_write_init(&mp4wr, mux, frm_width, frm_height, codec==VideoCodec::H265))
+	if (!cam_) cam_ = std::make_unique<dvr::CameraTrack>(codec == VideoCodec::H265, video_framerate);
+	// Fragmented while recording (FMP4), made plain once stopped. The
+	// camera's rate is on the comment's Refresh Sync line.
+	const std::string comment = comment_.empty() ? std::string() : comment_with("camera", frm_width, frm_height, 0);
+	if (!cam_->open(writer.get(), frm_width, frm_height, format == DvrFormat::FMP4, comment))
 	{
 		printf("error: mp4_h26x_write_init failed\n");
 		close_mux();
@@ -85,24 +75,17 @@ int DVR::open_mux(int frm_width, int frm_height) {
 // false: the new file could not be opened, and the recording ends here.
 bool DVR::next_file() {
 	const std::string done = filename;
-	MP4E_close(mux);
-	mp4_h26x_write_close(&mp4wr);
-	mux = nullptr;
+	const uint64_t done_pictures = cam_->pictures();
+	cam_->close();
 	writer.reset();                 // everything written and synced
 	if (dvr_file) { fclose(dvr_file); dvr_file = nullptr; }
 	printf("DVR: %s done at %llu pictures - the stream's parameter sets changed\n",
-	       done.c_str(), (unsigned long long)file_samples);
+	       done.c_str(), (unsigned long long)done_pictures);
 	filename = format_timestamped_filename(split_base_.empty() ? done : split_base_);
 	if (on_split_) on_split_(done, filename);   // the gallery's current file, before it exists
-	file_samples = 0;
-	params_.new_file();
 	// The new file's size from its SPS where it parses (H.265), else the last.
 	int w = frame_w_, h = frame_h_;
-	const std::vector<uint8_t> sps = params_.latest_sps_nal();
-	int sw = 0, sh = 0;
-	if (codec == VideoCodec::H265 && !sps.empty() && MP4E_hevc_sps_size(sps.data(), (int)sps.size(), &sw, &sh)) {
-		w = sw; h = sh;
-	}
+	cam_->stream_size(w, h);
 	dvr_file = fopen(filename.c_str(), "w");
 	if (!dvr_file || open_mux(w, h) < 0) {
 		printf("DVR: could not open %s - the recording ends here\n", filename.c_str());
@@ -656,62 +639,29 @@ void DVR::run_dvr() {
 	// next is in (held). After a gap the picture past it came too early and
 	// then stood - a jump, then a freeze - where the screen had frozen on the
 	// one before it.
-	const int nominal = 90000 / (video_framerate > 0 ? video_framerate : 60);
-	auto duration = [&](uint64_t from, uint64_t to) {
-		int dur = nominal;
-		if (from && to > from) {
-			uint64_t d = to - from;
-			if (d > 1000000) d = 1000000;
-			if (d < 1000)    d = 1000;
-			int measured = (int)(d * 90000 / 1000000);
-			if (abs(measured - nominal) > nominal / 4) dur = measured;
-		}
-		return dur;
-	};
+	// The durations are cam_'s rule (camera_track.hpp).
 	Queued held{};            // the last picture, its duration not known yet
 	bool have_held = false;
-	auto put = [&](const uint8_t* bytes, size_t size, int dur, bool picture) {
-		auto res = mp4_h26x_write_nal(&mp4wr, bytes, size, dur);
-		if (picture) {
-			if (res == MP4E_STATUS_OK) { samples_written++; file_samples++; } else samples_dropped++;
-		}
-		if (!(MP4E_STATUS_OK == res || MP4E_STATUS_BAD_ARGUMENTS == res) && !write_failed_) {
-			printf("mp4_h26x_write_nal failed with error %d\n", res);
-		}
-	};
 	// Parameter sets are not muxed as they come: the stream's are kept
-	// (params_), and before each picture the file is brought up to them - its
-	// sets written ahead of its first picture (replacing any a recording
-	// started with, from the mode before), a new one added, and one changed
-	// under its pictures a new file (next_file).
-	params_ = RecordingParamSets(codec == VideoCodec::H265);
-	file_samples = 0;
+	// (cam_->params()), and before each picture the file is brought up to
+	// them - its sets written ahead of its first picture (replacing any a
+	// recording started with, from the mode before), a new one added, and one
+	// changed under its pictures a new file (next_file).
 	auto put_picture = [&](const Queued& pic, int dur) {
-		const bool has_pictures = file_samples > 0;
-		switch (params_.before_picture(has_pictures)) {
+		switch (cam_->params().before_picture(cam_->pictures() > 0)) {
 		case RecordingParamSets::Before::Nothing:
 			break;
 		case RecordingParamSets::Before::NewFile:
 			if (!next_file()) return;
 			[[fallthrough]];   // the new file's sets
-		case RecordingParamSets::Before::Write: {
-			const bool fresh = file_samples == 0;
-			if (fresh) {
-				MP4E_clear_parameter_sets(mux, mp4wr.mux_track_id);
-				// The track's size from its SPS (H.265): the stream's own.
-				const std::vector<uint8_t> sps = params_.latest_sps_nal();
-				int sw = 0, sh = 0;
-				if (codec == VideoCodec::H265 && !sps.empty() &&
-				    MP4E_hevc_sps_size(sps.data(), (int)sps.size(), &sw, &sh))
-					MP4E_set_video_size(mux, mp4wr.mux_track_id, sw, sh);
-			}
-			for (const auto& set : params_.to_write(!fresh))
-				put(set.data(), set.size(), nominal, false);
-			params_.written();
+		case RecordingParamSets::Before::Write:
+			if (!cam_->write_sets() && !write_failed_) printf("DVR: the muxer refused a parameter set\n");
 			break;
 		}
-		}
-		put(pic.bytes(), pic.size(), dur, true);
+		const int res = cam_->write_picture(pic.bytes(), pic.size(), dur);
+		if (res == MP4E_STATUS_OK) samples_written++; else samples_dropped++;
+		if (!(MP4E_STATUS_OK == res || MP4E_STATUS_BAD_ARGUMENTS == res) && !write_failed_)
+			printf("mp4_h26x_write_nal failed with error %d\n", res);
 	};
 
 	for (;;) {
@@ -735,18 +685,18 @@ void DVR::run_dvr() {
 				if(format == DvrFormat::RAW) {
 					fwrite(bytes, size, 1, dvr_file);
 					fflush(dvr_file);
-				} else if (mux && !write_failed_) {   // the card has stopped taking it: nothing to mux
+				} else if (cam_open() && !write_failed_) {   // the card has stopped taking it: nothing to mux
 					if (is_param_set(bytes, size)) {
 						// After the picture held, in the stream's order: it
 						// goes in the file its own sets are in.
 						if (have_held) {
-							put_picture(held, nominal);
+							put_picture(held, cam_->nominal());
 							held = Queued{};
 							have_held = false;
 						}
-						params_.seen(bytes, size);
+						cam_->params().seen(bytes, size);
 					} else {
-						if (have_held) put_picture(held, duration(held.us, q.us));
+						if (have_held) put_picture(held, cam_->duration(held.us, q.us));
 						held = std::move(q);
 						have_held = true;
 					}
@@ -755,17 +705,13 @@ void DVR::run_dvr() {
 		}
 	}
 	// The last picture: as long as one at the nominal rate.
-	if (have_held && mux && !write_failed_) put_picture(held, nominal);
+	if (have_held && cam_open() && !write_failed_) put_picture(held, cam_->nominal());
 	held = Queued{};
 	if (!record_screen && format != DvrFormat::RAW)
 		printf("DVR: %llu pictures written, %llu dropped%s\n",
 		       (unsigned long long)samples_written, (unsigned long long)samples_dropped,
 		       samples_written ? "" : " - NO VIDEO IN THIS FILE");
-	if (format != DvrFormat::RAW && mux) {
-		MP4E_close(mux);
-		mp4_h26x_write_close(&mp4wr);
-		mux = NULL;
-	}
+	if (cam_) cam_->close();
 	if (record_screen) {
 		screen_enc->deinit();
 	}

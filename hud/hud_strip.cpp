@@ -3,7 +3,7 @@
 // the edge glowing as the video link weakens.
 #include "platform/supply.hpp"
 #include "hud/osd_detail.hpp"
-#include "render/software/canopy.hpp"
+#include "ui/canopy.hpp"
 
 void OSD::draw_shade(Frame& f) {
     auto& mvp_hud_c = f.mvp_hud_c;

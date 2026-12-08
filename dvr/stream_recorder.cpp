@@ -1,4 +1,5 @@
 #include "stream_recorder.hpp"
+#include "camera_track.hpp"
 #include "dvr_recover.hpp"
 #include "param_sets.hpp"
 #include "writer.hpp"
@@ -73,12 +74,14 @@ void StreamRecorder::feed(const bus::PictureRef& p,uint64_t us) {
     Item i;i.picture=p;i.us=us;enqueue(std::move(i));
 }
 void StreamRecorder::run() {
-    int fd=-1; MP4E_mux_t* mux=nullptr; mp4_h26x_writer_t video{};
+    int fd=-1;
     std::unique_ptr<DvrWriter> writer;
-    // The stream's parameter sets against the open file's (param_sets.hpp):
-    // one changed under the file's pictures (a new camera mode) closes it,
-    // and the recording goes on in a new one (gehee/fpvOS#35).
-    RecordingParamSets params(codec_==VideoCodec::H265);
+    // The file's muxer, its parameter sets and the duration rule
+    // (camera_track.hpp, as the VRX Pro's recorder writes it): a set changed
+    // under the file's pictures (a new camera mode) closes it, and the
+    // recording goes on in a new one (gehee/fpvOS#35).
+    CameraTrack track(codec_==VideoCodec::H265,fps_);
+    auto& params=track.params();
     // frames: the recording's pictures (state_.frames), across its files;
     // file_frames: the open file's.
     uint64_t frames=0,file_frames=0,ticks=0;
@@ -105,16 +108,6 @@ void StreamRecorder::run() {
     };
     storage();
     auto storage_time=std::chrono::steady_clock::now();
-    const int nominal=90000/fps_;
-    // Within a quarter of the nominal interval it snaps to nominal.
-    auto duration=[&](uint64_t from,uint64_t to) {
-        int d=nominal;
-        if(from && to>from) {
-            const int measured=int(std::clamp<uint64_t>(to-from,1000,1000000)*90000/1000000);
-            if(std::abs(measured-nominal)>nominal/4) d=measured;
-        }
-        return d;
-    };
     // The held picture out, lasting until next_us (0: unknown, nominal).
     // Its telemetry at its own start. It counted as recorded once taken
     // (state_.frames); one the muxer refuses counts as dropped instead.
@@ -123,8 +116,8 @@ void StreamRecorder::run() {
         have_held=false;
         const Item h=std::move(held);
         held=Item();
-        const int d=duration(h.us,next_us);
-        const int rc=mp4_h26x_write_nal(&video,h.bytes(),int(h.size()),d);
+        const int d=track.duration(h.us,next_us);
+        const int rc=track.write_picture(h.bytes(),h.size(),d);
         if(rc!=MP4E_STATUS_OK && rc!=MP4E_STATUS_BAD_ARGUMENTS) throw std::runtime_error("Recording write failed");
         if(rc==MP4E_STATUS_OK){telemetry_.append(ticks*1000000/90000,h.telemetry);ticks+=d;}
         else {--file_frames;std::lock_guard<std::mutex> lock(mutex_);state_.frames=--frames;++state_.dropped;}
@@ -134,13 +127,7 @@ void StreamRecorder::run() {
         active_->name=path.empty()?std::string():path.substr(path.find_last_of('/')+1);
     };
     // The size the stream's SPS gives (HEVC), else the one configured.
-    auto stream_size=[&](int& w,int& h) {
-        w=width_;h=height_;
-        if(codec_!=VideoCodec::H265) return;
-        const std::vector<uint8_t> sps=params.latest_sps_nal();
-        int sw=0,sh=0;
-        if(!sps.empty() && MP4E_hevc_sps_size(sps.data(),int(sps.size()),&sw,&sh)) {w=sw;h=sh;}
-    };
+    auto stream_size=[&](int& w,int& h) {w=width_;h=height_;track.stream_size(w,h);};
     // The open file finished: its last picture, the muxer (made plain), the
     // writer and the descriptor. A file with no picture goes; one the card
     // stopped taking stays fragmented - the muxer could not make it plain -
@@ -149,10 +136,10 @@ void StreamRecorder::run() {
     // card failed it.
     auto finish_file=[&] {
         // The last picture first, nominal: there is no next.
-        if(mux) {try{put_held(0);}catch(const std::exception&){}}
+        if(track.is_open()) {try{put_held(0);}catch(const std::exception&){}}
         have_held=false;held=Item();
         if(fd>=0)telemetry_.finish();
-        if(mux) {MP4E_close(mux);mp4_h26x_write_close(&video);mux=nullptr;}
+        track.close();
         bool ok=true;
         if(writer && !writer->finish()) {
             ok=false;
@@ -175,19 +162,7 @@ void StreamRecorder::run() {
     // place of any it had, while it has no picture (the track sized from the
     // SPS); else those it lacks.
     auto header=[&] {
-        if(!mux) return;
-        const bool add=file_frames>0;
-        const auto sets=params.to_write(add);
-        if(!add && !sets.empty()) {
-            MP4E_clear_parameter_sets(mux,video.mux_track_id);
-            int w=0,h=0;stream_size(w,h);
-            MP4E_set_video_size(mux,video.mux_track_id,w,h);
-        }
-        for(const auto& p:sets) {
-            const int rc=mp4_h26x_write_nal(&video,p.data(),int(p.size()),nominal);
-            if(rc!=MP4E_STATUS_OK && rc!=MP4E_STATUS_BAD_ARGUMENTS) throw std::runtime_error("Recording parameter sets rejected");
-        }
-        params.written();
+        if(track.is_open() && !track.write_sets()) throw std::runtime_error("Recording parameter sets rejected");
     };
     // A new file for the recording, named for now (the VRX Pro's names: the
     // gallery, the web view and the card's clean-up take them as
@@ -195,7 +170,7 @@ void StreamRecorder::run() {
     // keyframe, as at REC start. keep: a file just finished, which the
     // card's clean-up leaves.
     auto open_file=[&](const std::string& keep) {
-        file_frames=0;ticks=0;file.clear();video={};
+        file_frames=0;ticks=0;file.clear();
         struct statvfs space{};
         if(directory_.empty()) throw std::runtime_error("No recording folder configured");
         // Room on the card first, from the oldest finished recordings.
@@ -222,12 +197,7 @@ void StreamRecorder::run() {
             if(requested_.exchange(false)) {Item stop;stop.kind=Item::Stop;queue_.push_back(std::move(stop));}
             wake_.notify_one();
         },8u<<20);
-        mux=MP4E_open(0,1,writer.get(),[](int64_t off,const void* p,size_t n,void* w){return static_cast<DvrWriter*>(w)->write(off,p,n);});
-        if(!mux) throw std::runtime_error("Cannot open MP4 writer");
-        MP4E_set_finalize(mux);MP4E_set_full_frame_rate(mux);
-        int w=0,h=0;stream_size(w,h);
-        if(mp4_h26x_write_init(&video,mux,w,h,codec_==VideoCodec::H265)!=MP4E_STATUS_OK) throw std::runtime_error("Cannot initialize MP4 track");
-        params.new_file();
+        if(!track.open(writer.get(),width_,height_,true)) throw std::runtime_error("Cannot open MP4 writer");
         header();
         {std::lock_guard<std::mutex> lock(mutex_);state_.file=file;}
     };
@@ -255,7 +225,7 @@ void StreamRecorder::run() {
              if(shutdown_) break;
              lock.unlock();
              const auto now=std::chrono::steady_clock::now();
-             if(mux || now-storage_time>=std::chrono::seconds(5)) {storage();storage_time=now;}
+             if(track.is_open() || now-storage_time>=std::chrono::seconds(5)) {storage();storage_time=now;}
              continue;
          }
          item=std::move(queue_.front());queue_.pop_front();queued_-=item.size();}
@@ -263,14 +233,14 @@ void StreamRecorder::run() {
             const auto now=std::chrono::steady_clock::now();
             if(now-storage_time>=std::chrono::seconds(1)) {
                 storage();storage_time=now;
-                if(mux && !state().storage_ready) throw std::runtime_error("Recording storage full or unavailable");
+                if(track.is_open() && !state().storage_ready) throw std::runtime_error("Recording storage full or unavailable");
             }
             if(item.kind==Item::Stop) {close();continue;}
             if(item.kind==Item::Params) {
                 // In the stream's order: the pictures queued before them are
                 // the old sets', those after the new ones'.
                 params.replace(item.params);
-                if(!mux) continue;
+                if(!track.is_open()) continue;
                 switch(params.before_picture(file_frames>0)) {
                 case RecordingParamSets::Before::Nothing: break;   // the same sets again
                 case RecordingParamSets::Before::Write: header(); break;
@@ -285,7 +255,7 @@ void StreamRecorder::run() {
                 {std::lock_guard<std::mutex> lock(mutex_);state_.recording=true;}
                 continue;
             }
-            if(!mux) continue;
+            if(!track.is_open()) continue;
             put_held(item.us);
             held=std::move(item);
             have_held=true;
