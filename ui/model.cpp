@@ -339,8 +339,7 @@ std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};
     std::tm tm{};
     if(!localtime_r(&wall_time,&tm)) return {};
-    char text[32]; std::strftime(text,sizeof(text),clock%2?"%I:%M %p":"%H:%M",&tm);
-    return text;
+    return kestrel_ui::clock_text(tm,clock%2==0);   // every receiver's words (ui/idle_screen.hpp)
 }
 bool Model::edit_intact() const {
     const auto menu = rows(monotonic_us());

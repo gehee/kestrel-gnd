@@ -39,7 +39,7 @@ static const Board kVrxPro = {
     // ar_ldy_gnd (read at 0xa7ee8, scaled at 0x98678): pin mV = raw * 1800 /
     // 1024, mean of 10 samples, * 16 - 300. Full scale 28.5 V covers 1S-6S.
     { { "/sys/bus/iio/devices/iio:device0/in_voltage5_raw", 1800, 1024 }, 16, 300, 10 },
-    "/sys/class/thermal/thermal_zone0/temp",
+    { "/sys/class/thermal/thermal_zone0/temp", "", "" },
     { "/lib/firmware/open8030-vrxpro-usb.img" },
     // HDMI: brightness is the connector's picture control (hud/osd_menu_rows.cpp).
     "",

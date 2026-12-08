@@ -1,4 +1,5 @@
 #include "ui/controller.hpp"
+#include "ui/right_panel_text.hpp"
 #include <cstdio>
 #include "system/gnd/radio.hpp"
 #include "system/air/power.hpp"
@@ -109,30 +110,19 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     right.lower_level = m.link_range(now).norm;
     const bool frequency_valid = t.link_valid(now) && (t.frequency_mhz > 0 || t.frequency_raw != Telemetry::unavailable);
     const std::string frequency = t.frequency_mhz > 0 ? std::to_string(t.frequency_mhz) + " MHz" : std::to_string(t.frequency_raw);
-    std::string power = "--mW";
-    if (linked && link.air_power_mw > 0) {
-        power = std::to_string(link.air_power_mw) + "mW";
-        for (const auto& level : kArPwrLevels) if (level.mw == link.air_power_mw) power = level.label;
-    }
-    std::string channel;
-    if (frequency_valid && t.frequency_mhz > 0)
-        channel = std::to_string(t.frequency_mhz) + (linked ? std::string("@") + gnd::bw_step_label(link.bandwidth_step) : std::string()) + "MHz";
-    const bool have_power = linked && link.air_power_mw > 0;
+    // The air unit's row and this receiver's, in every receiver's words (ui/right_panel_text.hpp).
     const bool have_temp = linked && link.vtx_temperature_valid;
-    std::string lead = !channel.empty() && have_power ? "VTX " + channel + " • " + power :
-                       !channel.empty() ? "VTX " + channel : have_power ? "VTX " + power : std::string();
-    if (have_temp) right.detail1 = lead.empty() ? std::string("VTX ") : lead + " • ";
-    else right.detail1 = lead;
-    right.detail1_tail = (have_temp ? number(link.vtx_temperature_c, "%.0fC") : std::string()) + "   \xee\x80\x80";
+    const VtxLine vtx = vtx_line(frequency_valid ? t.frequency_mhz : 0, linked ? link.bandwidth_step : -1,
+                                 linked ? vtx_power_text(link.air_power_mw, link.air_live_dbm, link.standby) : std::string(),
+                                 have_temp, link.vtx_temperature_c);
+    right.detail1 = vtx.head;
+    right.detail1_tail = vtx.temp + "   \xee\x80\x80";
     right.detail1_alert = have_temp ? temperature_alert(link.vtx_temperature_c) : 0;
     const auto& v = m.backend.video;
     const bool video_fresh = v.stamp_us && now >= v.stamp_us && now - v.stamp_us < 2000000;
-    const int fps = canopy::snapped_fps(v.fps);
-    const std::string mode = video_fresh && v.height > 0 ? std::to_string(v.height) + "p" + (fps > 0 ? std::to_string(fps) : std::string()) : "--";
-    const std::string rate = linked && link.video_mbps > 0.05f && link.link_mbps > 0.05f ?
-        number(link.video_mbps, "%.1f") + "/" + number(link.link_mbps, "%.1fMbps") :
-        linked && link.video_mbps > 0.05f ? number(link.video_mbps, "%.1fMbps") : "--";
-    right.detail2 = rate + " • " + (video_fresh && v.latency_ms >= 0 ? number(v.latency_ms, "%.0fms") : "--") + " • " + mode + "   \xee\x80\x81";
+    right.detail2 = rate_line(linked ? link.video_mbps : 0, linked ? link.link_mbps : 0,
+                              video_fresh && v.latency_ms >= 0 ? float(v.latency_ms) : -1, nullptr, 0,
+                              video_fresh ? int(v.height) : 0, int(v.fps)) + "   \xee\x80\x81";
     // Renderer-neutral, display-ready instruments. The passive View never
     // infers units, cell count, capacity, signal source or telemetry freshness.
     auto add = [&](HudMetricId id, const char* label, bool valid, std::string value, const char* unit = "") -> HudMetric& {

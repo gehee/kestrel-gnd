@@ -136,7 +136,7 @@ void OSD::draw_betaflight(Frame& f) {
     // cells of dense text with no gaps to read through - over the menu it
     // just looked like noise laid across it. The FC's own OSD is still
     // running underneath; it comes back the moment the menu closes.
-    if (bf_osd && !is_menu_open) {
+    if (prefs_.bf_osd && !is_menu_open) {
         if (msp_osd.has_blink()) signal_render(prof::kWakeAnim);   // its blinking cells
         canvas_->set_transform(mvp_hud_c);
 
@@ -167,7 +167,7 @@ void OSD::draw_betaflight(Frame& f) {
         // it, so start one cell below the top of the fitted block.
         unsigned hide = 0;
         if (canopy_on) {
-            hide = (volt_mode == 1 ? BfTelem::kElPackV : BfTelem::kElCellV) | BfTelem::kElAmps |
+            hide = (!prefs_.per_cell ? BfTelem::kElPackV : BfTelem::kElCellV) | BfTelem::kElAmps |
                    BfTelem::kElMode | BfTelem::kElSpeed | BfTelem::kElLq | BfTelem::kElArm;
             if (canopy_arm_prev_ == 1) hide |= BfTelem::kElTimer;   // the canopy's timer slot, armed
             // Only where the canopy's value is that element's: one the flight

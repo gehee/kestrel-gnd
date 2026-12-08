@@ -2,6 +2,7 @@
 // (the clock, REC) - which also settles whether there is an aircraft - and
 // the edge glowing as the video link weakens.
 #include "platform/supply.hpp"
+#include "platform/temperature.hpp"
 #include "hud/osd_detail.hpp"
 #include "ui/canopy.hpp"
 
@@ -45,30 +46,20 @@ void OSD::draw_top_strip(Frame& f) {
         float icon_gap     = clk_scale * 0.35f;
 
         char clock_buf[16] = {0};
-        if (clock_show != 0) {
+        if (prefs_.clock_when() != 0) {
             time_t     now_t = time(nullptr);
             struct tm  tm_now;
             if (localtime_r(&now_t, &tm_now)) {
-                if (clock_mode == 2) {
-                    // 24-hour pads the hour ("09:11"); 12-hour does not
-                    // ("9:11 AM"). That is the convention each form is read with.
-                    snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
-                } else {
-                    int h12 = tm_now.tm_hour % 12;
-                    if (h12 == 0) h12 = 12;          // midnight and noon are 12, not 0
-                    snprintf(clock_buf, sizeof(clock_buf), "%d:%02d %s", h12, tm_now.tm_min,
-                             tm_now.tm_hour < 12 ? "AM" : "PM");
-                }
+                // In every receiver's words (ui/idle_screen.hpp): "09:11", "9:11 AM".
+                snprintf(clock_buf, sizeof(clock_buf), "%s", kestrel_ui::clock_text(tm_now, prefs_.clock_24h()).c_str());
             }
         }
 
-        // Temperature. VRX is this unit's RK3568 (/sys/class/thermal); VTX is
-        // the air unit's SoC from sky cmd 0x05 byte 1. Thresholds are this
-        // board's own judgement: RK3568 designs commonly throttle at 85-95C,
-        // so 80C leaves margin; 90C for the VTX is a placeholder pending a
-        // real stock threshold.
-        static float    vrx_temp_c  = 0.0f;
-        static uint64_t vrx_temp_ms = 0;
+        // Temperature. VRX is this unit's SoC, from wherever its BSP says it
+        // is (platform/temperature.hpp; the VRX Pro's RK3568 thermal zone);
+        // VTX is the air unit's SoC from sky cmd 0x05 byte 1. Both go amber,
+        // then red, at every receiver's thresholds (ui/canopy.hpp).
+        static platform::TemperatureReader temperature(bsp::board());
 
         // This box's own supply voltage, from wherever its BSP says it is
         // (platform/supply.hpp; bsp/vrx_pro.cpp has where the VRX Pro's comes
@@ -76,16 +67,9 @@ void OSD::draw_top_strip(Frame& f) {
         // that channel is an NTC thermistor stock uses to drive the fan.
         static platform::SupplyReader supply(bsp::board());
         uint64_t temp_now_ms = get_time_ms();
-        if (temp_now_ms - vrx_temp_ms > 2000) {   // sysfs read - not every frame
-            vrx_temp_ms = temp_now_ms;
-            FILE *tf = fopen(bsp::board().thermal_zone, "r");
-            if (tf) {
-                int millideg = 0;
-                if (fscanf(tf, "%d", &millideg) == 1) vrx_temp_c = millideg / 1000.0f;
-                vrx_temp_cached_ = vrx_temp_c;
-                fclose(tf);
-            }
-        }
+        // Each reader keeps to its own pace (once a second): not every frame.
+        vrx_temp_md_ = temperature.millidegrees(temp_now_ms);
+        if (vrx_temp_md_ != platform::TemperatureReader::none) vrx_temp_cached_ = vrx_temp_md_ / 1000.0f;
         const int supply_mv = supply.millivolts(temp_now_ms);
         const float vrx_volts = supply_mv > 0 ? supply_mv / 1000.0f : 0.0f;
         vrx_volts_cached_ = vrx_volts;
@@ -128,7 +112,6 @@ void OSD::draw_top_strip(Frame& f) {
             if (!hud_connected_) {
                 hud_connected_since_us_ = strip_us;
                 frames_since_connect_   = 0;
-                lock_hold_until_us_     = strip_us + kLockMinUs;
             }
             hud_connected_   = true;
         } else if (hud_connected_) {
@@ -181,7 +164,7 @@ void OSD::draw_top_strip(Frame& f) {
                 snprintf(rec_buf, sizeof(rec_buf), "%s", why.c_str());
             }
         }
-        const bool want_clock = clock_buf[0] && (clock_show == 2 || !aircraft_here);
+        const bool want_clock = clock_buf[0] && (prefs_.clock_when() == 2 || !aircraft_here);
 
         // Recording shows the strip even with the clock switched off: the
         // setting is about wanting the time on screen, not about hiding that
@@ -237,7 +220,7 @@ void OSD::draw_link_edge(Frame& f) {
         uint64_t t = get_time_us();
         const float dt = link_edge_ts_ ? (float)(t - link_edge_ts_) / 1e6f : 0.0f;
         link_edge_ts_ = t;
-        int lvl = link_edge_on_ ? canopy.link_warn : 0;
+        int lvl = prefs_.link_edge_warning ? canopy.link_warn : 0;
         if (lvl > 0) link_edge_shown_ = lvl;
         link_edge_a_ = canopy::edge_fade(link_edge_a_, lvl > 0 ? 1.0f : 0.0f, dt);
 

@@ -72,23 +72,9 @@ int OSD::lock_stage(char* out, size_t out_len) {
     const uint64_t now = get_time_us();
     const bool bf_fresh = bf.stamp_us && (now - bf.stamp_us) < 3000000ULL;
 
-    if (rf.state != 2 && !bf_fresh) {
-        snprintf(out, out_len, "SEARCHING");
-        return 0;
-    }
-    if (rf.state == 2 && !hs) {
-        if (rf.tx_freq > 0) snprintf(out, out_len, "LINK %d MHz", rf.tx_freq);
-        else                snprintf(out, out_len, "LINK UP");
-        return 1;
-    }
-    if (!bf_fresh) {
-        snprintf(out, out_len, "HANDSHAKE");
-        return 2;
-    }
-    // Telemetry is flowing and the stream has been asked for, so the only thing
-    // still missing is a frame the decoder can start on.
-    snprintf(out, out_len, "WAITING FOR KEYFRAME");
-    return 3;
+    // In every receiver's words (ui/idle_screen.hpp).
+    snprintf(out, out_len, "%s", kestrel_ui::lock_stage(rf.state == 2, rf.tx_freq, hs != 0, bf_fresh).c_str());
+    return 0;
 }
 
 void OSD::draw_signal_lock(float frustum_w, float frustum_h, const float* mvp,
@@ -268,7 +254,7 @@ void OSD::draw_signal_lock(float frustum_w, float frustum_h, const float* mvp,
         canvas_->set_transform(mvp);
         const float s = osd_vars.ui_scale;
         const float title = 0.088f * s * text_scale, sub = 0.050f * s * text_scale;
-        const char* head = head_override ? head_override : "ACQUIRING VIDEO";
+        const char* head = head_override ? head_override : kestrel_ui::lock_heading();
         // Clear of the reticle at its widest: the brackets reach 0.33*U from
         // the centre and their arms run 0.031 past that, so anything nearer
         // than 0.40 gets walked through on every pass.
@@ -326,25 +312,10 @@ void OSD::draw_bind(Frame& f) {
                 bind_locked_us = 0;
             }
 
-            char head[48], sub[64];
-            const unsigned p = link_->bind_peer;
-            if (bst == gnd::BIND_RUNNING) {
-                snprintf(head, sizeof(head), "BINDING   %ds",
-                         link_->bind_secs_left);
-                snprintf(sub, sizeof(sub), "Push the bind button on the air unit");
-            } else if (bst == gnd::BIND_OK) {
-                snprintf(head, sizeof(head), "BOUND");
-                snprintf(sub, sizeof(sub), "%02X:%02X:%02X:%02X   saved",
-                         (p >> 24) & 0xFF, (p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
-            } else if (bst == gnd::BIND_LINKED) {
-                // Not a failure. The radio started hearing an air unit, so
-                // the window had nothing left to look for.
-                snprintf(head, sizeof(head), "ALREADY LINKED");
-                snprintf(sub, sizeof(sub), "an air unit is already connected");
-            } else {
-                snprintf(head, sizeof(head), "NO AIR UNIT FOUND");
-                snprintf(sub, sizeof(sub), "Push the bind button on the air unit");
-            }
+            // In every receiver's words (ui/idle_screen.hpp).
+            const kestrel_ui::BindText bt = kestrel_ui::bind_text(bst, link_->bind_secs_left, link_->bind_peer);
+            const char* head = bt.head.c_str();
+            const char* sub = bt.sub.c_str();
             // 0.34 puts the outer ring at about the orbit radius this replaces;
             // -0.50 clears the wordmark above it.
             draw_signal_lock(frustum_w, frustum_h, mvp_hud_c, 1.0f,

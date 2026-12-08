@@ -52,6 +52,15 @@ struct SupplyAdc {
 // The box's supply as the kernel already gives it, in millivolts: a hwmon
 // device found by its name, and the input file in it. offset_mv is taken off
 // after. A box whose kernel has neither leaves name empty.
+// The SoC's temperature, in millidegrees: a fixed sysfs file (a thermal
+// zone), or a hwmon device found by its name and the input file in it. A box
+// with neither leaves both empty.
+struct Temperature {
+    const char *path;           // "/sys/class/thermal/thermal_zone0/temp"
+    const char *hwmon;          // hwmon "name": "ar9311_temp"
+    const char *input;          // "temp1_input"
+};
+
 struct SupplyHwmon {
     const char *name;           // hwmon "name": "vin_hwmon", "ar9311_temp"
     const char *input;          // "in1_input", "in0_input"
@@ -95,7 +104,7 @@ struct Board {
     AdcLadder   buttons;        // front panel
     AdcButton   bind;           // the bind key
     SupplyAdc   supply;         // battery / input voltage
-    const char *thermal_zone;   // the SoC's temperature, millidegrees
+    Temperature temperature;    // the SoC's (platform/temperature.hpp)
     Radio       radio;
     // The built-in panel's Linux backlight, its class directory (brightness,
     // max_brightness). Empty for a box on HDMI, whose brightness is the

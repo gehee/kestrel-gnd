@@ -1,7 +1,15 @@
 #pragma once
+// The low-battery alarm, as every receiver sounds it: its supply and the
+// quad's, each debounced (BatteryAlarm), the louder of the two played
+// (BatteryAlarms). The AR9311s' panel thread runs it in ascent_main, the VRX
+// Pro's front buttons' thread in app/input.cpp.
+#include "system/flight_telemetry.hpp"
+#include "ui/hud_battery.hpp"
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 
-namespace platform {
+namespace kestrel_ui {
 
 // Debounces low-battery alert levels (0 = ok, 1 = warning, 2 = critical, <0 = no data)
 // and schedules periodic beep triggers (warning every 10 s, critical every 3 s)
@@ -69,4 +77,30 @@ struct BatteryAlarm {
     }
 };
 
-} // namespace platform
+// Both batteries: this receiver's supply, calibrated (Voltage Offset), as
+// RX SUPPLY is coloured (supply_alert: Battery Type and Cells), and the
+// quad's as its flight controller judges it (batt_alert), while its
+// telemetry is fresh (2 s) and says a voltage.
+class BatteryAlarms {
+public:
+    // supply_mv: the calibrated supply, 0 with no fresh reading. The tone to
+    // play now: 0 none, 1 low, 2 critical.
+    int update(uint64_t now_us, int supply_mv, int cells, bool li_ion, const BfTelem& flight) {
+        const int vrx = supply_.update(supply_alert(supply_mv, cells, li_ion), now_us);
+        if (vrx > 0) std::printf("battery: VRX low %.2f V level %d\n", supply_mv / 1000.0f, vrx);
+        const bool fresh = flight.stamp_us && (now_us <= flight.stamp_us || now_us - flight.stamp_us < 2000000);
+        int level = -1;
+        float volts = 0.0f;
+        if (fresh && (flight.have_cell_v || flight.have_pack_v)) {
+            volts = flight.have_cell_v ? flight.cell_v : flight.pack_v;
+            level = std::clamp(flight.batt_alert, 0, 2);
+        }
+        const int quad = quad_.update(level, now_us);
+        if (quad > 0) std::printf("battery: quad low %.2f V level %d (FC)\n", volts, quad);
+        return std::max(vrx, quad);
+    }
+private:
+    BatteryAlarm supply_, quad_;
+};
+
+} // namespace kestrel_ui

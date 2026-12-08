@@ -12,7 +12,8 @@
 #include "platform/software.hpp"
 #include "platform/native_panel.hpp"
 #include "platform/supply.hpp"
-#include "platform/battery_alarm.hpp"
+#include "platform/temperature.hpp"
+#include "ui/battery_alarm.hpp"
 #include "ui/hud_battery.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
@@ -35,6 +36,7 @@
 #include "motion/imu_reader.hpp"
 #include "motion/trick_moves.hpp"
 #include "motion/tricks.hpp"
+#include "ui/trick_score.hpp"
 #include "hud/settings.hpp"
 #include "hal/source_decoder.hpp"
 #include "hal/artosyn/wave5_strips.hpp"
@@ -266,16 +268,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             }
             trick_library=lib;
         }
-        {
-            int mode = settings.get(hud::setting::trick_mode);
-            if (mode < 0 || mode > 2) mode = 1;
-            motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(mode));
-            motion::Tricks::get().set_best(settings.get(hud::setting::trick_best));
-            const auto& moves = motion::trick_moves();
-            for (size_t i = 0; i < moves.size(); i++)
-                motion::Tricks::get().set_move_stat((int)i, { settings.get(hud::setting::trick_landed(moves[i].id)),
-                                                              settings.get(hud::setting::trick_turns(moves[i].id)) });
-        }
+        kestrel_ui::trick_score::load(settings);   // HUD > Trick Score
         motion::ImuReader imu_reader(radio_model.imu());
         MspOsd flight_controller;
         // Resources outlive every thread, including when creating one fails.
@@ -425,9 +418,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // the DVR tab opens; a first OK arms it, a second within 5 s starts it.
         kestrel_ui::FormatCardFlow<dvr::format_card::Card> format_card;
         kestrel_ui::SerialRate serial_rate;
-        std::string temperature_path;
         platform::SupplyReader supply(bsp::board());
-        uint64_t temperature_next=0,temperature_search=0,pool_trim_next=0;
+        platform::TemperatureReader temperature(bsp::board());
+        uint64_t local_next=0,pool_trim_next=0;
         controller.apply_receiver=[&](const std::string& id,int value) {
             // Nothing opens a file on the card while it is being formatted
             // under a receiver that keeps running.
@@ -506,13 +499,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 playback_checked=0;return std::string("Playback seek requested");
             }
             if (region_menu.owns(id)) return region_menu.apply(id,value);
-            if (id=="trick_mode") {
-                if (value < 0 || value > 2) throw std::runtime_error("Trick Score: no such mode");
-                settings.set(hud::setting::trick_mode,value);
-                settings.flush();
-                motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(value));
-                return std::string(value==0?"Trick Score off":value==1?"Trick Score: armed only":"Trick Score: armed or not");
-            }
+            if (id=="trick_mode") return kestrel_ui::trick_score::apply(settings,value);
             if (id=="channel" || id=="channel_hop") return channel_menu.apply(id,value,model.backend);
             return controls.apply(id,value,kestrel_ui::monotonic_us());
         };
@@ -549,7 +536,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         std::string recording_listed_file;
         int previous_bind = gnd::BIND_IDLE;
         std::string recording_error,telemetry_error,thumbnail_session,unsupported_video,held_notice;
-        platform::BatteryAlarm vrx_alarm, quad_alarm;
+        kestrel_ui::BatteryAlarms battery_alarms;
         // How a format (which restarted us) went, said once the screen is up.
         // Not held for a disarmed flight controller as held_notice is: after
         // a format there is often none linked, and it would never be said.
@@ -635,33 +622,19 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             model.backend.video = {video.stamp_us, video.width, video.height, video.fps, video.latency_ms};
             const auto state = radio_model.radio().state();
             auto &telemetry = model.backend.vrx;
-            // The receiver's SoC temperature (fpvOS ar9311_temp, hwmon), once
-            // a second; looked for again every 10 s while it is not there.
-            // Its supply, RX SUPPLY on the HUD, from wherever this box's BSP
-            // says it is (platform/supply.hpp). Each is found and shown on
-            // its own: one missing never hides the other.
             // Video buffers a stall or a relink filled go back to the kernel
             // once free again; steady video cycles through the first few.
             if(now>=pool_trim_next) {pool_trim_next=now+5000000;video_pool::trim(8);}
-            if(now>=temperature_next) {
-                temperature_next=now+1000000;
-                if(temperature_path.empty() && now>=temperature_search) {
-                    temperature_search=now+10000000;
-                    std::error_code ec;
-                    for(const auto& entry:std::filesystem::directory_iterator("/sys/class/hwmon",ec)) {
-                        std::ifstream name(entry.path()/"name");std::string text;
-                        if(std::getline(name,text) && text=="ar9311_temp")
-                            temperature_path=(entry.path()/"temp1_input").string();
-                    }
-                }
-                long millidegrees=0;
-                std::ifstream input(temperature_path);
-                if(!temperature_path.empty() && (input>>millidegrees) && millidegrees>-40000 && millidegrees<150000) {
-                    telemetry.cpu_temperature_x100=int(millidegrees/10);telemetry.local_stamp_us=now;
-                } else {
-                    telemetry.cpu_temperature_x100=kestrel_ui::Telemetry::unavailable;
-                    if(!temperature_path.empty()) temperature_path.clear();
-                }
+            // The receiver's SoC temperature and its supply (RX SUPPLY on the
+            // HUD), once a second, from wherever this box's BSP says they are
+            // (platform/temperature.hpp, platform/supply.hpp). Each is found
+            // and shown on its own: one missing never hides the other.
+            if(now>=local_next) {
+                local_next=now+1000000;
+                const int millidegrees=temperature.millidegrees(now/1000);
+                telemetry.cpu_temperature_x100=millidegrees==platform::TemperatureReader::none
+                    ? kestrel_ui::Telemetry::unavailable : millidegrees/10;
+                if(millidegrees!=platform::TemperatureReader::none) telemetry.local_stamp_us=now;
                 telemetry.voltage_mv=supply.millivolts(now/1000);
                 if(telemetry.voltage_mv) telemetry.local_stamp_us=now;
             }
@@ -720,22 +693,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             region_menu.update(model.backend);
             {
                 // HUD > Trick Library: its row, the tricks, and each one's record.
-                kestrel_ui::trick_controls(model.backend,(int)motion::Tricks::get().mode(),motion::Tricks::get().best());
+                kestrel_ui::trick_score::controls(model.backend);
                 model.backend.trick_library=trick_library;
-                {
-                    const auto& moves=motion::trick_moves();
-                    auto& stats=model.backend.trick_library_stats;
-                    stats.resize(moves.size());
-                    for(size_t i=0;i<moves.size();i++) {
-                        const auto st=motion::Tricks::get().move_stat((int)i);
-                        auto& s=stats[i];
-                        s.landed=st.landed; s.goal=motion::trick_move_goal(st.landed);
-                        s.prev=0;
-                        for(int g=0;motion::trick_move_goal(g)<s.goal;g=motion::trick_move_goal(g)) s.prev=motion::trick_move_goal(g);
-                        if(st.turns>1) { char best[48]; motion::trick_name(moves[i].kind,st.turns,moves[i].dir,best,sizeof(best)); s.best=best; }
-                        else s.best.clear();
-                    }
-                }
+                kestrel_ui::trick_score::library_stats(model.backend);
                 // HUD > Trick Score: what to draw, and what to save.
                 const int64_t now_ms=int64_t(kestrel_ui::monotonic_us()/1000);
                 const motion::TrickView tv=motion::Tricks::get().view(now_ms);
@@ -752,20 +712,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 ts.now_ms=now_ms;ts.combo_until_ms=tv.combo_until_ms;ts.combo_ms=motion::TrickScore::kComboMs;
                 ts.last_ms=tv.last_ms;ts.banked_ms=tv.banked_ms;ts.summary_ms=tv.summary_ms;
                 ts.summary_for_ms=motion::Tricks::kSummaryMs;
-                int best=0;
-                if(motion::Tricks::get().take_best_to_save(&best)) {
-                    settings.set(hud::setting::trick_best,best);
-                    printf("tricks: %d, the best flight yet, saved\n",best);
-                }
-                if(const unsigned changed=motion::Tricks::get().take_move_stats_to_save()) {
-                    const auto& moves=motion::trick_moves();
-                    for(size_t i=0;i<moves.size();i++) {
-                        if(!(changed&(1u<<i)))continue;
-                        const auto st=motion::Tricks::get().move_stat((int)i);
-                        settings.set(hud::setting::trick_landed(moves[i].id),st.landed);
-                        settings.set(hud::setting::trick_turns(moves[i].id),st.turns);
-                    }
-                }
+                kestrel_ui::trick_score::save(settings);
             }
             channel_menu.update(model.backend,now,model.channel_open);
             if(!playback_checked || now-playback_checked>=250000) {
@@ -890,26 +837,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 if(!recording_error.empty()) {notice(recording_error.c_str());panel->beep(platform::PanelTone::Failure);}
             }
             {
+                // Both batteries, as every receiver sounds them (ui/battery_alarm.hpp).
                 const auto alarm_now = kestrel_ui::monotonic_us();
-                const auto& vrx = model.backend.vrx;
-                // The level the HUD colours RX SUPPLY by (ui/hud_battery.hpp).
-                const int vrx_mv = vrx.local_fresh(alarm_now) ? model.calibrated_voltage_mv() : 0;
-                const int vrx_level = kestrel_ui::supply_alert(vrx_mv, model.battery_cells, model.battery == 1);
-                const int vrx_trig = vrx_alarm.update(vrx_level, alarm_now);
-                if (vrx_trig > 0) printf("battery: VRX low %.2f V level %d\n", vrx_mv / 1000.0f, vrx_trig);
-
-                const auto& flt = model.backend.flight;
-                const bool flight_fresh = flt.stamp_us && (alarm_now <= flt.stamp_us || alarm_now - flt.stamp_us < 2000000);
-                int quad_level = -1;
-                float quad_cell_v = 0.0f;
-                if (flight_fresh && (flt.have_cell_v || flt.have_pack_v)) {
-                    quad_cell_v = flt.have_cell_v ? flt.cell_v : flt.pack_v;
-                    quad_level = std::clamp(flt.batt_alert, 0, 2);
-                }
-                const int quad_trig = quad_alarm.update(quad_level, alarm_now);
-                if (quad_trig > 0) printf("battery: quad low %.2f V level %d (FC)\n", quad_cell_v, quad_trig);
-
-                const int beep_level = std::max(vrx_trig, quad_trig);
+                const int vrx_mv = model.backend.vrx.local_fresh(alarm_now) ? model.calibrated_voltage_mv() : 0;
+                const int beep_level = battery_alarms.update(alarm_now, vrx_mv, model.battery_cells, model.battery == 1,
+                                                             model.backend.flight);
                 if (beep_level >= 2) panel->beep(platform::PanelTone::Critical);
                 else if (beep_level == 1) panel->beep(platform::PanelTone::Warning);
             }

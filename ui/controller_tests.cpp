@@ -6,6 +6,9 @@
 #include "ui/format_card_flow.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
+#include "ui/right_panel_text.hpp"
+#include "ui/battery_alarm.hpp"
+#include "ui/idle_screen.hpp"
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -174,6 +177,79 @@ int main() {
             m.library_open = true;
             c.key(Key::Left);
             check(!m.library_open, "Left closes it too");
+        }
+        // The right panel's rows, as both engines show them (ui/right_panel_text.hpp).
+        {
+            const std::string dot = " \xE2\x80\xA2 ";
+            check(vtx_power_text(0, 20, false).empty() && vtx_power_text(200, 0, false) == "200mW" &&
+                  vtx_power_text(501, 0, false) == "500mW (A)" && vtx_power_text(501, 22, false) == "200mW (A)" &&
+                  vtx_power_text(200, 0, true) == "25mW", "VTX power: live, else set; standby's level; (A) for AUTO");
+            VtxLine l = vtx_line(5800, 4, "200mW", true, 47.6f);
+            check(l.head == "VTX 5800@20MHz" + dot + "200mW" + dot && l.temp == "48C", "VTX: channel@width, power, temperature");
+            l = vtx_line(5800, -1, "", false, 0);
+            check(l.head == "VTX 5800MHz" && l.temp.empty(), "VTX: the channel alone");
+            l = vtx_line(0, -1, "", true, 50);
+            check(l.head == "VTX " && l.temp == "50C", "VTX: the temperature alone");
+            check(vtx_line(0, -1, "", false, 0).head.empty(), "VTX: nothing known, nothing said");
+            check(rate_line(11.24f, 44.9f, 23.4f, nullptr, 0, 1080, 59) == "11.2/44.9Mbps" + dot + "23ms" + dot + "1080p60",
+                  "rate: video/link, latency, mode at the snapped rate");
+            const float slices[] = {23, 27};
+            check(rate_line(8, 0, 25, slices, 2, 720, 0) == "8.0Mbps" + dot + "23|27ms" + dot + "720p", "rate: each slice's latency");
+            check(rate_line(0, 0, -1, nullptr, 0, 0, 0) == "--" + dot + "--" + dot + "--", "rate: nothing known");
+        }
+        // The idle and lock screens, as every receiver says them (ui/idle_screen.hpp).
+        {
+            LockScreen lock;
+            const uint64_t t = 20000000;
+            check(!lock.update(t, false, false, false, true).on(), "no aircraft: no lock screen");
+            auto v = lock.update(t, true, false, false, true);
+            check(v.acquiring && v.fade == 1.0f, "connected, no video yet: acquiring");
+            check(!lock.update(t, true, false, true, true).on(), "not over the menu");
+            check(!lock.update(t, true, false, false, false).on(), "not during the warp into the picture");
+            v = lock.update(t + 1000000, true, true, false, true);
+            check(v.holding && !v.acquiring && v.fade == 0.5f, "video: held to 1.2 s, fading over the last 0.4 s");
+            check(!lock.update(t + 1300000, true, true, false, true).on(), "then gone");
+            LockScreen ar;
+            check(ar.update_reported(t, true, 0, false).acquiring, "reported: acquiring until a picture is reported");
+            check(!ar.update_reported(t + 2000000, true, t + 1900000, false).on(), "a picture since the link came up");
+            check(!ar.update_reported(t + 9000000, true, t + 1900000, false).on(), "a stall after it: no lock screen, the HUD dims");
+            ar.update_reported(t + 10000000, false, t + 1900000, false);
+            check(ar.update_reported(t + 11000000, true, t + 1900000, false).acquiring, "a new connection acquires again");
+            check(lock_stage(false, 0, false, false) == "SEARCHING" && lock_stage(true, 5800, false, false) == "LINK 5800 MHz" &&
+                  lock_stage(true, 0, false, false) == "LINK UP" && lock_stage(true, 5800, true, false) == "HANDSHAKE" &&
+                  lock_stage(true, 5800, true, true) == "WAITING FOR KEYFRAME", "the lock screen's stages");
+            check(bind_text(gnd::BIND_IDLE, 0, 0).head.empty(), "no pairing window, no words");
+            check(bind_text(gnd::BIND_RUNNING, 87, 0).head == "BINDING   87s" &&
+                  bind_text(gnd::BIND_RUNNING, 87, 0).sub.find("bind again to cancel") != std::string::npos, "binding, and how to cancel");
+            check(bind_text(gnd::BIND_OK, 0, 0x0A1B2C3Du).sub == "0A:1B:2C:3D   saved", "bound: the peer, saved");
+            check(bind_text(gnd::BIND_LINKED, 0, 0).head == "ALREADY LINKED" && bind_text(gnd::BIND_FAILED, 0, 0).head == "NO AIR UNIT FOUND",
+                  "the pairing window's other results");
+            std::tm tm{}; tm.tm_hour = 9; tm.tm_min = 5;
+            check(clock_text(tm, true) == "09:05" && clock_text(tm, false) == "9:05 AM", "24H padded, 12H not");
+            tm.tm_hour = 0; check(clock_text(tm, false) == "12:05 AM", "midnight is 12");
+            tm.tm_hour = 12; check(clock_text(tm, false) == "12:05 PM", "noon is 12");
+            check(std::string(idle_ready().lead) + " " + idle_ready().word == "HD Ready", "HD Ready");
+        }
+        // The low-battery alarm, as every receiver sounds it (ui/battery_alarm.hpp).
+        {
+            BatteryAlarms alarms;
+            BfTelem fc;
+            uint64_t t = 50000000;
+            check(alarms.update(t, 16800, 4, false, fc) == 0, "a full 4S supply, no FC: quiet");
+            int heard = 0;
+            for (int i = 0; i <= 35; ++i) heard = std::max(heard, alarms.update(t + i * 100000ULL, 13600, 4, false, fc));
+            check(heard == 1, "a low 4S supply held 3 s: the low tone");
+            check(alarms.update(t + 4000000, 13600, 4, true, fc) == 0, "Li-ion's 3.4 V a cell is no alarm");
+            BatteryAlarms quad;
+            fc.have_cell_v = true; fc.cell_v = 3.2f; fc.batt_alert = 2;
+            heard = 0;
+            for (int i = 0; i <= 35; ++i) {
+                fc.stamp_us = t + i * 100000ULL;
+                heard = std::max(heard, quad.update(t + i * 100000ULL, 0, 0, false, fc));
+            }
+            check(heard == 2, "the FC's critical batt_alert held 3 s: the critical tone");
+            fc.stamp_us = t;
+            check(quad.update(t + 10000000, 0, 0, false, fc) == 0, "stale FC telemetry: no alarm");
         }
         // The batteries, as both engines show them (ui/hud_battery.hpp).
         {

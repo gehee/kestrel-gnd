@@ -624,34 +624,30 @@ void View::draw_channel(lv_layer_t* layer) {
     label(!scan.fresh?"Scan stale; waiting for radio":model_.feedback,pad,height_-17*u,18,theme.quiet);
 }
 void View::draw_status(lv_layer_t* layer) {
-    // Where the artwork used to bake "Ready": the idle status word, same font,
-    // size and place, swapped for the live binding state while a bind runs.
+    // Where the artwork used to bake "Ready": the idle word ("HD Ready"), same
+    // font, size and place, or the pairing window's headline and the line
+    // under it, in every receiver's words (ui/idle_screen.hpp).
     const auto& theme = hud_theme_at(model_.theme);
     const float px = 45.8f * unit(), baseline = height_ * 0.867f;
-    char s[48];
-    const unsigned p = model_.bind_peer;
-    switch (model_.bind_state) {
-    case gnd::BIND_RUNNING: std::snprintf(s, sizeof s, "BINDING  %ds", model_.bind_secs_left); break;
-    case gnd::BIND_OK:      std::snprintf(s, sizeof s, "BOUND  %02X:%02X:%02X:%02X",
-                                          (p >> 24) & 0xFF, (p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF); break;
-    case gnd::BIND_FAILED:  std::snprintf(s, sizeof s, "NO AIR UNIT FOUND"); break;
-    case gnd::BIND_LINKED:  std::snprintf(s, sizeof s, "ALREADY LINKED"); break;
-    default:                std::snprintf(s, sizeof s, "Ready"); break;
-    }
-    const float x = (width_ - text_.canvas_advance(s, px)) / 2;
     const int ts = std::max(1, int(2.57f * unit() + 0.5f));
     static const float shadow[] = {0, 0, 0.05f};
-    text_.canvas(layer, s, x, baseline, px, false, shadow, 0.35f, 2 * ts, 2 * ts);
-    text_.canvas(layer, s, x, baseline, px, false, shadow, 0.60f, ts, ts);
-    text_.canvas(layer, s, x, baseline, px, false, theme.accent, 1.0f);
-    // A cancel hint under the word while the bind window is open.
-    if (model_.bind_state == gnd::BIND_RUNNING) {
-        const char* c = "Press bind again to cancel";
-        const float cpx = px * 0.52f, cby = baseline + px * 0.62f;
-        const float cx = (width_ - text_.canvas_advance(c, cpx)) / 2;
-        text_.canvas(layer, c, cx, cby, cpx, false, shadow, 0.55f, ts, ts);
-        text_.canvas(layer, c, cx, cby, cpx, false, theme.quiet, 1.0f);
+    auto shadowed = [&](const std::string& s, float x, float y, float size, const float* rgb, float soft) {
+        text_.canvas(layer, s, x, y, size, false, shadow, 0.35f * soft, 2 * ts, 2 * ts);
+        text_.canvas(layer, s, x, y, size, false, shadow, 0.60f * soft, ts, ts);
+        text_.canvas(layer, s, x, y, size, false, rgb, 1.0f);
+    };
+    const BindText bind = bind_text(model_.bind_state, model_.bind_secs_left, model_.bind_peer);
+    if (bind.head.empty()) {
+        const IdleReady r = idle_ready();
+        const std::string lead = std::string(r.lead) + " ";
+        const float lw = text_.canvas_advance(lead, px), x = (width_ - lw - text_.canvas_advance(r.word, px)) / 2;
+        shadowed(lead, x, baseline, px, theme.text, 1);
+        shadowed(r.word, x + lw, baseline, px, theme.accent, 1);
+        return;
     }
+    shadowed(bind.head, (width_ - text_.canvas_advance(bind.head, px)) / 2, baseline, px, theme.accent, 1);
+    const float cpx = px * 0.52f, cby = baseline + px * 0.62f;
+    shadowed(bind.sub, (width_ - text_.canvas_advance(bind.sub, cpx)) / 2, cby, cpx, theme.quiet, 0.9f);
 }
 void View::draw_gallery(lv_layer_t* layer) {
     // As the VRX Pro's gallery: its words and controls follow UI Scaling (uw),
@@ -1056,10 +1052,12 @@ void View::update(uint64_t now) {
     if(model_.channel_open && (old_channel_!=model_.channel_open || channel_revision_!=model_.backend.channels.revision ||
                               menu_version_!=model_.menu_version || old_theme_!=model_.theme)) lv_obj_invalidate(channel_);
     old_channel_=model_.channel_open; channel_revision_=model_.backend.channels.revision;
-    // The idle status word: "Ready" (or the live binding state) shows wherever
-    // the idle artwork does. Repaint it when it appears, the bind state or its
-    // countdown changes, or the theme changes.
-    const bool show_status = idle_.paints(model_, now_) && !model_.backend.vrx.link_valid(now_);
+    // The idle status word: "HD Ready" shows wherever the idle artwork does;
+    // the pairing window's words whatever is up (its results come with a
+    // link). Repaint it when it appears, the bind state or its countdown
+    // changes, or the theme changes.
+    const bool show_status = (idle_.paints(model_, now_) && !model_.backend.vrx.link_valid(now_)) ||
+                             model_.bind_state != gnd::BIND_IDLE;
     hidden(status_, !show_status);
     if (show_status && (!old_status_ready_ || model_.bind_state != old_bind_state_ ||
                         model_.bind_secs_left != old_bind_secs_ || old_theme_ != model_.theme))

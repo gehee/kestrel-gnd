@@ -68,7 +68,9 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
     throw std::runtime_error("Static idle theme missing; rebuild assets: " + theme);
 }
 bool IdleScene::paints(const Model& model, uint64_t now) const {
-    return model.hud_visible() && model.show_status(now) && !(model.backend.vrx.link_valid(now) && model.menu_open);
+    // With a link, only while the lock screen is up (Model::lock_view): once
+    // this connection has had a picture, a stall dims the HUD instead.
+    return model.hud_visible() && model.show_status(now) && (!model.backend.vrx.link_valid(now) || model.lock_view.acquiring);
 }
 const uint32_t* IdleScene::artwork(const Model& model, uint64_t now) const {
     if (!paints(model, now) || model.backend.vrx.link_valid(now) || pixels_.empty()) return nullptr;
@@ -78,9 +80,12 @@ void IdleScene::draw(lv_layer_t* layer, const Model& model, uint64_t now) {
     if (!paints(model, now)) return;
     const auto& theme = hud_theme_at(model.theme);
     if (model.backend.vrx.link_valid(now)) {
-        // A radio link is not a decoded picture. Keep acquisition status live
-        // while the menu is closed.
-        const std::string title = "ACQUIRING VIDEO", status = "WAITING FOR VIDEO";
+        // A radio link is not a decoded picture: the lock screen's words, as
+        // every receiver says them (ui/idle_screen.hpp) - which stage it is in.
+        const auto& f = model.backend.flight;
+        const bool telemetry = f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 3000000;
+        const std::string title = lock_heading(),
+            status = lock_stage(model.backend.vrx.connected, model.backend.vrx.frequency_mhz, true, telemetry);
         const float size = 34 * height_ / 1080.0f * std::clamp(model.ui_scale, 5, 20) / 10.0f;
         text_.canvas(layer, title, (width_ - text_.canvas_advance(title,size)) / 2,
                      height_ * 0.48f, size, false, theme.text, 1);

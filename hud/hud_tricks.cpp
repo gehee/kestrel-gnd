@@ -186,7 +186,7 @@ void OSD::draw_tricks(Frame& f) {
     const uint64_t now_us = get_time_us();
     const float dt = fx_us_ ? std::min(0.05f, (now_us - fx_us_) * 1e-6f) : 0.0f;
     fx_us_ = now_us;
-    if (trick_mode_ == motion::Tricks::kOff || f.is_menu_open || f.menu_moving || !hud_connected_) {
+    if (kestrel_ui::trick_score::mode() == motion::Tricks::kOff || f.is_menu_open || f.menu_moving || !hud_connected_) {
         fx_sparks_.clear();
         return;
     }

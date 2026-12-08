@@ -56,12 +56,14 @@ void toggle_recording(platform::NativePanel& panel, const char* who, OSD* osd) {
 //   back                 on the live picture, open the gallery; in the menu, back out
 //   rec                  starts or stops a recording (DvrRecorder), not a key
 //   link (BIND)          opens the radio's pairing window, menu or not
-// Each press clicks on the beeper; a held direction's repeats do not.
+// Each press clicks on the beeper; a held direction's repeats do not. The
+// low-battery alarm plays on it too.
 void* vrx_button_thread_func(void* arg) {
 	OSD* osd = (OSD*)arg;
 	SchedulingHelper::set_thread_params_max_realtime("VRX_BTN", 10);
 	const std::unique_ptr<platform::NativePanel> panel = platform::make_native_panel();
 	uint32_t radio_version = 0;
+	int alarm_tick = 0;
 	while (!signal_stop) {
 		// The signal handler only sets a flag: DvrRecorder::toggle() takes a
 		// lock and opens files, none of which is safe inside a signal.
@@ -70,6 +72,13 @@ void* vrx_button_thread_func(void* arg) {
 		if (g_radio && g_radio->version() != radio_version) {
 			radio_version = g_radio->version();
 			panel->follow_bind(g_radio->state().bind_state);
+		}
+		// Both batteries, as every receiver sounds them (ui/battery_alarm.hpp), ten times a second.
+		if (osd && ++alarm_tick >= 5) {
+			alarm_tick = 0;
+			const int tone = osd->battery_alarm(kestrel_ui::monotonic_us());
+			if (tone >= 2) panel->beep(platform::PanelTone::Critical);
+			else if (tone == 1) panel->beep(platform::PanelTone::Warning);
 		}
 		for (const platform::PanelEvent& e : panel->take()) {
 			if (e.key == platform::PanelKey::Rec) {

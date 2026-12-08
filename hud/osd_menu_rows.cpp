@@ -131,40 +131,13 @@ kestrel_ui::UiPreferences OSD::hud_defaults() {
     return p;
 }
 
-kestrel_ui::UiPreferences OSD::hud_live() const {
-    kestrel_ui::UiPreferences p = hud_defaults();
-    p.theme = hud_theme_idx;
-    p.ui_scale = std::clamp((int)std::lround(osd_vars.ui_scale * 10), 5, 20);
-    p.hud = hud_style; p.hud_warnings = hud_warnings_; p.bf_osd = bf_osd; p.per_cell = volt_mode == 0;
-    p.clock = clock_show <= 0 ? 0 : 1 + (clock_show == 2 ? 2 : 0) + (clock_mode == 2 ? 1 : 0);
-    p.dynamic = hud_reactivity; p.debug = hud_debug; p.link_edge_warning = link_edge_on_;
-    p.battery = supply_battery_; p.battery_cells = supply_cells_; p.voltage_offset_mv = supply_offset_mv_;
-    return p;
-}
-
-void OSD::hud_take(const kestrel_ui::UiPreferences& p) {
-    hud_style = (p.hud >= 0 && p.hud < kHudStyleCount) ? p.hud : kHudCanopy;
-    hud_warnings_ = p.hud_warnings && hud_style == kHudCanopy;
-    bf_osd = p.bf_osd;
-    volt_mode = p.per_cell ? 0 : 1;
-    if (p.clock <= 0) clock_show = 0;
-    else { clock_show = p.clock <= 2 ? 1 : 2; clock_mode = (p.clock % 2) ? 1 : 2; }
-    hud_reactivity = p.dynamic;
-    hud_debug = p.debug;
-    link_edge_on_ = p.link_edge_warning;
-    supply_battery_ = p.battery;
-    supply_cells_ = p.battery_cells;
-    supply_offset_mv_ = p.voltage_offset_mv;
-}
-
-// The HUD's rows into the settings file, with the rest of the UI's as it holds them.
-void OSD::hud_save() {
-    kestrel_ui::UiPreferences all = kestrel_ui::load_preferences(settings_, hud_defaults());
-    const kestrel_ui::UiPreferences& h = menu_hud_;
-    all.hud = h.hud; all.hud_warnings = h.hud_warnings; all.bf_osd = h.bf_osd; all.per_cell = h.per_cell;
-    all.clock = h.clock; all.dynamic = h.dynamic; all.debug = h.debug; all.link_edge_warning = h.link_edge_warning;
-    all.battery = h.battery; all.battery_cells = h.battery_cells; all.voltage_offset_mv = h.voltage_offset_mv;
-    kestrel_ui::store_preferences(settings_, all, hud_defaults());
+void OSD::prefs_take(const kestrel_ui::UiPreferences& p) {
+    kestrel_ui::UiPreferences n = p;
+    if (n.hud < 0 || n.hud >= kHudStyleCount) n.hud = kHudCanopy;
+    n.hud_warnings = n.hud_warnings && n.hud == kHudCanopy;
+    if (n.theme < 0 || n.theme >= hud_theme_count()) n.theme = 0;
+    prefs_ = n;
+    hud_theme_set(prefs_.theme);
 }
 
 // The VIDEO tab's rows (ui/menu_rows.hpp): each where both ends can have it,
@@ -343,7 +316,7 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     }
 
     // HUD: Trick Score and Trick Library, as every receiver makes them.
-    kestrel_ui::trick_controls(b, trick_mode_, motion::Tricks::get().best());
+    kestrel_ui::trick_score::controls(b);
 
     // DISPLAY: the screen's.
     setting("bg_video", bg_video_enabled ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, false);
@@ -464,13 +437,7 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         return true;
     }
     if (id == "radio_firmware") { asked_.fw = parts_.radio.set_firmware(value); return true; }
-    if (id == "trick_mode") {
-        if (value < 0 || value > 2) throw std::runtime_error("Trick Score: no such mode");
-        trick_mode_ = value;
-        settings_.set(hud::setting::trick_mode, trick_mode_);
-        motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(trick_mode_));
-        return true;
-    }
+    if (id == "trick_mode") { kestrel_ui::trick_score::apply(settings_, value); return true; }
     if (id == "bg_video") {
         // Switching it starts or stops a player: after the lock is let go.
         bg_video_enabled = value != 0;
