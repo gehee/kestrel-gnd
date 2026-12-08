@@ -17,6 +17,7 @@
 #include "hud/vec_icons.hpp"
 #include "ui/hud_theme.hpp"
 #include "ui/canopy.hpp"
+#include "ui/hud_battery.hpp"
 #include "base/time_util.h"
 #include <cmath>
 #include <cstdio>
@@ -123,23 +124,24 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // same on every theme, or it stops being a warning. Amber then red, not
     // themed: this is a safety signal, not a hue that changes with taste.
     // Thresholds: canopy::temperature_alert (70/85 C), shared with the Ascent.
+    // Colours: canopy::alert_rgb.
+    auto alert_into = [](int alert, float base_r, float base_g, float base_b, float& r, float& g, float& b) {
+        const float base[3] = {base_r, base_g, base_b};
+        const float* c = canopy::alert_rgb(alert, base);
+        r = c[0]; g = c[1]; b = c[2];
+    };
     auto temp_rgb = [&](float c, float base_r, float base_g, float base_b,
                         float& r, float& g, float& b) {
-        const int alert = canopy::temperature_alert(c);
-        if (alert == 2)      { r = 1.0f; g = 0.30f; b = 0.25f; }
-        else if (alert == 1) { r = 1.0f; g = 0.72f; b = 0.15f; }
-        else                 { r = base_r; g = base_g; b = base_b; }
+        alert_into(canopy::temperature_alert(c), base_r, base_g, base_b, r, g, b);
     };
 
-    // The goggle's own supply, per cell: canopy::supply_cells infers the pack,
-    // canopy::cell_alert says when it is low (3.5 / 3.3 V a cell).
-    auto cells_for = [](float v) { return canopy::supply_cells(v); };
-    auto volt_rgb = [&](float per_cell, float base_r, float base_g, float base_b,
+    // The goggle's own supply, as every receiver judges it
+    // (kestrel_ui::supply_alert): per cell, over the pack set in HUD >
+    // Battery Type / Battery Cells (else the cells inferred), on the reading
+    // calibrated by Voltage Offset (in.vrx_volts).
+    auto volt_rgb = [&](float volts, float base_r, float base_g, float base_b,
                         float& r, float& g, float& b) {
-        const int alert = canopy::cell_alert(per_cell);
-        if (alert == 2)      { r = 1.0f; g = 0.30f; b = 0.25f; }
-        else if (alert == 1) { r = 1.0f; g = 0.72f; b = 0.15f; }
-        else                 { r = base_r; g = base_g; b = base_b; }
+        alert_into(kestrel_ui::supply_alert((int)lroundf(volts * 1000.0f), supply_cells_, supply_battery_ == 1), base_r, base_g, base_b, r, g, b);
     };
 
     // Panel height in real pixels, so the vector icons can be rasterized at
@@ -235,6 +237,17 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
                           (get_time_us() - in.bf.stamp_us) < 2000000ULL;
     const float dim = (bf_fresh ? 1.0f : 0.75f) * f_block * idle_dim;
     char buf[64];
+
+    // The flight pack as every receiver shows it (ui/hud_battery.hpp): the
+    // SAG track off the cell's 10 s average, and with CANOPY+WARNINGS the
+    // flight controller's low-battery warning - the headline, its unit and
+    // the CELL track in the theme's warn or crit colour, LOW BATT / LAND NOW
+    // in the state slot, the headline blinking when critical.
+    canopy_sag_.update(now_us, in.link_up, bf_fresh && in.bf.have_cell_v, in.bf.cell_v);
+    const int batt_alert = kestrel_ui::pack_alert(hud_warnings_, bf_fresh, in.bf.batt_alert);
+    const float* batt_rgb = batt_alert == 2 ? TH.crit : batt_alert == 1 ? TH.warn : nullptr;
+    const bool batt_blink = kestrel_ui::pack_blink_dim(batt_alert, now_us);
+    if (batt_alert) signal_render(prof::kWakeAnim);   // the blink and the turns run on their own
 
     // Units sit a step below the value they belong to - the figure is what you
     // read, the unit only says what it is in. Applies to each panel's headline
@@ -445,10 +458,17 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         float vv    = (volt_mode == 1) ? in.bf.pack_v      : in.bf.cell_v;
         if (have_v) {
             snprintf(buf, sizeof(buf), "%.2f", vv);
-            canvas_->text(buf, x, BL(base, T_BIG), T_BIG, false,
-                      kWhiteR * dim, kWhiteG * dim, kWhiteB * dim);
-            x += num_adv(buf, T_BIG);
-            canvas_->text("V", x, BL(base, T_UNIT), T_UNIT, false, ur, ug, ub);
+            if (batt_rgb) {
+                const float k = dim * (batt_blink ? 0.22f : 1.0f);
+                canvas_->text(buf, x, BL(base, T_BIG), T_BIG, false, batt_rgb[0] * k, batt_rgb[1] * k, batt_rgb[2] * k);
+                x += num_adv(buf, T_BIG);
+                canvas_->text("V", x, BL(base, T_UNIT), T_UNIT, false, batt_rgb[0] * k, batt_rgb[1] * k, batt_rgb[2] * k);
+            } else {
+                canvas_->text(buf, x, BL(base, T_BIG), T_BIG, false,
+                          kWhiteR * dim, kWhiteG * dim, kWhiteB * dim);
+                x += num_adv(buf, T_BIG);
+                canvas_->text("V", x, BL(base, T_UNIT), T_UNIT, false, ur, ug, ub);
+            }
             x += canvas_->text_width("V", T_UNIT) + 10.0f * U;
         } else {
             canvas_->text("--", x, BL(base, T_BIG), T_BIG, false, 0.45f, 0.45f, 0.45f);
@@ -486,6 +506,14 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         } else if (in.bf.arm == 0) {
             tag = "DISARMED";
         }
+        // A battery warning takes the slot, turn about with the state.
+        const char* warning = kestrel_ui::pack_warning(batt_alert, tag != nullptr, now_us);
+        float wc[3] = {0, 0, 0};
+        if (warning) {
+            tag = warning;
+            const float k = dim * (batt_blink ? 0.30f : 1.0f);
+            for (int i = 0; i < 3; i++) wc[i] = batt_rgb[i] * k;
+        }
         float y = MY(456.0f);
         if (tag) {
             // The label sits in a gap in the rule. Its width is measured, so
@@ -502,7 +530,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
             // The label takes the colour of the state it names, and only once
             // the wipe has reached it - it is part of the line, not a caption
             // beside it.
-            const float* lc = (front >= gap_a) == armed ? nc : oc;
+            const float* lc = warning ? wc : (front >= gap_a) == armed ? nc : oc;
             // Sits centred on the rail it interrupts, so a taller label grows
             // both ways rather than drifting off the line.
             // Centred on the rail: half the glyph height sits below the line,
@@ -530,27 +558,24 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     }
 
     // Track 1 — cell level, 3.30V empty to 4.20V full.
-    // Track 2 — sag: how far the pack is below the highest cell voltage seen
-    // this session. It is the same reading as the headline, shown as stress
-    // rather than state, and it is only meaningful next to the current draw.
+    // Track 2 — sag: how far the cell is below its own 10 s average
+    // (kestrel_ui::CellSag). It is the same reading as the headline, shown as
+    // stress rather than state, and it is only meaningful next to the current
+    // draw. 0.5V of droop is the whole track; that is a hard pull on a tired
+    // pack and about the point a 4S starts hitting its low-voltage cut.
     {
-        static float cell_peak = 0.0f;
-        float cell = in.bf.have_cell_v ? in.bf.cell_v
-                   : (in.bf.have_pack_v ? 0.0f : 0.0f);
-        float lvl = 0.0f, sag = 0.0f;
-        if (cell > 2.5f) {
-            if (cell > cell_peak) cell_peak = cell;
-            lvl = (cell - 3.30f) / (4.20f - 3.30f);
-            lvl = fmaxf(0.0f, fminf(1.0f, lvl));
-            // 0.5V of droop is the whole track; that is a hard pull on a tired
-            // pack and about the point a 4S starts hitting its low-voltage cut.
-            sag = fmaxf(0.0f, fminf(1.0f, (cell_peak - cell) / 0.50f));
-        }
+        const float cell = in.bf.have_cell_v ? in.bf.cell_v : 0.0f;
+        float lvl = kestrel_ui::cell_level(cell);
+        const float sag = canopy_sag_.level(cell);
+        if (batt_rgb && in.bf.have_cell_v) lvl = fmaxf(kestrel_ui::kWarnedCellLevel, lvl);
+        const float* cell_rgb = batt_rgb ? batt_rgb : TH.text;
+        const float* track_rgb = batt_rgb ? batt_rgb : TH.data;
+        const float ck = dim * (batt_blink ? 0.22f : 1.0f);
         // Track names sit at the same strength as the track they name - they
         // are part of the gauge, not a caption under it, and held back at
         // 0.55/0.62 they read as disabled next to a lit bar.
         canvas_->text("CELL", LXo(kEdge), MY(527.0f), T_LABEL, false,
-                  kWhiteR * dim, kWhiteG * dim, kWhiteB * dim);
+                  cell_rgb[0] * ck, cell_rgb[1] * ck, cell_rgb[2] * ck);
         // The track starts a fixed gap after the widest of the two names, not
         // at a hard-coded inset. The inset was a guess at how wide the labels
         // would render, and this font is condensed and unspaced where the
@@ -560,7 +585,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         float tx0   = LXo(kEdge) + lab_w + kLabelGap * UX;
         float tw    = LXo(271.0f) - tx0;
         canvas_->seg_track(tx0, MY(525.0f), tw, 9.0f * U, kSegsMain,
-                       lvl, true, kCyanR, kCyanG, kCyanB, 0.70f * dim, 1.00f * dim,
+                       lvl, true, track_rgb[0], track_rgb[1], track_rgb[2], 0.70f * ck, 1.00f * ck,
                        f_block);
         canvas_->text("SAG", LXo(kEdge), MY(537.0f), T_LABEL, false,
                   kLimeR * dim, kLimeG * dim, kLimeB * dim);
@@ -653,10 +678,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         // leaves the slot empty instead of showing a plausible-looking zero.
         if (in.vrx_volts > 0.5f) {
             x += igap * 1.6f;
-            const int   n  = cells_for(in.vrx_volts);
-            const float pc = n ? in.vrx_volts / (float)n : 0.0f;
             float br, bg, bb;
-            volt_rgb(pc, tr, tg, tb, br, bg, bb);
+            volt_rgb(in.vrx_volts, tr, tg, tb, br, bg, bb);
             snprintf(buf, sizeof(buf), "%.1fV", in.vrx_volts);
             canvas_->text(buf, x, BL(base, T_ROW), T_ROW, false, br, bg, bb);
             x += canvas_->text_width(buf, T_ROW);
@@ -888,9 +911,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
                        0.70f * ldim, 1.00f * ldim, f_block);
         // Amber, then red, with the screen-edge warning (osd.cpp, off these blocks):
         // the track that explains the glow wears its colour.
-        float vr = kLimeR, vg = kLimeG, vb = kLimeB;
-        if (in.link_warn >= 2)      { vr = 1.0f; vg = 0.30f; vb = 0.25f; }
-        else if (in.link_warn == 1) { vr = 1.0f; vg = 0.72f; vb = 0.15f; }
+        float vr, vg, vb;
+        alert_into(in.link_warn, kLimeR, kLimeG, kLimeB, vr, vg, vb);
         canvas_->text("VIDEO", RXo(kEdge), MY(537.0f), T_LABEL, true,
                   vr * ldim, vg * ldim, vb * ldim);
         canvas_->seg_track(rx0, MY(534.0f), rtw, 4.0f * U, kSegsThin,
@@ -1062,7 +1084,8 @@ void OSD::draw_canopy(Frame& f) {
         canopy.vtx_temp_c     = vtx_cpu_c;
         canopy.vtx_low_power  = vtx_low_power;
         canopy.vrx_temp_c     = vrx_temp_cached_;
-        canopy.vrx_volts      = vrx_volts_cached_;
+        canopy.vrx_volts      = kestrel_ui::supply_calibrated_mv((int)lroundf(vrx_volts_cached_ * 1000.0f),
+                                                                 supply_offset_mv_) / 1000.0f;
         {
             const uint64_t t = get_time_us();
             if (t - hud_wifi_us_ > 1000000) { hud_wifi_us_ = t; hud_wifi_on_ = wifi_ap_on(); }

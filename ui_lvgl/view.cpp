@@ -2,6 +2,8 @@
 #include "argb_blend.h"
 #include "src/draw/lv_draw_private.h"
 #include "ui/hud_theme.hpp"
+#include "ui/channel_page.hpp"
+#include "ui/clock.hpp"
 #include "system/gnd/radio.hpp"
 #include <algorithm>
 #include <array>
@@ -513,33 +515,61 @@ void View::draw_picker(lv_layer_t* layer) {
     text_.collect_bounds(nullptr);
 }
 void View::draw_channel(lv_layer_t* layer) {
+    // RADIO > Channel's page, as the VRX Pro's shows it (hud/osd_channel.cpp):
+    // what the cursor is on and the link's channel and mode across the top,
+    // then AUTO and each channel's level and 30 s peak.
     const auto& scan=model_.backend.channels;
     const auto& theme=hud_theme_at(model_.theme);
     const float u=height_/1080.0f;
     const int top=height_*62/100, pad=int(28*u), bottom=height_-int(108*u);
     const float amber[]={.95f,.79f,.30f}, danger[]={.93f,.33f,.28f};
     rect(layer,0,top,width_,height_-top,theme.ground,.94f);
-    auto label=[&](const std::string& s,float x,float y,int size,const float* rgb) {
-        text_.canvas(layer,s,x,y,size*u,false,rgb,1);
+    auto label=[&](const std::string& s,float x,float y,int size,const float* rgb,float alpha=1) {
+        text_.canvas(layer,s,x,y,size*u,false,rgb,alpha);
     };
-    label("CHANNEL",pad,top+40*u,28,theme.text);
-    std::string selection=model_.channel_mhz?std::to_string(model_.channel_mhz)+" MHz":"AUTO";
-    const ChannelReading* selected=nullptr;
-    for(const auto& c:scan.readings) if(c.mhz==model_.channel_mhz) selected=&c;
-    if(selected) selection+="   "+std::to_string(selected->dbm)+" dBm   "+selected->rule;
-    label(selection,pad+220*u,top+40*u,23,theme.text);
-    const float left=pad+100*u, right=width_-pad, pitch=(right-left)/std::max<size_t>(1,scan.readings.size());
+    const int cursor=model_.channel_mhz;
+    const bool on_auto=cursor<=0;
+    // The top line: the cursor's, and on the right where the link is.
+    const std::string link=channel_link_text(scan);
+    label(link,width_-pad-text_.canvas_advance(link,18*u),top+40*u,18,theme.quiet);
+    if(on_auto) {
+        const auto now=monotonic_us();
+        const bool refused=model_.channel_refused_us && now>=model_.channel_refused_us && now-model_.channel_refused_us<3000000;
+        label(channel_auto_text(scan),pad,top+40*u,22,
+              !scan.auto_channels?(refused?danger:theme.quiet):theme.text);
+    } else {
+        const ChannelReading* selected=nullptr;
+        for(const auto& c:scan.readings) if(c.mhz==cursor) selected=&c;
+        std::string line=std::to_string(cursor)+" MHz";
+        if(selected) line+=selected->dbm?"   "+std::to_string(selected->dbm)+" dBm, 30 s peak "+std::to_string(selected->peak_dbm):
+                                         std::string("   NOT MEASURED");
+        if(selected) line+="   "+selected->rule;
+        label(line,pad,top+40*u,23,theme.text);
+    }
+    // AUTO, a slot of its own: lit while AUTO or AUTO HOP (RADIO > Channel
+    // Hop) is in force, greyed where not offered.
     const int chart_top=top+int(78*u), chart_height=bottom-chart_top;
+    const float slot_w=56*u;
+    {
+        const int x=pad, w=int(slot_w-10*u);
+        const bool on=scan.mode>=0, chosen=cursor==Model::kChannelAuto;
+        rect(layer,x,chart_top,w,chart_height,on?theme.text:theme.quiet,on?.30f:scan.auto_channels?.14f:.05f);
+        if(chosen) rect(layer,x-2,chart_top-4,w+4,chart_height+8,theme.accent,1,2);
+        label("AUTO",x,bottom+26*u,14,on?theme.text:theme.quiet,scan.auto_channels?1:.5f);
+    }
+    const float left=pad+slot_w+20*u, right=width_-pad, pitch=(right-left)/std::max<size_t>(1,scan.readings.size());
     auto bar_y=[&](int dbm) {return bottom-int(std::clamp((dbm+110)/60.0f,0.0f,1.0f)*chart_height);};
-    label("AUTO",pad,bottom,20,model_.channel_mhz?theme.quiet:theme.accent);
+    if(scan.readings.empty()) label("SCANNING",left+(right-left)/2-60*u,chart_top+chart_height/2,22,theme.quiet);
     for(size_t i=0;i<scan.readings.size();++i) {
         const auto& c=scan.readings[i]; const int x=int(left+i*pitch), w=std::max(2,int(pitch)-4);
-        const bool chosen=c.mhz==model_.channel_mhz;
-        const float* hue=c.dbm<=-88?theme.data:c.dbm<=-80?amber:danger;
-        rect(layer,x,bar_y(c.dbm),w,bottom-bar_y(c.dbm),hue,scan.fresh?.8f:.25f);
-        rect(layer,x,bar_y(c.peak_dbm),w,2,theme.text,.65f);
+        const bool chosen=c.mhz==cursor;
+        if(c.dbm) {
+            const float* hue=c.dbm<=-88?theme.data:c.dbm<=-80?amber:danger;
+            rect(layer,x,bar_y(c.dbm),w,bottom-bar_y(c.dbm),hue,scan.fresh?.8f:.25f);
+        } else rect(layer,x,bottom-int(8*u),w,int(8*u),theme.quiet,.5f,1);   // not measured: an outline
+        if(c.peak_dbm) rect(layer,x,bar_y(c.peak_dbm),w,2,theme.text,.65f);
         if(chosen) rect(layer,x-2,chart_top-4,w+4,chart_height+8,theme.accent,1,2);
-        if(c.mhz==scan.current_mhz) label("LINK",x,chart_top-12*u,14,theme.text);
+        if(c.mhz==scan.current_mhz) label("LINK",x,chart_top-12*u,14,theme.accent);
         if(chosen || i%std::max<size_t>(1,scan.readings.size()/12)==0)
             label(std::to_string(c.mhz),x,bottom+26*u,14,theme.quiet);
     }

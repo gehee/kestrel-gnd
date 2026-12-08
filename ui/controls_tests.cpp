@@ -57,18 +57,44 @@ int main() {
       radio.sample.freq_mhz[2]=5780; radio.sample.power_dbm[2]=-85;
       radio.have=true; channels.update(model.backend,now,true);
       check(radio.fast && model.backend.channels.readings.front().mhz==5780,"Scan sorted and fast polling requested");
-      controller.apply_receiver=[&](const std::string& id,int value) {check(id=="channel","Channel dispatch");return channels.apply(value,model.backend);};
+      controller.apply_receiver=[&](const std::string& id,int value) {check(id=="channel" || id=="channel_hop","Channel dispatch");return channels.apply(id,value,model.backend);};
       model.channel_open=true; model.channel_mhz=5800;
       controller.key(Key::Up); check(model.channel_mhz==5820 && radio.changed==-1,"Quietest selects by peak without changing RF");
       controller.key(Key::Enter); check(radio.changed==5820,"OK requests selected frequency");
       controller.key(Key::Down); check(model.channel_mhz==5800,"Down returns to current link");
-      model.channel_mhz=0; radio.changed=-1; controller.key(Key::Enter);
-      check(radio.auto_hop==0 && radio.changed==0,"AUTO forgets the FIXED channel, then searches");
+      model.channel_mhz=Model::kChannelAuto; radio.changed=-1; controller.key(Key::Enter);
+      check(radio.auto_hop==-1 && radio.changed==-1 && model.channel_refused_us,"AUTO not offered: refused, nothing changed");
+      check(channel_auto_text(model.backend.channels).find("not available")!=std::string::npos,"...and the page says why");
+      check(!model.backend.controls["channel_hop"].enabled && !model.backend.controls["channel_hop"].reason.empty(),
+            "Channel Hop not offered either, and says why");
+      controller.key(Key::Right); check(model.channel_mhz==5780,"Right from AUTO: the channels by frequency");
+      controller.key(Key::Left); controller.key(Key::Left);
+      check(model.channel_mhz==Model::kChannelAuto,"Left stops at AUTO");
+      radio.sample.usable[0]=radio.sample.usable[1]=1; radio.have=true; channels.update(model.backend,now,true);
+      check(model.backend.channels.auto_channels==2 && model.backend.channels.mode==-1,"Two channels AUTO may use; FIXED now");
+      controller.key(Key::Enter);
+      check(radio.auto_hop==0 && radio.changed==0,"AUTO from FIXED: AUTO's pick, then the ground searches");
+      radio.sample.auto_mode=1; radio.value.chan_hop=0; radio.have=true; channels.update(model.backend,now,true);
+      check(model.backend.channels.mode==0 && model.backend.controls["channel"].text=="5800 MHz  AUTO","AUTO in force");
+      radio.auto_hop=-1; controller.key(Key::Enter); check(radio.auto_hop==-1,"OK on the mode in force does nothing");
+      check(model.backend.controls["channel_hop"].enabled && model.backend.controls["channel_hop"].text=="OFF",
+            "Channel Hop offered, OFF in plain AUTO");
+      radio.changed=-1; controller.apply_receiver("channel_hop",1);
+      check(radio.auto_hop==1 && radio.changed==-1,"Channel Hop ON from AUTO: AUTO HOP, no new search");
+      radio.value.chan_hop=1; radio.have=true; channels.update(model.backend,now,true);
+      check(model.backend.channels.mode==1 && model.backend.controls["channel_hop"].text=="ON" &&
+            channel_auto_text(model.backend.channels).rfind("AUTO HOP",0)==0,"AUTO HOP in force: the row ON, the page says it");
+      radio.auto_hop=-1; model.channel_mhz=Model::kChannelAuto; controller.key(Key::Enter);
+      check(radio.auto_hop==-1,"OK on AUTO while hopping keeps hopping");
+      controller.apply_receiver("channel_hop",0); check(radio.auto_hop==0,"Channel Hop OFF: plain AUTO");
+      radio.sample.auto_mode=0; radio.value.chan_hop=0; radio.have=true; channels.update(model.backend,now,true);
+      model.channel_mhz=5800; radio.changed=-1; controller.key(Key::Enter);
+      check(radio.changed==-1,"OK on the channel already fixed does nothing");
       now+=1000; radio.sample.last_update_ms=now/1000; radio.sample.power_dbm[1]=-110; radio.have=true;
       channels.update(model.backend,now,true);
       check(model.backend.channels.readings.back().peak_dbm==-95,"Peak holds for thirty seconds");
       channels.update(model.backend,now+7000000,true);
-      bool stale=false; try {channels.apply(5800,model.backend);} catch(const std::runtime_error&) {stale=true;}
+      bool stale=false; try {channels.apply("channel",5800,model.backend);} catch(const std::runtime_error&) {stale=true;}
       check(stale,"Stale scan cannot retune");
       controller.key(Key::Back); check(!model.channel_open,"Back closes scan");
       model.clock=4; check(!model.clock_text(1730808000,now).empty(),"Always clock displays");

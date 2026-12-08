@@ -3,7 +3,7 @@
 // the bottom of the picture into it (draw_canopy_ui), so the picture stays in
 // view, full size, while the link moves.
 //
-// One cursor walks AUTO, AUTO HOP and the radio's channels, sorted by frequency. Bars are
+// One cursor walks AUTO and the radio's channels, sorted by frequency. Bars are
 // the radio's averaged scan energy now; a tick above a bar is the 30-second
 // peak, so a channel that only looks quiet gives itself away. A rail along the
 // top of the chart says what the country of SYSTEM > Time Zone allows
@@ -16,13 +16,13 @@
 //
 // Keys: left/right walk (and stop at the ends), up jumps to the quietest
 // channel the pilot may use, by its peak, down back to the link's. OK moves
-// the link there at once. Two automatic modes, on the channels the country of
+// the link there at once (and turns RADIO > Channel Hop off). Two automatic modes, on the channels the country of
 // SYSTEM > Time Zone allows the pilot at the link's width (20 MHz, 40 while
 // it runs 40; power caps stay TX Power's), saved (Ar8030Link::region_auto_apply): AUTO moves the
 // link to the quietest of them when it connects and leaves it there; AUTO HOP
-// only has the air unit hop by itself on them, wherever it steers. Both are offered only
-// then: with no time zone, or nothing allowed, they are greyed out and OK on
-// one says why. A channel picked here holds for the session.
+// (RADIO > Channel Hop ON) only has the air unit hop by itself on them, wherever it
+// steers; the AUTO slot is lit in either. Both are offered only then: with no time
+// zone, or nothing allowed, AUTO is greyed out and OK on it says why. A channel picked here holds for the session.
 //
 // Cheap to draw and smooth: its shapes go to the GPU in one batch
 // (osd_screen.cpp), each channel is judged once a frame, and the printed
@@ -36,6 +36,7 @@
 #include "region/rule_label.hpp"
 #include "system/gnd/radio.hpp"
 #include "ui/hud_theme.hpp"
+#include "ui/channel_page.hpp"
 #include "region/zones.hpp"
 #include "base/time_util.h"
 
@@ -83,10 +84,9 @@ int OSD::chan_tx_mw() const {
     return l.automode ? l.mw - 1 : l.mw;
 }
 
-// The two automatic modes' slots come before the channels: the cursor's 0 is
-// AUTO, 1 AUTO HOP, kPre + r the r-th channel by frequency.
-constexpr int kPre = 2;
-const char* const kModeName[kPre] = { "AUTO", "AUTO HOP" };
+// AUTO's slot comes before the channels: the cursor's 0 is AUTO, kPre + r
+// the r-th channel by frequency.
+constexpr int kPre = 1;
 
 // How many of the radio's channels AUTO may use where the pilot is (0: AUTO is not offered).
 static int auto_channels(const gnd::ScanSample& sc) {
@@ -95,36 +95,11 @@ static int auto_channels(const gnd::ScanSample& sc) {
     return k;
 }
 
-// The mode in force: -1 FIXED (a channel picked, or no automatic mode offered), 0 AUTO, 1 AUTO HOP.
-static int chan_mode(const gnd::ScanSample& sc, int auto_n, int chan_hop) {
-    return sc.auto_mode && auto_n > 0 ? chan_hop : -1;
-}
-
 // The country whose rules apply (-1: no time zone set), and whether any are known for it.
 static int rules_country(bool& known) {
     const int cc = zones::selected_country();
     known = zones::has_rules(cc);
     return cc;
-}
-
-// The channel the cursor's Up goes to: the lowest 30-second peak among the
-// channels the pilot may use (all of them while there are no rules).
-int OSD::chan_quietest() const {
-    const gnd::ScanSample& sc = osd_vars.chan_scan;
-    const int bw = chan_bw_mhz();
-    const bool lic = zones::licensed();
-    bool known;
-    const int cc = rules_country(known);
-    int best = -1;
-    for (int pass = 0; pass < 2 && best < 0; pass++)
-        for (int r = 0; r < chan_order_n_; r++) {
-            const int ci = chan_order_[r];
-            if (pass == 0 && known &&
-                zones::judge(cc, sc.freq_mhz[ci], bw, lic).state != zones::kAllowed) continue;
-            if (unmeasured(scan_peak_dbm[ci])) continue;
-            if (best < 0 || scan_peak_dbm[ci] < scan_peak_dbm[chan_order_[best]]) best = r;
-        }
-    return best;
 }
 
 // A scan sample from the radio (its event, under osd_mutex).
@@ -165,61 +140,6 @@ void OSD::chan_close() {
     parts_.radio.scan_screen(false);   // back to slow background polling
 }
 
-// A key while the page is open. Called under osd_mutex.
-void OSD::chan_key(int key) {
-    const bool up    = (key == 'w' || key == 'W' || key == KEY_UP    || key == 0x101);
-    const bool down  = (key == 's' || key == 'S' || key == KEY_DOWN  || key == 0x102);
-    const bool left  = (key == 'a' || key == 'A' || key == KEY_LEFT  || key == 0x104);
-    const bool right = (key == 'd' || key == 'D' || key == KEY_RIGHT || key == 0x103);
-    const bool enter = (key == 13 || key == '\n');
-    const bool back  = (key == kKeyBack || key == 27 || key == 'm' || key == 'M');
-    const gnd::ScanSample& sc = osd_vars.chan_scan;
-    const int n = chan_order_n_;
-
-    if (back) { chan_close(); return; }
-    if (left)  { if (menu_scan_sel > 0) menu_scan_sel--; return; }
-    if (right) { if (menu_scan_sel < n + kPre - 1) menu_scan_sel++; return; }
-    if (up)    { const int q = chan_quietest(); if (q >= 0) menu_scan_sel = q + kPre; return; }
-    if (down) {
-        for (int r = 0; r < n; r++) if (chan_order_[r] == sc.work_chan) menu_scan_sel = r + kPre;
-        return;
-    }
-    if (!enter) return;
-    // OK acts at once, no question.
-    if (menu_scan_sel < kPre) {
-        const int want = menu_scan_sel, auto_n = auto_channels(sc);
-        // Not offered without a country, or with nothing allowed there: the
-        // line above the chart says why, in the danger colour, for 3 s.
-        if (!auto_n) {
-            printf("channel page: %s refused - %s\n", kModeName[want],
-                   zones::selected_country() < 0 ? "no time zone set" : "no channel allowed");
-            chan_auto_refused_us_ = get_time_us();
-            return;
-        }
-        if (chan_mode(sc, auto_n, link_view().chan_hop) == want) return;
-        printf("channel page: %s\n", kModeName[want]);
-        asked_.hop = parts_.radio.set_channel_auto(want == 1);   // saved; its pick is made now
-        if (!sc.auto_mode) {               // from a picked channel: the ground searches again
-            parts_.radio.search_channels();
-        }
-        return;
-    }
-    if (menu_scan_sel > n + kPre - 1) return;
-    // Whatever the rules say: they are shown, not enforced.
-    const int ci = chan_order_[menu_scan_sel - kPre];
-    if (ci == sc.work_chan && !sc.auto_mode) return;   // already fixed there
-    // Both ends move: the air unit is told over the sky link and the ground
-    // retunes to match (Ar8030Link::set_rf_channel). A channel picked here
-    // is FIXED, saved: after a start or a lost link the ground searches, then
-    // moves the link back here (Ar8030Link::chan_fixed_mhz).
-    const int mhz = sc.freq_mhz[ci];
-    if (mhz > 0) {
-        printf("channel page: moving the link to %d MHz\n", mhz);
-        const Ticket t = parts_.radio.set_channel(mhz);   // AUTO HOP off with it
-        if (t.seq) asked_.hop = t;
-    }
-}
-
 bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band_w, float band_hp, float t) {
     if (t <= 0.003f) return false;
     const HudTheme& T = hud_theme_current();
@@ -232,7 +152,9 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     memcpy(order, chan_order_, sizeof(order));
     memcpy(peak, scan_peak_dbm, sizeof(peak));
     int cur = menu_scan_sel;
-    const int q = chan_quietest();
+    // The page's words, as every receiver's (ui/channel_page.hpp).
+    const kestrel_ui::ChannelState page = ui_.backend.channels;
+    const uint64_t refused_us = ui_.channel_refused_us;
     const int bw = chan_bw_mhz();
     bool rules;
     const int cc = rules_country(rules);
@@ -240,7 +162,7 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     // taller with it too, draw_canopy_ui), the slots stay where they are.
     const float uis = std::clamp(osd_vars.ui_scale, 0.5f, 2.0f);
     const int auto_n = auto_channels(sc);     // 0: AUTO not offered here
-    const int mode = chan_mode(sc, auto_n, link_view().chan_hop);
+    const int mode = kestrel_ui::channel_mode(sc.auto_mode != 0, auto_n, link_view().chan_hop);
     pthread_mutex_unlock(&osd_mutex);
     const bool lic = zones::licensed();
     const char* cname = cc >= 0 ? zones::country(cc).name : "";
@@ -308,23 +230,20 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     // ---- what the cursor is on, and where the link is ----
     px_fill(X(2.0f), Y(4.2f * uis), 96.0f * c, 0.12f * c, T.text, 0.85f);
     char linkb[96];
-    snprintf(linkb, sizeof(linkb), "LINK %d MHz  %s   %s", link_mhz, mode >= 0 ? kModeName[mode] : "FIXED",
-             cc >= 0 ? zones::country(cc).code : "");
+    {
+        kestrel_ui::ChannelState now_page = page;
+        now_page.current_mhz = link_mhz; now_page.mode = mode;
+        snprintf(linkb, sizeof(linkb), "%s", kestrel_ui::channel_link_text(now_page).c_str());
+    }
     const float head_r = 97.8f - px_text_w(linkb, 1.1f * uis * c) / c - 1.5f;   // the left part ends here
     const char* source = "";
     if (cur < kPre) {
-        const bool refused = chan_auto_refused_us_ && now_us - chan_auto_refused_us_ < 3000000;
+        const bool refused = refused_us && now_us >= refused_us && now_us - refused_us < 3000000;
         const float* col = T.text;
-        if (cc < 0 || !auto_n) {
-            if (cc < 0) snprintf(b, sizeof(b), "%s   -   not available: set SYSTEM > Time Zone first", kModeName[cur]);
-            else snprintf(b, sizeof(b), "%s   -   not available: no channel allowed in %s", kModeName[cur], cname);
-            col = refused ? kDanger : T.quiet;
-        } else {
-            if (cur == 0) snprintf(b, sizeof(b), "AUTO   -   %sthe quietest of %d allowed in %s at link-up",
-                                   mode == cur ? "" : "OK: ", auto_n, cname);
-            else snprintf(b, sizeof(b), "AUTO HOP   -   %sthe air unit hops by itself on %d allowed in %s",
-                          mode == cur ? "" : "OK: ", auto_n, cname);
-        }
+        if (cc < 0 || !auto_n) col = refused ? kDanger : T.quiet;
+        kestrel_ui::ChannelState now_page = page;
+        now_page.country = cc; now_page.auto_channels = auto_n; now_page.mode = mode;
+        snprintf(b, sizeof(b), "%s", kestrel_ui::channel_auto_text(now_page).c_str());
         txt_fit(b, 2.2f, 1.3f * uis, 1.5f * uis, col, head_r - 2.2f);
     } else if (n > 0) {
         const int ci = order[cur - kPre];
@@ -361,7 +280,7 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
     auto Yd = [&](float dbm) { float k = (dbm + 100.0f) / 40.0f; k = std::max(0.0f, std::min(1.0f, k)); return yB - k * (yB - yT); };
     if (n <= 0) txt("SCANNING", (x0 + x1) * 0.5f, (yT + yB) * 0.5f - 1.0f * uis, 2.0f * uis, T.quiet, 1);
 
-    // Slots: AUTO, AUTO HOP, then each band of channels, a gap between bands (a jump of
+    // Slots: AUTO, then each band of channels, a gap between bands (a jump of
     // more than 100 MHz starts a new one).
     int band_of[64], nb = 0, band_lo[8], band_hi[8];
     for (int r = 0; r < n; r++) {
@@ -371,16 +290,15 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
         band_of[r] = nb - 1;
         band_hi[nb - 1] = r;
     }
-    const float gap = 1.4f, pre_gap = 1.0f;   // pre_gap: between AUTO and HOP, so their names do not run together
-    const float units = (float)kPre + pre_gap + (float)n + gap * (float)std::max(nb, 1);
+    const float gap = 1.4f;
+    const float units = (float)kPre + (float)n + gap * (float)std::max(nb, 1);
     const float sw = (x1 - x0) / units, bwid = sw * 0.62f;
-    auto slot_x = [&](int pos) {   // pos 0: AUTO, 1: AUTO HOP, r + kPre: the r-th channel
+    auto slot_x = [&](int pos) {   // pos 0: AUTO, r + kPre: the r-th channel
         if (pos < kPre || n <= 0) {
-            const float p = (float)std::max(0, std::min(pos, kPre - 1));
-            return x0 + (p * (1.0f + pre_gap) + 0.5f) * sw;
+            return x0 + 0.5f * sw;
         }
         const int r = std::min(pos - kPre, n - 1);
-        return x0 + ((float)kPre + pre_gap + gap * (float)(band_of[r] + 1) + (float)r + 0.5f) * sw;
+        return x0 + ((float)kPre + gap * (float)(band_of[r] + 1) + (float)r + 0.5f) * sw;
     };
     // Between slots, for what glides: across a band's gap too.
     auto slot_xf = [&](float pos) {
@@ -423,13 +341,14 @@ bool OSD::draw_channel_band(int W, int H, float band_x, float band_y, float band
         }
     }
 
-    // AUTO and AUTO HOP: striped slots of their own, greyed out where not offered.
-    for (int k = 0; k < kPre; k++) {
-        const float ax = slot_x(k);
-        const bool on = mode == k;
+    // AUTO: a striped slot of its own, lit while AUTO or AUTO HOP is in
+    // force, greyed out where not offered.
+    {
+        const float ax = slot_x(0);
+        const bool on = mode >= 0;
         px_hatch(X(ax - bwid * 0.5f), Y(yT), bwid * c, (yB - yT) * c,
                  on ? T.text : T.quiet, on ? 0.45f : auto_n ? 0.2f : 0.08f, 0.6f * c, 0.25f * c);
-        txt(k == 0 ? "AUTO" : "HOP", ax, yB + 0.7f * uis, 0.85f * uis, on ? T.text : T.quiet, 1, auto_n ? 1.0f : 0.5f);
+        txt("AUTO", ax, yB + 0.7f * uis, 0.85f * uis, on ? T.text : T.quiet, 1, auto_n ? 1.0f : 0.5f);
     }
     // The bars, from their glided levels.
     for (int r = 0; r < n; r++) {

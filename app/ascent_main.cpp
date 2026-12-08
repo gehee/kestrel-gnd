@@ -13,7 +13,7 @@
 #include "platform/native_panel.hpp"
 #include "platform/supply.hpp"
 #include "platform/battery_alarm.hpp"
-#include "ui/canopy.hpp"
+#include "ui/hud_battery.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
 #include "radio/ar8030_link.hpp"
@@ -513,7 +513,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 motion::Tricks::get().set_mode(static_cast<motion::Tricks::Mode>(value));
                 return std::string(value==0?"Trick Score off":value==1?"Trick Score: armed only":"Trick Score: armed or not");
             }
-            if (id=="channel") return channel_menu.apply(value,model.backend);
+            if (id=="channel" || id=="channel_hop") return channel_menu.apply(id,value,model.backend);
             return controls.apply(id,value,kestrel_ui::monotonic_us());
         };
         if (!o.settings_file.empty())
@@ -892,19 +892,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             {
                 const auto alarm_now = kestrel_ui::monotonic_us();
                 const auto& vrx = model.backend.vrx;
-                int vrx_level = -1;
-                float vrx_cell_v = 0.0f;
-                const int vrx_mv = vrx.voltage_mv;
-                if (vrx.local_fresh(alarm_now) && vrx_mv > 0) {
-                    const float volts = vrx_mv / 1000.0f;
-                    const int cells = model.battery_cells > 0 ? model.battery_cells : canopy::supply_cells(volts);
-                    if (cells > 0) {
-                        vrx_cell_v = volts / cells;
-                        vrx_level = canopy::cell_alert(vrx_cell_v, model.battery == 1);
-                    }
-                }
+                // The level the HUD colours RX SUPPLY by (ui/hud_battery.hpp).
+                const int vrx_mv = vrx.local_fresh(alarm_now) ? model.calibrated_voltage_mv() : 0;
+                const int vrx_level = kestrel_ui::supply_alert(vrx_mv, model.battery_cells, model.battery == 1);
                 const int vrx_trig = vrx_alarm.update(vrx_level, alarm_now);
-                if (vrx_trig > 0) printf("battery: VRX low %.2f V/cell level %d\n", vrx_cell_v, vrx_trig);
+                if (vrx_trig > 0) printf("battery: VRX low %.2f V level %d\n", vrx_mv / 1000.0f, vrx_trig);
 
                 const auto& flt = model.backend.flight;
                 const bool flight_fresh = flt.stamp_us && (alarm_now <= flt.stamp_us || alarm_now - flt.stamp_us < 2000000);

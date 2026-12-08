@@ -119,20 +119,6 @@ void OSD::handle_key(kestrel_ui::Key k) {
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
-    if (menu_open && lib_open_) {
-        lib_key(key);
-        render_requested = true;
-        hud_wake_.poke();
-        pthread_mutex_unlock(&osd_mutex);
-        return;
-    }
-    if (menu_open && menu_scan_open) {
-        chan_key(key);
-        render_requested = true;
-        hud_wake_.poke();
-        pthread_mutex_unlock(&osd_mutex);
-        return;
-    }
     // Back on the live picture: the next frame copies the screen, then opens
     // the gallery on it (gallery_capture_frame).
     if ((key == kKeyBack || key == 27) && !menu_open) {
@@ -154,7 +140,10 @@ void OSD::handle_key(kestrel_ui::Key k) {
     ui_from_osd();
     ui_update(now);
     ui_key(k);
-    ui_ctl_.tick(now);
+    // Ticked at the time ui_key's own update stamped the link with, not the
+    // earlier `now`: a stamp newer than the tick's time reads as no link,
+    // and the tick then sends VIDEO back to RADIO under the cursor.
+    ui_ctl_.tick(kestrel_ui::monotonic_us());
     ui_to_osd();
 
     render_requested = true;

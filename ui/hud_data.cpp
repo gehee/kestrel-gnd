@@ -62,17 +62,18 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     }
     left.state_opacity = 1;
     if (fresh && f.have_cell_v) {
-        left.upper_level = std::clamp((f.cell_v - 3.3f) / 0.9f, 0.0f, 1.0f);
-        left.lower_level = cell_avg_ > 0 ? std::clamp((cell_avg_ - f.cell_v) / 0.5f, 0.0f, 1.0f) : 0.0f;
+        left.upper_level = cell_level(f.cell_v);
+        left.lower_level = sag_.level(f.cell_v);
     }
-    const int batt_alert = (m.hud_warnings && m.hud_style != "vector" && fresh) ? std::clamp(f.batt_alert, 0, 2) : 0;
+    // CANOPY+WARNINGS (ui/hud_battery.hpp); the vector HUD has no canopy to warn on.
+    const int batt_alert = pack_alert(m.hud_warnings && m.hud_style != "vector", fresh, f.batt_alert);
     if (batt_alert > 0) {
         left.primary_alert = batt_alert;
         left.upper_alert = batt_alert;
-        left.primary_blink_dim = (batt_alert == 2) && (((now / 200000ULL) % 2ULL) == 1ULL);
-        if (f.have_cell_v) left.upper_level = std::max(0.12f, left.upper_level);
-        if (left.state.empty() || ((now / 1200000ULL) % 2ULL) == 1ULL) {
-            left.state = (batt_alert == 2) ? "LAND NOW" : "LOW BATT";
+        left.primary_blink_dim = pack_blink_dim(batt_alert, now);
+        if (f.have_cell_v) left.upper_level = std::max(kWarnedCellLevel, left.upper_level);
+        if (const char* warning = pack_warning(batt_alert, !left.state.empty(), now)) {
+            left.state = warning;
             left.state_alert = batt_alert;
         }
     }
@@ -94,12 +95,8 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     // Local hardware readings may be absent independently of the RF link.
     const int v_mv = m.calibrated_voltage_mv();
     left.detail2_tail = t.local_fresh(now) && v_mv > 0 ? "   " + number(v_mv / 1000.0f, "%.1fV") : std::string();
-    if (t.local_fresh(now) && v_mv > 0) {
-        // The pack the user set (Battery Type, Battery Cells), else the cells inferred.
-        const float volts = v_mv / 1000.0f;
-        const int cells = m.battery_cells > 0 ? m.battery_cells : canopy::supply_cells(volts);
-        left.supply_alert = canopy::cell_alert(volts / cells, m.battery == 1);
-    }
+    // The pack the user set (Battery Type, Battery Cells), else the cells inferred.
+    if (t.local_fresh(now)) left.supply_alert = std::max(0, supply_alert(v_mv, m.battery_cells, m.battery == 1));
     const auto rc = m.rc_signal(now);
     right.upper_label = rc.label(); right.upper_level = rc.level(); right.lower_label = "VIDEO";
     if (fresh && f.have_speed) { right.primary = number(f.speed_kmh, "%.0f"); right.primary_unit = "km/h"; }

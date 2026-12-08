@@ -16,6 +16,8 @@
 #include "dvr/dvr.hpp"
 #include "hud/osd.hpp"
 #include "platform/native_panel.hpp"
+#include "ui/clock.hpp"
+#include "ui/keys.hpp"
 #include "ui/model.hpp"
 #include "system/gnd/radio.hpp"
 // After the OSD: <linux/input.h> defines KEY_UP and the like as macros,
@@ -105,7 +107,10 @@ void* kb_thread_func(void* arg) {
     if (stdin_is_tty) set_terminal_mode(1);
 
     InputReader input_reader;
-    std::vector<unsigned char> esc_buf;
+    // The terminal's keys and the input devices', as every receiver reads
+    // them (ui/keys.hpp).
+    kestrel_ui::TerminalDecoder terminal;
+    const kestrel_ui::KeySink to_osd = [osd](kestrel_ui::Key k, bool) { osd->handle_key(k); };
     int rescan_tick = 0;
 
     while (!signal_stop) {
@@ -137,45 +142,15 @@ void* kb_thread_func(void* arg) {
         int ret = poll(pfds.data(), pfds.size(), 100); // 100ms timeout
         if (ret < 0 && errno == EINTR) continue;
         if (ret <= 0) {
-            if (!esc_buf.empty()) {
-                for (auto c : esc_buf) osd->handle_key(c);
-                esc_buf.clear();
-            }
+            terminal.expire(kestrel_ui::monotonic_us(), to_osd);   // a lone Esc: Back
             continue;
         }
 
         // 1. Check STDIN (Normal terminal)
         if (stdin_idx >= 0 && (pfds[stdin_idx].revents & POLLIN)) {
-            unsigned char buf[16];
-            int n = read(STDIN_FILENO, buf, sizeof(buf));
-            if (n > 0) {
-                for (int i = 0; i < n; i++) {
-                    unsigned char c = buf[i];
-                    if (!esc_buf.empty() || c == 27) {
-                        esc_buf.push_back(c);
-                        if (esc_buf.size() >= 3) {
-                            if (esc_buf[0] == 27 && esc_buf[1] == 91) {
-                                int code = esc_buf[2];
-                                if (code == 65) osd->handle_key(0x101); // Up
-                                else if (code == 66) osd->handle_key(0x102); // Down
-                                else if (code == 67) osd->handle_key(0x103); // Right
-                                else if (code == 68) osd->handle_key(0x104); // Left
-                                else osd->handle_key(code);
-                            } else {
-                                // Not an arrow sequence we recognize, flush buffer
-                                for (auto b : esc_buf) osd->handle_key(b);
-                            }
-                            esc_buf.clear();
-                        } else if (esc_buf.size() == 2 && esc_buf[1] != 91) {
-                            // Sequence like Alt+Key, flush
-                            for (auto b : esc_buf) osd->handle_key(b);
-                            esc_buf.clear();
-                        }
-                    } else {
-                        osd->handle_key(c);
-                    }
-                }
-            }
+            char buf[16];
+            const int n = read(STDIN_FILENO, buf, sizeof(buf));
+            if (n > 0) terminal.feed(buf, (size_t)n, kestrel_ui::monotonic_us(), to_osd);
         }
 
         // 2. Check Evdev devices (Raw USB Keyboard/HID, even if service)
@@ -214,25 +189,12 @@ void* kb_thread_func(void* arg) {
                             if (osd) osd->signal_render(prof::kWakeInput);
                             continue;
                         }
-                        int key = 0;
-                        switch (ev.code) {
-                            case KEY_UP: key = 0x101; break;
-                            case KEY_DOWN: key = 0x102; break;
-                            case KEY_RIGHT: key = 0x103; break;
-                            case KEY_LEFT: key = 0x104; break;
-                            case KEY_ENTER: key = 13; break;
-                            case KEY_ESC: key = OSD::kKeyBack; break; // Esc is the Back button
-                            case KEY_M: key = 'm'; break;
-                            case KEY_W: key = 'w'; break;
-                            case KEY_S: key = 's'; break;
-                            case KEY_A: key = 'a'; break;
-                            case KEY_D: key = 'd'; break;
-                            case KEY_G: key = 'g'; break;
-                            case KEY_TAB: key = 9; break;
-                            case KEY_BACKSPACE: key = 8; break;
-                        }
-                        if (key != 0) {
-                            printf("[main-evdev] Handling key: 0x%x\n", key);
+                        // The adc-keys node's other labels (menu, back) are
+                        // not this goggle's keys: never taken for them.
+                        if (ev.code == KEY_MENU || ev.code == KEY_BACK) continue;
+                        kestrel_ui::Key key;
+                        if (kestrel_ui::evdev_key(ev.code, key)) {
+                            printf("[main-evdev] Handling key %d\n", ev.code);
                             fflush(stdout);
                             osd->handle_key(key);
                         }

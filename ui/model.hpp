@@ -2,6 +2,7 @@
 #include "ui/canopy.hpp"
 #include "ui/backend_state.hpp"
 #include "ui/hud_data.hpp"
+#include "ui/hud_battery.hpp"
 #include "ui/clock.hpp"
 #include "ui/menu_caps.hpp"
 #include "system/gnd/link_range.hpp"
@@ -96,7 +97,10 @@ public:
     bool library_open = false;
     int library_selected = 0;
     uint64_t library_since_us = 0;
+    // The channel page's cursor: a channel's MHz, or kChannelAuto.
+    static constexpr int kChannelAuto = 0;
     int channel_mhz = 0;
+    uint64_t channel_refused_us = 0;   // AUTO asked for where not offered (said for 3 s)
     int gallery_selected=0;
     std::string gallery_action_name; // pinned when REC opens the actions menu
     RecordingAction gallery_action = RecordingAction::Export;
@@ -133,7 +137,7 @@ public:
     bool simulated = false;
     std::string hud_style = "canopy";
     canopy::LinkVisual visual;
-    int calibrated_voltage_mv() const { return backend.vrx.voltage_mv > 0 ? std::max(0, backend.vrx.voltage_mv + voltage_offset_mv) : 0; }
+    int calibrated_voltage_mv() const { return supply_calibrated_mv(backend.vrx.voltage_mv, voltage_offset_mv); }
     UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings}; }
     std::string clock_text(std::time_t wall_time, uint64_t now) const;
     void set_preferences(const UiPreferences& p);

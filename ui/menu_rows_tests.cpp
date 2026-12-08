@@ -43,14 +43,14 @@ int main() {
     try {
         HudCaps vrx;
         vrx.styles = canopy_arena_styles();
-        vrx.link_edge_warning = true;
+        vrx.link_edge_warning = vrx.receiver_battery = true;
         UiPreferences p;
         p.hud = 1;
         auto rows = hud_rows(p, vrx);
-        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, "
-                             "Trick Library, Debug Info, Link Edge Warning",
+        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Battery Type, Battery Cells, Voltage Offset, "
+                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug Info, Link Edge Warning",
               "The VRX Pro's HUD tab, in its order: " + names(rows));
-        check(find(rows, "hud")->options == std::vector<std::string>{"OFF", "CANOPY", "ARENA", "ARENA FULL"},
+        check(find(rows, "hud")->options == std::vector<std::string>{"OFF", "CANOPY", "CANOPY+WARNINGS", "ARENA", "ARENA FULL"},
               "The VRX Pro's styles");
         check(find(rows, "trick_mode")->external && find(rows, "trick_library")->external,
               "The trick rows are the receiver's own");
@@ -71,7 +71,10 @@ int main() {
         check(find(rows, "voltage_offset")->value == "0.00 (12.00V)", "Voltage Offset shows the reading it gives");
         UiPreferences w = p;
         check(set_hud_choice(w, "hud", 2, ar) && w.hud == 1 && w.hud_warnings, "CANOPY+WARNINGS: the canopy, warnings on");
-        check(hud_choice(w, "hud", vrx) == 1, "Where there are no warnings to choose, it is the canopy");
+        check(hud_choice(w, "hud", vrx) == 2, "The VRX Pro has CANOPY+WARNINGS too");
+        HudCaps plain;
+        plain.styles = {{"OFF", 0, false, false}, {"CANOPY", 1, false, true}};
+        check(hud_choice(w, "hud", plain) == 1, "Where there are no warnings to choose, it is the canopy");
         walk(p, ar, "AR9311");
 
         HudCaps vec = ar;
@@ -144,7 +147,7 @@ int main() {
         radio.analog = true;
         check(names(radio_rows(radio)) == "Analog Receiver, Bind, VRX Radio Firmware", "Analog Receiver first, linked or not");
         radio.analog = false; radio.linked = true; radio.max_mcs = radio.link_profile = radio.open8030 = true;
-        check(names(radio_rows(radio)) == "Channel, TX Power Mode, TX Power, Max MCS, Max Bandwidth, VRX Radio Firmware, "
+        check(names(radio_rows(radio)) == "Channel, Channel Hop, TX Power Mode, TX Power, Max MCS, Max Bandwidth, VRX Radio Firmware, "
                                           "Link Profile, Auto Standby", "RADIO linked on Open8030");
         check(find(radio_rows(radio), "max_bw")->help.find("no restart") != std::string::npos, "Max Bandwidth's help on Open8030");
         radio.max_mcs = radio.link_profile = radio.open8030 = false; radio.channel = false;

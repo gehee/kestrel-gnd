@@ -54,19 +54,8 @@ void Controller::tick(uint64_t now) {
     }
     m.visual = canopy::link_visual(m.backend.vrx.link_valid(now), now, previous_, up_, down_);
     const auto& f = m.backend.flight;
-    if (!m.backend.vrx.link_valid(now)) {
-        cell_avg_ = 0;
-        cell_avg_us_ = 0;
-    } else if (f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v && f.cell_v > 2.5f) {
-        if (cell_avg_us_ == 0 || now < cell_avg_us_ || (now - cell_avg_us_) >= 5000000ULL) {
-            cell_avg_ = f.cell_v;
-        } else {
-            const float dt = float(now - cell_avg_us_) * 1e-6f;
-            const float alpha = 1.0f - std::exp(-dt / 10.0f);
-            cell_avg_ += alpha * (f.cell_v - cell_avg_);
-        }
-        cell_avg_us_ = now;
-    }
+    sag_.update(now, m.backend.vrx.link_valid(now),
+                f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v, f.cell_v);
     if (m.menu_open) {
         if (m.side == 1 && m.tab == 0 && !m.backend.vrx.link_valid(now)) {
             if (m.stage == MenuStage::Edit) cancel_edit();
@@ -229,23 +218,36 @@ void Controller::key(Key key, bool repeat) {
         return;
     }
     if (m.channel_open) {
+        // RADIO > Channel's page, as the VRX Pro's always took its keys: the
+        // cursor walks AUTO, then the channels by frequency; Up
+        // goes to the quietest the pilot may use (any, without rules),
+        // Down to the link's; OK acts at once, and on what is already in
+        // force does nothing.
         const auto& scan=m.backend.channels;
         if(key==Key::Back || key==Key::Menu) {m.channel_open=false; m.feedback.clear(); return;}
-        std::vector<int> choices{0};
+        std::vector<int> choices{Model::kChannelAuto};
         for(const auto& c:scan.readings) choices.push_back(c.mhz);
         auto at=std::find(choices.begin(),choices.end(),m.channel_mhz);
         int index=at==choices.end()?0:int(at-choices.begin());
         if(key==Key::Left || key==Key::Right) {
             index=std::clamp(index+(key==Key::Left?-1:1),0,int(choices.size())-1);
             m.channel_mhz=choices[index]; m.feedback.clear();
-        } else if(key==Key::Down) {m.channel_mhz=scan.current_mhz; m.feedback.clear();}
-        else if(key==Key::Up) {
+        } else if(key==Key::Down) {
+            for(const auto& c:scan.readings) if(c.mhz==scan.current_mhz) m.channel_mhz=c.mhz;
+            m.feedback.clear();
+        } else if(key==Key::Up) {
             const ChannelReading* best=nullptr;
             for(int pass=0;pass<2 && !best;++pass) for(const auto& c:scan.readings)
-                if((pass || c.permitted) && (!best || c.peak_dbm<best->peak_dbm)) best=&c;
+                if(c.peak_dbm!=0 && (pass || c.permitted) && (!best || c.peak_dbm<best->peak_dbm)) best=&c;
             if(best) m.channel_mhz=best->mhz;
             m.feedback.clear();
         } else if(key==Key::Enter) {
+            if(m.channel_mhz<=0) {
+                // Not offered (no country, or nothing allowed there): said on
+                // the page, in the danger colour, for 3 s.
+                if(!scan.auto_channels) {m.channel_refused_us=monotonic_us(); m.feedback.clear(); return;}
+                if(scan.mode>=0) return;   // AUTO, or AUTO HOP (RADIO > Channel Hop), already
+            } else if(m.channel_mhz==scan.current_mhz && scan.mode<0) return;   // already fixed there
             try {
                 if(!apply_receiver) throw std::runtime_error("Receiver controls are not connected");
                 m.feedback=apply_receiver("channel",m.channel_mhz);
@@ -355,7 +357,10 @@ void Controller::key(Key key, bool repeat) {
             return;
         }
         if(menu[m.selected].id=="channel") {
-            m.channel_open=true; m.channel_mhz=m.backend.channels.automatic?0:m.backend.channels.current_mhz; return;
+            // On the link's channel, as the VRX Pro opens it (AUTO when it is not listed).
+            m.channel_open=true; m.channel_refused_us=0; m.channel_mhz=Model::kChannelAuto;
+            for(const auto& c:m.backend.channels.readings) if(c.mhz==m.backend.channels.current_mhz) m.channel_mhz=c.mhz;
+            return;
         }
         try {
             if (!apply_receiver) throw std::runtime_error("Receiver controls are not connected");

@@ -139,8 +139,8 @@ void HudView::panel(lv_layer_t* layer, bool left) {
         x += text_.design_advance(p.secondary_unit, canopy::kTextSmall);
         text_.panel(layer, p.secondary, false, x, baseline(canopy::kTextUnit), canopy::kTextUnit, true, th.text, content * .82f);
     }
-    constexpr float amber[] = {1, .72f, .15f}, red[] = {1, .30f, .25f};
-    auto alert_color = [&](int alert, const float* normal) { return alert == 2 ? red : alert == 1 ? amber : normal; };
+    const float* red = canopy::kAlertRed;
+    auto alert_color = [&](int alert, const float* normal) { return canopy::alert_rgb(alert, normal); };
     if (left && !p.recording.empty()) {
         const auto at = canopy::project(width_, height_, true, 14, 440);
         const int size = std::max(4, height_ / 120);

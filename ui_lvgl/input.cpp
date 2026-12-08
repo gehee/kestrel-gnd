@@ -42,44 +42,6 @@ void prepare_control_path(const std::string& path) {
         throw std::runtime_error("Cannot remove stale owned control socket");
 }
 }
-void TerminalDecoder::feed(const char* data, size_t size, uint64_t now, const KeySink& sink) {
-    for (size_t i = 0; i < size; ++i) {
-        const unsigned char c = data[i];
-        if (last_cr_ && c == '\n') { last_cr_ = false; continue; }
-        last_cr_ = c == '\r';
-        if (!escape_.empty()) {
-            if (escape_.size() == 1 && (c == '[' || c == 'O')) { escape_ += char(c); continue; }
-            if (escape_.size() > 1) {
-                if ((c >= '0' && c <= '9') || c == ';') {
-                    if (escape_.size() < 16) escape_ += char(c);
-                    else escape_.clear();
-                    continue;
-                }
-                if (c == 'A') sink(Key::Up, false);
-                if (c == 'B') sink(Key::Down, false);
-                if (c == 'C') sink(Key::Right, false);
-                if (c == 'D') sink(Key::Left, false);
-                escape_.clear(); continue;
-            }
-            sink(Key::Back, false); escape_.clear();
-        }
-        if (c == 27) { escape_ = "\x1b"; escape_at_ = now; }
-        else if (c == 'm' || c == 'M') sink(Key::Menu, false);
-        else if (c == 'w' || c == 'W') sink(Key::Up, false);
-        else if (c == 's' || c == 'S') sink(Key::Down, false);
-        else if (c == 'a' || c == 'A') sink(Key::Left, false);
-        else if (c == 'd' || c == 'D' || c == '\t') sink(Key::Right, false);
-        else if (c == '\n' || c == '\r') sink(Key::Enter, false);
-        else if (c == 8 || c == 127) sink(Key::Back, false);
-        else if (c == 'q' || c == 'Q') sink(Key::Quit, false);
-    }
-}
-void TerminalDecoder::expire(uint64_t now, const KeySink& sink) {
-    if (!escape_.empty() && now >= escape_at_ && now - escape_at_ > 150000) {
-        if (escape_.size() == 1) sink(Key::Back, false);
-        escape_.clear();
-    }
-}
 bool stock_key(const uint8_t* packet, size_t size, Key& key, bool& repeat) {
     // GlassesUI KeyThread reads [source, key ID, event] from loopback :6222.
     // Only normalized menu keys from source 0x40 are admitted. Long/debug,
@@ -159,18 +121,7 @@ void Input::poll(Controller& controller, uint64_t now) {
     for (int count = 0; evdev_ >= 0 && count < 32 && read(evdev_, &event, sizeof(event)) == sizeof(event); ++count) {
         if (event.type != EV_KEY || event.value < 1 || event.value > 2) continue;
         Key key;
-        switch (event.code) {
-            case KEY_UP: key = Key::Up; break;
-            case KEY_DOWN: key = Key::Down; break;
-            case KEY_LEFT: key = Key::Left; break;
-            case KEY_RIGHT: case KEY_TAB: key = Key::Right; break;
-            case KEY_ENTER: case KEY_KPENTER: key = Key::Enter; break;
-            case KEY_ESC: case KEY_BACK: case KEY_BACKSPACE: key = Key::Back; break;
-            case KEY_M: case KEY_MENU: key = Key::Menu; break;
-            case KEY_Q: key = Key::Quit; break;
-            case KEY_RECORD: key = Key::Record; break;
-            default: continue;
-        }
+        if (!evdev_key(event.code, key)) continue;
         controller.key(key, event.value == 2);
     }
     for (int count = 0; udp_ >= 0 && count < 8; ++count) {
