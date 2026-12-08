@@ -16,16 +16,17 @@ void stop(int) { stopped = 1; }
 }
 int main(int argc, char** argv) {
     try {
-        int ipc = -1, width = 0, height = 0; std::string assets;
+        int ipc = -1, width = 0, height = 0, scale = 10; std::string assets;
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i]; if (++i == argc) throw std::runtime_error("Missing HUD option");
             if (key == "--ipc-fd") ipc = std::stoi(argv[i]);
             else if (key == "--width") width = std::stoi(argv[i]);
             else if (key == "--height") height = std::stoi(argv[i]);
             else if (key == "--assets") assets = argv[i];
+            else if (key == "--scale") scale = std::stoi(argv[i]);
             else throw std::runtime_error("Unknown HUD option");
         }
-        if (ipc < 0 || width < 640 || width > 4096 || height < 360 || height > 2160 || assets.empty())
+        if (ipc < 0 || width < 640 || width > 4096 || height < 360 || height > 2160 || assets.empty() || scale < 5 || scale > 20)
             throw std::runtime_error("Invalid HUD setup arguments");
         std::setvbuf(stdout, nullptr, _IOLBF, 0);
         struct sigaction action{}; action.sa_handler = stop; sigemptyset(&action.sa_mask);
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
                 #else
                 constexpr auto style = kestrel_ui::HudStyle::Canopy;
                 #endif
-                auto renderer = kestrel_ui::make_hud_renderer(style, width, height, assets);
+                auto renderer = kestrel_ui::make_hud_renderer(style, width, height, assets, scale);
                 auto& view = *renderer;
                 using namespace kestrel_ui::hud_ipc;
                 while (!stopped && !send(ipc, Type::Hello, 0, encode(view.layout()))) { pollfd p{ipc, POLLOUT, 0}; ::poll(&p, 1, 100); }

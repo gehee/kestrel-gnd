@@ -2,6 +2,7 @@
 
 #include "ui/hud_theme.hpp"
 #include "font_atlas.hpp"
+#include "canopy_wedge.hpp"
 #include "input.hpp"
 #include "ui/preferences.hpp"
 #include "ui/frame_cadence.hpp"
@@ -547,6 +548,57 @@ int main(int argc, char** argv) {
             m.show_hud=true;
             h=c.hud_data(now+67000000);
             check(h.panels[1].secondary.empty() && h.panels[1].detail1.find("mW")==std::string::npos && h.panels[1].detail2.find("ms")==std::string::npos,"Expired readings are not displayed as current");
+        }
+        {
+            // DISPLAY > UI Scaling: the canopy wings grow and shrink as a whole,
+            // as on the VRX Pro (canopy_frame's s), anchored at the screen's
+            // edges and bottom. The renderer's regions hold all of each panel,
+            // stay in their half of the screen, and never collapse.
+            for (auto [w, h] : {std::pair{1920, 1080}, std::pair{1280, 720}}) {
+                int previous_height[2] = {0, 0}, previous_width[2] = {0, 0}, height_at_1x[2] = {0, 0};
+                for (int tenths = 5; tenths <= 20; ++tenths) {
+                    const float s = tenths / 10.0f;
+                    hud_ipc::Region r[2];
+                    for (int side = 0; side < 2; ++side) {
+                        const bool left = side == 0;
+                        r[side] = canopy_wing_region(w, h, left, s);
+                        const auto& g = r[side];
+                        check(g.x + g.width <= uint32_t(w) && g.y + g.height == uint32_t(h), "Wing region stays on screen, down to its bottom");
+                        check(left ? g.x == 0 && g.x + g.width <= uint32_t(w / 2) : g.x >= uint32_t(w / 2) && g.x + g.width == uint32_t(w),
+                              "Wing region stays in its half, anchored at its edge");
+                        check(g.width >= uint32_t(w / 8) && g.height >= uint32_t(h / 8), "Wing region does not collapse at 0.5x");
+                        check(int(g.height) >= previous_height[side] && int(g.width) >= previous_width[side], "Wing region grows with the scale");
+                        previous_height[side] = int(g.height); previous_width[side] = int(g.width);
+                        if (tenths == 10) height_at_1x[side] = int(g.height);
+                        auto inside = [&](float x, float y) {
+                            const auto p = canopy::project(w, h, left, x, y, s);
+                            const float px = std::clamp(p.x, 0.0f, float(w - 1));
+                            return px >= g.x && px < g.x + g.width && p.y >= g.y && p.y < h + 1;
+                        };
+                        // The rules' ends, the tracks' ends, the REC label's top, the wedge's tip.
+                        for (auto [x, y] : {std::pair{252.0f, 456.0f}, {252.0f, 596.0f}, {271.0f, 516.0f}, {271.0f, 534.0f},
+                                            {14.0f, 427.0f}, {200.0f, 427.0f}, {300.0f, 526.0f}, {-canopy::kBleed, 590.0f}})
+                            check(inside(x, y), "Wing region holds the whole panel at every scale");
+                        if (tenths % 5) continue;  // baking every scale is slow; 0.5x, 1.0x, 1.5x, 2.0x
+                        const auto wedge = bake_wedge(w, h, left, s);
+                        check(wedge.width > 0 && wedge.height > 0 && wedge.alpha.size() == size_t(wedge.width) * wedge.height,
+                              "Wing ground bakes at every scale");
+                        check(wedge.x >= int(g.x) && wedge.x + wedge.width <= int(g.x + g.width) && wedge.y >= int(g.y) &&
+                              wedge.y + wedge.height <= h, "Wing ground lies inside its region");
+                    }
+                    check(r[0].x + r[0].width <= r[1].x, "Wing regions never overlap");
+                }
+                for (int side = 0; side < 2; ++side) {
+                    const float grown = float(previous_height[side]) / height_at_1x[side];
+                    check(grown > 1.7f && grown < 2.3f, "At 2.0x the wing is about twice as tall as at 1.0x");
+                }
+                const auto small = bake_wedge(w, h, true, 0.5f), normal = bake_wedge(w, h, true, 1), large = bake_wedge(w, h, true, 2);
+                check(small.height * 3 < normal.height * 2 && large.height * 2 > normal.height * 3 &&
+                      small.width < normal.width && large.width > normal.width, "The wing's ground scales in both axes");
+                const auto f1 = canopy::screen_frame(w, h, 1), f2 = canopy::screen_frame(w, h, 2);
+                check(std::abs(f2.U - 2 * f1.U) < 1e-6f && std::abs(f2.UX - 2 * f1.UX) < 1e-6f && f2.BY == f1.BY && f2.LX == f1.LX,
+                      "The scaled frame doubles rows and columns about the same edges and bottom");
+            }
         }
         std::puts("PASS: telemetry freshness, shared canopy/GLES geometry, projective rasterization, baked fonts and menus");
         return 0;

@@ -1,4 +1,5 @@
 #include "hud_view.hpp"
+#include "canopy_wedge.hpp"
 #include "ui/hud_theme.hpp"
 #include <cstring>
 #include <fstream>
@@ -21,16 +22,28 @@ void HudView::Asset::load(const std::string& path, int width, int height) {
     x = int(ox); y = int(oy); pixels.resize(size_t(w) * h);
     if (!in.read(reinterpret_cast<char*>(pixels.data()), pixels.size()) || in.peek() != std::char_traits<char>::eof())
         throw std::runtime_error("Invalid HUD asset length");
+    describe(int(w), int(h));
+}
+void HudView::Asset::bake(int width, int height, bool left, float s) {
+    auto m = bake_wedge(width, height, left, s);
+    if (m.alpha.empty()) throw std::runtime_error("HUD ground off screen");
+    x = m.x; y = m.y; pixels = std::move(m.alpha);
+    describe(m.width, m.height);
+}
+void HudView::Asset::describe(int w, int h) {
+    image = {};
     image.header.magic = LV_IMAGE_HEADER_MAGIC; image.header.cf = LV_COLOR_FORMAT_A8;
     image.header.w = w; image.header.h = h; image.header.stride = w;
     image.data_size = pixels.size(); image.data = pixels.data();
 }
-HudView::HudView(int w, int h, const std::string& assets)
-    : width_(w), height_(h), text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {
-    assets_[0].load(assets + "/canopy-left.kui", w, h); assets_[1].load(assets + "/canopy-right.kui", w, h);
+HudView::HudView(int w, int h, const std::string& assets, int scale)
+    : width_(w), height_(h), scale_(std::clamp(scale, 5, 20) / 10.0f), text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {
+    // The build bakes the 1.0x ground; any other scale bakes its own, once.
+    if (scale_ == 1) { assets_[0].load(assets + "/canopy-left.kui", w, h); assets_[1].load(assets + "/canopy-right.kui", w, h); }
+    else { assets_[0].bake(w, h, true, scale_); assets_[1].bake(w, h, false, scale_); }
+    text_.set_scale(scale_);
     layout_ = {uint32_t(w), uint32_t(h), {
-        {0, uint32_t(h * 3 / 5), uint32_t(w / 2), uint32_t(h - h * 3 / 5), hud_ipc::Role::LeftWing},
-        {uint32_t(w / 2), uint32_t(h * 3 / 5), uint32_t(w - w / 2), uint32_t(h - h * 3 / 5), hud_ipc::Role::RightWing},
+        canopy_wing_region(w, h, true, scale_), canopy_wing_region(w, h, false, scale_),
         {uint32_t(w / 4), uint32_t(h / 3), uint32_t(w / 2), uint32_t(h / 5), hud_ipc::Role::Status}}};
     layout_.validate();
     // An inactive LVGL screen keeps inline test rendering isolated from the
@@ -48,7 +61,9 @@ HudView::~HudView() { if (screen_) lv_obj_delete(screen_); }
 void HudView::render(const HudData& data, HudBuffer& buffer, uint32_t slot) {
     if (data.theme < 0 || data.theme >= hud_theme_count() || !(buffer.layout() == layout_))
         throw std::runtime_error("Invalid HUD theme or renderer buffer layout");
-    data_ = data; text_.begin_frame();text_.set_scale(data.text_scale/10.0f);
+    // The text keeps the renderer's scale, as its layout does: a frame of
+    // another scale is drawn at this one until the new renderer takes over.
+    data_ = data; text_.begin_frame();
     for (size_t i = 0; i < objects_.size(); ++i) {
         const auto& r = layout_.regions[i]; lv_draw_buf_t draw{};
         if (lv_draw_buf_init(&draw, r.width, r.height, LV_COLOR_FORMAT_ARGB8888, r.width * 4,
@@ -72,10 +87,10 @@ void HudView::track(lv_layer_t* layer, bool left, float start, float end, float 
     const int revealed = std::clamp(int(block * segments + 0.5f), 0, segments);
     for (int i = 0; i < std::min(segments, revealed); ++i) {
         const float factor = 1 - 0.32f * i / std::max(1, segments - 1), step = pitch * factor, width = step * 10 / 13;
-        const auto p0 = canopy::project(width_, height_, left, cursor, y - height * factor);
-        const auto p1 = canopy::project(width_, height_, left, cursor + width, y - height * factor);
-        const auto p2 = canopy::project(width_, height_, left, cursor + width, y);
-        const auto p3 = canopy::project(width_, height_, left, cursor, y);
+        const auto p0 = canopy::project(width_, height_, left, cursor, y - height * factor, scale_);
+        const auto p1 = canopy::project(width_, height_, left, cursor + width, y - height * factor, scale_);
+        const auto p2 = canopy::project(width_, height_, left, cursor + width, y, scale_);
+        const auto p3 = canopy::project(width_, height_, left, cursor, y, scale_);
         for (auto points : {std::array<canopy::Point, 3>{p0, p1, p2}, std::array<canopy::Point, 3>{p0, p2, p3}}) {
             lv_draw_triangle_dsc_t tri; lv_draw_triangle_dsc_init(&tri);
             for (int j = 0; j < 3; ++j) tri.p[j] = {int32_t(std::lround(points[j].x)), int32_t(std::lround(points[j].y))};
@@ -95,13 +110,14 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     image.opa = opacity(p.dim * p.shade);
     lv_area_t area{a.x, a.y, a.x + int(a.image.header.w) - 1, a.y + int(a.image.header.h) - 1};
     lv_draw_image(layer, &image, &area);
-    const auto frame = canopy::screen_frame(width_, height_);
+    const auto frame = canopy::screen_frame(width_, height_, scale_);
     const float content = p.dim * p.block * (left && !p.fresh ? 0.75f : 1.0f);
     auto digits_width = [&](std::string value, float size) {
         for (char& c : value) if (c >= '0' && c <= '9') c = '0';
         return text_.design_advance(value, size);
     };
-    auto baseline = [&](float size) { return 512 - (canopy::kTextBig - size) * 0.25f / frame.U; };
+    // Sizes are in world units at 1.0x; the frame's rows are at scale_.
+    auto baseline = [&](float size) { return 512 - (canopy::kTextBig - size) * scale_ * 0.25f / frame.U; };
     float state_x = left ? 60 : 150;
     auto theme_alert_color = [&](int alert, const float* normal) {
         return alert == 2 ? th.crit : alert == 1 ? th.warn : normal;
@@ -142,8 +158,8 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     const float* red = canopy::kAlertRed;
     auto alert_color = [&](int alert, const float* normal) { return canopy::alert_rgb(alert, normal); };
     if (left && !p.recording.empty()) {
-        const auto at = canopy::project(width_, height_, true, 14, 440);
-        const int size = std::max(4, height_ / 120);
+        const auto at = canopy::project(width_, height_, true, 14, 440, scale_);
+        const int size = std::max(2, int(std::lround(height_ / 120.0f * scale_)));
         lv_draw_rect_dsc_t square; lv_draw_rect_dsc_init(&square); square.bg_color = color(red);
         lv_area_t box{int(at.x), int(at.y)-size, int(at.x)+size-1, int(at.y)-1};
         lv_draw_rect(layer, &square, &box);
@@ -161,10 +177,10 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             if (!p.state.empty() && y == 456) spans = {{{x0, std::min(x1, state_x - 8)}, {std::max(x0, state_x + state_width + 10), x1}}};
             for (auto span : spans) {
                 if (span[1] <= span[0]) continue;
-                const auto a = canopy::project(width_, height_, left, span[0], y), b = canopy::project(width_, height_, left, span[1], y);
+                const auto a = canopy::project(width_, height_, left, span[0], y, scale_), b = canopy::project(width_, height_, left, span[1], y, scale_);
                 lv_draw_line_dsc_t line; lv_draw_line_dsc_init(&line);
                 line.p1 = {int32_t(std::lround(a.x)), int32_t(std::lround(a.y))}; line.p2 = {int32_t(std::lround(b.x)), int32_t(std::lround(b.y))};
-                line.width = p.picked ? std::max(2, height_ / 270) : std::max(1, height_ / 360);
+                line.width = p.picked ? std::max(2, int(std::lround(height_ / 270.0f * scale_))) : std::max(1, int(std::lround(height_ / 360.0f * scale_)));
                 line.color = color(p.picked || p.armed ? th.accent : rest);
                 const float taper = std::clamp((span[0] - 126) / 126, 0.0f, 1.0f);
                 line.opa = opacity((1 - taper * taper) * (p.picked ? 1.0f : 0.8f * p.rail_dim)); lv_draw_line(layer, &line);
@@ -181,7 +197,7 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     text_.panel(layer, p.lower_label, left, 14, 537, canopy::kTextLabel, !left, th.accent, content);
     track(layer, left, start, 271, 525, 9, 20, p.upper_level, upper_track_rgb, upper_alpha, p.block);
     track(layer, left, start, 271, 534, 4, left ? 20 : 7, p.lower_level, alert_color(p.lower_alert, th.accent), content, p.block);
-    if (!p.state.empty()) text_.panel(layer, p.state, left, state_x, 456 + canopy::kTextState / frame.U / 2,
+    if (!p.state.empty()) text_.panel(layer, p.state, left, state_x, 456 + canopy::kTextState * scale_ / frame.U / 2,
         canopy::kTextState, !left,
         p.state_alert ? theme_alert_color(p.state_alert, th.accent) : (left && p.armed ? th.accent : th.quiet),
         p.state_alert && p.primary_blink_dim ? content * 0.30f : (left ? content * p.state_opacity : p.state_opacity));

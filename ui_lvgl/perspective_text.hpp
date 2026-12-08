@@ -13,7 +13,11 @@ public:
     ~PerspectiveText();
     void begin_frame();
     float advance(const std::string& text) const { return font_.advance(text)*scale_; }
-    void set_scale(float scale) { scale_=scale; }
+    // The UI scale: canvas() text is drawn this much larger, and panel() text
+    // is laid out in the canopy frame at this scale (canopy::screen_frame),
+    // so a panel's type, rows and rules grow together.
+    void set_scale(float scale);
+    float scale() const { return scale_; }
     float canvas_advance(const std::string& text, float pixels) const;
     float design_advance(const std::string& text, float size) const;
     void panel(lv_layer_t* layer, const std::string& text, bool left, float x,
@@ -47,7 +51,7 @@ private:
     uint64_t frames_ = 0;
     FontAtlas font_;
     int width_, height_;
-    float scale_=1;
+    float scale_=1, column_=1;  // column_: one mockup column at scale_, screen units
     size_t bytes_ = 0;
     size_t budget_;
     lv_area_t* bounds_ = nullptr;

@@ -21,6 +21,12 @@ public:
     bool animating() const { return animating_; }
     uint64_t menu_snapshots() const { return menu_snapshot_count_; }
     bool betaflight_available() const { return bf_atlas_.available(); }
+    // DISPLAY > UI Scaling, as the VRX Pro's draw_canopy_ui takes it: one
+    // unit, a 1080p pixel times the scale, that every flat size is drawn in.
+    float unit() const { return height_ / 1080.0f * ui_scale_; }
+    float ui_scale() const { return ui_scale_; }
+    // The picker labels' band, at the scale: they sit over the blades.
+    lv_area_t picker_band() const;
 private:
     const Controller& controller_;
     const Model& model_;
@@ -152,6 +158,13 @@ private:
     void draw_picker(lv_layer_t* layer);
     void draw_channel(lv_layer_t* layer);
     void draw_status(lv_layer_t* layer);
+    float ui_scale_ = 1;
+    int applied_scale_ = 0;
+    // Moves and sizes the objects whose extent follows the scale, and
+    // repaints the screen once, when UI Scaling changes.
+    void apply_scale();
+    // px, or smaller where text would be wider than width.
+    float fit(const std::string& text, float px, float width) const;
     void draw_gallery(lv_layer_t* layer);
     void prepare_menu_snapshot();
     void drop_menu_snapshot();

@@ -80,6 +80,9 @@ template <class F> void split(const lv_area_t& r, const lv_area_t* areas, int n,
         }
     }
 }
+// The picker's labels over the blades: the state line, then the tab names.
+constexpr const char* picker_labels[2][2] = {{"<  GROUND UNIT", "HUD   DISPLAY   DVR   SYSTEM"},
+                                             {"AIR UNIT  >", "VIDEO   RADIO   SERIAL   INFO"}};
 void rect(lv_layer_t* layer, int x, int y, int w, int h, const float* rgb, float alpha, int border = 0) {
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
@@ -122,10 +125,9 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     }
     picker_ = lv_obj_create(screen_);
     lv_obj_remove_style_all(picker_);
-    lv_obj_set_pos(picker_, 0, h * 58 / 100);
-    // Only the two label rows live here. Hiding a full-height picker used to
-    // invalidate/redraw both complete HUD wings at every open/fold keyframe.
-    lv_obj_set_size(picker_, w, h * 74 / 100 - h * 58 / 100);
+    // Only the two label rows live here (picker_band). Hiding a full-height
+    // picker used to invalidate/redraw both complete HUD wings at every
+    // open/fold keyframe. Placed, as the others below, by apply_scale().
     lv_obj_remove_flag(picker_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(picker_, draw_event, LV_EVENT_DRAW_MAIN, this);
     lv_obj_add_flag(picker_, LV_OBJ_FLAG_HIDDEN);
@@ -138,8 +140,6 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     sync_hud_objects();
     channel_=lv_obj_create(screen_);
     lv_obj_remove_style_all(channel_);
-    lv_obj_set_pos(channel_,0,h*62/100);
-    lv_obj_set_size(channel_,w,h-h*62/100);
     lv_obj_remove_flag(channel_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(channel_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_add_flag(channel_,LV_OBJ_FLAG_HIDDEN);
@@ -147,15 +147,11 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     // artwork, where the artwork used to bake "Ready".
     status_=lv_obj_create(screen_);
     lv_obj_remove_style_all(status_);
-    lv_obj_set_pos(status_,0,int(h*0.80f));
-    lv_obj_set_size(status_,w,int(h*0.14f));
     lv_obj_remove_flag(status_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(status_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_add_flag(status_,LV_OBJ_FLAG_HIDDEN);
     clock_=lv_obj_create(screen_);
     lv_obj_remove_style_all(clock_);
-    lv_obj_set_pos(clock_,w/3,0);
-    lv_obj_set_size(clock_,w/3,h/12);
     lv_obj_remove_flag(clock_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(clock_,draw_event,LV_EVENT_DRAW_MAIN,this);
     bf_object_=lv_obj_create(screen_);lv_obj_remove_style_all(bf_object_);
@@ -163,7 +159,6 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_add_event_cb(bf_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_move_to_index(bf_object_,1);
     debug_object_=lv_obj_create(screen_);lv_obj_remove_style_all(debug_object_);
-    lv_obj_set_pos(debug_object_,w*2/3,h-h/30);lv_obj_set_size(debug_object_,w/3,h/30);
     lv_obj_remove_flag(debug_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(debug_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     // The freestyle tricks: over the HUD and the menu (hidden while it is open), under the gallery.
@@ -182,13 +177,61 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_add_flag(gallery_,LV_OBJ_FLAG_HIDDEN);
     // Above everything, in the top right corner the blade never reaches.
     fps_object_=lv_obj_create(screen_);lv_obj_remove_style_all(fps_object_);
-    lv_obj_set_pos(fps_object_,w*3/4,0);lv_obj_set_size(fps_object_,w-w*3/4,h/20);
     lv_obj_remove_flag(fps_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(fps_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     capture_screen_=lv_obj_create(nullptr);lv_obj_remove_style_all(capture_screen_);
     menu_capture_=lv_obj_create(capture_screen_);lv_obj_remove_style_all(menu_capture_);
     lv_obj_remove_flag(menu_capture_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(menu_capture_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    apply_scale();
+}
+float View::fit(const std::string& text, float px, float width) const {
+    const float advance = text_.canvas_advance(text, px);
+    return advance > width && width > 0 ? px * width / advance : px;
+}
+lv_area_t View::picker_band() const {
+    // The labels' extent in mockup units (draw_picker), projected at the
+    // scale: from over the state word's cap height to under the tab names.
+    const auto frame = canopy::screen_frame(width_, height_);
+    const float top = 407 + canopy::kTextState * 0.25f / frame.U - canopy::kTextState / frame.U;
+    const float bottom = 427 + canopy::kTextUnit * 0.25f / frame.U + canopy::kTextUnit * 0.35f / frame.U;
+    float y1 = float(height_), y2 = 0;
+    for (int side = 0; side < 2; ++side) {
+        const float reach = 14 + std::max(text_.design_advance(picker_labels[side][0], canopy::kTextState),
+                                          text_.design_advance(picker_labels[side][1], canopy::kTextUnit));
+        for (float x : {-canopy::kBleed, 14.0f, reach}) for (float y : {top, bottom}) {
+            const auto p = canopy::project(width_, height_, side == 0, x, y, ui_scale_);
+            y1 = std::min(y1, p.y); y2 = std::max(y2, p.y);
+        }
+    }
+    const int margin = std::max(4, height_ / 108);
+    return {0, std::clamp(int(y1) - margin, 0, height_ - 1), width_ - 1, std::clamp(int(y2) + margin, 0, height_ - 1)};
+}
+void View::apply_scale() {
+    if (applied_scale_ == model_.ui_scale) return;
+    applied_scale_ = model_.ui_scale;
+    ui_scale_ = std::clamp(model_.ui_scale, 5, 20) / 10.0f;
+    const int w = width_, h = height_;
+    const float u = unit();
+    auto place = [](lv_obj_t* o, int x, int y, int ow, int oh) { lv_obj_set_pos(o, x, y); lv_obj_set_size(o, std::max(1, ow), std::max(1, oh)); };
+    const auto band = picker_band();
+    place(picker_, 0, band.y1, w, band.y2 - band.y1 + 1);
+    // The channel band grows with its words, so its chart keeps its height
+    // (the VRX Pro's draw_canopy_ui: share 0.41 x the scale there).
+    const int channel_top = h - int(h * std::clamp(0.38f * ui_scale_, 0.22f, 0.9f));
+    place(channel_, 0, channel_top, w, h - channel_top);
+    // Over the idle status word and the cancel hint under it (draw_status).
+    const float px = 45.8f * u, baseline = h * 0.867f;
+    const int status_top = std::max(0, int(baseline - px * 1.3f));
+    place(status_, 0, status_top, w, std::min(h, int(baseline + px * 1.1f)) - status_top);
+    place(clock_, w / 3, 0, w / 3, int(96 * u));
+    const int debug_w = std::min(w, int(w / 3 * std::max(1.0f, ui_scale_)));
+    place(debug_object_, w - debug_w, h - int(36 * u), debug_w, int(36 * u));
+    const int fps_w = std::min(w / 2, int(w / 4 * std::max(1.0f, ui_scale_)));
+    place(fps_object_, w - fps_w, 0, fps_w, int(54 * u));
+    picker_text_ = {{{1, 1, 0, 0}, {1, 1, 0, 0}}};
+    gallery_signature_.clear();
+    lv_obj_invalidate(screen_);
 }
 View::~View() { for(auto& image:thumbnail_images_){lv_image_cache_drop(&image);lv_image_header_cache_drop(&image);} lv_obj_delete(capture_screen_);lv_obj_clean(screen_); drop_menu_snapshot(); }
 void View::draw_edge(lv_layer_t* layer, int side) {
@@ -335,26 +378,26 @@ void View::draw_event(lv_event_t* e) {
     else if (target == self->channel_) self->draw_channel(layer);
     else if (target == self->status_) self->draw_status(layer);
     else if (target == self->clock_) {
-        const float size=24.0f*self->height_/1080;
+        const float u=self->unit(), size=24.0f*u;
         const float x=(self->width_-self->text_.canvas_advance(self->clock_text_,size))/2;
-        self->text_.canvas(layer,self->clock_text_,x,36.0f*self->height_/1080,size,false,hud_theme_at(self->model_.theme).text,.9f);
+        self->text_.canvas(layer,self->clock_text_,x,36.0f*u,size,false,hud_theme_at(self->model_.theme).text,.9f);
         if (!self->recording_text_.empty()) {
             constexpr float red[] = {1,.30f,.25f};
             const float rx=(self->width_-self->text_.canvas_advance(self->recording_text_,size))/2;
-            const float y=(self->clock_text_.empty()?36.0f:66.0f)*self->height_/1080;
-            const int marker=std::max(4,self->height_/108);
+            const float y=(self->clock_text_.empty()?36.0f:66.0f)*u;
+            const int marker=std::max(2,int(10*u));
             rect(layer,int(rx)-marker*2,int(y)-marker,marker,marker,red,1);
             self->text_.canvas(layer,self->recording_text_,rx,y,size,false,red,1);
         }
     }
     else if(target==self->bf_object_ && self->bf_visible_) self->bf_atlas_.draw(layer,self->bf_grid_,self->width_,self->height_);
-    else if(target==self->debug_object_) self->text_.canvas(layer,self->debug_text_,self->width_-18,self->height_-12,
-        18.0f*self->height_/1080,true,hud_theme_at(self->model_.theme).quiet,1);
+    else if(target==self->debug_object_) self->text_.canvas(layer,self->debug_text_,self->width_-18*self->unit(),self->height_-12*self->unit(),
+        self->fit(self->debug_text_,18.0f*self->unit(),lv_obj_get_width(self->debug_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).quiet,1);
     else if(target==self->gallery_) self->draw_gallery(layer);
     else if(target==self->tricks_obj_) self->draw_tricks(layer);
     else if(target==self->library_obj_) self->draw_library(layer);
-    else if(target==self->fps_object_) self->text_.canvas(layer,self->fps_text_,self->width_-18,32.0f*self->height_/1080,
-        20.0f*self->height_/1080,true,hud_theme_at(self->model_.theme).text,1);
+    else if(target==self->fps_object_) self->text_.canvas(layer,self->fps_text_,self->width_-18*self->unit(),32.0f*self->unit(),
+        self->fit(self->fps_text_,20.0f*self->unit(),lv_obj_get_width(self->fps_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).text,1);
     else for (size_t i = 0; i < self->hud_objects_.size(); ++i) if (target == self->hud_objects_[i]) { self->draw_hud(layer, i); break; }
 }
 void View::plan_solid_ground() {
@@ -501,18 +544,21 @@ void View::draw_hud(lv_layer_t* layer, size_t index) {
 void View::draw_picker(lv_layer_t* layer) {
     const auto& th = hud_theme_at(model_.theme);
     const float alpha = 1 - menu_progress_;
+    // Mockup rows: the same at any scale (sizes and rows both grow with it).
     const auto frame = canopy::screen_frame(width_, height_);
+    text_.set_scale(ui_scale_);
     for (int side = 0; side < 2; ++side) {
         const bool selected = side == model_.side;
         text_.collect_bounds(&picker_text_[side]);
-        text_.panel(layer, side ? "AIR UNIT  >" : "<  GROUND UNIT", side == 0, 14,
+        text_.panel(layer, picker_labels[side][0], side == 0, 14,
                     407 + canopy::kTextState * 0.25f / frame.U,
                     canopy::kTextState, side != 0, selected ? th.accent : th.quiet, alpha);
-        text_.panel(layer, side ? "VIDEO   RADIO   SERIAL   INFO" : "HUD   DISPLAY   DVR   SYSTEM", side == 0, 14,
+        text_.panel(layer, picker_labels[side][1], side == 0, 14,
                     427 + canopy::kTextUnit * 0.25f / frame.U,
                     canopy::kTextUnit, side != 0, selected ? th.text : th.quiet, alpha * (selected ? 0.85f : 0.6f));
     }
     text_.collect_bounds(nullptr);
+    text_.set_scale(1);
 }
 void View::draw_channel(lv_layer_t* layer) {
     // RADIO > Channel's page, as the VRX Pro's shows it (hud/osd_channel.cpp):
@@ -520,12 +566,13 @@ void View::draw_channel(lv_layer_t* layer) {
     // then AUTO and each channel's level and 30 s peak.
     const auto& scan=model_.backend.channels;
     const auto& theme=hud_theme_at(model_.theme);
-    const float u=height_/1080.0f;
-    const int top=height_*62/100, pad=int(28*u), bottom=height_-int(108*u);
+    const float u=unit();
+    const int top=lv_obj_get_y(channel_), pad=int(28*u), bottom=height_-int(108*u);
     const float amber[]={.95f,.79f,.30f}, danger[]={.93f,.33f,.28f};
     rect(layer,0,top,width_,height_-top,theme.ground,.94f);
-    auto label=[&](const std::string& s,float x,float y,int size,const float* rgb,float alpha=1) {
-        text_.canvas(layer,s,x,y,size*u,false,rgb,alpha);
+    // Words never run off the band's right edge: a long one is set smaller.
+    auto label=[&](const std::string& s,float x,float y,float size,const float* rgb,float alpha=1) {
+        text_.canvas(layer,s,x,y,fit(s,size*u,width_-pad-x),false,rgb,alpha);
     };
     const int cursor=model_.channel_mhz;
     const bool on_auto=cursor<=0;
@@ -554,7 +601,7 @@ void View::draw_channel(lv_layer_t* layer) {
         const int x=pad, w=int(slot_w-10*u);
         const bool on=scan.mode>=0, chosen=cursor==Model::kChannelAuto;
         rect(layer,x,chart_top,w,chart_height,on?theme.text:theme.quiet,on?.30f:scan.auto_channels?.14f:.05f);
-        if(chosen) rect(layer,x-2,chart_top-4,w+4,chart_height+8,theme.accent,1,2);
+        if(chosen) rect(layer,x-int(2*u),chart_top-int(4*u),w+int(4*u),chart_height+int(8*u),theme.accent,1,std::max(1,int(2*u)));
         label("AUTO",x,bottom+26*u,14,on?theme.text:theme.quiet,scan.auto_channels?1:.5f);
     }
     const float left=pad+slot_w+20*u, right=width_-pad, pitch=(right-left)/std::max<size_t>(1,scan.readings.size());
@@ -566,9 +613,9 @@ void View::draw_channel(lv_layer_t* layer) {
         if(c.dbm) {
             const float* hue=c.dbm<=-88?theme.data:c.dbm<=-80?amber:danger;
             rect(layer,x,bar_y(c.dbm),w,bottom-bar_y(c.dbm),hue,scan.fresh?.8f:.25f);
-        } else rect(layer,x,bottom-int(8*u),w,int(8*u),theme.quiet,.5f,1);   // not measured: an outline
-        if(c.peak_dbm) rect(layer,x,bar_y(c.peak_dbm),w,2,theme.text,.65f);
-        if(chosen) rect(layer,x-2,chart_top-4,w+4,chart_height+8,theme.accent,1,2);
+        } else rect(layer,x,bottom-int(8*u),w,int(8*u),theme.quiet,.5f,std::max(1,int(u)));   // not measured: an outline
+        if(c.peak_dbm) rect(layer,x,bar_y(c.peak_dbm),w,std::max(1,int(2*u)),theme.text,.65f);
+        if(chosen) rect(layer,x-int(2*u),chart_top-int(4*u),w+int(4*u),chart_height+int(8*u),theme.accent,1,std::max(1,int(2*u)));
         if(c.mhz==scan.current_mhz) label("LINK",x,chart_top-12*u,14,theme.accent);
         if(chosen || i%std::max<size_t>(1,scan.readings.size()/12)==0)
             label(std::to_string(c.mhz),x,bottom+26*u,14,theme.quiet);
@@ -580,7 +627,7 @@ void View::draw_status(lv_layer_t* layer) {
     // Where the artwork used to bake "Ready": the idle status word, same font,
     // size and place, swapped for the live binding state while a bind runs.
     const auto& theme = hud_theme_at(model_.theme);
-    const float px = 45.8f * height_ / 1080.0f, baseline = height_ * 0.867f;
+    const float px = 45.8f * unit(), baseline = height_ * 0.867f;
     char s[48];
     const unsigned p = model_.bind_peer;
     switch (model_.bind_state) {
@@ -592,7 +639,7 @@ void View::draw_status(lv_layer_t* layer) {
     default:                std::snprintf(s, sizeof s, "Ready"); break;
     }
     const float x = (width_ - text_.canvas_advance(s, px)) / 2;
-    const int ts = std::max(1, int(height_ * 0.00238f + 0.5f));
+    const int ts = std::max(1, int(2.57f * unit() + 0.5f));
     static const float shadow[] = {0, 0, 0.05f};
     text_.canvas(layer, s, x, baseline, px, false, shadow, 0.35f, 2 * ts, 2 * ts);
     text_.canvas(layer, s, x, baseline, px, false, shadow, 0.60f, ts, ts);
@@ -607,99 +654,125 @@ void View::draw_status(lv_layer_t* layer) {
     }
 }
 void View::draw_gallery(lv_layer_t* layer) {
-    const auto& theme=hud_theme_at(model_.theme);const float u=height_/1080.0f;
+    // As the VRX Pro's gallery: its words and controls follow UI Scaling (uw),
+    // its pictures - the grid of previews - keep their size (u). Words are
+    // set smaller where they would run out of their tile or the screen, and
+    // a dialog grows with its words only as far as the screen has room.
+    const auto& theme=hud_theme_at(model_.theme);const float u=height_/1080.0f,uw=unit();
     const bool playing=model_.scene==SceneMode::GalleryPlayback;
-    auto label=[&](const std::string& s,float x,float y,float size,const float* rgb) {
-        text_.canvas(layer,s,x*u,y*u,size*u,false,rgb,1);
+    auto label=[&](const std::string& s,float x,float y,float size,const float* rgb,float right=0) {
+        // x, y: pixels; size: 1080p pixels at 1.0x; right: where it must end.
+        text_.canvas(layer,s,x,y,fit(s,size*uw,(right>0?right:width_-24*u)-x),false,rgb,1);
     };
     if(playing) {
-        rect(layer,0,0,width_,int(140*u),theme.ground,.88f);
-        label(model_.backend.playback_seeking?"SEEKING":model_.backend.playback_paused?"PAUSED":"PLAYBACK",32,42,26,theme.accent);
-        label(model_.backend.media.playback_id,240,42,22,theme.text);
+        const float bar=140*uw;
+        rect(layer,0,0,width_,int(bar),theme.ground,.88f);
+        const std::string state=model_.backend.playback_seeking?"SEEKING":model_.backend.playback_paused?"PAUSED":"PLAYBACK";
+        label(state,32*u,42*uw,26,theme.accent);
+        label(model_.backend.media.playback_id,32*u+text_.canvas_advance(state,26*uw)+40*uw,42*uw,22,theme.text);
         const auto elapsed=model_.backend.playback_position_us/1000000,total=model_.backend.playback_duration_us/1000000;
-        label(std::to_string(elapsed)+" / "+std::to_string(total)+" s   LEFT/RIGHT: keyframe   OK: pause/resume   BACK: gallery   DOWN: bar   UP: HUD " + std::string(!model_.backend.playback_hud?"UNAVAILABLE":model_.playback_hud_enabled?"ON":"OFF"),32,82,20,theme.text);
+        label(std::to_string(elapsed)+" / "+std::to_string(total)+" s   LEFT/RIGHT: keyframe   OK: pause/resume   BACK: gallery   DOWN: bar   UP: HUD " + std::string(!model_.backend.playback_hud?"UNAVAILABLE":model_.playback_hud_enabled?"ON":"OFF"),32*u,82*uw,20,theme.text);
         const int left=int(32*u),right=width_-left;
         const auto duration=model_.backend.playback_duration_us;
         const double progress=duration?double(std::min(model_.backend.playback_position_us,duration))/duration:0;
         const int head=left+int((right-left)*progress);
-        rect(layer,left,int(108*u),right-left,int(6*u),theme.quiet,.65f);
-        if(head>left)rect(layer,left,int(108*u),head-left,int(6*u),theme.accent,1);
-        rect(layer,std::clamp(head-int(3*u),left,right-int(6*u)),int(101*u),int(6*u),int(20*u),theme.text,1);
-        if(!model_.backend.playback_error.empty())label(model_.backend.playback_error,32,175,24,theme.accent);
-        else if(!model_.backend.playback_telemetry_error.empty())label("Recorded HUD unavailable",32,175,24,theme.accent);
+        const int track=std::max(2,int(6*uw));
+        rect(layer,left,int(108*uw),right-left,track,theme.quiet,.65f);
+        if(head>left)rect(layer,left,int(108*uw),head-left,track,theme.accent,1);
+        rect(layer,std::clamp(head-track/2,left,right-track),int(101*uw),track,int(20*uw),theme.text,1);
+        if(!model_.backend.playback_error.empty())label(model_.backend.playback_error,32*u,bar+35*uw,24,theme.accent);
+        else if(!model_.backend.playback_telemetry_error.empty())label("Recorded HUD unavailable",32*u,bar+35*uw,24,theme.accent);
         return;
     }
     rect(layer,0,0,width_,height_,theme.ground,.95f);
-    label("RECORDINGS",48,70,36,theme.accent);
+    label("RECORDINGS",48*u,70*uw,36,theme.accent);
     const auto& clips=model_.backend.recordings;
-    if(clips.empty())label("No recordings in this folder",48,180,28,theme.text);
+    if(clips.empty())label("No recordings in this folder",48*u,180*u,28,theme.text);
     const int selected=std::clamp(model_.gallery_selected,0,std::max(0,int(clips.size())-1));
     const int start=selected/6*6;
+    // The grid sits between the title and the key line, which grow with uw.
+    const float grid_top=std::max(130*u,70*uw+40*u),grid_bottom=std::min(1000*u,height_-80*uw-24*u);
+    const float tile_h=std::min(230*u,(grid_bottom-grid_top-2*35*u)/3),pitch=tile_h+35*u;
+    const int border=std::max(1,int(2*uw));
     for(int i=start;i<std::min(start+6,int(clips.size()));++i) {
-        const int slot=i-start;const int x=48+(slot%2)*920,y=130+(slot/2)*265;
-        rect(layer,int(x*u),int(y*u),int(880*u),int(230*u),theme.quiet,.12f);
-        if(i==selected)rect(layer,int(x*u),int(y*u),int(880*u),int(230*u),theme.accent,1,2);
+        const int slot=i-start;const float x=(48+(slot%2)*920)*u,y=grid_top+(slot/2)*pitch;
+        rect(layer,int(x),int(y),int(880*u),int(tile_h),theme.quiet,.12f);
+        if(i==selected)rect(layer,int(x),int(y),int(880*u),int(tile_h),theme.accent,1,border);
         if(thumbnails_[slot]) {
             lv_draw_image_dsc_t d;lv_draw_image_dsc_init(&d);d.src=&thumbnail_images_[slot];
             const auto& image=*thumbnails_[slot];
-            lv_area_t area{int((x+20)*u),int((y+25)*u),int((x+20)*u)+image.width-1,int((y+25)*u)+image.height-1};
+            lv_area_t area{int(x+20*u),int(y+25*u),int(x+20*u)+image.width-1,int(y+25*u)+image.height-1};
             lv_draw_image(layer,&d,&area);
-        } else label("NO PREVIEW",x+40,y+122,20,theme.quiet);
-        label(clips[i].name,x+365,y+62,19,theme.text);
-        label(std::to_string(clips[i].bytes/(1024*1024))+" MiB",x+365,y+122,23,theme.quiet);
-        label("OK  PLAY",x+365,y+190,20,i==selected?theme.accent:theme.quiet);
+        } else label("NO PREVIEW",x+40*u,y+tile_h*0.53f,20,theme.quiet,x+345*u);
+        // The words beside the preview share the tile's height.
+        const float tx=x+365*u,tr=x+860*u,line=std::min(tile_h/3.4f,64*uw);
+        label(clips[i].name,tx,y+tile_h*0.27f,19,theme.text,tr);
+        label(std::to_string(clips[i].bytes/(1024*1024))+" MiB",tx,y+tile_h*0.27f+line,23,theme.quiet,tr);
+        label("OK  PLAY",tx,y+tile_h*0.27f+2*line,20,i==selected?theme.accent:theme.quiet,tr);
     }
-    label("ARROWS  Select     OK  Play     REC  Actions     BACK  Live video",48,1000,24,theme.text);
-    label(model_.feedback,48,1045,20,theme.quiet);
-    if(model_.backend.export_busy) {
+    label("ARROWS  Select     OK  Play     REC  Actions     BACK  Live video",48*u,height_-80*uw,24,theme.text);
+    label(model_.feedback,48*u,height_-35*uw,20,theme.quiet);
+    // A dialog: designed 1140 wide at 1080p, its contents in its own units
+    // (k), centred, as large as the scale asks and the screen allows.
+    struct Dialog { float k,x,y; };
+    auto dialog=[&](float design_h) {
+        const float k=std::min({uw,width_*0.96f/1140,height_*0.96f/design_h});
+        Dialog d{k,(width_-1140*k)/2,(height_-design_h*k)/2};
         rect(layer,0,0,width_,height_,theme.ground,.65f);
-        rect(layer,int(390*u),int(325*u),int(1140*u),int(430*u),theme.ground,1);
-        rect(layer,int(390*u),int(325*u),int(1140*u),int(430*u),theme.accent,1,2);
-        label("EXPORT WITH HUD",440,390,32,theme.text);
+        rect(layer,int(d.x),int(d.y),int(1140*k),int(design_h*k),theme.ground,1);
+        rect(layer,int(d.x),int(d.y),int(1140*k),int(design_h*k),theme.accent,1,std::max(1,int(2*k)));
+        return d;
+    };
+    auto say=[&](const Dialog& d,const std::string& s,float x,float y,float size,const float* rgb) {
+        // x, y in the dialog's design units (its top left at 0,0).
+        text_.canvas(layer,s,d.x+x*d.k,d.y+y*d.k,fit(s,size*d.k,(1090-x)*d.k),false,rgb,1);
+    };
+    auto box=[&](const Dialog& d,float x,float y,float w,float h,const float* rgb,int edge) {
+        rect(layer,int(d.x+x*d.k),int(d.y+y*d.k),int(w*d.k),int(h*d.k),rgb,1,std::max(1,int(edge*d.k)));
+    };
+    if(model_.backend.export_busy) {
+        const auto d=dialog(430);
+        say(d,"EXPORT WITH HUD",50,65,32,theme.text);
         auto name=model_.backend.export_file;
         if(name.size()>64)name=name.substr(0,61)+"...";
-        label(name,440,450,24,theme.text);
-        label(model_.backend.export_message,440,510,22,theme.quiet);
+        say(d,name,50,125,24,theme.text);
+        say(d,model_.backend.export_message,50,185,22,theme.quiet);
         const auto progress=std::clamp(model_.backend.export_percent,0,100);
-        rect(layer,int(440*u),int(565*u),int(940*u),int(10*u),theme.quiet,.5f);
-        if(progress)rect(layer,int(440*u),int(565*u),int(940*u*progress/100),int(10*u),theme.accent,1);
-        label(std::to_string(progress)+"%",1400,580,24,theme.text);
-        label("BACK  Cancel export",440,710,24,theme.text);
+        rect(layer,int(d.x+50*d.k),int(d.y+240*d.k),int(940*d.k),std::max(2,int(10*d.k)),theme.quiet,.5f);
+        if(progress)rect(layer,int(d.x+50*d.k),int(d.y+240*d.k),int(940*d.k*progress/100),std::max(2,int(10*d.k)),theme.accent,1);
+        say(d,std::to_string(progress)+"%",1010,255,24,theme.text);
+        say(d,"BACK  Cancel export",50,385,24,theme.text);
         return;
     }
     if(!model_.gallery_action_name.empty() && model_.gallery_delete_name.empty()) {
-        rect(layer,0,0,width_,height_,theme.ground,.65f);
-        rect(layer,int(390*u),int(300*u),int(1140*u),int(480*u),theme.ground,1);
-        rect(layer,int(390*u),int(300*u),int(1140*u),int(480*u),theme.accent,1,2);
-        label("RECORDING ACTIONS",440,365,32,theme.text);
+        const auto d=dialog(480);
+        say(d,"RECORDING ACTIONS",50,65,32,theme.text);
         const auto& name=model_.gallery_action_name;
-        label(name.size()>70?name.substr(0,32)+"..."+name.substr(name.size()-32):name,440,420,24,theme.text);
+        say(d,name.size()>70?name.substr(0,32)+"..."+name.substr(name.size()-32):name,50,120,24,theme.text);
         for(int i=0;i<2;++i) {
             const bool chosen=i==int(model_.gallery_action);
             const bool available=i || model_.recording_export_available();
-            const int y=455+i*95;
-            rect(layer,int(440*u),int(y*u),int(1040*u),int(80*u),chosen?theme.accent:theme.quiet,1,chosen?3:1);
-            label(i?"DELETE":"EXPORT WITH HUD",470,y+52,28,available?theme.text:theme.quiet);
-            if(!available)label("UNAVAILABLE",1180,y+50,20,theme.quiet);
+            const float y=155+i*95;
+            box(d,50,y,1040,80,chosen?theme.accent:theme.quiet,chosen?3:1);
+            say(d,i?"DELETE":"EXPORT WITH HUD",80,y+52,28,available?theme.text:theme.quiet);
+            if(!available)say(d,"UNAVAILABLE",790,y+50,20,theme.quiet);
         }
-        if(!model_.feedback.empty())label(model_.feedback,440,695,20,theme.quiet);
-        label("ARROWS  Select     OK  Choose     BACK / REC  Close",440,750,20,theme.text);
+        if(!model_.feedback.empty())say(d,model_.feedback,50,395,20,theme.quiet);
+        say(d,"ARROWS  Select     OK  Choose     BACK / REC  Close",50,450,20,theme.text);
     }
     if(!model_.gallery_delete_name.empty()) {
-        rect(layer,0,0,width_,height_,theme.ground,.65f);
-        rect(layer,int(390*u),int(325*u),int(1140*u),int(430*u),theme.ground,1);
-        rect(layer,int(390*u),int(325*u),int(1140*u),int(430*u),theme.accent,1,2);
-        label("Delete this recording?",440,390,32,theme.text);
+        const auto d=dialog(430);
+        say(d,"Delete this recording?",50,65,32,theme.text);
         const auto& name=model_.gallery_delete_name;
-        label(name.size()>70?name.substr(0,32)+"..."+name.substr(name.size()-32):name,440,450,24,theme.text);
-        label("Video, thumbnail and recorded HUD data will be removed.",440,505,20,theme.quiet);
+        say(d,name.size()>70?name.substr(0,32)+"..."+name.substr(name.size()-32):name,50,125,24,theme.text);
+        say(d,"Video, thumbnail and recorded HUD data will be removed.",50,180,20,theme.quiet);
         for(int i=0;i<2;++i) {
             const bool chosen=bool(i)==model_.gallery_delete_chosen;
-            const int x=440+i*560;
-            rect(layer,int(x*u),int(560*u),int(480*u),int(85*u),chosen?theme.accent:theme.quiet,1,chosen?3:1);
-            label(i?"DELETE":"CANCEL",x+155,615,28,chosen?theme.accent:theme.text);
+            const float x=50+i*560;
+            box(d,x,235,480,85,chosen?theme.accent:theme.quiet,chosen?3:1);
+            say(d,i?"DELETE":"CANCEL",x+155,290,28,chosen?theme.accent:theme.text);
         }
-        label("LEFT / RIGHT  Choose     OK  Confirm     BACK  Cancel",440,710,20,theme.text);
+        say(d,"LEFT / RIGHT  Choose     OK  Confirm     BACK  Cancel",50,385,20,theme.text);
     }
 }
 lv_area_t View::menu_reveal(float progress) const {
@@ -769,13 +842,18 @@ void View::draw_menu(lv_layer_t* layer) {
     text_.canvas(layer, active_menu_side_ ? "AIR UNIT" : "GROUND UNIT", pad, pad + 14 * u, 15 * u, false, th.accent, content_alpha, x, y);
     int tab_x = pad;
     const auto tabs = menu_model.side_tabs();
+    // The section names share the blade's width: at the larger scales they
+    // are set smaller (with their gaps) rather than run off its edge.
+    float tab_size = 21 * u, tab_gap = 26 * u, tabs_width = tab_gap * (int(tabs.size()) - 1);
+    for (int tab : tabs) tabs_width += text_.canvas_advance(Model::tab_name(tab), tab_size);
+    if (tabs_width > w - 2 * pad && tabs_width > 0) { const float k = 0.97f * (w - 2 * pad) / tabs_width; tab_size *= k; tab_gap *= k; }
     for (int tab : tabs) {
         const std::string title = Model::tab_name(tab);
-        const int tw = int(text_.canvas_advance(title,21*u));
-        text_.canvas(layer, title, tab_x, pad + 52 * u, 21 * u, false,
+        const int tw = int(text_.canvas_advance(title,tab_size));
+        text_.canvas(layer, title, tab_x, pad + 52 * u, tab_size, false,
                       tab == menu_model.tab ? th.text : th.quiet, content_alpha, x, y);
         if (tab == menu_model.tab) rect(layer, x + tab_x, y + pad + int(61 * u), tw, std::max(1, int(3 * u)), th.accent, content_alpha);
-        tab_x += tw + int(26 * u);
+        tab_x += tw + int(tab_gap);
     }
     const int list_top=layout.list_top;
     rect(layer, x + pad, y + list_top - int(6 * u), w - 2 * pad, 1, th.quiet, 0.3f);
@@ -845,6 +923,7 @@ void View::draw_menu(lv_layer_t* layer) {
 }
 void View::update(uint64_t now) {
     menu_damage_applied_=false; frame_layout_.reset(); solid_stored_=false;
+    apply_scale();
     text_.begin_frame(); const bool idle_reloaded = idle_.prepare(model_, now);
     now_ = now;
     const bool gallery=model_.scene==SceneMode::GalleryBrowse ||
@@ -884,7 +963,7 @@ void View::update(uint64_t now) {
         if(signature.str()!=gallery_signature_) {
             const auto next=signature.str();
             if(model_.scene==SceneMode::GalleryPlayback && gallery_signature_.rfind(std::to_string(int(SceneMode::GalleryPlayback))+":",0)==0) {
-                const lv_area_t header{0,0,width_-1,int(200.0f*height_/1080)};
+                const lv_area_t header{0,0,width_-1,std::min(height_-1,int(200.0f*unit()))};
                 lv_obj_invalidate_area(gallery_,&header);
             } else lv_obj_invalidate(gallery_);
             gallery_signature_=next;

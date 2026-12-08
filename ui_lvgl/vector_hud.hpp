@@ -7,7 +7,9 @@ namespace kestrel_ui {
 // the static center sight is decorative, not a measured attitude indicator.
 class VectorHud final : public HudRenderer {
 public:
-    VectorHud(int width, int height, const std::string& assets);
+    // Its regions are fixed fractions of the screen; only its type follows
+    // the UI scale (HudData::text_scale, frame by frame), so scale is unused.
+    VectorHud(int width, int height, const std::string& assets, int scale = 10);
     ~VectorHud() override;
     const hud_ipc::Layout& layout() const override { return layout_; }
     void render(const HudData& data, HudBuffer& buffer, uint32_t slot) override;

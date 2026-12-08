@@ -150,7 +150,7 @@ void View::trick_text(lv_layer_t* layer, const std::string& s, float x, float ba
 // Where each part sits, and whether it moved: each area repainted when it changes.
 void View::update_tricks(uint64_t now) {
     const TrickState& ts = model_.backend.tricks;
-    const float u = height_ / 1080.0f, cx = width_ * 0.5f;
+    const float u = unit(), cx = width_ * 0.5f;
     const int64_t t = ts.now_ms;
     const bool show = ts.on && !model_.menu_open && model_.scene == SceneMode::Live && !model_.channel_open;
     const int64_t age = ts.have_last ? t - ts.last_ms : kFar;
@@ -194,7 +194,7 @@ void View::update_tricks(uint64_t now) {
 void View::draw_tricks(lv_layer_t* layer) {
     const TrickState& ts = model_.backend.tricks;
     const auto& theme = hud_theme_at(model_.theme);
-    const float u = height_ / 1080.0f, cx = width_ * 0.5f;
+    const float u = unit(), cx = width_ * 0.5f;
     const int64_t t = ts.now_ms;
     const int64_t age = ts.have_last ? t - ts.last_ms : kFar;
     const int64_t bq = ts.banked_ms ? t - ts.banked_ms : kFar;
@@ -404,9 +404,14 @@ void View::draw_library(lv_layer_t* layer) {
     const auto& stats = model_.backend.trick_library_stats;
     const auto& theme = hud_theme_at(model_.theme);
     const int sel = std::clamp(model_.library_selected, 0, int(moves.size()) - 1);
-    const float sx = width_ / 1920.0f, sy = height_ / 1080.0f, u = sy;
-    auto X = [&](float v) { return v * sx; };
-    auto Y = [&](float v) { return v * sy; };
+    // DISPLAY > UI Scaling, as on the VRX Pro: below 1x the whole page is drawn
+    // smaller, centred; above it its headings and key line grow (ts), while the
+    // list and the stage, which fill the page, keep their size.
+    const float shrink = std::min(1.0f, ui_scale()), ts = std::max(1.0f, ui_scale());
+    const float sx = width_ / 1920.0f * shrink, sy = height_ / 1080.0f * shrink, u = sy;
+    const float ox = width_ * (1 - shrink) / 2, oy = height_ * (1 - shrink) / 2;
+    auto X = [&](float v) { return ox + v * sx; };
+    auto Y = [&](float v) { return oy + v * sy; };
     static const float kSkyTop[3] = { 0.05f, 0.16f, 0.27f }, kSkyLow[3] = { 0.18f, 0.36f, 0.50f };
     static const float kGndFar[3] = { 0.11f, 0.20f, 0.14f }, kGndNear[3] = { 0.05f, 0.10f, 0.07f };
     static const float kHaze[3] = { 0.63f, 0.86f, 1.0f }, kGrid[3] = { 0.47f, 0.78f, 0.63f };
@@ -418,10 +423,11 @@ void View::draw_library(lv_layer_t* layer) {
     // The page and the list.
     box(layer, 0, 0, float(width_), float(height_), 0, theme.ground, 0.55f);
     box(layer, X(90), Y(50), 1740 * sx, 980 * sy, 22 * u, theme.ground, 0.92f, kCyan, 0.25f, 2 * u);
-    trick_text(layer, "TRICK LIBRARY", X(140), Y(118), 40 * u, 0, theme.text, 1);
+    trick_text(layer, "TRICK LIBRARY", X(140), Y(118), fit("TRICK LIBRARY", 40 * u * ts, 330 * sx), 0, theme.text, 1);
     int landed_n = 0;
     for (const auto& s : stats) if (s.landed > 0) landed_n++;
-    trick_text(layer, std::to_string(landed_n) + " / " + std::to_string(moves.size()) + " LANDED", X(700), Y(118), 24 * u, 2,
+    const std::string landed_line = std::to_string(landed_n) + " / " + std::to_string(moves.size()) + " LANDED";
+    trick_text(layer, landed_line, X(700), Y(118), fit(landed_line, 24 * u * ts, 200 * sx), 2,
                kLime, 1);
     const float row = std::min(64.0f, 820.0f / float(moves.size()));
     for (int k = 0; k < int(moves.size()); k++) {
@@ -443,7 +449,8 @@ void View::draw_library(lv_layer_t* layer) {
         text_.canvas(layer, moves[k].name, X(188), base, fs * u, false, on ? theme.text : landed ? kLight : theme.quiet, 1);
         text_.canvas(layer, std::to_string(moves[k].points[0]), X(690), base, (fs - 2) * u, true, on ? kLime : theme.quiet, 1);
     }
-    text_.canvas(layer, "UP / DOWN: choose    OK: again    BACK: close", X(140), Y(1000), 20 * u, false, theme.quiet, 1);
+    text_.canvas(layer, "UP / DOWN: choose    OK: again    BACK: close", X(140), Y(1000),
+                 fit("UP / DOWN: choose    OK: again    BACK: close", 20 * u * ts, 1640 * sx), false, theme.quiet, 1);
 
     // ---- the stage ----
     const TrickLibraryMove& m = moves[sel];
