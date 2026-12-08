@@ -63,11 +63,12 @@ back, and start it again.
 
 ## Native receivers (SteadyDigital, Ascent VRX, P1 goggles)
 
-`native_menu_test.py` walks the LVGL menu (`hud/lvgl`) through kestrel-gnd's
+`native_menu_test.py` walks the LVGL menu (`ui_lvgl`) through kestrel-gnd's
 control socket (`--control /run/kestrel-gnd/control --send-key KEY`), whose
 reply is the menu state, so no `keysd` is needed. The native menu logs no row
-changes: each change is read from `/var/lib/kestrel/ui.conf` and
-`receiver.conf`, and from the radio's own log lines.
+changes: each change is read from `/var/lib/kestrel/receiver.conf` (the UI's
+rows too: an older `ui.conf` moves into it at the app's start), and from the
+radio's own log lines.
 
 ```sh
 python3 tools/bench/menu-test/native_menu_test.py --iface enx029311000202 --report native.md

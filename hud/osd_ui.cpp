@@ -1,0 +1,175 @@
+// The VRX Pro's menu on the model every receiver shares (ui/): what fills
+// it, what a change to a row does, and the UI's preferences saved.
+//
+// VIDEO and RADIO are the shared receiver controls (ui/receiver_controls),
+// on the same parts the AR9311s drive; Where You Fly is the shared region's
+// (ui/region_controls); the HUD's rows, Theme and UI Scaling are the UI's
+// preferences. The rest are this receiver's own (its screen, its DVR, its
+// build, its trick score): controls made by osd_menu_rows.cpp.
+#include "hud/osd_detail.hpp"
+#include "ui/receiver_controls.hpp"
+
+#include <cstring>
+
+void OSD::ui_update(uint64_t now) {
+    auto& m = ui_;
+    auto& b = m.backend;
+    // The shared controls, made again when the video modes are handed in.
+    if (!ui_rc_ || ui_rc_modes_ != video_mode_names.size()) {
+        std::vector<kestrel_ui::ReceiverControls::VideoMode> modes;
+        for (size_t k = 0; k < video_mode_names.size(); k++)
+            modes.push_back({video_mode_names[k], k < video_mode_needs.size() ? video_mode_needs[k] : (uint16_t)0});
+        ui_rc_ = std::make_unique<kestrel_ui::ReceiverControls>(parts_.camera, parts_.encoder, parts_.air_radio,
+                                                                parts_.air_unit, parts_.radio, modes);
+        ui_rc_->stock_bandwidth = true;   // this radio takes 20 or 40 MHz on stock firmware
+        ui_rc_modes_ = video_mode_names.size();
+    }
+    if (!ui_ctl_.apply_receiver) {
+        ui_ctl_.apply_receiver = [this](const std::string& id, int value) { return ui_apply(id, value); };
+        ui_ctl_.save_preferences = [this](const kestrel_ui::UiPreferences& p) { ui_save(p); };
+    }
+    const bool linked = osd_vars.radio_link.state == 2;
+    b.service.connected = true;
+    b.vrx.stamp_us = now;
+    b.vrx.connected = linked;
+    b.vrx.mcs = linked ? 0 : -1;
+    ui_rc_->update(b, now);
+
+    // What this receiver's tabs offer, as its own menu has them.
+    m.menu.hud = hud_caps();
+    m.menu.display = disp_caps();
+    m.menu.dvr = dvr_caps();
+    m.menu.system.web_region = true;
+    m.menu.live_preferences = true;
+    m.menu.first_tab[0] = 2;
+    m.menu.first_tab[1] = 1;
+    m.menu.own_lists = true;
+    m.menu.video = video_caps();
+    m.menu.radio = radio_caps();
+    if (!b.trick_library) b.trick_library = std::make_shared<const std::vector<kestrel_ui::TrickLibraryMove>>();
+
+    // Where You Fly, applied as it is stepped (the clock follows the zone).
+    kestrel_ui::RegionControls(parts_.radio).update(b);
+    for (const char* id : {"licence", "area", "country", "timezone"}) b.controls[id].live = true;
+
+    ui_own_controls(b);
+    try {
+        m.set_preferences(menu_open ? menu_hud_ : hud_live());
+    } catch (const std::exception& e) {
+        printf("ui: preferences not taken: %s\n", e.what());
+    }
+}
+
+std::string OSD::ui_apply(const std::string& id, int value) {
+    const uint64_t now = kestrel_ui::monotonic_us();
+    kestrel_ui::RegionControls region(parts_.radio);
+    if (region.owns(id)) {
+        const std::string said = region.apply(id, value);
+        return said;
+    }
+    if (ui_own_apply(id, value)) return "";
+    if (!ui_rc_) throw std::runtime_error("Receiver controls are not connected");
+    const std::string said = ui_rc_->apply(id, value, now);
+    // Rotate: the camera takes the angle but the picture follows only once
+    // the mode is set again (the camera reconfigures the channel then).
+    if (id == "Rotate") parts_.camera.set_mode(parts_.camera.state().video_mode);
+    return said;
+}
+
+void OSD::ui_save(const kestrel_ui::UiPreferences& p) {
+    const kestrel_ui::UiPreferences was = hud_live();
+    menu_hud_ = p;
+    hud_take(p);
+    if (p.theme != was.theme) {
+        hud_theme_idx = p.theme;
+        hud_theme_set(hud_theme_idx);
+        settings_.set(hud::setting::hud_theme, hud_theme_idx);
+    }
+    if (p.ui_scale != was.ui_scale) {
+        osd_vars.ui_scale = p.ui_scale / 10.0f;
+        settings_.set(hud::setting::ui_scale, osd_vars.ui_scale);
+    }
+    if (p.debug != was.debug) {
+        sd_log::set_enabled(hud_debug);        // the logs follow it: the card's,
+        parts_.air_unit.set_logs(hud_debug);   // and the air unit's
+    }
+    hud_save();
+}
+
+void OSD::ui_key(kestrel_ui::Key k) {
+    using kestrel_ui::Key;
+    using kestrel_ui::MenuStage;
+    auto& m = ui_;
+    const uint64_t now = kestrel_ui::monotonic_us();
+    // The row under the cursor before the key, for the log.
+    const auto before = m.rows(now);
+    const bool was_open = m.menu_open;
+    const MenuStage was_stage = m.stage;
+    const int was_tab = m.tab, was_sel = m.selected;
+    const bool had_row = was_open && was_stage != MenuStage::Pick && was_sel >= 0 && was_sel < (int)before.size();
+
+    ui_ctl_.key(k);
+
+    // What the model opens and this receiver draws itself.
+    if (m.channel_open) { m.channel_open = false; chan_open(); }
+    if (m.library_open) { m.library_open = false; lib_open(); }
+
+    // "menu: TAB > Row: value (how)": a setting opened to change it (edit), a
+    // step on one that takes effect as it is stepped (live), OK on a value
+    // being changed or on an action (enter) - with the value it applied.
+    ui_update(now);
+    const auto after = m.rows(now);
+    auto log = [&](int tab, const kestrel_ui::MenuRow& r, const char* how) {
+        printf("menu: %s > %s: %s (%s)\n", kTabNames[tab >= 0 && tab < 8 ? tab : 0], r.name.c_str(),
+               r.action && r.value.empty() ? r.hint.c_str() : r.value.c_str(), how);
+        fflush(stdout);
+    };
+    const bool on_row = m.menu_open && m.selected >= 0 && m.selected < (int)after.size();
+    if (had_row && k == Key::Enter && (was_stage == MenuStage::Edit || before[was_sel].action)) {
+        log(was_tab, before[was_sel], "enter");
+    } else if (on_row && was_stage != MenuStage::Edit && m.stage == MenuStage::Edit) {
+        log(m.tab, after[m.selected], "edit");
+    } else if (on_row && was_stage == MenuStage::Edit && m.stage == MenuStage::Edit &&
+               (k == Key::Up || k == Key::Down) &&
+               (after[m.selected].live || (m.menu.live_preferences && !m.backend.controls.count(after[m.selected].id)))) {
+        log(m.tab, after[m.selected], "live");
+    }
+}
+
+std::string OSD::ui_selected_id() {
+    const auto& m = ui_;
+    if (!m.menu_open || m.stage == kestrel_ui::MenuStage::Pick) return "";
+    const auto rows = m.rows(kestrel_ui::monotonic_us());
+    return m.selected >= 0 && m.selected < (int)rows.size() ? rows[m.selected].id : "";
+}
+
+void OSD::ui_to_osd() {
+    const auto& m = ui_;
+    menu_open = m.menu_open;
+    ui_side_ = m.side == 1 ? 1 : 0;
+    ui_stage_ = m.stage == kestrel_ui::MenuStage::Pick ? 0 : 1;
+    menu_tab = m.tab;
+    menu_index = m.selected;
+    menu_focus = m.stage == kestrel_ui::MenuStage::Edit ? 2 : 1;
+    if (ui_stage_) ui_side_tab_[ui_side_] = m.tab;
+    if (!menu_open) { menu_scan_open = false; lib_open_ = false; }
+}
+
+void OSD::ui_from_osd() {
+    auto& m = ui_;
+    if (!menu_open && m.menu_open) {             // closed here (armed)
+        m.menu_open = false;
+        m.scene = kestrel_ui::SceneMode::Live;
+        m.stage = kestrel_ui::MenuStage::Pick;
+        ++m.menu_version;
+    } else if (menu_open && !m.menu_open) {      // opened here (--menu, a screen mode's question)
+        ui_ctl_.open_menu();
+        m.side = ui_side_;
+        if (ui_stage_) {
+            m.stage = kestrel_ui::MenuStage::Browse;
+            m.tab = menu_tab;
+            m.selected = menu_index;
+        }
+    }
+    if (m.stage == kestrel_ui::MenuStage::Edit && menu_focus != 2) m.stage = kestrel_ui::MenuStage::Browse;
+}

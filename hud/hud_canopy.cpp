@@ -15,8 +15,8 @@
 #include "hud/settings.hpp"
 #include "base/settings.hpp"
 #include "hud/vec_icons.hpp"
-#include "hud/hud_theme.hpp"
-#include "render/software/canopy.hpp"
+#include "ui/hud_theme.hpp"
+#include "ui/canopy.hpp"
 #include "base/time_util.h"
 #include <cmath>
 #include <cstdio>
@@ -38,7 +38,7 @@ namespace {
 // each other.
 
 // The canopy's design numbers, its frame and its link animation are shared
-// with the native Ascent's software HUD (render/software/canopy.hpp).
+// with the native Ascent's software HUD (ui/canopy.hpp).
 using canopy::kBleed;
 using canopy::kSlantRad;
 using canopy::CanopyFrame;

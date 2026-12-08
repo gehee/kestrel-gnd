@@ -5,9 +5,9 @@
 #include "dvr/telemetry_track.hpp"
 #include "hal/artosyn/dma_surface.hpp"
 #include "hal/v4l2/vdec_v4l2.hpp"
-#include "hud/lvgl/display.hpp"
-#include "hud/lvgl/preferences.hpp"
-#include "hud/lvgl/view.hpp"
+#include "ui_lvgl/display.hpp"
+#include "ui/preferences.hpp"
+#include "ui_lvgl/view.hpp"
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -112,7 +112,7 @@ void hud_sample(Model &m, HudCache &cache, std::shared_ptr<const media::TimedTel
         b.playback_clock = clock->second;
 }
 void run(int argc, char **argv) {
-    require(argc == 8, "Usage: kestrel-export INPUT OUTPUT.part ASSETS PREFERENCES DECODER ENCODER STYLE");
+    require(argc == 8, "Usage: kestrel-export INPUT OUTPUT.part ASSETS SETTINGS DECODER ENCODER STYLE");
     dvr::ExportSource source(argv[1]);
     require((source.width == 1920 && source.height == 1080) || (source.width == 1280 && source.height == 720),
             "Export supports 720p and 1080p recordings");
@@ -125,8 +125,11 @@ void run(int argc, char **argv) {
     // exclusively to this thread. The UI process uses a separate LVGL instance.
     Display display(source.width, source.height, "");
     Model model;
-    if (std::string(argv[4]) != "-")
-        model.set_preferences(load_preferences(argv[4]));
+    if (std::string(argv[4]) != "-") {
+        Settings settings;   // read only: the receiver's, with its UI preferences
+        settings.load(argv[4]);
+        model.set_preferences(load_preferences(settings));
+    }
     model.show_hud = true;
     model.scene = SceneMode::GalleryPlayback;
     model.playback_controls_visible = false;

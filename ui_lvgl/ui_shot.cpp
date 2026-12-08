@@ -1,0 +1,118 @@
+// Deterministic offscreen states for comparison with tools/test/hud_shot.cpp.
+#include "display.hpp"
+#include "view.hpp"
+#include "ui/hud_theme.hpp"
+#include <cmath>
+#include <filesystem>
+#include <cstdio>
+
+int main(int argc, char** argv) {
+    using namespace kestrel_ui;
+    if (argc != 3 && argc != 4) { std::fprintf(stderr, "usage: %s ASSETS OUTDIR [720|1080]\n", argv[0]); return 2; }
+    try {
+        const int h=argc==4?std::stoi(argv[3]):1080,w=h==720?1280:1920;
+        if(h!=720 && h!=1080)throw std::runtime_error("Unsupported UI profile");
+        std::filesystem::create_directories(argv[2]); lv_init();
+        {
+            Display display(w, h, ""); Model model; Controller controller(model);
+            View view(controller, w, h, argv[1]); uint64_t now = monotonic_us();
+            auto frame = [&] {
+                now += 40000;
+                if (model.backend.vrx.connected) model.backend.vrx.stamp_us = now;
+                if (model.backend.video.height) model.backend.video.stamp_us=now;
+                controller.tick(now); view.update(now); lv_tick_inc(40); lv_refr_now(display.lv_display());
+            };
+            auto shot = [&](const std::string& name) {
+                for (int i = 0; i < 16; ++i) frame();
+                display.dump(std::string(argv[2]) + "/" + name + ".pam");
+            };
+            for(int theme=0;theme<hud_theme_count();++theme) {
+                model.theme=theme; shot("idle_theme_"+std::to_string(theme));
+            }
+            model.theme=0;
+            shot("idle"); controller.open_menu(); shot("picker");
+            controller.key(Key::Enter); shot("ground_hud");
+            controller.key(Key::Right); shot("ground_display");
+            controller.key(Key::Enter); controller.key(Key::Down); shot("theme_edit");
+            controller.key(Key::Up); controller.key(Key::Enter);
+            controller.key(Key::Right); shot("ground_dvr"); controller.key(Key::Right); shot("ground_system");
+            controller.key(Key::Back); controller.key(Key::Right); controller.key(Key::Enter); shot("air_unlinked");
+            model.backend.vrx.connected = true; model.backend.vrx.mcs = 8;
+            model.backend.media.video_monitored = false;
+            model.menu_open=false;
+            model.backend.link={1234,4,101,4.4f,9.7f,false,true,88};
+            model.backend.video={now+10000000,1920,1080,60,42};
+            model.backend.media.recording=true;
+            model.backend.media.recording_id="render-fixture";
+            model.backend.vrx.frequency_mhz=5839;
+            model.backend.vrx.mcs=5;
+            shot("canopy_amber_recording");
+            model.backend.vrx.mcs=2; shot("canopy_red_recording");
+            model.show_hud=false; shot("recording_hud_hidden");
+            model.show_hud=true; model.backend.media.recording=false;
+            model.backend.vrx.mcs=8; model.menu_open=true;
+            for (int tab : {0, 1, 7, 6}) {
+                model.tab = tab; model.selected = model.first_row(now); ++model.menu_version;
+                shot(std::string("air_") + Model::tab_name(tab));
+            }
+            // HUD > Trick Score (view_tricks.cpp): a trick of each tier, a combo banking, the
+            // flight's card on its own and over Betaflight's STATS page. Its clock is set here.
+            model.menu_open=false; model.show_hud=false; ++model.menu_version;
+            auto& ts=model.backend.tricks;
+            int64_t t0=1000000;   // each moment its own time: an area repaints when its time moves
+            auto trick=[&](const char* name,int points,int64_t age,int combo_n,int combo_points,const char* file) {
+                t0+=10000; ts={}; ts.on=ts.flying=ts.have_last=true; ts.now_ms=t0;
+                ts.last_name=name; ts.last_points=points; ts.last_ms=t0-age;
+                ts.tricks=combo_n; ts.combo_n=combo_n; ts.combo_points=combo_points; ts.combo_until_ms=ts.last_ms+2500;
+                ts.score=ts.score_before=0;
+                shot(file);
+            };
+            trick("BACKFLIP",100,620,1,100,"tricks_backflip");
+            trick("DOUBLE ROLL",300,620,2,400,"tricks_double_roll");
+            trick("DOUBLE TRIPPY SPIN",900,700,4,1500,"tricks_trippy_stamp");
+            trick("POWER LOOP",200,1900,3,600,"tricks_combo_ring");
+            t0+=10000; ts={}; ts.on=ts.flying=true; ts.now_ms=t0; ts.tricks=4;
+            ts.banked_n=4; ts.banked_mult=4; ts.banked_points=6000; ts.banked_ms=t0-700; ts.score=6000; ts.score_before=0;
+            shot("tricks_bank");
+            t0+=10000; ts={}; ts.on=ts.summary=ts.new_best=true; ts.now_ms=t0; ts.summary_ms=t0-2200;
+            ts.ended_score=1980; ts.ended_tricks=5; ts.ended_best_combo=1560; ts.best_trick="DOUBLE TRIPPY SPIN";
+            shot("tricks_card");
+            t0+=10000; ts.now_ms=t0; ts.summary_ms=t0-2200; ts.stats_page=true; shot("tricks_card_over_stats");
+            ts={}; shot("tricks_off");
+            // HUD > Trick Library, with a library made here (the app's comes from motion/trick_moves):
+            // a backflip flown as poses, a couple of tricks landed.
+            {
+                auto lib=std::make_shared<std::vector<TrickLibraryMove>>();
+                const char* names[]={"BACKFLIP","FRONT FLIP","ROLL","YAW SPIN","INVERTED YAW SPIN","POWER LOOP","BARREL ROLL",
+                                     "TRIPPY SPIN","SPLIT-S","HALF MATTY","IMMELMANN","ORBIT","SIDEWAYS FLIP"};
+                const int pts[]={100,100,100,60,150,200,150,300,120,150,150,50,150};
+                const int lvl[]={0,0,0,0,1,1,0,2,0,1,1,0,1};
+                for(int k=0;k<13;k++) {
+                    TrickLibraryMove e; e.name=names[k]; e.points[0]=pts[k]; e.points[1]=pts[k]*3; e.points[2]=pts[k]*6;
+                    e.multi=k!=6 && k!=8 && k!=9 && k!=10; e.level=lvl[k];
+                    e.how="From a hover, punch up a little, then pull the right stick fully back: a quick turn over the top, nose up. Catch it level with throttle.";
+                    e.reads="a quick turn about pitch, nose up, faster than 120 deg/s";
+                    for(int f=0;f<120;f++) {
+                        // Nose up through a full turn in the middle second, a small hop.
+                        const float th=f<30?0.0f:f>90?6.2831853f:(f-30)/60.0f*6.2831853f, c=std::cos(th), sn=std::sin(th);
+                        const float R[9]={1,0,0, 0,c,sn, 0,-sn,c};
+                        e.poses.insert(e.poses.end(),R,R+9);
+                        e.poses.insert(e.poses.end(),{0.0f,0.4f*std::sin(f/120.0f*3.14159f),0.0f, f>30&&f<90?800.0f:0.0f,0.0f,0.0f,1.0f});
+                    }
+                    lib->push_back(e);
+                }
+                model.backend.trick_library=lib;
+                model.backend.trick_library_stats.assign(13,TrickLibraryStat{});
+                model.backend.trick_library_stats[0]={23,25,10,"TRIPLE BACKFLIP"};
+                model.backend.trick_library_stats[2]={4,5,1,""};
+                model.menu_open=true; model.library_open=true; model.library_selected=0;
+                model.library_since_us=now-900000; ++model.menu_version;
+                shot("library_backflip");
+                model.library_selected=5; model.library_since_us=now; ++model.menu_version;
+                shot("library_power_loop");
+                model.library_open=false; model.menu_open=false; ++model.menu_version;
+            }
+        }
+        lv_deinit(); return 0;
+    } catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
+}

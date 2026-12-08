@@ -1,5 +1,5 @@
 // Unit test of the board support: the VRX Pro's tables, the front-panel and
-// bind readers that use them (bsp/vrx_buttons.hpp), and the supply-voltage
+// bind readings that use them (bsp/adc_keys.hpp), and the supply-voltage
 // arithmetic. The ADC channels are stood in for by a temp file holding a raw
 // count, which is all the readers ever see of the real sysfs attribute.
 //   cmake -DKESTREL_TESTS=ON ... && ctest     (or run the binary on the unit)
@@ -9,7 +9,7 @@
 
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_features.h"
-#include "bsp/vrx_buttons.hpp"
+#include "bsp/adc_keys.hpp"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -32,13 +32,6 @@ struct FakeAdc {
         return (int)(((long)mv * adc.full_raw + adc.ref_mv - 1) / adc.ref_mv);
     }
 };
-
-// Polls the panel until the debounce has settled; what the third poll says.
-static VrxButtons::Key settle(VrxButtons &b, uint64_t &t) {
-    VrxButtons::Key k = VrxButtons::VB_NONE;
-    for (int i = 0; i < 3; i++) { k = b.poll(t); t += 25; }
-    return k;
-}
 
 static void test_vrx_pro_tables() {
     const bsp::Board &b = bsp::vrx_pro();
@@ -77,107 +70,45 @@ static void test_vrx_pro_tables() {
 static void test_pc_board_has_nothing() {
     const bsp::Board &b = bsp::pc();
     CHECK(std::string(b.name) == "pc");
-    VrxButtons panel(b.buttons);
-    VrxBindButton bind(b.bind);
-    CHECK(!panel.available());
-    CHECK(!bind.available());
+    CHECK(bsp::read_adc_mv(b.buttons.adc) < 0);
+    CHECK(bsp::read_adc_mv(b.bind.adc) < 0);
     CHECK(*b.supply.adc.path == 0);
     CHECK(*b.radio.open8030_fw == 0);
     CHECK(*b.backlight == 0);
 }
 
+// What each reading of the ladder is (the debouncing and repeats are every
+// panel's, tools/test/ascent_panel_test.cpp).
 static void test_panel() {
     FakeAdc adc;
     bsp::AdcLadder l = bsp::vrx_pro().buttons;
     l.adc.path = adc.path.c_str();
-    VrxButtons b(l);
-    CHECK(b.available());
-    uint64_t t = 1000;
+    auto key = [&](int raw) { adc.set(raw); return bsp::ladder_key(l, bsp::read_adc_mv(l.adc)); };
 
-    // Idle (a unit reads 11 counts, about 19 mV) is no key, however long.
-    adc.set(11);
-    for (int i = 0; i < 10; i++) { CHECK(b.poll(t) == VrxButtons::VB_NONE); t += 25; }
-
-    // Each key at its centre, after the debounce, then released.
-    for (size_t i = 0; i < l.n_keys; i++) {
-        adc.set(FakeAdc::raw_for(l.adc, l.keys[i].mv));
-        CHECK(settle(b, t) == (VrxButtons::Key)l.keys[i].key);
-        adc.set(11);
-        settle(b, t);
-    }
-
-    // The debounce: a press reports on the third poll, not before.
-    const int ok_mv = 1400;
-    adc.set(FakeAdc::raw_for(l.adc, ok_mv));
-    CHECK(b.poll(t) == VrxButtons::VB_NONE); t += 25;
-    CHECK(b.poll(t) == VrxButtons::VB_NONE); t += 25;
-    CHECK(b.poll(t) == VrxButtons::VB_OK);   t += 25;
-    // OK held: no repeat, ever.
-    for (int i = 0; i < 80; i++) { CHECK(b.poll(t) == VrxButtons::VB_NONE); t += 25; }
-    adc.set(11); settle(b, t);
-
+    // Idle (a unit reads 11 counts, about 19 mV) is no key.
+    CHECK(key(11) == -1);
+    // Each key at its centre.
+    for (size_t i = 0; i < l.n_keys; i++) CHECK(key(FakeAdc::raw_for(l.adc, l.keys[i].mv)) == l.keys[i].key);
     // Just inside and just outside a key's window.
-    adc.set(FakeAdc::raw_for(l.adc, ok_mv + l.tolerance_mv - 3));
-    CHECK(settle(b, t) == VrxButtons::VB_OK);
-    adc.set(11); settle(b, t);
-    adc.set(FakeAdc::raw_for(l.adc, ok_mv + l.tolerance_mv + 5));
-    CHECK(settle(b, t) == VrxButtons::VB_NONE);
-    adc.set(11); settle(b, t);
-
+    const int ok_mv = 1400;
+    CHECK(key(FakeAdc::raw_for(l.adc, ok_mv + l.tolerance_mv - 3)) == bsp::kKeyOk);
+    CHECK(key(FakeAdc::raw_for(l.adc, ok_mv + l.tolerance_mv + 5)) == -1);
     // At the floor nothing is down.
-    adc.set(FakeAdc::raw_for(l.adc, l.floor_mv) - 1);
-    CHECK(settle(b, t) == VrxButtons::VB_NONE);
-
-    // UP held: one press, then repeats after 450 ms and every 140 ms.
-    adc.set(FakeAdc::raw_for(l.adc, 800));
-    CHECK(settle(b, t) == VrxButtons::VB_UP);
-    CHECK(!b.repeated());   // the press clicks, its repeats do not
-    const uint64_t pressed = t - 25;
-    int repeats = 0;
-    while (t < pressed + 450 + 140 * 3 + 10) {
-        if (b.poll(t) == VrxButtons::VB_UP) { repeats++; CHECK(b.repeated()); }
-        t += 10;
-    }
-    CHECK(repeats == 4);   // at 450, 590, 730, 870 ms
-    adc.set(11); settle(b, t);
-    // The next press is a press again.
-    adc.set(FakeAdc::raw_for(l.adc, 800));
-    CHECK(settle(b, t) == VrxButtons::VB_UP);
-    CHECK(!b.repeated());
-    adc.set(11); settle(b, t);
+    CHECK(key(FakeAdc::raw_for(l.adc, l.floor_mv) - 1) == -1);
 }
 
 static void test_bind() {
     FakeAdc adc;
     bsp::AdcButton bb = bsp::vrx_pro().bind;
     bb.adc.path = adc.path.c_str();
-    VrxBindButton b(bb);
-    CHECK(b.available());
-
     adc.set(1023);   // idle high
-    for (int i = 0; i < 10; i++) CHECK(!b.pressed());
-
-    // A press is reported once, on the third read, and never again while held.
-    adc.set(10);
-    CHECK(!b.pressed());
-    CHECK(!b.pressed());
-    CHECK(b.pressed());
-    for (int i = 0; i < 50; i++) CHECK(!b.pressed());
-
-    // Released and pressed again: a second bind.
-    adc.set(1023);
-    for (int i = 0; i < 3; i++) CHECK(!b.pressed());
-    adc.set(10);
-    int presses = 0;
-    for (int i = 0; i < 5; i++) presses += b.pressed();
-    CHECK(presses == 1);
-
+    CHECK(!bsp::bind_down(bb, bsp::read_adc_mv(bb.adc)));
+    adc.set(10);     // pulled low
+    CHECK(bsp::bind_down(bb, bsp::read_adc_mv(bb.adc)));
     // A channel that can't be read is never pressed.
     bsp::AdcButton gone = bb;
     gone.adc.path = "/nonexistent/in_voltage0_raw";
-    VrxBindButton missing(gone);
-    CHECK(!missing.available());
-    for (int i = 0; i < 5; i++) CHECK(!missing.pressed());
+    CHECK(bsp::read_adc_mv(gone.adc) < 0 && !bsp::bind_down(gone, bsp::read_adc_mv(gone.adc)));
 }
 
 // The build's box is the one board() gives.

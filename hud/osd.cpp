@@ -53,7 +53,7 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
 
     osd_vars.ui_scale = 1.0f;
     osd_vars.slices_received = false;
-    menu_ui_scale = 1.0f;
+    menu_hud_.ui_scale = 10;
     applied_ui_scale = 1.0f;
 
     bg_player_ = new BgVideoPlayer(osd_asset("background.mp4").c_str(), dev);
@@ -78,14 +78,20 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     // of one setting, silently disagreeing.
     dvr_screen = settings_.get(dvr::setting::dvr_screen);
     dvr_dir_ = settings_.get(dvr::setting::dvr_dir);
-    menu_brightness = settings_.get(hud::setting::brightness);
-    if (dev) dev->set_display_property("brightness", menu_brightness);
-    menu_dvr_source = dvr_source_now();
+    brightness_ = settings_.get(hud::setting::brightness);
+    if (dev) dev->set_display_property("brightness", brightness_);
     show_all_adapters = true;
     bg_video_enabled = settings_.get(hud::setting::bg_video_enabled);
     no_signal_ = settings_.get(base::setting::no_signal);
-    link_edge_on_ = settings_.get(hud::setting::link_edge_warning);
-    hud_debug = settings_.get(hud::setting::hud_debug);
+    // The HUD's preferences, as every receiver keeps them (ui/settings.hpp,
+    // the older keys read as before): the style, Betaflight's OSD, the
+    // canopy's voltage, the clock, Dynamic HUD, Debug Info, the link warning.
+    try { hud_take(kestrel_ui::load_preferences(settings_, hud_defaults())); }
+    catch (const std::exception& e) {
+        fprintf(stderr, "hud: preferences: %s; the defaults\n", e.what());
+        hud_take(hud_defaults());
+    }
+    menu_hud_ = hud_live();
     // The freestyle tricks: on or off, and the best flight so far.
     trick_mode_ = settings_.get(hud::setting::trick_mode);
     if (trick_mode_ < 0 || trick_mode_ > 2) trick_mode_ = 1;
@@ -97,107 +103,27 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
             motion::Tricks::get().set_move_stat((int)i, { settings_.get(hud::setting::trick_landed(moves[i].id)),
                                                           settings_.get(hud::setting::trick_turns(moves[i].id)) });
     }
-    // 0=OFF 1=SMALL 2=MEDIUM 3=EXTREME. This was a bool before the intensity
-    // levels existed, so migrate the stored "true"/"false" rather than letting
-    // getInt() fail to parse them - stoi throws on both and would hand back the
-    // default, quietly turning the feature back ON for anyone who had it off.
     {
-        std::string hr = settings_.text(hud::setting::hud_reactivity);
-        if (hr == "true")       hud_reactivity = 2;
-        else if (hr == "false") hud_reactivity = 0;
-        else                    hud_reactivity = settings_.get(hud::setting::hud_reactivity);
-        if (hud_reactivity < 0 || hud_reactivity > 3) hud_reactivity = 2;
         // How far up the air unit's camera is tilted on the airframe: found each time the aircraft is
         // armed (it is level then), saved, and used to put the camera's rates into the aircraft's axes.
         msp_osd.set_cam_tilt(settings_.get(hud::setting::imu_cam_tilt_deg));
     }
 
-    // The clock has two independent questions - WHEN it shows and WHAT FORMAT
-    // it shows in - and clock_mode used to answer both with one enum
-    // (OFF|12H|24H). That worked while "when" was hard-coded to idle-only; it
-    // stops working the moment the answer can be "always". So clock_show now
-    // owns visibility and clock_mode is format alone.
-    //
-    // Migration runs off the old enum: its 0 meant off, which is a visibility
-    // answer, so it becomes clock_show=0 with the format left at 24H. Older
-    // still is "show_clock", a plain bool - and getInt() cannot read "false"
-    // (it throws and returns the default, which would switch the clock back on
-    // for anyone who had turned it off), so the new key is read first.
-    {
-        int cm = settings_.get(hud::setting::clock_mode);
-        if (cm < 0) cm = settings_.get(hud::setting::show_clock) ? 2 : 0;
-
-        int cs = settings_.get(hud::setting::clock_show);
-        if (cs < 0) cs = (cm == 0) ? 0 : 1;          // old off -> off, else idle-only
-        clock_show = (cs >= 0 && cs <= 2) ? cs : 1;
-
-        if (cm <= 0) cm = 2;                         // 0 is no longer a format
-        clock_mode = (cm == 1 || cm == 2) ? cm : 2;
-    }
-    menu_clock_mode = clock_mode;
-    menu_clock_show = clock_show;
     {
         int t = settings_.get(hud::setting::hud_theme);
         hud_theme_idx = (t >= 0 && t < hud_theme_count()) ? t : 0;
         hud_theme_set(hud_theme_idx);
     }
-    menu_hud_theme = hud_theme_idx;
+    menu_hud_.theme = hud_theme_idx;
     menu_open_at_start = s_menu_at_start;
-    if (s_menu_start_tab >= 0 && s_menu_start_tab < kMenuTabs) {
-        menu_tab = s_menu_start_tab;
-        menu_first_open_ = false;   // asked for by name; do not second-guess it
-    }
-    // HUD style and the Betaflight OSD. Both are new keys; the three they
-    // replaced (hud_detail, hud_style, msp_mode) are read once when the new
-    // key is absent, so a goggle comes up after the update looking as it did.
-    {
-        // "hud_overlay", not the first name this had ("hud_layout"): the
-        // ordinals were reordered (OFF moved from 3 to 0) before this ever
-        // shipped, and a goggle that had already run the first version would
-        // silently misread its own old CANOPY (0) as the new OFF (also 0)
-        // otherwise. A fresh name forces the same safe fallback a goggle
-        // that never had either key takes.
-        int hl = settings_.get(hud::setting::hud_overlay);
-        if (hl < 0 || hl >= kHudStyleCount) {
-            int hd = settings_.get(hud::setting::hud_detail);   // 0 MINIMAL 1 MEDIUM 2 FULL
-            int hs = settings_.get(hud::setting::hud_style);    // 0 LEGACY 1 CANOPY
-            if (hd == 0)      hl = kHudOff;
-            else if (hs != 0) hl = kHudCanopy;
-            else              hl = (hd == 2) ? kHudArenaFull : kHudArena;
-        }
-        hud_style = hl;
-        int bf = settings_.get(hud::setting::bf_osd);
-        if (bf < 0) bf = settings_.get(hud::setting::msp_mode) != 0 ? 1 : 0;
-        bf_osd = (bf != 0);
-        int vm = settings_.get(hud::setting::volt_mode);
-        volt_mode = (vm == 0 || vm == 1) ? vm : 0;
-    }
-    menu_bf_osd = bf_osd;
-    menu_hud_style = hud_style;
-    menu_volt_mode = volt_mode;
-    menu_wifi_ap = wifi_ap_on() ? 1 : 0;   // off after boot; see wifi_ap.hpp
+    if (s_menu_start_tab >= 0 && s_menu_start_tab < kMenuTabs) menu_tab = s_menu_start_tab;
     menu_show_all_adapters = true;
-    menu_bg_video = bg_video_enabled;
-    menu_frame_mode = g_frame_mode.load();
-    {
-        const display::RefreshSync rs = refresh_sync();
-        menu_refresh_sync = rs.mode;
-        menu_sync_slice = rs.slice;
-        menu_sync_margin = rs.margin_us / 1000;
-    }
-    menu_hud_reactivity = hud_reactivity;
-    menu_hud_debug = hud_debug;
-    menu_trick_mode_ = trick_mode_;
 
     // Restore picture size. 100 is the untouched full-screen path.
     int saved_scale = settings_.get(hud::setting::picture_scale);
     if (saved_scale >= 60 && saved_scale < 100) {
-        menu_picture_scale = saved_scale;
         dev->set_picture_scale(saved_scale);
     }
-
-    menu_zone_ = zones::selected();
-    menu_zone_gen_ = zones::generation();
 }
 
 void OSD::on_flip() {
@@ -265,7 +191,7 @@ void OSD::signal_render(prof::Wake why) {
 void OSD::set_ui_scale(float v) {
     pthread_mutex_lock(&osd_mutex);
     osd_vars.ui_scale = v;
-    menu_ui_scale = v;
+    menu_hud_.ui_scale = std::clamp((int)std::lround(v * 10), 5, 20);
     applied_ui_scale = v;
     pthread_mutex_unlock(&osd_mutex);
 }

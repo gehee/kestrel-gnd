@@ -50,7 +50,7 @@ Between them only changes are written:
 - `grid`: complete 53×20 Betaflight OSD glyph canvas in snapshots.
   `grid_updates`: `[cell index, glyph]` pairs in updates.
 - `hud_v1`: hexadecimal encoding of version 1 display-ready HUD data, using
-  `hud/lvgl/hud_protocol.cpp`. This preserves calculated sag, warning states,
+  `ui_lvgl/hud_protocol.cpp`. This preserves calculated sag, warning states,
   timers and formatted readings without recomputing them from current live data.
   A future incompatible HUD codec must use a new version.
 - `motion.dx`, `motion.dy`, `motion.bank_rad`: the resulting Canopy offsets in

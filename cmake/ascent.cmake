@@ -42,8 +42,11 @@ target_link_libraries(ascent-planes-probe PRIVATE kg_display kg_hal)
 add_executable(ascent-export-probe tools/test/ascent_export_probe.cpp)
 target_include_directories(ascent-export-probe PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(ascent-export-probe PRIVATE kg_hal)
-add_subdirectory(hud/lvgl)
-add_library(kg_dvr STATIC dvr/export_job.cpp dvr/export_source.cpp dvr/telemetry_track.cpp dvr/thumbnails.cpp dvr/stream_recorder.cpp dvr/stream_player.cpp dvr/dvr_sink.cpp dvr/hevc_repair.cpp dvr/writer.cpp dvr/mp4.cpp dvr/dvr_library.cpp
+include(ui/sources.cmake)
+kestrel_ui_library()
+kestrel_ui_tests()
+add_subdirectory(ui_lvgl)
+add_library(kg_dvr STATIC dvr/export_job.cpp dvr/export_source.cpp dvr/telemetry_track.cpp dvr/thumbnails.cpp dvr/stream_recorder.cpp dvr/camera_track.cpp dvr/stream_player.cpp dvr/dvr_sink.cpp dvr/hevc_repair.cpp dvr/writer.cpp dvr/mp4.cpp dvr/dvr_library.cpp
     dvr/dvr_recover.cpp)
 target_link_libraries(kg_dvr PUBLIC kg_base)
 add_executable(kestrel-export app/ascent_export.cpp)
@@ -84,9 +87,6 @@ if(KESTREL_TESTS)
     add_test(NAME source_decoder COMMAND source_decoder_test)
     add_executable(sky_modes_test tools/test/sky_modes_test.cpp radio/ar8030_sky.cpp)
     add_test(NAME sky_modes COMMAND sky_modes_test)
-    add_executable(ascent_menu_test tools/test/ascent_menu_test.cpp)
-    target_link_libraries(ascent_menu_test PRIVATE kg_lvgl_core kg_region)
-    add_test(NAME ascent_menu COMMAND ascent_menu_test)
     add_executable(zones_location_test tools/test/zones_location_test.cpp)
     target_link_libraries(zones_location_test PRIVATE kg_region)
     add_test(NAME zones_location COMMAND zones_location_test)
@@ -99,9 +99,9 @@ if(KESTREL_TESTS)
         "utils: utils |\nbase: base | utils\nsystem: system | base\nhal: hal | base\n"
         "bsp: bsp | base\nregion: region | base\nrender: render | base\n"
         "radio: radio | hal region system\ndisplay: display | hal\n"
-        "platform: platform | hal bsp render display system\nhud: hud/lvgl | render system\n"
+        "platform: platform | hal bsp render display system\nui: ui | system region\nui_lvgl: ui_lvgl | ui system\n"
         "motion: motion | system\nmsp: msp | motion\n"
-        "dvr: dvr | platform hal system\napp: app | platform radio hud region dvr msp\n")
+        "dvr: dvr | platform hal system\napp: app | platform radio ui ui_lvgl region dvr msp\n")
     add_executable(battery_alarm_test tools/test/battery_alarm_test.cpp)
     target_include_directories(battery_alarm_test PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME battery_alarm COMMAND battery_alarm_test)

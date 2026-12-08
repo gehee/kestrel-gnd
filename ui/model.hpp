@@ -1,0 +1,175 @@
+#pragma once
+#include "ui/canopy.hpp"
+#include "ui/backend_state.hpp"
+#include "ui/hud_data.hpp"
+#include "ui/clock.hpp"
+#include "ui/menu_caps.hpp"
+#include "system/gnd/link_range.hpp"
+#include <string>
+#include <vector>
+#include <functional>
+#include <map>
+#include <algorithm>
+#include <ctime>
+
+namespace kestrel_ui {
+
+enum class RcSource { Unavailable, LinkQuality, Rssi };
+struct RcSignal {
+    RcSource source = RcSource::Unavailable;
+    int percent = 0;
+    const char* label() const {
+        return source == RcSource::LinkQuality ? "RC LQ" : source == RcSource::Rssi ? "RC RSSI" : "RC --";
+    }
+    float level() const { return percent / 100.0f; }
+};
+
+enum class Key { Menu, Up, Down, Left, Right, Enter, Back, Quit, Record };
+enum class MenuStage { Pick, Browse, Edit };
+enum class SceneMode { Live, Menu, GalleryBrowse, GalleryPlayback };
+struct UiPreferences {
+    int theme = 0, fps = 60;
+    bool details = true, repeat = true;
+    int hud = 1;            // hud_overlay: 0 OFF, 1 CANOPY (VECTOR), 2 ARENA, 3 ARENA FULL (the VRX Pro's)
+    bool per_cell = true;
+    int clock = 0;
+    bool bf_osd = false, debug = false;
+    int dynamic = 0;
+    int ui_scale = 10;
+    bool link_edge_warning = true;
+    bool fps_counter = false;
+    int battery = 0;        // the receiver's own pack: 0 LiPo, 1 Li-ion
+    int battery_cells = 0;  // 0 inferred from the voltage, else 1-6
+    int voltage_offset_mv = 0;
+    bool hud_warnings = false;
+    bool operator==(const UiPreferences& o) const {
+        return theme == o.theme && fps == o.fps && details == o.details && repeat == o.repeat && hud == o.hud &&
+               per_cell == o.per_cell && clock == o.clock && bf_osd == o.bf_osd && debug == o.debug &&
+               dynamic == o.dynamic && ui_scale == o.ui_scale && link_edge_warning == o.link_edge_warning &&
+               fps_counter == o.fps_counter && battery == o.battery && battery_cells == o.battery_cells &&
+               voltage_offset_mv == o.voltage_offset_mv && hud_warnings == o.hud_warnings;
+    }
+};
+struct MenuRow {
+    std::string name, value;
+    bool editable = false;
+    std::string id, help;
+    std::vector<std::string> options;
+    bool disabled = false, heading = false, action = false;
+    // A row in a shared list (ui/menu_rows.hpp) that each receiver makes
+    // itself: only its place, id, name and help are given.
+    bool external = false;
+    // Takes effect as it is stepped: nothing for OK to apply, never pending.
+    bool live = false;
+    // An amber line under the help, whatever the value (ReceiverControl::warning).
+    std::string warning;
+    // An action's words while selected (ReceiverControl::hint); empty: value.
+    std::string hint;
+};
+
+// The menu as one frame draws it: what any engine (the VRX Pro's GLES
+// canopy, the AR9311's LVGL screens) needs, taken in one go under the lock
+// its keys take, so the drawing itself needs no lock.
+struct MenuView {
+    std::vector<MenuRow> rows;
+    std::vector<bool> pending;            // per row: stepped, OK not pressed
+    int tab = 0, selected = 0, option = 0;
+    bool editing = false;
+    std::string help;
+};
+
+// Graphics-independent menu state. Rows follow the VRX Pro UI; unsupported
+// controls remain disabled until the platform provides a working backend.
+enum class RecordingAction { Export, Delete };
+
+class Model {
+public:
+    BackendState backend;
+    // What this receiver's menu offers and how its rows take a change.
+    MenuCaps menu;
+    SceneMode scene = SceneMode::Live;
+    bool menu_open = false, quit = false;
+    bool channel_open = false;
+    // HUD > Trick Library: open, the trick chosen, and when its animation began.
+    // A frame asked for over the control socket ("screenshot"): the app dumps its next one.
+    bool screenshot_requested = false;
+    bool library_open = false;
+    int library_selected = 0;
+    uint64_t library_since_us = 0;
+    int channel_mhz = 0;
+    int gallery_selected=0;
+    std::string gallery_action_name; // pinned when REC opens the actions menu
+    RecordingAction gallery_action = RecordingAction::Export;
+    bool recording_export_available() const {
+        const auto i = backend.controls.find("recording_export");
+        return i != backend.controls.end() && i->second.known && i->second.enabled;
+    }
+    std::string gallery_delete_name;
+    bool gallery_delete_chosen=false;
+    int tab = 0, selected = 0, theme = 0;
+    int side = 0, fps = 60;
+    int clock = 0;
+    bool bf_osd = false, debug = false;
+    int dynamic = 0;
+    int ui_scale = 10;
+    bool link_edge_warning = true;
+    bool fps_counter = false;
+    int battery = 0, battery_cells = 0, voltage_offset_mv = 0;
+    bool playback_hud_enabled = true;
+    bool playback_controls_visible = true;
+    bool show_details = true, key_repeat = true, show_hud = true, hud_warnings = false, per_cell = true;
+    MenuStage stage = MenuStage::Pick;
+    uint64_t menu_version = 0, key_count = 0, rejected_inputs = 0;
+    std::string last_key = "--", input_sources = "stdin", control_path;
+    std::string feedback;
+    // Binding progress for the over-video bind overlay (gnd::BindState; 0 = idle).
+    int bind_state = 0;
+    int bind_secs_left = 0;
+    unsigned bind_peer = 0;
+    std::string build = "--", version = "--", decoder = "--", screen_mode = "--";
+    int display_width = 1920, display_height = 1080;
+    int hud_pid = -1;
+    uint64_t hud_restarts = 0;
+    bool simulated = false;
+    std::string hud_style = "canopy";
+    canopy::LinkVisual visual;
+    int calibrated_voltage_mv() const { return backend.vrx.voltage_mv > 0 ? std::max(0, backend.vrx.voltage_mv + voltage_offset_mv) : 0; }
+    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings}; }
+    std::string clock_text(std::time_t wall_time, uint64_t now) const;
+    void set_preferences(const UiPreferences& p);
+    std::vector<int> side_tabs() const;
+    int first_row(uint64_t now) const;
+    // Opens the tab holding the row `id` and selects it (false: no such row).
+    bool focus_row(const std::string& id, uint64_t now);
+    // The video link's range left and its warning, as the VRX Pro shows them.
+    gnd::LinkRange link_range(uint64_t now) const;
+    // What this receiver's HUD tab offers (ui/menu_rows.hpp); now 0: no
+    // supply reading for the choices' labels.
+    HudCaps hud_caps(uint64_t now) const;
+    int remembered_section() const;
+    std::string describe() const;
+    std::string selected_help(uint64_t now) const;
+    int option_index() const;
+    bool pending(const std::string& id) const { return pending_.count(id) != 0; }
+    std::string status(uint64_t now) const;
+    bool show_status(uint64_t now) const;
+    RcSignal rc_signal(uint64_t now) const;
+    SceneMode scene_mode() const;
+    bool hud_visible() const;
+    std::vector<MenuRow> rows(uint64_t now) const;
+    MenuView view(uint64_t now) const;
+    static const char* tab_name(int tab);
+private:
+    friend class Controller;
+    int remembered_tab_[2] = {-1, -1}, edit_original_ = 0;
+    int edit_tab_ = -1;
+    std::string edit_id_;
+    std::map<std::string, int> pending_;
+    std::map<std::string, int> receiver_preview_;
+    int setting(const std::string& id) const;
+    void set_setting(const std::string& id, int value);
+    bool edit_intact() const;
+};
+const char* key_name(Key key);
+bool parse_key(const std::string& text, Key& key);
+} // namespace kestrel_ui

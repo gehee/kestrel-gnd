@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
 #include "hud/osd_detail.hpp"
 
 namespace {

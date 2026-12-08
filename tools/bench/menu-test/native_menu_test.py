@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Walk every setting of a native AR9311 receiver's menu and check each one.
 
-For the receivers on the LVGL UI (hud/lvgl): Skyzone SteadyDigital, Ascent
+For the receivers on the LVGL UI (ui_lvgl): Skyzone SteadyDigital, Ascent
 VRX, P1 goggles. Keys go through kestrel-gnd's control socket
 (--send-key), whose reply is the menu state (open, stage, side, tab, row),
 so every key's effect is checked before the next. The native menu logs no
-row changes: a change is seen in the settings files (ui.conf for the
-receiver's own UI rows, receiver.conf for the radio and air-unit rows) and
-in the radio's own log lines ("set ... = ...", "TX power ...", "caps: ...").
+row changes: a change is seen in the settings file (receiver.conf, which
+holds the UI rows too: an older ui.conf moves into it at the app's start)
+and in the radio's own log lines ("set ... = ...", "TX power ...", "caps: ...").
 
   * every editable row of every tab: each value applied in turn (Down,
     Enter); the change seen in a settings file or the log; kestrel-gnd
@@ -37,7 +37,7 @@ import time
 
 KEY = "/opt/kestrel/bin/kestrel-gnd --control /run/kestrel-gnd/control --send-key"
 LOG = "/run/kestrel-gnd/current.log"
-UI = "/var/lib/kestrel/ui.conf"
+UI = "/var/lib/kestrel/ui.conf"     # older: moved into receiver.conf at start
 RECV = "/var/lib/kestrel/receiver.conf"
 STATUS_RE = re.compile(r"OK open=(\d) stage=(\w+) side=(\w+) tab=(\w+) row=(\d+)")
 # Settings that change by themselves.
@@ -90,7 +90,7 @@ class Unit:
         return self.key("status")
 
     def conf(self):
-        out = self.ssh("cat %s %s 2>/dev/null" % (UI, RECV))
+        out = self.ssh("cat %s %s 2>/dev/null; true" % (UI, RECV))   # ui.conf: only before it moves
         d = {}
         for line in out.splitlines():
             if "=" in line and ":" not in line:
@@ -347,7 +347,7 @@ def main():
     only = set(x.strip().upper() for x in args.only.split(",") if x.strip())
     u = Unit(args.host, args.password, args.iface)
     t = NativeTest(u, args)
-    u.ssh("cp -p %s %s.pre-menutest && cp -p %s %s.pre-menutest" % (UI, UI, RECV, RECV))
+    u.ssh("cp -p %s %s.pre-menutest" % (RECV, RECV))
     before = u.conf()
     t.has_video = t.linked()
     print("kestrel-gnd pid %s, linked: %s" % (u.pid(), t.has_video), flush=True)
@@ -378,8 +378,8 @@ def main():
     diffs = [(k, before.get(k), after.get(k)) for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)]
     # Back to the start, whatever the menu could not restore by itself.
     if diffs:
-        u.ssh("/etc/init.d/S60kestrel-gnd stop >/dev/null 2>&1; sleep 1; cp -p %s.pre-menutest %s; cp -p %s.pre-menutest %s; "
-              "(setsid /etc/init.d/S60kestrel-gnd start </dev/null >/dev/null 2>&1 &)" % (UI, UI, RECV, RECV), timeout=60)
+        u.ssh("/etc/init.d/S60kestrel-gnd stop >/dev/null 2>&1; sleep 1; cp -p %s.pre-menutest %s; "
+              "(setsid /etc/init.d/S60kestrel-gnd start </dev/null >/dev/null 2>&1 &)" % (RECV, RECV), timeout=60)
     bad = [r for r in t.results if not r[3]]
     lines = ["# Native receiver menu test", "",
              "%d checks, %d failed%s" % (len(t.results), len(bad), " (stopped early)" if stopped else ""), "",

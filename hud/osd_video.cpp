@@ -387,7 +387,7 @@ void OSD::notify_video_frame(bool is_keyframe) {
         // Pictures stopping for a while (the link lost before the reveal)
         // start the wait over.
         if (reveal_wait_us_ && now - prev_frame_us > 1500000) reveal_wait_us_ = 0;
-        const int cap_kbps = kArMaxBrVals[menu_ar_maxbr];   // 0 = AUTO, no cap
+        const int cap_kbps = parts_.encoder.state().max_kbps;   // 0 = AUTO, no cap
         const float reveal_mbps = cap_kbps > 0 ? std::min(kRevealMbps, cap_kbps / 1000.0f - 2.0f) : kRevealMbps;
         if (is_keyframe && !reveal_wait_us_) {
             reveal_wait_us_ = now;

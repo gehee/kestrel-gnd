@@ -35,7 +35,7 @@
 #include "hud/osd.hpp"
 #include "region/rule_label.hpp"
 #include "system/gnd/radio.hpp"
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
 #include "region/zones.hpp"
 #include "base/time_util.h"
 
@@ -200,7 +200,6 @@ void OSD::chan_key(int key) {
         printf("channel page: %s\n", kModeName[want]);
         asked_.hop = parts_.radio.set_channel_auto(want == 1);   // saved; its pick is made now
         if (!sc.auto_mode) {               // from a picked channel: the ground searches again
-            menu_ar_hop = true;
             parts_.radio.search_channels();
         }
         return;
@@ -218,7 +217,6 @@ void OSD::chan_key(int key) {
         printf("channel page: moving the link to %d MHz\n", mhz);
         const Ticket t = parts_.radio.set_channel(mhz);   // AUTO HOP off with it
         if (t.seq) asked_.hop = t;
-        menu_ar_hop = false;
     }
 }
 

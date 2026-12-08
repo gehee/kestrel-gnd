@@ -234,6 +234,7 @@ all of them.
 | `msp/` | the flight controller's MSP OSD and telemetry, Betaflight's glyphs |
 | `display/` | the display as the rest sees it (`display.hpp`: the screen and its modes, where the picture sits, the flips, the presenter; `hud_layer.hpp`: where the HUD's frames go), and KMS's (`drm`, and the C helpers in `kms/`), the renderer that puts pictures up, the refresh lock, the screen tap |
 | `platform/` | what each box is made of, the one place a backend is named: the box's file (`vrx_pro.cpp`, `pc.cpp`; `KESTREL_BOARD` picks it, as for `bsp/`) makes its decoders and its screen's encoder and compositor, and says what it can do (`caps`); a box with KMS and a GPU gets its display, presenter and HUD layer from `kms_gles.cpp` and `gles_hud_layer` |
+| `ui/` | the UI as a model, no graphics: the menu's tabs and rows (`model`), what a key does (`controller`), the receiver's controls as the menu shows them (`receiver_controls`, `region_controls`, `channel_controls`), the themes (`hud_theme`) and the UI's saved preferences; each receiver draws it its own way, and every build compiles and tests it |
 | `dvr/` | recording (the DVR's video sink), the recordings library, repairing a recording |
 | `hud/` | the HUD: the OSD (`osd*`: its thread, its images, the frame, the menu's rows and keys), its screens (`hud_*`: the idle screen, the top strip, the lock, the arena and canopy styles, Betaflight's canvas, the menu), the channel page, the gallery (`gallery*`, `osd_gallery`), the parts it is handed (`parts.hpp`) and the link's settings as the menu shows them (`link_view`) |
 | `web/` | the phone view's web server |
@@ -358,10 +359,11 @@ own licences, unchanged:
 
 ## Software HUD development
 
-The Ascent software frontend from the development branch lives in `hud/lvgl/`.
-It preserves the LVGL 9.2.2 Canopy and Vector renderers, perspective text, menu
-controller, preferences, cropped HUD buffers and optional renderer worker.
-Projection helpers live in `render/software/`; flight values are shared with
+The Ascent software frontend from the development branch lives in `ui_lvgl/`.
+It preserves the LVGL 9.2.2 Canopy and Vector renderers, perspective text,
+cropped HUD buffers and optional renderer worker. The menu's model, its
+controller and the preferences it draws are in `ui/`.
+Projection helpers live in `ui/`; flight values are shared with
 MSP through `system/flight_telemetry.hpp`. The frontend accepts normalized state
 and does not own the native radio or decoder.
 

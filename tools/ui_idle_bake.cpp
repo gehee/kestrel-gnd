@@ -1,5 +1,5 @@
 // Build-host-only renderer. The receiver loads one finished image per theme.
-#include "hud/hud_theme.hpp"
+#include "ui/hud_theme.hpp"
 #include <cairo.h>
 #include <cairo-ft.h>
 #include <fontconfig/fontconfig.h>
