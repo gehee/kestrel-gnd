@@ -37,7 +37,10 @@ private:
 };
 class HudClient final : public HudSource {
 public:
-    HudClient(int width, int height, const std::string& assets, const std::string& executable);
+    // scale: the UI scale (tenths) to start the renderer at. A HudData of
+    // another text_scale starts a new renderer at it, once the setting has
+    // stayed put for a moment (stepping through the range restarts it once).
+    HudClient(int width, int height, const std::string& assets, const std::string& executable, int scale = 10);
     ~HudClient() override;
     void update(const HudData& data, uint64_t now) override;
     const hud_ipc::Layout& layout() const override;
@@ -47,7 +50,8 @@ public:
     size_t cache_bytes() const override;
     uint64_t rasters() const override;
     int pid() const;
-    uint64_t restarts() const;
+    uint64_t restarts() const;  // after a failure; not for a new scale
+    int scale() const;
     uint64_t frames() const;
     uint64_t render_us() const;
 private:

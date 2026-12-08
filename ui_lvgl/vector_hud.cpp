@@ -17,7 +17,7 @@ lv_color_t tint(const HudData& data, bool accent = false) {
                          uint8_t((0.79f + 0.21f * rgb[2]) * 255));
 }
 }
-VectorHud::VectorHud(int w, int h, const std::string& assets)
+VectorHud::VectorHud(int w, int h, const std::string& assets, int)
     : width_(w), height_(h), u_(std::min(w / 1536.0f, h / 1024.0f)), text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {
     auto region = [&](float x, float y, float rw, float rh, hud_ipc::Role role = hud_ipc::Role::Hud) {
         return hud_ipc::Region{uint32_t(std::lround(x * w)), uint32_t(std::lround(y * h)),

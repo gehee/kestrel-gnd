@@ -9,7 +9,8 @@ namespace kestrel_ui {
 // input socket, telemetry parsing, command path or framebuffer access.
 class HudView final : public HudRenderer {
 public:
-    HudView(int width, int height, const std::string& assets);
+    // scale: the UI scale in tenths (5..20), for the renderer's life.
+    HudView(int width, int height, const std::string& assets, int scale = 10);
     ~HudView() override;
     const hud_ipc::Layout& layout() const override { return layout_; }
     void render(const HudData& data, HudBuffer& buffer, uint32_t slot) override;
@@ -21,8 +22,11 @@ private:
         lv_image_dsc_t image{};
         int x = 0, y = 0;
         void load(const std::string& path, int width, int height);
+        void bake(int width, int height, bool left, float s);
+        void describe(int width, int height);
     } assets_[2];
     int width_, height_;
+    float scale_;  // the UI scale, 1 = 1.0x
     hud_ipc::Layout layout_;
     PerspectiveText text_;
     HudData data_;

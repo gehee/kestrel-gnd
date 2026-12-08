@@ -8,13 +8,15 @@
 
 int main(int argc, char** argv) {
     using namespace kestrel_ui;
-    if (argc != 3 && argc != 4) { std::fprintf(stderr, "usage: %s ASSETS OUTDIR [720|1080]\n", argv[0]); return 2; }
+    if (argc < 3 || argc > 5) { std::fprintf(stderr, "usage: %s ASSETS OUTDIR [720|1080] [UI_SCALE 5..20]\n", argv[0]); return 2; }
     try {
-        const int h=argc==4?std::stoi(argv[3]):1080,w=h==720?1280:1920;
+        const int h=argc>=4?std::stoi(argv[3]):1080,w=h==720?1280:1920;
+        const int scale=argc==5?std::stoi(argv[4]):10;
+        if(scale<5 || scale>20)throw std::runtime_error("Unsupported UI scale");
         if(h!=720 && h!=1080)throw std::runtime_error("Unsupported UI profile");
         std::filesystem::create_directories(argv[2]); lv_init();
         {
-            Display display(w, h, ""); Model model; Controller controller(model);
+            Display display(w, h, ""); Model model; model.ui_scale=scale; Controller controller(model);
             View view(controller, w, h, argv[1]); uint64_t now = monotonic_us();
             auto frame = [&] {
                 now += 40000;
@@ -48,6 +50,18 @@ int main(int argc, char** argv) {
             model.backend.vrx.mcs=5;
             shot("canopy_amber_recording");
             model.backend.vrx.mcs=2; shot("canopy_red_recording");
+            model.backend.vrx.mcs=8; model.backend.media.recording=false; model.show_details=true; shot("canopy_details");
+            // The channel band and the gallery, which UI Scaling resizes too.
+            model.channel_open=true; model.channel_mhz=5800;
+            model.backend.channels.fresh=true; model.backend.channels.current_mhz=5800; ++model.backend.channels.revision;
+            for(int i=0;i<16;++i) model.backend.channels.readings.push_back({5650+i*20,-95+(i*7)%40,-90+(i*7)%40,true,"FCC"});
+            ++model.menu_version; shot("channel_band");
+            model.channel_open=false; ++model.menu_version;
+            model.scene=SceneMode::GalleryBrowse;
+            for(int i=0;i<5;++i) model.backend.recordings.push_back({"2026-12-08_14-3"+std::to_string(i)+"-07_kestrel_flight.ts",uint64_t(40+i)<<20,nullptr});
+            shot("gallery");
+            model.gallery_delete_name=model.backend.recordings[0].name; shot("gallery_delete");
+            model.gallery_delete_name.clear(); model.scene=SceneMode::Live; model.backend.recordings.clear();
             model.show_hud=false; shot("recording_hud_hidden");
             model.show_hud=true; model.backend.media.recording=false;
             model.backend.vrx.mcs=8; model.menu_open=true;

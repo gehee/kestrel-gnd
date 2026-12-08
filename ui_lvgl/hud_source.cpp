@@ -1,6 +1,7 @@
 #include "hud_source.hpp"
 #include "hud_view.hpp"
 #include "ui/clock.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -28,14 +29,19 @@ void images_for(std::vector<lv_image_dsc_t>& images, const HudBuffer& buffer, ui
 }
 }
 struct InlineHud::Impl {
+    HudStyle style;
+    int width, height;
+    std::string assets;
+    int scale = 10;
     std::unique_ptr<HudRenderer> view;
-    HudBuffer buffer;
+    std::unique_ptr<HudBuffer> buffer;
     std::vector<lv_image_dsc_t> images;
     std::vector<uint8_t> previous;
     uint64_t revision = 0;
     uint32_t slot = 0;
     uint32_t changed = 0;
-    Impl(int w, int h, const std::string& assets, HudStyle style) : view(make_hud_renderer(style, w, h, assets)), buffer(view->layout()) {}
+    Impl(int w, int h, const std::string& a, HudStyle s) : style(s), width(w), height(h), assets(a),
+        view(make_hud_renderer(style, w, h, assets, scale)), buffer(std::make_unique<HudBuffer>(view->layout())) {}
     ~Impl() { drop_images(images); }
 };
 InlineHud::InlineHud(int w, int h, const std::string& assets, HudStyle style) : impl_(std::make_unique<Impl>(w, h, assets, style)) {}
@@ -43,11 +49,20 @@ InlineHud::~InlineHud() = default;
 void InlineHud::update(const HudData& data, uint64_t) {
     impl_->changed = 0;
     auto wire = hud_ipc::encode(data); if (wire == impl_->previous) return;
+    if (data.text_scale != impl_->scale) {
+        // A new scale is a new renderer and layout, as HudClient starts one.
+        drop_images(impl_->images); impl_->images.clear();
+        impl_->view.reset();
+        impl_->scale = data.text_scale;
+        impl_->view = make_hud_renderer(impl_->style, impl_->width, impl_->height, impl_->assets, impl_->scale);
+        impl_->buffer = std::make_unique<HudBuffer>(impl_->view->layout());
+        impl_->previous.clear();
+    }
     const uint32_t old_slot = impl_->slot;
     drop_images(impl_->images); impl_->slot = 1 - impl_->slot;
-    impl_->view->render(data, impl_->buffer, impl_->slot); images_for(impl_->images, impl_->buffer, impl_->slot);
+    impl_->view->render(data, *impl_->buffer, impl_->slot); images_for(impl_->images, *impl_->buffer, impl_->slot);
     for (size_t i = 0; i < impl_->view->layout().regions.size(); ++i)
-        if (impl_->previous.empty() || std::memcmp(impl_->buffer.region(old_slot, i), impl_->buffer.region(impl_->slot, i), impl_->view->layout().regions[i].bytes()))
+        if (impl_->previous.empty() || std::memcmp(impl_->buffer->region(old_slot, i), impl_->buffer->region(impl_->slot, i), impl_->view->layout().regions[i].bytes()))
             impl_->changed |= 1u << i;
     impl_->previous = std::move(wire); ++impl_->revision;
 }
@@ -59,7 +74,10 @@ size_t InlineHud::cache_bytes() const { return impl_->view->cache_bytes(); }
 uint64_t InlineHud::rasters() const { return impl_->view->rasters(); }
 
 struct HudClient::Impl {
-    int width, height, socket = -1;
+    int width, height, scale, socket = -1;
+    // A text_scale other than the renderer's, and since when it has held.
+    int wanted_scale = 0;
+    uint64_t wanted_since = 0;
     pid_t child = -1;
     std::string assets, executable;
     hud_ipc::Layout layout;
@@ -78,7 +96,8 @@ struct HudClient::Impl {
     // exit until it leaves it, and a wait here would hold the UI as long.
     struct Dying { pid_t pid; uint64_t since; bool killed; };
     std::vector<Dying> dying;
-    Impl(int w, int h, std::string a, std::string e) : width(w), height(h), assets(std::move(a)), executable(std::move(e)) { start(); }
+    Impl(int w, int h, std::string a, std::string e, int s) : width(w), height(h), scale(std::clamp(s, 5, 20)),
+        assets(std::move(a)), executable(std::move(e)) { start(); }
     ~Impl() {
         stop();
         // At exit, a short wait; whatever is left is init's to reap.
@@ -121,9 +140,9 @@ struct HudClient::Impl {
             if (moved < 0) { close(pair[0]); throw std::runtime_error("Cannot prepare HUD IPC"); }
             pair[1] = moved;
         }
-        const std::string w = std::to_string(width), h = std::to_string(height);
+        const std::string w = std::to_string(width), h = std::to_string(height), sc = std::to_string(scale);
         const char* argv[] = {executable.c_str(), "--ipc-fd", "3", "--width", w.c_str(), "--height", h.c_str(),
-                              "--assets", assets.c_str(), nullptr};
+                              "--assets", assets.c_str(), "--scale", sc.c_str(), nullptr};
         posix_spawn_file_actions_t fa;
         posix_spawnattr_t at;
         posix_spawn_file_actions_init(&fa);
@@ -170,13 +189,22 @@ struct HudClient::Impl {
         progress_at = now;
     }
 };
-HudClient::HudClient(int w, int h, const std::string& assets, const std::string& executable)
-    : impl_(std::make_unique<Impl>(w, h, assets, executable)) {}
+HudClient::HudClient(int w, int h, const std::string& assets, const std::string& executable, int scale)
+    : impl_(std::make_unique<Impl>(w, h, assets, executable, scale)) {}
 HudClient::~HudClient() = default;
 void HudClient::update(const HudData& data, uint64_t now) {
     auto& s = *impl_;
     s.changed = 0;
     s.reap(now);
+    // UI Scaling: the renderer's layout and ground are made for one scale.
+    // A new one waits until the setting rests for 300 ms, then replaces it.
+    if (data.text_scale != s.scale) {
+        if (data.text_scale != s.wanted_scale) { s.wanted_scale = data.text_scale; s.wanted_since = now; }
+        if (s.socket < 0 || now - s.wanted_since >= 300000) {
+            if (s.socket >= 0) s.stop();
+            s.scale = data.text_scale; s.retry_at = 0;
+        }
+    } else s.wanted_scale = 0;
     if (s.socket < 0) {
         if (now < s.retry_at) return;
         // One renderer at a time while memory is short: the next starts once
@@ -220,6 +248,7 @@ size_t HudClient::cache_bytes() const { return impl_->stats.cache_bytes; }
 uint64_t HudClient::rasters() const { return impl_->stats.rasters; }
 int HudClient::pid() const { return int(impl_->child); }
 uint64_t HudClient::restarts() const { return impl_->restarts; }
+int HudClient::scale() const { return impl_->scale; }
 uint64_t HudClient::frames() const { return impl_->frames; }
 uint64_t HudClient::render_us() const { return impl_->stats.render_us; }
 } // namespace kestrel_ui

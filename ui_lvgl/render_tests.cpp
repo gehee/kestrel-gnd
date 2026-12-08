@@ -220,6 +220,30 @@ int main(int argc, char** argv) {
             model.ui_scale=15;view.update(now);lv_refr_now(display.lv_display());check_incremental();
             if(display.pixels()==unscaled) throw std::runtime_error("UI scale did not resize HUD text");
             model.ui_scale=10;view.update(now);lv_refr_now(display.lv_display());check_incremental();
+            // ...and the whole canopy with it, not only its type: the left
+            // wing's height over the bottom of the screen, against no HUD.
+            auto wing_height=[&](int scale) {
+                model.ui_scale=scale;view.update(now);lv_refr_now(display.lv_display());check_incremental();
+                const auto with=display.pixels();
+                model.show_hud=false;view.update(now);lv_refr_now(display.lv_display());
+                const auto without=display.pixels();
+                model.show_hud=true;view.update(now);lv_refr_now(display.lv_display());check_incremental();
+                int top=1080;
+                for(int y=0;y<1080 && top==1080;++y) for(int x=0;x<900;++x)
+                    if(with[size_t(y)*1920+x]!=without[size_t(y)*1920+x]) {top=y;break;}
+                return 1080-top;
+            };
+            const int wing_1x=wing_height(10),wing_2x=wing_height(20),wing_half=wing_height(5);
+            std::printf("left wing height: %d px at 0.5x, %d at 1.0x, %d at 2.0x\n",wing_half,wing_1x,wing_2x);
+            if(wing_2x<wing_1x*16/10 || wing_half>wing_1x*7/10 || wing_half<wing_1x/4)
+                throw std::runtime_error("UI Scaling did not scale the HUD wings with their text");
+            for(int scale:{5,10,20}) {
+                model.ui_scale=scale;view.update(now);
+                const auto band=view.picker_band();
+                if(band.y1<0 || band.y2>=1080 || band.y2-band.y1<int(40*scale/10.0f))
+                    throw std::runtime_error("Picker labels' band is off screen or collapsed");
+            }
+            model.ui_scale=10;view.update(now);lv_refr_now(display.lv_display());check_incremental();
             // UI Scaling also changes the open menu's typography and spacing.
             // Measure the selected row, rather than merely checking for any
             // changed pixels (the scale value itself would satisfy that).

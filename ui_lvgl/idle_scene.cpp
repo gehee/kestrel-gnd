@@ -81,7 +81,7 @@ void IdleScene::draw(lv_layer_t* layer, const Model& model, uint64_t now) {
         // A radio link is not a decoded picture. Keep acquisition status live
         // while the menu is closed.
         const std::string title = "ACQUIRING VIDEO", status = "WAITING FOR VIDEO";
-        const float size = 34 * height_ / 1080.0f;
+        const float size = 34 * height_ / 1080.0f * std::clamp(model.ui_scale, 5, 20) / 10.0f;
         text_.canvas(layer, title, (width_ - text_.canvas_advance(title,size)) / 2,
                      height_ * 0.48f, size, false, theme.text, 1);
         text_.canvas(layer, status, (width_ - text_.canvas_advance(status,size*.5f)) / 2,

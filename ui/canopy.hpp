@@ -141,11 +141,13 @@ struct Point { float x, y; };
 
 // Project the same slant/yaw as OSD::draw_canopy_hud on the CPU. Used for
 // host asset baking and dynamic software gauge positions, not video rendering.
-inline Point project_world(int width, int height, bool left, float x, float y) {
+// s is the UI scale, as canopy_frame takes it: the slant pivots where the
+// scaled frame puts it, as on the GLES OSD (slant_mvp).
+inline Point project_world(int width, int height, bool left, float x, float y, float s = 1) {
     constexpr float depth = 3.2f;
     const float fh = std::tan(0.785f / 2) * depth;
     const float fw = fh * width / height;
-    const auto f = canopy_frame(fw, fh, 0.02f, 1, depth);
+    const auto f = canopy_frame(fw, fh, 0.02f, s, depth);
     const float px = left ? f.LXo(56) : f.RXo(56), py = f.MY(502);
     const float angle = left ? kSlantRad : -kSlantRad;
     const float dx = x - px, dy = y - py;
@@ -157,13 +159,13 @@ inline Point project_world(int width, int height, bool left, float x, float y) {
             height * (0.5f - sy * mag / (2 * fh))};
 }
 
-inline CanopyFrame screen_frame(int width, int height) {
+inline CanopyFrame screen_frame(int width, int height, float s = 1) {
     const float fh = std::tan(0.785f / 2) * 3.2f;
-    return canopy_frame(fh * width / height, fh, 0.02f, 1, 3.2f);
+    return canopy_frame(fh * width / height, fh, 0.02f, s, 3.2f);
 }
-inline Point project(int width, int height, bool left, float x, float y) {
-    const auto f = screen_frame(width, height);
-    return project_world(width, height, left, left ? f.LXo(x) : f.RXo(x), f.MY(y));
+inline Point project(int width, int height, bool left, float x, float y, float s = 1) {
+    const auto f = screen_frame(width, height, s);
+    return project_world(width, height, left, left ? f.LXo(x) : f.RXo(x), f.MY(y), s);
 }
 
 // Source texture corners TL, TR, BR, BL. Model-space x always grows to the
@@ -171,15 +173,15 @@ inline Point project(int width, int height, bool left, float x, float y) {
 // the glyphs. Matches OSD::draw_text/draw_icon, including its baseline padding.
 inline std::array<Point, 4> text_quad(int width, int height, bool left, float x,
                                     float y, float scale, float bitmap_width,
-                                    float advance, bool right_align) {
-    const auto f = screen_frame(width, height);
+                                    float advance, bool right_align, float s = 1) {
+    const auto f = screen_frame(width, height, s);
     float wx = left ? f.LXo(x) : f.RXo(x);
     if (right_align) wx -= advance * scale / kTextCellHeight;
     const float wy = f.MY(y), w = bitmap_width * scale / kTextCellHeight;
-    return {project_world(width, height, left, wx, wy + scale),
-            project_world(width, height, left, wx + w, wy + scale),
-            project_world(width, height, left, wx + w, wy),
-            project_world(width, height, left, wx, wy)};
+    return {project_world(width, height, left, wx, wy + scale, s),
+            project_world(width, height, left, wx + w, wy + scale, s),
+            project_world(width, height, left, wx + w, wy, s),
+            project_world(width, height, left, wx, wy, s)};
 }
 
 // The readings both HUDs colour or word the same way.

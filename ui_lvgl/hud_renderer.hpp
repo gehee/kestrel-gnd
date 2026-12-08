@@ -12,5 +12,8 @@ public:
     virtual size_t cache_bytes() const = 0;
     virtual uint64_t rasters() const = 0;
 };
-std::unique_ptr<HudRenderer> make_hud_renderer(HudStyle style, int width, int height, const std::string& assets);
+// scale: the UI scale in tenths (5..20), fixed for the renderer's life: its
+// layout, its baked ground and its text all follow it. A new scale is a new
+// renderer (HudClient and InlineHud make one when HudData::text_scale changes).
+std::unique_ptr<HudRenderer> make_hud_renderer(HudStyle style, int width, int height, const std::string& assets, int scale = 10);
 } // namespace kestrel_ui

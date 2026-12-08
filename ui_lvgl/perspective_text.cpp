@@ -27,6 +27,7 @@ size_t PerspectiveText::loaded_fonts() {
     return size_t(std::count_if(g_bank.begin(),g_bank.end(),[](const auto& e){return !e.second.expired();}));
 }
 PerspectiveText::PerspectiveText(const std::string& path, int w, int h, size_t budget) : font_(path), width_(w), height_(h), budget_(budget) {
+    set_scale(1);
     auto directory=std::filesystem::path(path).parent_path();
     if(std::filesystem::is_directory(directory/"menu-fonts")) bank_=(directory/"menu-fonts").string();
     else if(std::filesystem::is_directory(directory.parent_path()/"menu-fonts")) bank_=(directory.parent_path()/"menu-fonts").string();
@@ -79,8 +80,12 @@ void PerspectiveText::begin_frame() {
         native_fonts_.erase(oldest);
     }
 }
+void PerspectiveText::set_scale(float scale) {
+    scale_ = scale; column_ = canopy::screen_frame(width_, height_, scale).UX;
+}
 float PerspectiveText::design_advance(const std::string& text, float size) const {
-    return font_.advance(text) * size * scale_ / (canopy::kTextCellHeight * canopy::screen_frame(width_, height_).UX);
+    // In mockup columns, which grow with the scale as the type does.
+    return font_.advance(text) * size * scale_ / (canopy::kTextCellHeight * column_);
 }
 void PerspectiveText::panel(lv_layer_t* layer, const std::string& text, bool left, float x,
                             float y, float size, bool right_align, const float* rgb, float alpha) {
@@ -88,7 +93,7 @@ void PerspectiveText::panel(lv_layer_t* layer, const std::string& text, bool lef
     size*=scale_;
     // The glyph strip has the same padding/aligned width as the GLES texture.
     const float bitmap_width = float((int(std::ceil(font_.advance(text) + 6)) + 15) & ~15);
-    const auto quad = canopy::text_quad(width_, height_, left, x, y, size, bitmap_width, font_.advance(text), right_align);
+    const auto quad = canopy::text_quad(width_, height_, left, x, y, size, bitmap_width, font_.advance(text), right_align, scale_);
     paint(layer, text, quad, rgb, alpha);
 }
 void PerspectiveText::canvas(lv_layer_t* layer, const std::string& text, float x, float baseline,

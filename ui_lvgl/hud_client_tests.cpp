@@ -40,7 +40,34 @@ int main() {
         if (slowest > 50000) throw std::runtime_error("an update waited for the stuck renderer");
         if (hud.restarts() < 1) throw std::runtime_error("the stalled renderer was not replaced");
         if (kill(first, 0) == 0) throw std::runtime_error("the stalled renderer is still there");
-        unlink(script.c_str()); rmdir(dir);
+        unlink(script.c_str());
+        // UI Scaling: a renderer draws one scale. A new one starts at the new
+        // scale once the setting rests, and stepping through the range does
+        // not start one per step.
+        {
+            const std::string log = std::string(dir) + "/args", quiet = std::string(dir) + "/quiet-hud";
+            { std::ofstream f(quiet); f << "#!/bin/sh\necho \"$@\" >> " << log << "\nexec sleep 30\n"; }
+            chmod(quiet.c_str(), 0755);
+            kestrel_ui::HudClient scaled(1920, 1080, dir, quiet, 12);
+            kestrel_ui::HudData d; d.text_scale = 12;
+            auto run = [&](int tenths, uint64_t us) {
+                d.text_scale = tenths;
+                for (const uint64_t t0 = now_us(); now_us() - t0 < us;) { scaled.update(d, now_us()); usleep(10000); }
+            };
+            run(12, 100000);
+            const pid_t at12 = scaled.pid();
+            for (int tenths : {13, 14, 15, 16}) run(tenths, 100000);
+            run(20, 500000);
+            if (scaled.scale() != 20 || scaled.pid() == at12 || scaled.restarts() != 0)
+                throw std::runtime_error("a new UI scale did not start a renderer at it");
+            std::ifstream in(log); std::string line, lines;
+            int started = 0;
+            while (std::getline(in, line)) { ++started; lines += line + "\n"; }
+            if (started != 2 || lines.find("--scale 12") == std::string::npos || lines.find("--scale 20") == std::string::npos)
+                throw std::runtime_error("renderers started at the wrong scales, or one per step:\n" + lines);
+            unlink(log.c_str()); unlink(quiet.c_str());
+        }
+        rmdir(dir);
         std::puts("OK");
         return 0;
     } catch (const std::exception& e) {
