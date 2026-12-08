@@ -405,6 +405,13 @@ class OSD : public display::VideoListener {
         // default - it is the same number on every pack size, where a pack
         // reading means nothing until you know the cell count.
         int  volt_mode = 0;
+        // CANOPY+WARNINGS: the canopy says LOW BATT / LAND NOW when the flight
+        // controller does (UiPreferences::hud_warnings).
+        bool hud_warnings_ = false;
+        // HUD > Battery Type (0 LiPo, 1 Li-ion), Battery Cells (0 inferred) and
+        // Voltage Offset: the goggle's own supply, judged as every receiver
+        // does (kestrel_ui::supply_calibrated_mv, supply_alert).
+        int  supply_battery_ = 0, supply_cells_ = 0, supply_offset_mv_ = 0;
         // DVR > Format, as every receiver runs it (ui/format_card_flow.hpp).
         kestrel_ui::FormatCardFlow<dvr::format_card::Card> format_card_;
         // RADIO > Analog Receiver (kAnalogCtl): why it did not start, or that it is starting.
@@ -444,6 +451,8 @@ class OSD : public display::VideoListener {
         // "nothing seen yet", which starts settled rather than animating.
         int      canopy_arm_prev_   = -2;
         uint64_t canopy_arm_change_ = 0;
+        // The SAG track's 10 s average of the cell (ui/hud_battery.hpp).
+        kestrel_ui::CellSag canopy_sag_;
         // When video actually arrived, so the lock animation plays on the real
         // event rather than on a timer. Zero while still acquiring.
         uint64_t lock_locked_us_ = 0;
@@ -639,24 +648,22 @@ class OSD : public display::VideoListener {
         void draw_side_panel(int side, float x, float y, float w, float h, float u, const kestrel_ui::MenuView& v);
 
         // ---- the trick library (hud_trick_library.cpp): HUD > Trick Library, a page over the
-        // picture - each trick, a quad flying it, how it is flown, how often it has landed ----
+        // picture - each trick, a quad flying it, how it is flown, how often it has landed.
+        // Its keys are the model's (Controller::key, library_*): these follow it (ui_to_osd).
         bool     lib_open_ = false;
         int      lib_sel_ = 0;
         float    ui_lib_ = 0.0f;                 // its page, eased in and out
         uint64_t lib_t0_us_ = 0;                 // when the chosen trick's animation started
         std::vector<std::vector<motion::MovePose>> lib_paths_;   // each trick flown, 60 poses a second
-        void lib_open();
-        void lib_close();
-        void lib_key(int key);
         // Draws the page in the picture's rectangle (pixels), t its fade in.
         void draw_trick_library(int W, int H, float x, float y, float w, float h, float t);
         // ---- the channel page (osd_channel.cpp) ----
         int  chan_order_[64] = {};      // radio channel indices by frequency
         int  chan_order_n_ = 0;
+        // Opened and closed as the model's page is (ui_to_osd); its keys and
+        // what OK does are the model's (Controller::key, ui_own_apply).
         void chan_open();
         void chan_close();
-        void chan_key(int key);
-        int  chan_quietest() const;
         int  chan_bw_mhz() const;
         int  chan_tx_mw() const;
         // Draws the band in the rectangle (pixels); true while something on it
@@ -668,7 +675,6 @@ class OSD : public display::VideoListener {
         float    chan_bar_[64] = {}, chan_peak_[64] = {};        // dBm, by radio channel index
         bool     chan_bars_set_ = false;
         uint64_t chan_anim_us_ = 0, chan_shown_us_ = 0;
-        uint64_t chan_auto_refused_us_ = 0;   // OK on AUTO where it is not offered: its line says why, 3 s
         int      chan_shown_now_[64] = {}, chan_shown_peak_[64] = {};
         int      chan_shown_snr_ = 0, chan_shown_mcs_ = 0;
         bool     chan_shown_linked_ = false;
@@ -913,6 +919,9 @@ class OSD : public display::VideoListener {
         // about - is exactly when they stop.
         bool  link_watch_      = false;
         bool  link_edge_on_    = true;   // settings: link_edge_warning
+        // The video link's warning (osd_frame.cpp), as every receiver judges it:
+        // no hold, the blocks and their colour follow the link as it is.
+        kestrel_ui::LinkWarning link_warning_{0};
         uint64_t loop_start_us_ = 0;     // when the last frame began, for pacing
         // Render pacing (see OSD::run). An animation asked for another frame
         // (drawn 16.7 ms after the last one started, not at once); new MSP

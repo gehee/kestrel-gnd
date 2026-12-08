@@ -6,6 +6,7 @@
 #include "ui/format_card_flow.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -154,6 +155,68 @@ int main() {
             dvr_storage_controls(b, "/mnt/dvr", int64_t(3) << 30);
             check(b.controls["space"].text == "3.0 GB" && storage_text(-1) == "--" && storage_text(512 << 20) == "512 MB",
                   "Space Left");
+        }
+        // HUD > Trick Library's page, as both receivers take its keys.
+        {
+            Model m; Controller c(m);
+            m.backend.trick_library = std::make_shared<const std::vector<TrickLibraryMove>>(3);
+            c.open_menu();
+            m.library_open = true; m.library_selected = 0;
+            c.key(Key::Up);
+            check(m.library_open && m.library_selected == 2, "Up from the first trick: the last");
+            c.key(Key::Down);
+            check(m.library_selected == 0, "Down from the last: the first");
+            m.library_since_us = 0;
+            c.key(Key::Enter);
+            check(m.library_since_us > 0, "OK flies it again");
+            c.key(Key::Menu);
+            check(!m.library_open && m.menu_open, "M closes the page, not the menu");
+            m.library_open = true;
+            c.key(Key::Left);
+            check(!m.library_open, "Left closes it too");
+        }
+        // The batteries, as both engines show them (ui/hud_battery.hpp).
+        {
+            check(cell_level(4.2f) > 0.999f && cell_level(3.3f) < 0.001f && cell_level(2.0f) == 0.0f, "CELL: 3.3 to 4.2 V");
+            CellSag sag;
+            const uint64_t t = 100000000;
+            sag.update(t, true, true, 4.0f);
+            check(sag.average() == 4.0f && std::fabs(sag.level(3.75f) - 0.5f) < 1e-4f, "SAG: the first reading is the average; 0.25 V under is half");
+            sag.update(t + 1000000, true, true, 3.0f);
+            check(sag.average() > 3.85f && sag.average() < 3.95f, "SAG: a 10 s average, not a peak");
+            sag.update(t + 1000000 + 6000000, true, true, 3.5f);
+            check(sag.average() == 3.5f, "SAG: starts again after 5 s without a reading");
+            sag.update(t + 8000000, false, true, 3.5f);
+            check(sag.average() == 0 && sag.level(3.0f) == 0, "SAG: none once the link is lost");
+            check(pack_alert(false, true, 2) == 0 && pack_alert(true, false, 2) == 0 && pack_alert(true, true, 5) == 2,
+                  "the pack warning: CANOPY+WARNINGS and a fresh reading only");
+            check(pack_blink_dim(2, 200000) && !pack_blink_dim(2, 0) && !pack_blink_dim(1, 200000), "critical blinks");
+            check(std::string(pack_warning(1, false, 0)) == "LOW BATT" && !pack_warning(2, true, 0) &&
+                  std::string(pack_warning(2, true, 1200000)) == "LAND NOW" && !pack_warning(0, false, 0),
+                  "LOW BATT / LAND NOW, turn about with the state");
+            check(supply_alert(0, 0, false) == -1 && supply_alert(16800, 0, false) == 0 && supply_alert(13600, 4, false) == 1 &&
+                  supply_alert(13600, 4, true) == 0 && supply_alert(9600, 0, false) == 2, "the receiver's supply");
+            check(supply_calibrated_mv(0, 500) == 0 && supply_calibrated_mv(12000, -250) == 11750 &&
+                  supply_calibrated_mv(200, -1000) == 0, "Voltage Offset: on a reading, never below 0");
+            check(supply_alert(supply_calibrated_mv(14000, 0), 4, false) == 1 &&
+                  supply_alert(supply_calibrated_mv(14000, 500), 4, false) == 0 &&
+                  supply_alert(supply_calibrated_mv(14000, 0), 4, true) == 0 &&
+                  supply_alert(supply_calibrated_mv(12400, 0), 4, true) == 2,
+                  "the supply judged by offset, cells and type together");
+            Model m; Controller c(m);
+            const uint64_t now = monotonic_us();
+            m.hud_warnings = true;
+            m.backend.vrx.stamp_us = now; m.backend.vrx.connected = true; m.backend.vrx.mcs = 3;
+            auto& f = m.backend.flight;
+            f.stamp_us = now; f.have_cell_v = true; f.cell_v = 3.4f; f.arm = 0; f.batt_alert = 2;
+            c.tick(now);
+            auto left = c.hud_data(now).panels[0];
+            check(left.primary_alert == 2 && left.upper_alert == 2 && left.upper_level >= kWarnedCellLevel,
+                  "the canopy's headline and CELL in the crit colour");
+            check((left.state == "LAND NOW") == (pack_warning(2, true, now) != nullptr), "LAND NOW takes turns with DISARMED");
+            m.hud_warnings = false;
+            left = c.hud_data(now).panels[0];
+            check(left.primary_alert == 0 && left.state == "DISARMED", "CANOPY alone: no warning");
         }
         std::puts("PASS: rows applied on OK or as they are stepped, and a receiver's own controls");
         return 0;

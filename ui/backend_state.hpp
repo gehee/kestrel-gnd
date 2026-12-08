@@ -109,13 +109,26 @@ struct TrickState {
     std::string last_name, best_trick;
 };
 struct ChannelReading {
-    int mhz = 0, dbm = 0, peak_dbm = 0;
+    int mhz = 0, dbm = 0, peak_dbm = 0;   // dbm 0: not measured; peak_dbm 0: never measured
     bool permitted = false;
     std::string rule;
 };
+// RADIO > Channel's page, as both receivers show it: AUTO, then
+// each channel by frequency.
 struct ChannelState {
     bool fresh = false, automatic = false;
     int current_mhz = 0;
+    // The mode in force: -1 FIXED (a channel picked, or no automatic mode
+    // offered), 0 AUTO, 1 AUTO HOP.
+    int mode = -1;
+    // How many channels AUTO may use where the pilot is (0: AUTO and AUTO HOP
+    // are not offered): the radio's own judgement (ScanSample::usable).
+    int auto_channels = 0;
+    // The country whose rules apply (-1: no time zone set), its name, and
+    // whether any rules are known for it.
+    int country = -1;
+    std::string country_name, country_code;
+    bool rules = false;
     uint64_t revision = 0;
     std::vector<ChannelReading> readings;
 };

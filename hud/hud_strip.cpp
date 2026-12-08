@@ -242,13 +242,10 @@ void OSD::draw_link_edge(Frame& f) {
         link_edge_a_ = canopy::edge_fade(link_edge_a_, lvl > 0 ? 1.0f : 0.0f, dt);
 
         if (link_edge_a_ > 0.001f) {
-            float a = link_edge_a_, r, g, b;
-            if (link_edge_shown_ >= 2) {
-                r = 1.0f; g = 0.30f; b = 0.25f;
-                a *= canopy::edge_pulse(t);
-            } else {
-                r = 1.0f; g = 0.72f; b = 0.15f;
-            }
+            float a = link_edge_a_;
+            const float* c = canopy::alert_rgb(link_edge_shown_ >= 2 ? 2 : 1, nullptr);
+            const float r = c[0], g = c[1], b = c[2];
+            if (link_edge_shown_ >= 2) a *= canopy::edge_pulse(t);
             canvas_->set_transform(mvp_c);
             // 15% of the picture's height deep, at 75% strength.
             canvas_->rail_glow(frustum_w, frustum_h, 0.30f * frustum_h, 0.75f * a, r, g, b);

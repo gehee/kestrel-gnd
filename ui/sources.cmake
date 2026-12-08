@@ -5,7 +5,7 @@
 # and every build compiles it and runs its tests.
 set(KESTREL_UI_SRC
     ui/model.cpp ui/controller.cpp ui/hud_data.cpp ui/preferences.cpp
-    ui/receiver_controls.cpp ui/receiver_rows.cpp ui/hud_theme.cpp ui/menu_rows.cpp)
+    ui/receiver_controls.cpp ui/receiver_rows.cpp ui/hud_theme.cpp ui/menu_rows.cpp ui/hud_battery.cpp ui/keys.cpp)
 list(TRANSFORM KESTREL_UI_SRC PREPEND "${PROJECT_SOURCE_DIR}/")
 
 # The builds without kestrel_module (the AR9311s', the LVGL tools alone) make

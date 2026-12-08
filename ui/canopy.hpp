@@ -188,6 +188,13 @@ inline std::array<Point, 4> text_quad(int width, int height, bool left, float x,
 // theme, or it stops being a warning: a safety signal, not a hue that changes
 // with taste. 0 none, 1 amber, 2 red.
 constexpr float kTempWarnC = 70.0f, kTempHotC = 85.0f;
+// The colours of those levels, the same on every theme (unlike a theme's own
+// warn/crit, which the flight pack's warning wears): amber, then red. The
+// temperatures, the receiver's supply, the VIDEO track and the screen edge.
+constexpr float kAlertAmber[3] = {1.0f, 0.72f, 0.15f}, kAlertRed[3] = {1.0f, 0.30f, 0.25f};
+inline const float* alert_rgb(int alert, const float* normal) {
+    return alert >= 2 ? kAlertRed : alert == 1 ? kAlertAmber : normal;
+}
 inline int temperature_alert(float c) { return c >= kTempHotC ? 2 : c >= kTempWarnC ? 1 : 0; }
 // The receiver's own supply. Per-cell so it reads the same on any pack: the
 // ADC gives a raw pack voltage and the cell count is inferred from it (3S/4S/6S

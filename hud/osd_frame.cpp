@@ -625,14 +625,10 @@ void OSD::measure_link(Frame& f) {
         // Video link warning, for the screen-edge glow and the canopy's VIDEO
         // track, off the range left above (the track's own blocks, so the two
         // never disagree): amber at 5-7 of 12, red at 4 or fewer; or no
-        // frame for 400 ms on a link that was delivering them - frozen.
-        int warn = 0;
-        if (connected) {
-            warn = range.warning();
-            const uint64_t t = get_time_us(), last = last_fpv_frame_us_;
-            if (seen_this_link && t > last && t - last > 400000ULL)   // a newer stamp is no freeze
-                warn = 2;
-        }
+        // frame for 400 ms on a link that was delivering them - frozen. As
+        // every receiver judges it (ui/link_warning.hpp), with no hold here.
+        link_warning_.update(get_time_us(), connected, range.warning(), seen_this_link, last_fpv_frame_us_, false);
+        const int warn = link_warning_.level();
         // The canopy reads the same measurements the arena panels draw rather
         // than re-deriving them, so the two layouts can never disagree.
         canopy.link_warn = warn;   // no hold: the blocks and their colour follow the link as it is

@@ -8,7 +8,9 @@
 // build, its trick score): controls made by osd_menu_rows.cpp.
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_controls.hpp"
+#include "ui/channel_controls.hpp"
 
+#include <cmath>
 #include <cstring>
 
 void OSD::ui_update(uint64_t now) {
@@ -33,6 +35,10 @@ void OSD::ui_update(uint64_t now) {
     b.vrx.stamp_us = now;
     b.vrx.connected = linked;
     b.vrx.mcs = linked ? 0 : -1;
+    // The goggle's supply as read (the status row's, once a second): Voltage
+    // Offset's choices show what each gives (Model::hud_caps).
+    b.vrx.voltage_mv = (int)lroundf(vrx_volts_cached_ * 1000.0f);
+    if (b.vrx.voltage_mv > 0) b.vrx.local_stamp_us = now;
     ui_rc_->update(b, now);
 
     // What this receiver's tabs offer, as its own menu has them.
@@ -46,7 +52,18 @@ void OSD::ui_update(uint64_t now) {
     m.menu.own_lists = true;
     m.menu.video = video_caps();
     m.menu.radio = radio_caps();
-    if (!b.trick_library) b.trick_library = std::make_shared<const std::vector<kestrel_ui::TrickLibraryMove>>();
+    // HUD > Trick Library: the tricks, for its keys (the page draws them from motion/).
+    if (!b.trick_library || b.trick_library->size() != motion::trick_moves().size()) {
+        auto lib = std::make_shared<std::vector<kestrel_ui::TrickLibraryMove>>();
+        for (const motion::TrickMove& mv : motion::trick_moves()) {
+            kestrel_ui::TrickLibraryMove e;
+            e.name = mv.id;
+            e.how = mv.how;
+            e.reads = mv.reads;
+            lib->push_back(std::move(e));
+        }
+        b.trick_library = lib;
+    }
 
     // Where You Fly, applied as it is stepped (the clock follows the zone).
     kestrel_ui::RegionControls(parts_.radio).update(b);
@@ -110,10 +127,6 @@ void OSD::ui_key(kestrel_ui::Key k) {
 
     ui_ctl_.key(k);
 
-    // What the model opens and this receiver draws itself.
-    if (m.channel_open) { m.channel_open = false; chan_open(); }
-    if (m.library_open) { m.library_open = false; lib_open(); }
-
     // "menu: TAB > Row: value (how)": a setting opened to change it (edit), a
     // step on one that takes effect as it is stepped (live), OK on a value
     // being changed or on an action (enter) - with the value it applied.
@@ -125,6 +138,16 @@ void OSD::ui_key(kestrel_ui::Key k) {
         fflush(stdout);
     };
     const bool on_row = m.menu_open && m.selected >= 0 && m.selected < (int)after.size();
+    // "menu: at TAB > Row [tabs]": where the cursor went, each time it moves
+    // (the bench walk checks it before pressing OK), with the blade's tabs.
+    if (m.menu_open && m.stage != MenuStage::Pick &&
+        (!was_open || was_stage == MenuStage::Pick || m.tab != was_tab || m.selected != was_sel)) {
+        std::string tabs;
+        for (int t : m.side_tabs()) tabs += std::string(tabs.empty() ? "" : " ") + kTabNames[t >= 0 && t < 8 ? t : 0];
+        printf("menu: at %s > %s [%s]\n", kTabNames[m.tab >= 0 && m.tab < 8 ? m.tab : 0],
+               on_row ? after[m.selected].name.c_str() : "-", tabs.c_str());
+        fflush(stdout);
+    }
     if (had_row && k == Key::Enter && (was_stage == MenuStage::Edit || before[was_sel].action)) {
         log(was_tab, before[was_sel], "enter");
     } else if (on_row && was_stage != MenuStage::Edit && m.stage == MenuStage::Edit) {
@@ -152,7 +175,23 @@ void OSD::ui_to_osd() {
     menu_index = m.selected;
     menu_focus = m.stage == kestrel_ui::MenuStage::Edit ? 2 : 1;
     if (ui_stage_) ui_side_tab_[ui_side_] = m.tab;
-    if (!menu_open) { menu_scan_open = false; lib_open_ = false; }
+    // The channel page, as the model has it: its cursor (0 AUTO, 1 + r the
+    // r-th channel by frequency) from the model's.
+    const bool chan = menu_open && m.channel_open;
+    if (chan && !menu_scan_open) chan_open();
+    else if (!chan && menu_scan_open) chan_close();
+    if (chan) {
+        const gnd::ScanSample& sc = osd_vars.chan_scan;
+        if (m.channel_mhz <= 0) menu_scan_sel = 0;
+        else for (int r = 0; r < chan_order_n_; r++)
+            if (sc.freq_mhz[chan_order_[r]] == m.channel_mhz) menu_scan_sel = r + 1;
+    }
+    // The trick library, as the model has it.
+    const bool lib = menu_open && m.library_open;
+    if (lib && !lib_open_) printf("menu: trick library open\n");
+    lib_open_ = lib;
+    lib_sel_ = m.library_selected;
+    lib_t0_us_ = m.library_since_us;
 }
 
 void OSD::ui_from_osd() {
@@ -172,4 +211,6 @@ void OSD::ui_from_osd() {
         }
     }
     if (m.stage == kestrel_ui::MenuStage::Edit && menu_focus != 2) m.stage = kestrel_ui::MenuStage::Browse;
+    if (!lib_open_ && m.library_open) { m.library_open = false; ++m.menu_version; }   // closed here
+    if (!menu_scan_open && m.channel_open) { m.channel_open = false; ++m.menu_version; }
 }

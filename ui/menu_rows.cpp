@@ -62,8 +62,8 @@ std::vector<HudStyleChoice> canopy_styles() {
 }
 std::vector<HudStyleChoice> vector_styles() { return {{"OFF", 0, false, false}, {"VECTOR", 1, false, false}}; }
 std::vector<HudStyleChoice> canopy_arena_styles() {
-    return {{"OFF", 0, false, false}, {"CANOPY", 1, false, true}, {"ARENA", 2, false, false},
-            {"ARENA FULL", 3, false, false}};
+    return {{"OFF", 0, false, false}, {"CANOPY", 1, false, true}, {"CANOPY+WARNINGS", 1, true, true},
+            {"ARENA", 2, false, false}, {"ARENA FULL", 3, false, false}};
 }
 
 int hud_choice(const UiPreferences& p, const std::string& id, const HudCaps& caps) {
@@ -276,8 +276,11 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
     if (caps.channel)
         rows.push_back(external("channel", "Channel",
             "Where the link sits, what is on every channel and what your country allows. With SYSTEM > Time Zone "
-            "set: AUTO takes the quietest allowed channel when the link connects, AUTO HOP lets the air unit hop by "
-            "itself."));
+            "set: AUTO takes the quietest allowed channel when the link connects."));
+    if (caps.channel)
+        rows.push_back(external("channel_hop", "Channel Hop",
+            "ON: the air unit hops by itself on the channels your country allows (SYSTEM > Time Zone). Picking a "
+            "channel on RADIO > Channel turns it off."));
     if (caps.power) {
         rows.push_back(external("power_mode", "TX Power Mode",
             "FIXED holds the TX Power level. AUTO lets the link ask the air unit for what it needs, up to that level."));

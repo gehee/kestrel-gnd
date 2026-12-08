@@ -313,6 +313,10 @@ int main(int argc, char** argv) {
         check(keys.size() == 2 && keys.back() == Key::Enter, "CRLF is one OK, not edit plus apply");
         terminal.feed("\x1b", 1, 6000, receive_key); terminal.expire(160001, receive_key);
         check(keys.back() == Key::Back, "Standalone escape backs out after a bounded wait");
+        Key from_evdev;
+        check(evdev_key(103, from_evdev) && from_evdev == Key::Up && evdev_key(17, from_evdev) && from_evdev == Key::Up &&
+              evdev_key(1, from_evdev) && from_evdev == Key::Back && !evdev_key(115, from_evdev),
+              "Input devices' keys: the arrows and WASD, Esc back, the VRX Pro's BIND (volume up) none");
         bool repeated;
         const uint8_t stock_up[] = {0x40, 0, 0}, debug[] = {0x40, 9, 0}, long_ok[] = {0x40, 4, 1};
         check(stock_key(stock_up, 3, parsed, repeated) && parsed == Key::Up && !repeated, "Validated stock menu-key mapping");
@@ -461,6 +465,17 @@ int main(int argc, char** argv) {
             warning.update(6100000,true,0,true,6000000,true);
             warning.update(7200000,true,0,true,6000000,true);
             check(warning.level()==0,"Paused gallery is not a live video stall");
+        }
+        {
+            // The VRX Pro's: no hold.
+            LinkWarning warning(0);
+            warning.update(1000000,true,2,true,1000000,false);
+            warning.update(1000001,true,0,true,1000001,false);
+            check(warning.level()==0,"No hold: better at once");
+            warning.update(1500000,true,0,true,1000001,false);
+            check(warning.level()==2,"No hold: a stall is still red");
+            warning.update(1500001,false,0,true,1000001,false);
+            check(warning.level()==0,"No hold: gone with the link");
         }
         {
             // The VRX Pro's range blocks (system/gnd/link_range.hpp), by the

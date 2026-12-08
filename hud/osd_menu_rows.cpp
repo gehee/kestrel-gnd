@@ -5,6 +5,7 @@
 // HUD's preferences to and from what it draws are here too.
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_rows.hpp"
+#include "ui/channel_controls.hpp"
 
 #include <algorithm>
 #include <cstdarg>
@@ -114,8 +115,10 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     kestrel_ui::HudCaps caps;
     caps.styles = kestrel_ui::canopy_arena_styles();
     caps.link_edge_warning = true;
-    // Battery Type and Cells, Voltage Offset, FPS Counter: not here yet (the
-    // canopy's own supply warning is a LiPo's, from the reading as it is).
+    // Battery Type and Cells, Voltage Offset: the goggle's own supply warning,
+    // its reading handed in as every receiver's is (ui_update). FPS Counter:
+    // not here yet.
+    caps.receiver_battery = true;
     return caps;
 }
 
@@ -132,14 +135,16 @@ kestrel_ui::UiPreferences OSD::hud_live() const {
     kestrel_ui::UiPreferences p = hud_defaults();
     p.theme = hud_theme_idx;
     p.ui_scale = std::clamp((int)std::lround(osd_vars.ui_scale * 10), 5, 20);
-    p.hud = hud_style; p.bf_osd = bf_osd; p.per_cell = volt_mode == 0;
+    p.hud = hud_style; p.hud_warnings = hud_warnings_; p.bf_osd = bf_osd; p.per_cell = volt_mode == 0;
     p.clock = clock_show <= 0 ? 0 : 1 + (clock_show == 2 ? 2 : 0) + (clock_mode == 2 ? 1 : 0);
     p.dynamic = hud_reactivity; p.debug = hud_debug; p.link_edge_warning = link_edge_on_;
+    p.battery = supply_battery_; p.battery_cells = supply_cells_; p.voltage_offset_mv = supply_offset_mv_;
     return p;
 }
 
 void OSD::hud_take(const kestrel_ui::UiPreferences& p) {
     hud_style = (p.hud >= 0 && p.hud < kHudStyleCount) ? p.hud : kHudCanopy;
+    hud_warnings_ = p.hud_warnings && hud_style == kHudCanopy;
     bf_osd = p.bf_osd;
     volt_mode = p.per_cell ? 0 : 1;
     if (p.clock <= 0) clock_show = 0;
@@ -147,6 +152,9 @@ void OSD::hud_take(const kestrel_ui::UiPreferences& p) {
     hud_reactivity = p.dynamic;
     hud_debug = p.debug;
     link_edge_on_ = p.link_edge_warning;
+    supply_battery_ = p.battery;
+    supply_cells_ = p.battery_cells;
+    supply_offset_mv_ = p.voltage_offset_mv;
 }
 
 // The HUD's rows into the settings file, with the rest of the UI's as it holds them.
@@ -155,6 +163,7 @@ void OSD::hud_save() {
     const kestrel_ui::UiPreferences& h = menu_hud_;
     all.hud = h.hud; all.hud_warnings = h.hud_warnings; all.bf_osd = h.bf_osd; all.per_cell = h.per_cell;
     all.clock = h.clock; all.dynamic = h.dynamic; all.debug = h.debug; all.link_edge_warning = h.link_edge_warning;
+    all.battery = h.battery; all.battery_cells = h.battery_cells; all.voltage_offset_mv = h.voltage_offset_mv;
     kestrel_ui::store_preferences(settings_, all, hud_defaults());
 }
 
@@ -312,23 +321,20 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     };
     const bool linked = osd_vars.radio_link.state == 2;
 
-    // RADIO: Analog Receiver, Channel (where the link is, and whether it hops;
-    // OK opens the channel page), the VRX's own radio firmware.
+    // RADIO: Analog Receiver, Channel (where the link is; OK opens the channel
+    // page), Channel Hop, the VRX's own radio firmware.
     action("analog", "ENTER: START", analog_result_);
     {
+        // The page's state as every receiver's (ui/channel_controls.hpp): the
+        // scan with each channel's 30 s peak, judged by the region's rules.
         const gnd::ScanSample& cs = osd_vars.chan_scan;
-        int f = 0;
-        bool hop = link_->chan_auto;
-        if (cs.last_update_ms && cs.work_chan < cs.chan_num) {
-            f = cs.freq_mhz[cs.work_chan];
-            hop = cs.auto_mode != 0;
-        }
-        if (!f) f = osd_vars.radio_link.tx_freq;
-        // AUTO / AUTO HOP only where they are offered (a known country).
-        bool offered = false;
-        for (int i = 0; i < std::min(std::max(cs.chan_num, 0), 64) && !offered; i++) offered = cs.usable[i] != 0;
-        const char* mode = !hop || !offered ? "FIXED" : link_->chan_hop ? "AUTO HOP" : "AUTO";
-        action("channel", "ENTER: OPEN", "").text = f ? text("%d MHz  %s", f, mode) : "--";
+        const uint64_t now_ms = kestrel_ui::monotonic_us() / 1000;
+        const bool fresh = cs.last_update_ms && now_ms >= cs.last_update_ms && now_ms - cs.last_update_ms < 6000;
+        kestrel_ui::fill_channels(b.channels, cs, scan_peak_dbm, fresh,
+                                  kestrel_ui::channel_link_mhz(cs, osd_vars.radio_link.tx_freq),
+                                  link_view().chan_hop, chan_bw_mhz());
+        action("channel", "ENTER: OPEN", "").text = kestrel_ui::channel_row_text(b.channels.current_mhz, b.channels.mode);
+        kestrel_ui::channel_hop_control(b, linked, "Connect an air unit.");
     }
     {
         Choices fw;
@@ -438,6 +444,25 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
 // A change to one of this receiver's own rows (false: not one of them).
 bool OSD::ui_own_apply(const std::string& id, int value) {
     if (id == "analog") { analog_enter(); return true; }
+    if (id == "channel" || id == "channel_hop") {
+        // OK on the channel page (Controller::key: AUTO or a channel, not
+        // what is in force already), or RADIO > Channel Hop. AUTO or AUTO HOP
+        // is saved and its pick made now; from a picked channel the ground
+        // searches again. A channel picked: both ends move (Ar8030Link::set_rf_channel),
+        // FIXED and saved - after a start or a lost link the ground searches,
+        // then moves the link back there (Ar8030Link::chan_fixed_mhz).
+        if (id == "channel_hop" || value <= 0) {
+            const bool hop = id == "channel_hop" && value != 0;
+            printf("channel page: %s\n", hop ? "AUTO HOP" : "AUTO");
+            asked_.hop = parts_.radio.set_channel_auto(hop);
+            if (!osd_vars.chan_scan.auto_mode) parts_.radio.search_channels();
+        } else {
+            printf("channel page: moving the link to %d MHz\n", value);
+            const Ticket t = parts_.radio.set_channel(value);   // Channel Hop off with it
+            if (t.seq) asked_.hop = t;
+        }
+        return true;
+    }
     if (id == "radio_firmware") { asked_.fw = parts_.radio.set_firmware(value); return true; }
     if (id == "trick_mode") {
         if (value < 0 || value > 2) throw std::runtime_error("Trick Score: no such mode");

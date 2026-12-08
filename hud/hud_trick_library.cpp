@@ -62,30 +62,6 @@ V3 body_to_world(const motion::MovePose& q, V3 v) {
 
 }  // namespace
 
-void OSD::lib_open() {
-    lib_open_ = true;
-    lib_t0_us_ = get_time_us();
-    if (lib_sel_ < 0 || lib_sel_ >= (int)motion::trick_moves().size()) lib_sel_ = 0;
-    printf("menu: trick library open\n");
-}
-
-void OSD::lib_close() {
-    lib_open_ = false;
-}
-
-// Under osd_mutex. Up and down choose; OK flies it again; back, left or the menu key leave.
-void OSD::lib_key(int key) {
-    const int n = (int)motion::trick_moves().size();
-    if (key == kKeyBack || key == 27 || key == 'm' || key == 'M' || key == KEY_LEFT || key == 'a') {
-        lib_close();
-        return;
-    }
-    if (key == KEY_UP || key == 'w') lib_sel_ = (lib_sel_ + n - 1) % n;
-    else if (key == KEY_DOWN || key == 's') lib_sel_ = (lib_sel_ + 1) % n;
-    else if (!(key == 13 || key == '\n')) return;
-    lib_t0_us_ = get_time_us();
-}
-
 void OSD::draw_trick_library(int W, int H, float x0, float y0, float pw, float ph, float t) {
     const std::vector<motion::TrickMove>& moves = motion::trick_moves();
     if (lib_paths_.size() != moves.size()) {

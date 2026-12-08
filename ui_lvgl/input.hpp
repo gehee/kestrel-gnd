@@ -1,20 +1,11 @@
 #pragma once
 #include "ui/controller.hpp"
+#include "ui/keys.hpp"
 #include <csignal>
 #include <sys/stat.h>
 #include <termios.h>
 
 namespace kestrel_ui {
-using KeySink = std::function<void(Key, bool)>;
-class TerminalDecoder {
-public:
-    void feed(const char* data, size_t size, uint64_t now, const KeySink& sink);
-    void expire(uint64_t now, const KeySink& sink);
-private:
-    std::string escape_;
-    uint64_t escape_at_ = 0;
-    bool last_cr_ = false;
-};
 bool stock_key(const uint8_t* packet, size_t size, Key& key, bool& repeat);
 
 class Input {
