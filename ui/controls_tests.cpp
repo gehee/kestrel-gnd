@@ -90,6 +90,8 @@ int main() {
       radio.sample.auto_mode=0; radio.value.chan_hop=0; radio.have=true; channels.update(model.backend,now,true);
       model.channel_mhz=5800; radio.changed=-1; controller.key(Key::Enter);
       check(radio.changed==-1,"OK on the channel already fixed does nothing");
+      radio.auto_hop=-1; controller.apply_receiver("channel_hop",0);
+      check(radio.auto_hop==-1 && radio.changed==-1,"Channel Hop OFF on a picked channel keeps it");
       now+=1000; radio.sample.last_update_ms=now/1000; radio.sample.power_dbm[1]=-110; radio.have=true;
       channels.update(model.backend,now,true);
       check(model.backend.channels.readings.back().peak_dbm==-95,"Peak holds for thirty seconds");

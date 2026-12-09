@@ -422,6 +422,8 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         // searches again. A channel picked: both ends move (Ar8030Link::set_rf_channel),
         // FIXED and saved - after a start or a lost link the ground searches,
         // then moves the link back there (Ar8030Link::chan_fixed_mhz).
+        // Channel Hop OFF on a picked channel: already off, the channel kept.
+        if (id == "channel_hop" && !value && !osd_vars.chan_scan.auto_mode) return true;
         if (id == "channel_hop" || value <= 0) {
             const bool hop = id == "channel_hop" && value != 0;
             printf("channel page: %s\n", hop ? "AUTO HOP" : "AUTO");

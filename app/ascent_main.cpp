@@ -703,6 +703,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 size_control.value=o.platform.picture_scale;
                 size_control.text=std::to_string(o.platform.picture_scale)+"%";
                 size_control.choices=picture_size_choices;
+                if(o.platform.picture_scale<100 && VdecV4l2::picture_state()==2)
+                    size_control.reason="This video plays full size: at "+std::to_string(o.platform.picture_scale)+
+                        "% it cannot sit exactly under the HUD on this screen, or the decoder has no scaler.";
             }
 
             const auto exporting=exporter->state();

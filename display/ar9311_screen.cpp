@@ -874,6 +874,14 @@ class Ar9311Screen final : public PlaneScreen {
         if (!w || !h || x + w > unsigned(width_) || y + h > unsigned(height_) || !first_overlay_) return false;
         ui_x_ = x; ui_y_ = y; ui_w_ = w; ui_h_ = h;
         for (auto& dirty : ui_damage_) dirty = base::DamageRows(int(w), int(h));
+        // Outside the UI nothing is ever drawn again: the bootstrap buffer's
+        // opaque black there would hide the picture whenever it is shown
+        // (the other two are clear).
+        for (int row = 0; row < height_; ++row) {
+            auto* px = reinterpret_cast<uint32_t*>(ui_[0].pixels + row * ui_[0].pitch);
+            if (unsigned(row) < y || unsigned(row) >= y + h) std::fill(px, px + width_, 0u);
+            else { std::fill(px, px + x, 0u); std::fill(px + x + w, px + width_, 0u); }
+        }
         return true;
     }
     void overlay_damage(const uint32_t *argb, unsigned width, unsigned height,

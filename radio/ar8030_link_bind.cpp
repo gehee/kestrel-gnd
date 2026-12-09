@@ -465,6 +465,8 @@ void Ar8030Link::try_next_peer(uint64_t now, int link_state) {
                                pending_settings.end());
     }
     settings_q_.erase(std::stable_partition(settings_q_.begin(), settings_q_.end(), not_power), settings_q_.end());
+    // Nor one sent to it and still awaiting its ack, which would go out again.
+    if (sky_ack_.field == CAM_PWR) sky_ack_ = SkyAckWait();
     set_sky_key_from_mac(to.data());
     load_sky_link();
     apply_tx_power(tx_power_mw);

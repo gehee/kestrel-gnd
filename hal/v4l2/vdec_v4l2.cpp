@@ -132,6 +132,27 @@ VdecV4l2::Place VdecV4l2::place(unsigned w, unsigned h, int pct) {
     p.y = (h - p.h) / 2 & ~1u;
     return p;
 }
+VdecV4l2::Place VdecV4l2::fit(unsigned w, unsigned h, unsigned screen_w, unsigned screen_h, int pct) {
+    const Place whole{0, 0, w, h};
+    if (!screen_w || !screen_h) screen_w = w, screen_h = h;
+    const Place ui = place(screen_w, screen_h, pct);
+    if (ui.w == screen_w && ui.h == screen_h) return whole;
+    if (w == screen_w && h == screen_h) return ui;
+    // v screen pixels in picture pixels, to the nearest multiple of step;
+    // false when that lands more than 2 screen pixels from v.
+    auto map = [](unsigned v, unsigned pic, unsigned scr, unsigned step, unsigned& out) {
+        const uint64_t n = (uint64_t(v) * pic + scr / 2) / scr;
+        out = unsigned((n + step / 2) / step * step);
+        const int64_t err = int64_t(out) * scr - int64_t(v) * pic;
+        return (err < 0 ? -err : err) <= int64_t(2) * pic;
+    };
+    Place p;
+    if (!map(ui.x, w, screen_w, 64, p.x) || !map(ui.w, w, screen_w, 16, p.w) ||
+        !map(ui.y, h, screen_h, 2, p.y) || !map(ui.h, h, screen_h, 2, p.h) ||
+        p.w < 64 || p.h < 64 || p.x + p.w > w || p.y + p.h > h)
+        return whole;
+    return p;
+}
 // The fpvOS wave5 controls (kernel patches 0037 and the scaler's).
 constexpr uint32_t cid_offset_y = V4L2_CID_CODEC_BASE | 0x1f01, cid_offset_cb = V4L2_CID_CODEC_BASE | 0x1f02,
                    cid_offset_cr = V4L2_CID_CODEC_BASE | 0x1f03, cid_scale_w = V4L2_CID_CODEC_BASE | 0x1f04,
@@ -409,8 +430,12 @@ void VdecV4l2::decode() {
                     throw std::runtime_error("capture pool too large");
                 // Picture Size: the decoder's scaler writes the picture
                 // smaller, centred; the rest of each buffer stays black.
-                const Place at = place(width, height, picture_scale_.load());
-                const bool scaled = at.w != width && !left && !top;
+                const int pct = picture_scale_.load();
+                const Place at = fit(width, height, screen_w_.load(), screen_h_.load(), pct);
+                bool scaled = at.w != width && !left && !top;
+                if (pct < 100 && !scaled)
+                    printf("v4l2: Picture Size %d%%: a %ux%u picture%s cannot sit where the UI is on this screen - full size\n",
+                           pct, width, height, left || top ? " (cropped)" : "");
                 if (scaled) {
                     const uint32_t chroma = stride * coded_height, row = (at.y / 2) * (stride / 2) + at.x / 2;
                     const std::pair<uint32_t, int32_t> set[] = {
@@ -429,10 +454,12 @@ void VdecV4l2::decode() {
                             v4l2_control k{}; k.id = id; ioctl_retry(dev.fd, VIDIOC_S_CTRL, &k);
                         }
                         fprintf(stderr, "v4l2: no decoder scaler (%s); Picture Size needs newer fpvOS\n", strerror(errno));
+                        scaled = false;
                     } else
                         printf("v4l2: picture %ux%u at %u,%u (Picture Size %d%%)\n", at.w, at.h, at.x, at.y,
                                picture_scale_.load());
                 }
+                picture_state_ = pct >= 100 ? 0 : scaled ? 1 : 2;
                 ncap = allocate(dev.fd, capture_type, c.value + (offline_ ? 1 : 3), cap);
                 for (unsigned i = 0; i < ncap; ++i) {
                     if (cap[i]->size < size_t(stride) * coded_height * 3 / 2)
