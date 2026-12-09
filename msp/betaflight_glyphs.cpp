@@ -1,4 +1,5 @@
 #include "msp/betaflight_glyphs.hpp"
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 
@@ -594,6 +595,46 @@ bool draw_glyph(cairo_t* cr, int char_idx, int width, int height) {
             break;
     }
     return true;
+}
+
+static void letter_font(cairo_t* cr, int th) {
+    cairo_select_font_face(cr, kGlyphFont, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 0.84 * th);
+}
+
+Cell measure_cell(int code, int tw, int th) {
+    Cell c;
+    cairo_surface_t* probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 4, 4);
+    cairo_t* cr = cairo_create(probe);
+    c.icon = draw_glyph(cr, code, tw, th);
+    if (c.icon) {
+        c.width = tw;
+        c.advance = tw;
+    } else {
+        // Text: each letter its own advance, a space its own width, and the
+        // image as wide as the ink with a little room (the pen starts at 1).
+        letter_font(cr, th);
+        const char buf[2] = {(char)code, 0};
+        cairo_text_extents_t e;
+        cairo_text_extents(cr, buf, &e);
+        c.advance = e.x_advance;
+        if (code == ' ') c.advance = std::max(c.advance, 0.30 * th);
+        c.width = std::max(4, (int)std::ceil(std::max(c.advance, e.x_bearing + e.width)) + 3);
+        c.advance = std::max(c.advance, 1.0);
+    }
+    cairo_destroy(cr);
+    cairo_surface_destroy(probe);
+    return c;
+}
+
+void draw_cell(cairo_t* cr, int code, int tw, int th) {
+    if (code == ' ') return;
+    if (draw_glyph(cr, code, tw, th)) return;
+    letter_font(cr, th);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
+    cairo_move_to(cr, 1.0, 0.78 * th);              // the pen, as in any line of text
+    const char buf[2] = {(char)code, 0};
+    cairo_show_text(cr, buf);
 }
 
 } // namespace BetaflightGlyphs

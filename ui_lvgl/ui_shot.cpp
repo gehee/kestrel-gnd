@@ -70,6 +70,25 @@ int main(int argc, char** argv) {
                 model.tab = tab; model.selected = model.first_row(now); ++model.menu_version;
                 shot(std::string("air_") + Model::tab_name(tab));
             }
+            // HUD > Betaflight OSD: text and icons as the flight controller sends them
+            // (a run's single spaces kept, as MspOsd::draw_region leaves them).
+            if(view.betaflight_available()) {
+                model.menu_open=false; ++model.menu_version;
+                model.bf_osd=true; model.backend.serial.stamp_us=now; model.backend.bf_grid.fill(0);
+                auto put=[&](int row,int col,std::initializer_list<uint16_t> codes){for(uint16_t c:codes) model.backend.bf_grid[row*53+col++]=c;};
+                auto text=[&](int row,int col,const char* t){while(*t) model.backend.bf_grid[row*53+col++]=uint16_t(*t++);};
+                put(1,1,{0x01}); text(1,2,"99");             // RSSI
+                text(1,24,"ACRO");
+                text(1,46,"16.4"); put(1,50,{0x06});           // pack volts
+                put(2,1,{0x04}); text(2,2,"42");             // throttle
+                text(2,46,"1234"); put(2,50,{0x07});           // mAh
+                text(9,21,"LOW BATTERY");
+                text(17,1,"WWW MMM 0123456789");
+                text(18,22,"DISARMED");
+                text(18,46,"02:37");
+                shot("betaflight_osd");
+                model.bf_osd=false; model.backend.bf_grid.fill(0);
+            }
             // HUD > Trick Score (view_tricks.cpp): a trick of each tier, a combo banking, the
             // flight's card on its own and over Betaflight's STATS page. Its clock is set here.
             model.menu_open=false; model.show_hud=false; ++model.menu_version;

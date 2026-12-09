@@ -394,7 +394,7 @@ void View::draw_event(lv_event_t* e) {
             self->text_.canvas(layer,self->recording_text_,rx,y,size,false,red,1);
         }
     }
-    else if(target==self->bf_object_ && self->bf_visible_) self->bf_atlas_.draw(layer,self->bf_grid_,self->width_,self->height_);
+    else if(target==self->bf_object_ && self->bf_visible_) self->bf_atlas_.draw(layer,self->bf_grid_,self->width_,self->height_,color(hud_theme_at(self->model_.theme).text));
     else if(target==self->debug_object_) self->text_.canvas(layer,self->debug_text_,self->width_-18*self->unit(),self->height_-12*self->unit(),
         self->fit(self->debug_text_,18.0f*self->unit(),lv_obj_get_width(self->debug_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).quiet,1);
     else if(target==self->gallery_) self->draw_gallery(layer);
@@ -942,6 +942,7 @@ void View::update(uint64_t now) {
     const bool replay=model_.scene==SceneMode::GalleryPlayback;
     const auto& grid=replay?model_.backend.playback_grid:model_.backend.bf_grid;
     const bool bf=model_.bf_osd && model_.hud_visible() && (replay?model_.backend.playback_osd_fresh:model_.backend.serial.fresh(now));
+    if(bf && bf_visible_ && old_theme_!=model_.theme) lv_obj_invalidate(bf_object_);   // its colour
     if(bf!=bf_visible_ || (bf && bf_grid_!=grid)) {
         bf_visible_=bf;
         for(int row=0;row<20;++row) for(int col=0;col<53;++col) {
@@ -949,7 +950,10 @@ void View::update(uint64_t now) {
             const auto glyph=bf?grid[i]:0;
             if(glyph==bf_grid_[i])continue;
             bf_grid_[i]=glyph;
-            lv_area_t area{(6+col*36)*width_/1920,row*54*height_/1080,(6+(col+1)*36)*width_/1920,(row+1)*54*height_/1080};
+            // A letter is as wide as itself: a change moves the rest of its
+            // row's run, so the row is drawn again.
+            int y1,y2;BetaflightAtlas::row_span(row,height_,y1,y2);
+            lv_area_t area{0,y1,width_-1,std::min(y2,height_-1)};
             lv_obj_invalidate_area(bf_object_,&area);
         }
     }

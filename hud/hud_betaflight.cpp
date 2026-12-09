@@ -42,52 +42,17 @@ void OSD::draw_betaflight(Frame& f) {
 
         auto ensure = [&](uint16_t char_idx) {
             if (char_adv_px_[char_idx] != 0) return;           // done (a blank one has an advance too)
-            // The glyph table first, for every char_idx, not just the ones outside 32-126: a few
-            // reserved codes Betaflight uses as icon markers (0x77-0x7B - arrows, link quality)
-            // land inside that range. draw_glyph knows which in-range codes are really reserved
-            // and declines (returns false) for everything else, so it is the one place that decides.
-            // An icon is a whole cell wide. Text is as wide as the letter itself.
-            double adv = 0;
-            int w = tw;
-            cairo_surface_t *probe = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 4, 4);
-            cairo_t *pc = cairo_create(probe);
-            const bool icon = BetaflightGlyphs::draw_glyph(pc, char_idx, tw, th);
-            cairo_destroy(pc);
-            cairo_surface_destroy(probe);
-            cairo_text_extents_t extents;
-            char buf[2] = {(char)char_idx, 0};
-            if (icon) {
-                adv = tw;
-            } else {
-                // Text: the canopy's face, sized to the cell's height and never stretched, spaced
-                // as the rest of the HUD spaces it - each letter its own advance, a space its own
-                // width - not one cell apiece.
-                cairo_surface_t *m = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 4, 4);
-                cairo_t *mc = cairo_create(m);
-                cairo_select_font_face(mc, "Chakra Petch SemiBold", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-                cairo_set_font_size(mc, 0.84 * th);
-                cairo_text_extents(mc, buf, &extents);
-                cairo_destroy(mc);
-                cairo_surface_destroy(m);
-                adv = extents.x_advance;
-                if (char_idx == ' ') adv = std::max(adv, 0.30 * th);
-                w = std::max(4, (int)std::ceil(std::max(adv, extents.x_bearing + extents.width)) + 3);
-            }
-            char_w_px_[char_idx] = w;
-            char_adv_px_[char_idx] = (float)std::max(adv, 1.0);
+            // Every receiver's rule for a cell (BetaflightGlyphs::measure_cell): an icon a whole
+            // cell wide, a letter as wide as itself. Drawn at this cell's size on screen.
+            const BetaflightGlyphs::Cell cell = BetaflightGlyphs::measure_cell(char_idx, tw, th);
+            char_w_px_[char_idx] = cell.width;
+            char_adv_px_[char_idx] = (float)cell.advance;
             if (char_idx == ' ') return;                        // nothing to draw
 
-            cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, th);
+            cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cell.width, th);
             cairo_t *cr = cairo_create(surface);
-            if (icon) {
-                BetaflightGlyphs::draw_glyph(cr, char_idx, tw, th);
-            } else {
-                cairo_select_font_face(cr, "Chakra Petch SemiBold", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-                cairo_set_font_size(cr, 0.84 * th);
-                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
-                cairo_move_to(cr, 1.0, 0.78 * th);              // the pen, as in any line of text
-                cairo_show_text(cr, buf);
-            }
+            BetaflightGlyphs::draw_cell(cr, char_idx, tw, th);
+            const int w = cell.width;
             unsigned char* data = cairo_image_surface_get_data(surface);
             render::ImageId tex;
             tex = canvas_->make_image(w, th, data);
