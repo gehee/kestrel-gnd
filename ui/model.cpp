@@ -199,12 +199,14 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         for (auto& row : display_rows(preferences(), menu.display)) {
             if (!row.external) { result.push_back(std::move(row)); continue; }
             // The receiver's own control where it has one; else the AR9311's.
-            if (row.id != "brightness" && row.id != "screen_mode" && backend.controls.count(row.id))
+            if (row.id != "brightness" && row.id != "screen_mode" && row.id != "picture_size" && backend.controls.count(row.id))
                 result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "bg_video")
                 result.push_back(reading("bg_video", row.name, "STATIC", "The compiled artwork is cached and drawn only when it changes."));
             else if (row.id == "picture_size")
-                result.push_back(reading("picture_size", row.name, "FULL", "The native display driver currently exposes fixed full-screen planes. Hardware scaling needs driver support."));
+                result.push_back(backend.controls.count("picture_size")
+                    ? unavailable("picture_size", row.name, "Shrink the picture and HUD if your optics clip the edges. The screen restarts to take the new size.")
+                    : reading("picture_size", row.name, "FULL", "Picture Size needs this receiver's own control."));
             // Editable only where the platform publishes a backlight control
             // (a built-in panel); on HDMI it is the monitor's.
             else if (row.id == "brightness")

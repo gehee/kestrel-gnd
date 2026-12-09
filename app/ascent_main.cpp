@@ -235,6 +235,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         o.platform.display_height = mode.current.height;
         o.platform.display_hz = mode.current.hz;
         o.platform.display_width = mode.current.width();
+        // DISPLAY > Picture Size: the decoder shrinks the picture and the UI
+        // is drawn at its size over it (a change restarts the session).
+        o.platform.picture_scale = std::clamp(settings.get(hud::setting::picture_scale) / 5 * 5, 60, 100);
         zones::load(settings);
         o.link.max_kbps=settings.get(radio::setting::ar8030_max_kbps);
         ar8030_load_policy(o.link, settings, bsp::board().radio.default_max_bw_mhz);
@@ -368,8 +371,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         lv_init();
         struct LvLifetime { ~LvLifetime() { lv_deinit(); } } lv_lifetime;
         lv_tick_set_cb([] { return uint32_t(kestrel_ui::monotonic_us() / 1000); });
-        kestrel_ui::Display display(screen_w, screen_h, "", 0, 2);
-        OverlayCopier copier(*receiver.screen, unsigned(screen_w), unsigned(screen_h));
+        // Picture Size: the UI the picture's size, where the decoder puts it.
+        int ui_w=screen_w,ui_h=screen_h;
+        if(o.platform.picture_scale<100) {
+            const auto at=VdecV4l2::place(unsigned(screen_w),unsigned(screen_h),o.platform.picture_scale);
+            if(receiver.screen->place_ui(at.x,at.y,at.w,at.h)) {ui_w=int(at.w);ui_h=int(at.h);}
+            printf("screen: Picture Size %d%%: UI %dx%d at %u,%u\n",o.platform.picture_scale,ui_w,ui_h,at.x,at.y);
+        }
+        kestrel_ui::Display display(ui_w, ui_h, "", 0, 2);
+        OverlayCopier copier(*receiver.screen, unsigned(ui_w), unsigned(ui_h));
         kestrel_ui::Model model;
         model.build = kestrel_gnd_build_time;
         model.version = std::string(kestrel_gnd_version) + " (" + kestrel_gnd_git_hash + ")";
@@ -407,6 +417,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // has one (bsp::Board::backlight). The level saved from the menu is put
         // back; never saved, fpvOS's own start level stays.
         platform::Backlight backlight(bsp::board().backlight);
+        std::vector<kestrel_ui::ReceiverChoice> picture_size_choices;
+        for(int p=100;p>=60;p-=5)picture_size_choices.push_back({p,std::to_string(p)+"%"});
         std::vector<kestrel_ui::ReceiverChoice> brightness_choices;
         if(backlight.available()) {
             for(const auto& level:platform::backlight_levels(backlight.max()))
@@ -456,6 +468,17 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     throw std::runtime_error("Screen mode or compiled assets unavailable");
                 mode.select(display::AscentMode::from_id(value)); model.quit=mode.restart;
                 return std::string("Testing screen mode");
+            }
+            if(id=="picture_size") {
+                if(value<60 || value>100 || value%5)throw std::runtime_error("Picture Size is 60% to 100%");
+                if(controller.armed(kestrel_ui::monotonic_us()))throw std::runtime_error("Disarm before changing Picture Size");
+                if(recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting)
+                    throw std::runtime_error("Wait for recording or playback to finish first");
+                if(mode.pending)throw std::runtime_error("Keep or revert the new screen mode first");
+                settings.set(hud::setting::picture_scale,value);settings.flush();
+                // The decoder and the UI take a new size from the start.
+                if(value!=o.platform.picture_scale){mode.restart=true;model.quit=true;}
+                return "Picture Size " + std::to_string(value) + "%";
             }
             if(id=="brightness") {
                 if(!backlight.available()) throw std::runtime_error("No panel backlight on this receiver");
@@ -518,8 +541,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // until the UI has finished drawing them.
         const auto hud_executable=std::filesystem::read_symlink("/proc/self/exe").parent_path() /
             (o.vector ? "kestrel-hud-vector" : "kestrel-hud");
-        kestrel_ui::HudClient hud(screen_w,screen_h,o.assets,hud_executable.string(),model.ui_scale,model.arena_style()!=0);
-        kestrel_ui::View view(controller, screen_w, screen_h, o.assets, &hud);
+        kestrel_ui::HudClient hud(ui_w,ui_h,o.assets,hud_executable.string(),model.ui_scale,model.arena_style()!=0);
+        kestrel_ui::View view(controller, ui_w, ui_h, o.assets, &hud);
         model.backend.bf_available=view.betaflight_available();
         uint32_t bf_version=~uint32_t(0);
         uint32_t fc_last_frames=0;
@@ -694,6 +717,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 screen_control.choices=screen_choices;
                 if(screen_control.choices.size()<2) screen_control.reason="Additional modes require compatible firmware, monitor and compiled assets.";
             }
+            {
+                auto& size_control=model.backend.controls["picture_size"];
+                size_control={}; size_control.known=true; size_control.enabled=true;
+                size_control.value=o.platform.picture_scale;
+                size_control.text=std::to_string(o.platform.picture_scale)+"%";
+                size_control.choices=picture_size_choices;
+            }
             if(backlight.available()) {
                 // As last read or written; nothing here polls sysfs every frame.
                 const auto level=platform::backlight_nearest(backlight.raw(),backlight.max());
@@ -779,7 +809,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 const int first=std::max(0,model.gallery_selected)/6*6;
                 for(int i=0;i<int(model.backend.recordings.size());++i) {
                     auto& clip=model.backend.recordings[i];
-                    clip.thumbnail=i>=first && i<first+6?thumbnails.get(clip.name,320*screen_h/1080,180*screen_h/1080):nullptr;
+                    clip.thumbnail=i>=first && i<first+6?thumbnails.get(clip.name,320*ui_h/1080,180*ui_h/1080):nullptr;
                 }
             }
             // The gallery closed: its decoded previews (up to 12 at 320x180

@@ -29,6 +29,16 @@ class VdecV4l2 final : public Vdec {
     bool failed() const override { return failed_.load(); }
     // Resuming restamps what waited: a pause is not age (the stale rule).
     void pause_input(bool on) override;
+    // Picture Size, % (60..100): the decoder's own scaler (Wave521C, fpvOS
+    // wave5 controls) writes each picture this much smaller, centred in a
+    // black full-size buffer, so the screen shows it as it is. Read when the
+    // decoded stream starts; 100, or a driver without the scaler: full size.
+    void set_picture_scale(int pct) { picture_scale_ = pct; }
+    // Where a w x h picture goes at pct, as the decoder places it: the UI
+    // drawn over it takes the same rectangle. x a multiple of 64 and y of 2
+    // (the planes' 32-byte offsets), w of 16, h of 2.
+    struct Place { unsigned x = 0, y = 0, w = 0, h = 0; };
+    static Place place(unsigned w, unsigned h, int pct);
 
   private:
     // What goes into one OUTPUT buffer: bytes (a keyframe's parameter sets,
@@ -57,6 +67,7 @@ class VdecV4l2 final : public Vdec {
     std::array<std::vector<uint8_t>, 3> parameters_;
     std::atomic<bool> ready_{false}, failed_{false}, quit_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<int> picture_scale_{100};
     std::atomic<uint64_t> frames_{0}, dropped_{0}, last_frame_us_{0};
     std::atomic<uint64_t> overflows_{0}, oversized_{0}, capture_errors_{0}, peak_pending_{0}, peak_wait_us_{0};
     std::atomic<uint64_t> held_{0}, copied_{0};

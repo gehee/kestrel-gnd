@@ -28,5 +28,6 @@ private:
     lv_image_dsc_t image_{};
     PerspectiveText text_;
     void drop_image();
+    static std::vector<uint8_t> shrink(const std::vector<uint8_t>& in, int iw, int ih, int w, int h);
 };
 }

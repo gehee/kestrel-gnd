@@ -20,6 +20,10 @@ class PlaneScreen : public hal::FrameSink {
     virtual void overlay(const uint32_t *argb, unsigned width, unsigned height) = 0;
     virtual void overlay_damage(const uint32_t *argb, unsigned width, unsigned height,
                                 const std::vector<base::Damage>&) { overlay(argb, width, height); }
+    // Where the UI's pixels go on the screen (Picture Size): overlay() then
+    // takes w x h pixels, placed at x, y. Before the first overlay(). Only
+    // where the screen can place it (true).
+    virtual bool place_ui(unsigned x, unsigned y, unsigned w, unsigned h) { return !x && !y && !w && !h; }
     // Recorded playback may intentionally stop feeding while paused. Keep its
     // last picture until an explicit decoder flush; live reception times out.
     virtual void hold_video(bool) {}
