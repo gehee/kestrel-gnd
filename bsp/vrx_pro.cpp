@@ -46,9 +46,11 @@ static const Board kVrxPro = {
     // The buzzer, as stock's /ar8030soc/pwm_ctl.sh sets it (18.21.10):
     // pwmchip3 (fe6e0020.pwm) at 250 us, half duty - and pwmchip4
     // (fe700010.pwm) on the VRX Pro2, which fpv_boardtype -product tells
-    // apart by SARADC channel 1 at 0.15 V a level: level 2 is the Pro2.
+    // apart by SARADC channel 2 at 0.15 V a level: level 2 is the Pro2
+    // ("ascent vrx v2"; a Pro2 reads raw 183-185 there, 0.32-0.33 V, and
+    // channel 1 reads near 0 on both).
     { { "fe6e0020.pwm", 0, 250000, 50, 0 },
-      { "/sys/bus/iio/devices/iio:device0/in_voltage1_raw", 1800, 1024 }, 300, 450,
+      { "/sys/bus/iio/devices/iio:device0/in_voltage2_raw", 1800, 1024 }, 300, 450,
       { "fe700010.pwm", 0, 250000, 50, 0 } },
 };
 

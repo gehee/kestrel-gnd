@@ -57,6 +57,11 @@ PwmBeeper::PwmBeeper(const bsp::Beeper &beeper, bool reclaim, std::string sysfs)
     const int mv = variant_mv(beeper.variant_adc, sysfs_);
     if (mv >= 0 && *beeper.variant_pwm.controller && mv >= beeper.variant_min_mv && mv < beeper.variant_max_mv)
         pwm = &beeper.variant_pwm;
+    // Which board the reading named, so a wrong pick shows in the log, not as silence.
+    if (*beeper.variant_adc.path)
+        printf("panel: board variant %s (%s: %d mV, %d-%d mV is the variant)\n",
+               pwm == &beeper.variant_pwm ? "yes" : "no", beeper.variant_adc.path, mv,
+               beeper.variant_min_mv, beeper.variant_max_mv);
     if (!*pwm->controller) return;   // no beeper on this box
     duty_pct_ = env_duty(pwm->duty_pct);
     ready_ = duty_pct_ && start(*pwm, reclaim);

@@ -190,12 +190,19 @@ static void test_beeper() {
         Sysfs s;
         s.pwm(3, "fe6e0020.pwm");
         s.pwm(4, "fe700010.pwm");
-        s.adc(1, 15);                                // product 0: a VRX Pro
+        s.adc(1, 15);                                // channel 1 is not the product's
+        s.adc(2, 15);                                // product 0: a VRX Pro
         {
             platform::PwmBeeper b(bsp::vrx_pro().beeper, true, s.root.string());
             CHECK(b.available() && b.controller() == "fe6e0020.pwm");
         }
-        s.adc(1, 213);                               // 374 mV: product 2, the Pro2
+        {
+            s.adc(1, 213);                           // a Pro2's level on channel 1 names nothing
+            platform::PwmBeeper b(bsp::vrx_pro().beeper, true, s.root.string());
+            CHECK(b.available() && b.controller() == "fe6e0020.pwm");
+            s.adc(1, 15);
+        }
+        s.adc(2, 183);                               // 321 mV, as a Pro2 reads: product 2
         platform::PwmBeeper b(bsp::vrx_pro().beeper, true, s.root.string());
         CHECK(b.available() && b.controller() == "fe700010.pwm");
     }
