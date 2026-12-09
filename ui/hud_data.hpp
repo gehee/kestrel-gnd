@@ -1,4 +1,5 @@
 #pragma once
+#include "ui/arena.hpp"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -40,6 +41,11 @@ struct HudData {
     std::array<HudPanelData, 2> panels;
     bool simulated = false;
     std::vector<HudMetric> metrics;
+    // HUD Style ARENA (1) or ARENA FULL (2) in place of the canopy (0): its
+    // panels as every receiver words them (ui/arena.hpp), the bars' parts
+    // whole segments of arena::bar_segments(text_scale / 10).
+    int arena_style = 0;
+    std::array<kestrel_ui::arena::Panel, 2> arena_panels;
     const HudMetric* metric(HudMetricId id) const {
         for (const auto& item : metrics) if (item.id == id) return &item;
         return nullptr;

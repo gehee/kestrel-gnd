@@ -8,7 +8,7 @@ Engines: the VRX Pro draws with GLES (`hud/` + `render/`), the AR9311
 receivers with LVGL (`ui_lvgl/`). What they share is in `ui/`, which has no
 drawing code.
 
-Last updated 2026-12-08 on `shared-ui-model`, after 1e31c844.
+Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
 
 ## Shared so far
 
@@ -32,6 +32,7 @@ Last updated 2026-12-08 on `shared-ui-model`, after 1e31c844.
 | Picking a side: names fade in, the picked blade lifts and the other sinks (numbers in `ui/canopy.hpp`) | 3d307676 |
 | FPS counter (`ui/frame_rate.hpp`), now on the VRX Pro too | 693892ce |
 | Betaflight OSD cells: one rule for an icon or a letter, its width and advance (`BetaflightGlyphs::measure_cell` / `draw_cell`); the VRX Pro draws them at its cell size on screen, the AR9311 bakes them at its screens' (KBF2 atlas) and spaces letters by their own widths; both draw a soft shadow 1.5 px down and right at 55%, then the glyph in the theme's text colour at 92% | c8b508e3, f0befea3 |
+| ARENA and ARENA FULL: their rows, words, colours, bar fills and segment counts (`ui/arena.hpp`); the VRX Pro draws them with GLES, the AR9311 with LVGL from hex panels baked once | 23ac4a9b, 9316c3b5, 45fa19f9 |
 | Peer search after the air unit restarts: the last-linked unit every other window | 4e819ed1 |
 | Region channel limits checked at 20 MHz | cb596b5a |
 | The receiver's own TX power on the ground panel ("VRX 50C • 25mW") | 1e31c844 |
@@ -42,7 +43,7 @@ Last updated 2026-12-08 on `shared-ui-model`, after 1e31c844.
 |---|---|---|---|
 | Drawing the HUD, menu and pages | GLES | LVGL | Nothing: two engines by design. Only layout numbers could be shared. |
 | Gallery | Strip with a stats tile, on its own side of the menu | Grid with export and delete, from a DVR row | A design decision first |
-| HUD styles | Canopy, Arena | Canopy; Vector only with `--vector`, never in the menu | Each style drawn in the other engine, or Vector dropped |
+| HUD styles | Canopy, Arena, Arena Full | Canopy, Arena, Arena Full; Vector only with `--vector`, never in the menu | Arena's words, colours and bar fills are shared (`ui/arena`); only the drawing is twice. Vector: drawn in LVGL, or dropped |
 | Radio firmware switch | ✓ in the menu | Read-only row | AR9311 code to do the switch; the row is shared |
 
 ## Features by receiver
@@ -59,7 +60,7 @@ Last updated 2026-12-08 on `shared-ui-model`, after 1e31c844.
 | Receiver's own TX power on the ground panel | ✓ | ✓ | ✓ | ✓ | Shared radio reading; on the AR9311 it takes the supply warning's colour, on the VRX Pro it stays plain |
 | SoC temperature on the HUD | ✓ | ✓ | ✓ | ✓ | Shared reader |
 | FPS counter | ✓ | ✓ | ✓ | ✓ | Shared |
-| HUD styles | *Canopy, Arena* | *Canopy* | same | same | Software |
+| HUD styles | ✓ Canopy, Arena, Arena Full | *Canopy, Arena, Arena Full* | same | same | Shared rows and bars. The AR9311 has no latency MAX, splits the bar as air + ground instead of air, decode and display, and leaves out the Full rows without a link |
 | Radio firmware switch from the menu | ✓ | ✗ | ✗ | ✗ | Software |
 | Gallery | *strip* | *grid, export/delete* | same | same | Design |
 | Video decode | *slice by slice, early tops* | *whole frame* | same | same | Not checked whether the AR9311 could do slices |

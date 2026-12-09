@@ -15,5 +15,8 @@ public:
 // scale: the UI scale in tenths (5..20), fixed for the renderer's life: its
 // layout, its baked ground and its text all follow it. A new scale is a new
 // renderer (HudClient and InlineHud make one when HudData::text_scale changes).
-std::unique_ptr<HudRenderer> make_hud_renderer(HudStyle style, int width, int height, const std::string& assets, int scale = 10);
+// arena: laid out for HUD Style ARENA (HudData::arena_style), likewise fixed;
+// the vector HUD has none.
+std::unique_ptr<HudRenderer> make_hud_renderer(HudStyle style, int width, int height, const std::string& assets,
+                                               int scale = 10, bool arena = false);
 } // namespace kestrel_ui

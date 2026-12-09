@@ -14,9 +14,9 @@
 namespace kestrel_ui {
 
 // The styles each HUD has.
-std::vector<HudStyleChoice> canopy_styles();         // OFF, CANOPY, CANOPY+WARNINGS (the AR9311s)
+std::vector<HudStyleChoice> canopy_styles();         // OFF, CANOPY, CANOPY+WARNINGS
 std::vector<HudStyleChoice> vector_styles();         // OFF, VECTOR
-std::vector<HudStyleChoice> canopy_arena_styles();   // OFF, CANOPY, CANOPY+WARNINGS, ARENA, ARENA FULL (the VRX Pro)
+std::vector<HudStyleChoice> canopy_arena_styles();   // OFF, CANOPY, CANOPY+WARNINGS, ARENA, ARENA FULL (every canopy receiver)
 
 // The tab's rows for these preferences. Each row of ours has its choices and
 // value; an external one (trick_mode, trick_library) only its place.

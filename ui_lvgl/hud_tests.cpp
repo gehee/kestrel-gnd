@@ -28,9 +28,36 @@ int main(int argc, char** argv) {
         data.panels[1].lower_alert = 1;
         const auto wire = encode(data);
         check(encode(decode_data(wire)) == wire, "HUD schema round trip");
-        auto bad_alert = wire; bad_alert.back() = 3;
+        // (The last byte is ARENA's style, the alerts before it.)
+        auto bad_alert = wire; bad_alert[bad_alert.size() - 2] = 3;
         rejects([&] { decode_data(bad_alert); }, "Unknown alert rejected");
-        auto short_wire = wire; short_wire.pop_back(); rejects([&] { decode_data(short_wire); }, "Truncated fields rejected");
+        auto short_wire = wire; short_wire.resize(short_wire.size() - 2); rejects([&] { decode_data(short_wire); }, "Truncated fields rejected");
+        auto old_wire = wire; old_wire.pop_back();
+        check(decode_data(old_wire).arena_style == 0, "A HUD recorded before ARENA decodes, without it");
+        {
+            HudData a = data; a.arena_style = 2;
+            a.arena_panels[0].bars.push_back({0, 0.04f, {{0.5f, {0, 0.9f, 1}}, {0.25f, {1, 1, 0}}}});
+            a.arena_panels[1].rows.push_back({0.075f, 0.07f, {"LINK 80%", {0, 0.9f, 1}}, {"STANDBY | ", {1, 0.75f, 0.2f}}});
+            a.arena_panels[0].rows.push_back({0.245f, 0.07f, {"   REC  1:15", {1, 0.35f, 0.35f}}, {}});
+            a.arena_panels[0].rows.back().rec_mark = true;
+            const auto arena_wire = encode(a);
+            const auto back = decode_data(arena_wire);
+            check(encode(back) == arena_wire && back.arena_style == 2 && back.arena_panels[1].rows[0].lead.text == "STANDBY | " &&
+                  back.arena_panels[0].rows[0].rec_mark && back.arena_panels[0].bars[0].parts[1].value == 0.25f, "ARENA round trip");
+            a.arena_panels[0].bars[0].parts[0].value = 1.5f; rejects([&] { encode(a); }, "ARENA bar past its end rejected (whole segments only)");
+            a.arena_style = 3; rejects([&] { encode(a); }, "Unknown ARENA style rejected");
+        }
+        {
+            // Damage: the bounds of the pixels that changed, nothing when none did.
+            std::vector<uint8_t> x(40 * 30 * 4, 0), y = x;
+            check(changed_area(x.data(), y.data(), 40, 30).empty(), "No change, no damage");
+            y[(5 * 40 + 7) * 4 + 3] = 255; y[(12 * 40 + 30) * 4] = 1;
+            check(changed_area(x.data(), y.data(), 40, 30) == Rect{7, 5, 24, 8}, "Damage bounds every changed pixel");
+            check(unite(Rect{7, 5, 24, 8}, Rect{0, 0, 2, 2}) == Rect{0, 0, 31, 13} && unite(Rect{}, Rect{1, 1, 1, 1}) == Rect{1, 1, 1, 1},
+                  "Damage unites");
+            Frame f; f.slot = 1; f.changed_regions = 1; f.damage[0] = {7, 5, 24, 8};
+            check(decode_frame(encode(f)).damage[0] == f.damage[0], "Damage round trip");
+        }
         auto extra_wire = wire; extra_wire.push_back(0); rejects([&] { decode_data(extra_wire); }, "Trailing fields rejected");
         auto bad_flag = wire; bad_flag[0] = 2; rejects([&] { decode_data(bad_flag); }, "Non-boolean flags rejected");
         data.panels[0].primary.assign(129, 'x'); rejects([&] { encode(data); }, "Long strings rejected");
@@ -77,6 +104,7 @@ int main(int argc, char** argv) {
                 f.have_amps = true; f.amps = 0.1f; f.have_rssi = true; f.rssi_pct = 45; f.arm = 0;
                 model.visual.visible = true; model.visual.rule = model.visual.shade = model.visual.block = 1;
                 InlineHud reference(1920, 1080, argv[1], vector ? HudStyle::Vector : HudStyle::Canopy); HudClient worker(1920, 1080, argv[1], argv[2]);
+                uint64_t failures = 0;   // renderers killed so far
                 auto compare = [&](const HudData& given) {
                     reference.update(given, monotonic_us());
                     std::unique_ptr<InlineHud> cold;
@@ -99,7 +127,7 @@ int main(int argc, char** argv) {
                         if (cold) check(!std::memcmp(a->data, cold->image(i)->data, a->data_size),
                                         "Cached Vector regions differ from a fresh render");
                     }
-                    check(worker.restarts() == 0, "Normal frames require no renderer restart");
+                    check(worker.restarts() == failures, "Normal frames require no renderer restart");
                 };
                 compare(controller.hud_data(now));
                 f.rssi_pct = 0; compare(controller.hud_data(now));
@@ -125,6 +153,31 @@ int main(int argc, char** argv) {
                 check(worker.pid() > 0 && worker.pid() != old_pid && worker.frames() > before && worker.restarts() == 1,
                       "Killed HUD restarts and receives current data");
                 check(!model.menu_open && f.rssi_pct == 80, "Renderer restart cannot change UI/telemetry state");
+                failures = 1;
+                if (!vector) {
+                    // HUD Style ARENA FULL: a renderer of its own, laid out for it,
+                    // its pixels those drawn inline; only what changed drawn again.
+                    auto prefs = model.preferences(); prefs.hud = 3; model.set_preferences(prefs);
+                    model.backend.video = {now, 1920, 1080, 60, 31.5f};
+                    const uint64_t baking = monotonic_us();
+                    reference.update(controller.hud_data(now), monotonic_us());
+                    std::printf("ARENA renderer made (inline) in %llu ms\n", (unsigned long long)(monotonic_us() - baking) / 1000);
+                    for (const uint64_t t0 = monotonic_us(); monotonic_us() - t0 < 8000000;) {
+                        const auto seen = worker.frames();
+                        worker.update(controller.hud_data(now), monotonic_us());
+                        if (worker.frames() > seen && worker.layout() == reference.layout()) break;
+                        usleep(5000);
+                    }
+                    check(worker.arena() && worker.restarts() == 1 && worker.layout() == reference.layout(),
+                          "ARENA starts a renderer laid out for it");
+                    f.rssi_pct = 60; compare(controller.hud_data(now));
+                    check(worker.changed_regions() == 0 && reference.changed_regions() == 0, "A reading ARENA does not show draws nothing");
+                    model.backend.vrx.mcs = 5; compare(controller.hud_data(now));
+                    const auto d = worker.damage(1);
+                    check(worker.changed_regions() == 1u << 1 && reference.changed_regions() == 1u << 1 && d == reference.damage(1) &&
+                          !d.empty() && d.height < worker.layout().regions[1].height / 2,
+                          "A new MCS draws part of the right panel again, nothing else");
+                }
             }
             lv_display_delete(display);
         }

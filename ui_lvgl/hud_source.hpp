@@ -16,6 +16,8 @@ public:
     virtual const lv_image_dsc_t* image(size_t region) const = 0;
     virtual uint64_t revision() const = 0;
     virtual uint32_t changed_regions() const = 0;
+    // A changed region's changed pixels, within it (by default all of it).
+    virtual hud_ipc::Rect damage(size_t region) const { (void)region; return {0, 0, UINT32_MAX, UINT32_MAX}; }
     virtual size_t cache_bytes() const = 0;
     virtual uint64_t rasters() const = 0;
 };
@@ -30,6 +32,7 @@ public:
     const lv_image_dsc_t* image(size_t region) const override;
     uint64_t revision() const override;
     uint32_t changed_regions() const override;
+    hud_ipc::Rect damage(size_t region) const override;
     size_t cache_bytes() const override;
     uint64_t rasters() const override;
 private:
@@ -37,21 +40,26 @@ private:
 };
 class HudClient final : public HudSource {
 public:
-    // scale: the UI scale (tenths) to start the renderer at. A HudData of
-    // another text_scale starts a new renderer at it, once the setting has
-    // stayed put for a moment (stepping through the range restarts it once).
-    HudClient(int width, int height, const std::string& assets, const std::string& executable, int scale = 10);
+    // scale: the UI scale (tenths) to start the renderer at; arena: laid out
+    // for HUD Style ARENA. A HudData of another text_scale, or of ARENA where
+    // there was none (or none where there was), starts a new renderer for it,
+    // once the setting has stayed put for a moment (stepping through the
+    // range restarts it once).
+    HudClient(int width, int height, const std::string& assets, const std::string& executable, int scale = 10,
+              bool arena = false);
     ~HudClient() override;
     void update(const HudData& data, uint64_t now) override;
     const hud_ipc::Layout& layout() const override;
     const lv_image_dsc_t* image(size_t region) const override;
     uint64_t revision() const override;
     uint32_t changed_regions() const override;
+    hud_ipc::Rect damage(size_t region) const override;
     size_t cache_bytes() const override;
     uint64_t rasters() const override;
     int pid() const;
     uint64_t restarts() const;  // after a failure; not for a new scale
     int scale() const;
+    bool arena() const;
     uint64_t frames() const;
     uint64_t render_us() const;
 private:

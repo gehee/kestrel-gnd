@@ -166,8 +166,3 @@ static inline int freq_to_channel(int freq) {
 
 // The Video tab's rows: OSD::video_row() (osd_menu_rows.cpp).
 
-// The radio's MCS rungs, and the SNR margin each needs before it steps down
-// (dB; measure_link and the arena's LINK row).
-static const int   kMcsLadder[] = { 1, 2, 5, 7, 8, 10, 12 };
-static const float kMcsDownDb[] =
-    { 0.29f, 0.65f, 1.19f, 2.41f, 4.75f, 9.47f, 14.66f };  // per rung

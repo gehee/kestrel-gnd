@@ -32,6 +32,7 @@
 #include "render/canvas.hpp"
 #include "motion/trick_moves.hpp"
 #include "ui/menu_rows.hpp"
+#include "ui/arena.hpp"
 #include "ui/video_reveal.hpp"
 #include "ui/receiver_controls.hpp"
 #include "ui/controller.hpp"
@@ -840,6 +841,7 @@ class OSD : public display::VideoListener {
             float dim = 1.0f;
             int   rung = -1;                     // the MCS rung (kMcsLadder), -1 none
             float snr_norm = 0.0f, quality = 0.0f;
+            kestrel_ui::arena::View arena;       // what the arena panels say (draw_arena_left)
         };
         bool frame_begin(Frame& f);              // false: the gallery drew this frame
         void frame_take(Frame& f);
@@ -847,6 +849,7 @@ class OSD : public display::VideoListener {
         void frame_video(Frame& f);
         void frame_wings(Frame& f);              // the side panels' matrices
         void measure_link(Frame& f);
+        kestrel_ui::arena::View arena_view(Frame& f);   // hud_arena.cpp
         void air_pwr_text(const gnd::LinkStats& link, char* out, size_t n) const;
         void draw_backdrop(Frame& f);            // hud_idle.cpp
         void draw_idle_title(Frame& f);

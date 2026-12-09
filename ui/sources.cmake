@@ -5,7 +5,7 @@
 # and every build compiles it and runs its tests.
 set(KESTREL_UI_SRC
     ui/model.cpp ui/controller.cpp ui/hud_data.cpp ui/preferences.cpp
-    ui/receiver_controls.cpp ui/receiver_rows.cpp ui/hud_theme.cpp ui/menu_rows.cpp ui/hud_battery.cpp ui/keys.cpp)
+    ui/receiver_controls.cpp ui/receiver_rows.cpp ui/hud_theme.cpp ui/menu_rows.cpp ui/hud_battery.cpp ui/keys.cpp ui/arena.cpp)
 list(TRANSFORM KESTREL_UI_SRC PREPEND "${PROJECT_SOURCE_DIR}/")
 
 # The builds without kestrel_module (the AR9311s', the LVGL tools alone) make
@@ -45,6 +45,9 @@ macro(kestrel_ui_tests)
         add_executable(ui_menu_rows_test "${PROJECT_SOURCE_DIR}/ui/menu_rows_tests.cpp")
         target_link_libraries(ui_menu_rows_test PRIVATE kg_ui)
         add_test(NAME ui_menu_rows COMMAND ui_menu_rows_test)
+        add_executable(ui_arena_test "${PROJECT_SOURCE_DIR}/ui/arena_tests.cpp")
+        target_link_libraries(ui_arena_test PRIVATE kg_ui)
+        add_test(NAME ui_arena COMMAND ui_arena_test)
         # The region's and the channel page's controls, on the region's rules
         # (not in the LVGL tools' build, which has no region).
         if(TARGET kg_region)
