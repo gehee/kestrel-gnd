@@ -95,6 +95,10 @@ int main(int argc, char** argv) {
             check(shown.find("VRX 53C") != std::string::npos, "VRX temperature shown without a link");
             check(lc.hud_data(7000000, false).panels[0].detail2.find("VRX --C") != std::string::npos,
                   "VRX temperature stale 5 s after its last reading");
+            // Its own TX power after it, as on the VRX Pro; nothing until the radio says it.
+            check(lc.hud_data(2000000, false).panels[0].detail2_tail.find("mW") == std::string::npos, "VRX power before it is known");
+            local.backend.link.gnd_live_dbm = 11;
+            check(lc.hud_data(2000000, false).panels[0].detail2_tail.find("25mW") != std::string::npos, "VRX TX power shown");
         }
         {
             // The receiver's supply warning, by its pack: Battery Type and Battery Cells.

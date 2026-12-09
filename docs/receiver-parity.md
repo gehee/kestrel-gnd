@@ -8,7 +8,7 @@ Engines: the VRX Pro draws with GLES (`hud/` + `render/`), the AR9311
 receivers with LVGL (`ui_lvgl/`). What they share is in `ui/`, which has no
 drawing code.
 
-Last updated 2026-12-08, at 6a8fc05c on `shared-ui-model`.
+Last updated 2026-12-08 on `shared-ui-model`, after 1e31c844.
 
 ## Shared so far
 
@@ -25,19 +25,22 @@ Last updated 2026-12-08, at 6a8fc05c on `shared-ui-model`.
 | Right panel VTX and rate lines | 90d331d5 |
 | Low-battery beep (new on the VRX Pro) | 0d949554 |
 | VRX Pro preferences held in the shared form | fe56f7ed |
-| Idle and lock screens: when and what they say | 463a44f3 |
+| Idle screen: when and what it says; no lock screen on either receiver | 463a44f3, dfce07a0, e46c5d62 |
 | The idle screen giving way to the picture: when the zoom starts (5 Mbit/s, or 5 s after the first clean picture), its 450 ms curves, the idle screen's return after 1.5 s without a picture (`ui/video_reveal.hpp`) | 5ec11fc0 |
 | Betaflight OSD offered on the VRX Pro (was ASSETS MISSING) | 231fbfc3 |
 | SoC temperature: one reader (`platform/temperature.hpp`), each board naming its sensor | 6d98cb37 |
 | Picking a side: names fade in, the picked blade lifts and the other sinks (numbers in `ui/canopy.hpp`) | 3d307676 |
 | FPS counter (`ui/frame_rate.hpp`), now on the VRX Pro too | 693892ce |
+| Betaflight OSD cells: one rule for an icon or a letter, its width and advance (`BetaflightGlyphs::measure_cell` / `draw_cell`); the VRX Pro draws them at its cell size on screen, the AR9311 bakes them at its screens' (KBF2 atlas) and spaces letters by their own widths; both draw a soft shadow 1.5 px down and right at 55%, then the glyph in the theme's text colour at 92% | c8b508e3, f0befea3 |
+| Peer search after the air unit restarts: the last-linked unit every other window | 4e819ed1 |
+| Region channel limits checked at 20 MHz | cb596b5a |
+| The receiver's own TX power on the ground panel ("VRX 50C • 25mW") | 1e31c844 |
 
 ## Still written twice
 
 | Piece | VRX Pro | AR9311 | What sharing it would take |
 |---|---|---|---|
 | Drawing the HUD, menu and pages | GLES | LVGL | Nothing: two engines by design. Only layout numbers could be shared. |
-| Betaflight OSD glyphs | Drawn in code with Cairo (`msp/betaflight_glyphs.cpp`) | Loaded from a generated atlas (`ui_lvgl/betaflight.cpp`) | One glyph source. Having two caused ASSETS MISSING on the VRX Pro (fixed in 231fbfc3). |
 | Gallery | Strip with a stats tile, on its own side of the menu | Grid with export and delete, from a DVR row | A design decision first |
 | HUD styles | Canopy, Arena | Canopy; Vector only with `--vector`, never in the menu | Each style drawn in the other engine, or Vector dropped |
 | Radio firmware switch | ✓ in the menu | Read-only row | AR9311 code to do the switch; the row is shared |
@@ -52,7 +55,8 @@ Last updated 2026-12-08, at 6a8fc05c on `shared-ui-model`.
 | Receiver battery rows | ✓ | ✓ | *shown, no reading* | ✓ | Same as above |
 | Right panel VTX power text | ✓ | ✓ | ✓ | ✓ | Shared |
 | Idle clock | ✓ | ✓ | ✓ | ✓ | Shared |
-| Betaflight OSD | ✓ | ✓ | ✓ | ✓ | Glyphs drawn two ways |
+| Betaflight OSD | ✓ | ✓ | ✓ | ✓ | Same cells, shadow and colour; the VRX Pro draws at any Picture Size, the AR9311 from an atlas baked for 720p and 1080p |
+| Receiver's own TX power on the ground panel | ✓ | ✓ | ✓ | ✓ | Shared radio reading; on the AR9311 it takes the supply warning's colour, on the VRX Pro it stays plain |
 | SoC temperature on the HUD | ✓ | ✓ | ✓ | ✓ | Shared reader |
 | FPS counter | ✓ | ✓ | ✓ | ✓ | Shared |
 | HUD styles | *Canopy, Arena* | *Canopy* | same | same | Software |
@@ -98,16 +102,27 @@ Last updated 2026-12-08, at 6a8fc05c on `shared-ui-model`.
   to 14 ms; it was 32 to 82 ms with 17 to 24 ms of HUD. Memory bound: two
   cores or streaming stores gain nothing in a bench on the unit. No ACQUIRING
   VIDEO before it since dfce07a0.
+- Relinking after the air unit restarts, on the SteadyDigital with the Ascent
+  Lite+ (4e819ed1): link 9 s and picture 13 s after a power cycle, from 33 and
+  36 s.
+- Betaflight OSD on the SteadyDigital with a flight controller (f0befea3):
+  letters spaced by their widths, the VRX Pro's shadow and colour.
+- Betaflight OSD on the VRX Pro through the shared cell rule (c8b508e3): looks
+  as before.
+- The receiver's own TX power on the SteadyDigital's ground panel (1e31c844).
+- SteadyDigital load at 1e31c844, linked, video and OSD on: 36% of its two
+  cores; kestrel-gnd about 38% of one (radio 13%, main loop 9.5%, screen 6%);
+  no late flips, no dropped pictures.
 
 ## Not checked on hardware yet
 
 - The Ascent VRX and the P1 ground units haven't run this branch.
 - VRX Pro:
   - low and critical beeps;
-  - the lock screen on a reconnect;
   - every HUD setting surviving a restart;
   - the VRX temperature on the HUD after the shared reader (6d98cb37);
   - the FPS counter (693892ce).
 - AR9311:
-  - the stage line during ACQUIRING;
+  - the Betaflight OSD at 720p (1 px shadow);
+  - a theme change recolouring the OSD;
   - BOUND and ALREADY LINKED while linked.

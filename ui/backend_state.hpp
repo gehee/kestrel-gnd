@@ -78,6 +78,7 @@ struct LinkDetails {
     bool standby = false, vtx_temperature_valid = false;
     float vtx_temperature_c = 0;
     int air_live_dbm = 0;   // the air unit's power now (air::RadioState::live_dbm); 0: not known
+    int gnd_live_dbm = 0;   // our radio's own (uplink) power now (gnd::RadioState::live_dbm); 0: not known
 };
 struct VideoDetails {
     uint64_t stamp_us = 0;

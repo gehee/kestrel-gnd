@@ -96,6 +96,12 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     // Local hardware readings may be absent independently of the RF link.
     const int v_mv = m.calibrated_voltage_mv();
     left.detail2_tail = t.local_fresh(now) && v_mv > 0 ? "   " + number(v_mv / 1000.0f, "%.1fV") : std::string();
+    // Its own TX power (the uplink) as the radio pushes it, after the
+    // temperature, as on the VRX Pro (hud_canopy.cpp), on the VRX's stock scale.
+    if (const int dbm = link.gnd_live_dbm; dbm > 0) {
+        const int mw = ar_pwr_mw_from_dbm(dbm);
+        left.detail2_tail = (mw >= 1000 ? number(mw / 1000.0f, " \xe2\x80\xa2 %.1fW") : " \xe2\x80\xa2 " + std::to_string(mw) + "mW") + left.detail2_tail;
+    }
     // The pack the user set (Battery Type, Battery Cells), else the cells inferred.
     if (t.local_fresh(now)) left.supply_alert = std::max(0, supply_alert(v_mv, m.battery_cells, m.battery == 1));
     const auto rc = m.rc_signal(now);
