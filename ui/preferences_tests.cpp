@@ -43,15 +43,18 @@ int main() {
         p.theme = 2; p.fps = 30; p.details = false; p.repeat = false; p.per_cell = false; p.clock = 3;
         p.bf_osd = true; p.debug = true; p.dynamic = 3; p.ui_scale = 13; p.link_edge_warning = false;
         p.fps_counter = true; p.battery = 1; p.battery_cells = 4; p.voltage_offset_mv = 850; p.hud_warnings = true;
+        p.beeps = kBeepKeys | kBeepPairing; p.supply_warning = false;
         {
             Settings s; s.load(conf); store_preferences(s, p); s.flush();
             Settings back; back.load(conf);
             check(load_preferences(back) == p, "Every preference survives the settings file");
             check(load_preferences(back).hud == 1 && back.get(hud::setting::hud_warnings),
-                  "CANOPY+WARNINGS is CANOPY with hud_warnings on");
+                  "ALERTS > Craft Battery's SCREEN is hud_warnings, beside the canopy");
+            check(!back.get(hud::setting::supply_warning), "Receiver Battery's SCREEN off is supply_warning false");
             check(back.get(hud::setting::clock_show) == 2 && back.get(hud::setting::clock_mode) == 1,
                   "ON 12H is clock_show ALWAYS, clock_mode 12H, as the VRX Pro keeps them");
             check(back.get(hud::setting::volt_mode) == 1, "PACK is the VRX Pro's volt_mode 1");
+            check(back.get(hud::setting::beeps) == 10, "ALERTS: Key Press and Pairing Tones on, as beeps 10");
         }
         {   // Only what is in the file or not the receiver's default: no keys of the other receiver's rows.
             write(conf, "");

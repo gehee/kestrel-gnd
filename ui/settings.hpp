@@ -31,10 +31,17 @@ inline constexpr Setting<bool> show_clock{"show_clock", true};
 // DISPLAY > UI Scale, 0.5 .. 2.0.
 inline constexpr Setting<float> ui_scale{"ui_scale", 1.0f};
 
-// Kept by the AR9311s' menu only so far. HUD Style's CANOPY+WARNINGS is
-// hud_overlay CANOPY with hud_warnings on.
+// ALERTS > AIR UNIT > Battery's SCREEN: the canopy's low-battery warning (it was
+// HUD Style's CANOPY+WARNINGS, hud_overlay CANOPY with this on).
 inline constexpr Setting<bool> hud_warnings{"hud_warnings", false};
+// ALERTS > GROUND UNIT > Battery's SCREEN: the receiver's supply in amber and red.
+inline constexpr Setting<bool> supply_warning{"supply_warning", true};
+// ALERTS > Recording's SCREEN: REC and its time on the HUD while recording.
+inline constexpr Setting<bool> rec_indicator{"rec_indicator", true};
 inline constexpr Setting<bool> fps_counter{"fps_counter", false};
+// ALERTS' sounds on, as ui/beeps.hpp's bits (1 craft battery, 2 key press,
+// 4 recording, 8 pairing tones, 16 receiver battery); 29, all but the clicks.
+inline constexpr Setting<int> beeps{"beeps", 29};
 inline constexpr Setting<int> ui_fps{"ui_fps", 60};
 inline constexpr Setting<bool> ui_details{"ui_details", true};
 inline constexpr Setting<bool> key_repeat{"key_repeat", true};

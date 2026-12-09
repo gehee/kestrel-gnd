@@ -1,3 +1,4 @@
+#include "ui/beeps.hpp"
 #include "app/input.hpp"
 
 #include <errno.h>
@@ -37,13 +38,21 @@ void input_set_radio(gnd::Radio* r) { g_radio = r; }
 // box without them (the PC) has no keys and plays nothing.
 namespace {
 
-// REC: a click, or the failure tone when a recording was asked for and none started.
+// A sound of kind (ui/beeps.hpp), where ALERTS has it on; with no OSD
+// (--no-osd), as the defaults have them.
+void beep(platform::NativePanel& panel, OSD* osd, int kind, platform::PanelTone tone = platform::PanelTone::Click) {
+	if (osd ? osd->beep_on(kind) : kestrel_ui::beep_on(kestrel_ui::kBeepDefault, kind)) panel.beep(tone);
+}
+
+// REC: one beep as a recording starts, two as it ends, the failure tone when
+// one was asked for and none started.
 void toggle_recording(platform::NativePanel& panel, const char* who, OSD* osd) {
 	const bool was = DvrRecorder::instance().is_recording();
 	const bool on = DvrRecorder::instance().toggle();
 	printf("%s: rec -> %s\n", who, on ? "RECORDING" : "stopped");
 	fflush(stdout);
-	panel.beep(!was && !on ? platform::PanelTone::Failure : platform::PanelTone::Click);
+	beep(panel, osd, kestrel_ui::kBeepRecording, on ? platform::PanelTone::RecordStart
+	                                                 : was ? platform::PanelTone::RecordStop : platform::PanelTone::Failure);
 	if (osd) osd->signal_render(prof::kWakeInput);
 }
 
@@ -62,6 +71,8 @@ void* vrx_button_thread_func(void* arg) {
 	OSD* osd = (OSD*)arg;
 	SchedulingHelper::set_thread_params_max_realtime("VRX_BTN", 10);
 	const std::unique_ptr<platform::NativePanel> panel = platform::make_native_panel();
+	if (osd) osd->set_has_beeper(panel->has_buzzer());   // ALERTS' sounds
+	int bind_heard = -1;   // the bind state the beeper last followed
 	uint32_t radio_version = 0;
 	int alarm_tick = 0;
 	while (!signal_stop) {
@@ -71,14 +82,17 @@ void* vrx_button_thread_func(void* arg) {
 		if (signals_take_rec_toggle()) toggle_recording(*panel, "SIGUSR1", osd);
 		if (g_radio && g_radio->version() != radio_version) {
 			radio_version = g_radio->version();
-			panel->follow_bind(g_radio->state().bind_state);
+			// ALERTS > Pairing Tones off: the pairing window plays nothing.
+			const int st = g_radio->state().bind_state;
+			const int heard = !osd || osd->beep_on(kestrel_ui::kBeepPairing) ? st : 0;   // gnd::BIND_IDLE
+			if (heard != bind_heard) { bind_heard = heard; panel->follow_bind(heard); }
 		}
 		// Both batteries, as every receiver sounds them (ui/battery_alarm.hpp), ten times a second.
 		if (osd && ++alarm_tick >= 5) {
 			alarm_tick = 0;
 			const int tone = osd->battery_alarm(kestrel_ui::monotonic_us());
-			if (tone >= 2) panel->beep(platform::PanelTone::Critical);
-			else if (tone == 1) panel->beep(platform::PanelTone::Warning);
+			if (tone >= 2) beep(*panel, osd, kestrel_ui::kBeepBatteries, platform::PanelTone::Critical);
+			else if (tone == 1) beep(*panel, osd, kestrel_ui::kBeepBatteries, platform::PanelTone::Warning);
 		}
 		for (const platform::PanelEvent& e : panel->take()) {
 			if (e.key == platform::PanelKey::Rec) {
@@ -91,13 +105,13 @@ void* vrx_button_thread_func(void* arg) {
 				printf("panel: bind -> requesting bind\n");
 				fflush(stdout);
 				if (g_radio) g_radio->bind();
-				panel->beep();
+				beep(*panel, osd, kestrel_ui::kBeepKeys);
 				if (osd) osd->signal_render(prof::kWakeInput);
 				continue;
 			}
 			kestrel_ui::Key key;
 			if (!kestrel_ui::parse_key(bsp::ascent_panel::name(e.key), key)) continue;
-			if (!e.repeat) panel->beep();
+			if (!e.repeat) beep(*panel, osd, kestrel_ui::kBeepKeys);
 			if (osd) osd->handle_key(key);   // no OSD (--no-osd): only REC and BIND
 		}
 		usleep(20000);   // 50 Hz, as the debouncing takes it (and stock polls)

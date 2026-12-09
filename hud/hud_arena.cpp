@@ -11,9 +11,6 @@ namespace {
 void draw_rows(render::Canvas& canvas, const kestrel_ui::arena::Panel& panel, float x, float y0, float s, bool right) {
     for (const auto& row : panel.rows) {
         const float y = y0 + row.y * s, size = row.size * s;
-        if (row.rec_mark)   // the red square at the start of the REC row
-            canvas.poly({{x, y + 0.012f}, {x + 0.018f * s, y + 0.012f},
-                         {x + 0.018f * s, y + 0.030f}, {x, y + 0.030f}}, 1.0f, 0.95f, 0.15f, 0.15f);
         const auto& t = row.text;
         canvas.text(t.text.c_str(), x, y, size, right, t.rgb[0], t.rgb[1], t.rgb[2]);
         if (!row.lead.text.empty()) {
@@ -63,7 +60,6 @@ kestrel_ui::arena::View OSD::arena_view(Frame& f) {
     in.air_ms = air_delay_ms.load();
     in.dec_ms = osd_vars.decoding_latency_avg; in.disp_ms = osd_vars.display_latency_avg;
     // Driven straight off DvrRecorder (measure_link).
-    in.rec_active = f.canopy.rec_active; in.rec_secs = f.canopy.rec_secs; in.rec_failed = f.canopy.rec_failed;
     in.connected = f.connected;
     in.rx_mcs = link.rx_mcs_val;
     in.quality = f.quality;

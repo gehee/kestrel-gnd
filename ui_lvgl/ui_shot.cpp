@@ -32,12 +32,19 @@ int main(int argc, char** argv) {
                 model.theme=theme; shot("idle_theme_"+std::to_string(theme));
             }
             model.theme=0;
-            shot("idle"); controller.open_menu(); shot("picker");
+            model.menu.beeper=true;   // ALERTS' SOUNDS, as on a box with a beeper
+            shot("idle");
+            model.backend.media.recording=true; model.backend.media.recording_id="idle-fixture"; shot("idle_recording");
+            model.backend.media.recording=false; model.backend.media.recording_id.clear();
+            model.backend.media.recording_failure="CARD FULL"; model.backend.media.recording_failure_us=now+16*40000; shot("idle_rec_failed");
+            model.backend.media.recording_failure.clear();
+            controller.open_menu(); shot("picker");
             controller.key(Key::Enter); shot("ground_hud");
             controller.key(Key::Right); shot("ground_display");
             controller.key(Key::Enter); controller.key(Key::Down); shot("theme_edit");
             controller.key(Key::Up); controller.key(Key::Enter);
-            controller.key(Key::Right); shot("ground_dvr"); controller.key(Key::Right); shot("ground_system");
+            controller.key(Key::Right); shot("ground_dvr"); controller.key(Key::Right); shot("ground_alerts");
+            controller.key(Key::Right); shot("ground_system");
             controller.key(Key::Back); controller.key(Key::Right); controller.key(Key::Enter); shot("air_unlinked");
             model.backend.vrx.connected = true; model.backend.vrx.mcs = 8;
             model.backend.media.video_monitored = false;

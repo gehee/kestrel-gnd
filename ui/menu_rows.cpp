@@ -47,8 +47,6 @@ std::vector<std::string> offsets(int supply_mv) {
 int style_at(const UiPreferences& p, const HudCaps& caps) {
     const auto& s = caps.styles;
     for (size_t i = 0; i < s.size(); ++i)
-        if (s[i].hud == p.hud && s[i].warnings == (p.hud_warnings && p.hud != 0)) return int(i);
-    for (size_t i = 0; i < s.size(); ++i)
         if (s[i].hud == p.hud) return int(i);
     // An overlay this receiver has not (ARENA where there is none): the HUD on.
     for (size_t i = 0; i < s.size(); ++i)
@@ -57,26 +55,19 @@ int style_at(const UiPreferences& p, const HudCaps& caps) {
 }
 } // namespace
 
-std::vector<HudStyleChoice> canopy_styles() {
-    return {{"OFF", 0, false, false}, {"CANOPY", 1, false, true}, {"CANOPY+WARNINGS", 1, true, true}};
-}
-std::vector<HudStyleChoice> vector_styles() { return {{"OFF", 0, false, false}, {"VECTOR", 1, false, false}}; }
+std::vector<HudStyleChoice> canopy_styles() { return {{"OFF", 0, false}, {"CANOPY", 1, true}}; }
+std::vector<HudStyleChoice> vector_styles() { return {{"OFF", 0, false}, {"VECTOR", 1, false}}; }
 std::vector<HudStyleChoice> canopy_arena_styles() {
-    return {{"OFF", 0, false, false}, {"CANOPY", 1, false, true}, {"CANOPY+WARNINGS", 1, true, true},
-            {"ARENA", 2, false, false}, {"ARENA FULL", 3, false, false}};
+    return {{"OFF", 0, false}, {"CANOPY", 1, true}, {"ARENA", 2, false}, {"ARENA FULL", 3, false}};
 }
 
 int hud_choice(const UiPreferences& p, const std::string& id, const HudCaps& caps) {
     if (id == "hud") return style_at(p, caps);
     if (id == "bf_osd") return p.bf_osd;
     if (id == "per_cell") return p.per_cell ? 0 : 1;
-    if (id == "battery") return p.battery;
-    if (id == "battery_cells") return p.battery_cells;
-    if (id == "voltage_offset") return (p.voltage_offset_mv + 1000) / 50;
     if (id == "clock") return p.clock;
     if (id == "dynamic") return p.dynamic;
     if (id == "debug") return p.debug;
-    if (id == "link_edge_warning") return p.link_edge_warning;
     if (id == "fps_counter") return p.fps_counter;
     return -1;
 }
@@ -86,16 +77,11 @@ bool set_hud_choice(UiPreferences& p, const std::string& id, int v, const HudCap
     if (id == "hud") {
         if (!in(int(caps.styles.size()))) return false;
         p.hud = caps.styles[size_t(v)].hud;
-        p.hud_warnings = caps.styles[size_t(v)].warnings;
     } else if (id == "bf_osd" && in(2)) p.bf_osd = v;
     else if (id == "per_cell" && in(2)) p.per_cell = v == 0;
-    else if (id == "battery" && in(2)) p.battery = v;
-    else if (id == "battery_cells" && in(7)) p.battery_cells = v;
-    else if (id == "voltage_offset" && in(51)) p.voltage_offset_mv = v * 50 - 1000;
     else if (id == "clock" && in(5)) p.clock = v;
     else if (id == "dynamic" && in(4)) p.dynamic = v;
     else if (id == "debug" && in(2)) p.debug = v;
-    else if (id == "link_edge_warning" && in(2)) p.link_edge_warning = v;
     else if (id == "fps_counter" && in(2)) p.fps_counter = v;
     else return false;
     return true;
@@ -105,8 +91,7 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     std::vector<MenuRow> rows;
     auto at = [&](const char* id) { return hud_choice(p, id, caps); };
     std::vector<std::string> styles;
-    bool warnings = false;
-    for (const auto& s : caps.styles) { styles.push_back(s.label); warnings |= s.warnings; }
+    for (const auto& s : caps.styles) styles.push_back(s.label);
     const int style = style_at(p, caps);
     // On a canopy: what it reads and where from, said where the style is chosen.
     const bool canopy = style >= 0 && style < int(caps.styles.size()) && caps.styles[size_t(style)].canopy;
@@ -114,8 +99,7 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
         ? std::string("Battery, flight mode and GPS come from the flight controller (polled over MSP) and the "
                       "HUD's movement from the camera's IMU.\nLink quality is still read off Betaflight's OSD: "
                       "enable that element there.")
-        : std::string("Which overlay is drawn over the video.") +
-          (warnings ? " CANOPY+WARNINGS adds Betaflight-driven low-battery alerts." : "")));
+        : std::string("Which overlay is drawn over the video.")));
     if (caps.betaflight_assets)
         rows.push_back(choice("bf_osd", "Betaflight OSD", at("bf_osd"), off_on(), "Draw Betaflight's own OSD across the screen."));
     else {
@@ -126,22 +110,6 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     if (p.hud != 0 && style < int(caps.styles.size()) && caps.styles[size_t(style)].canopy)
         rows.push_back(choice("per_cell", "Canopy Voltage", at("per_cell"), {"PER CELL", "PACK"},
             "The canopy's headline voltage: per cell reads the same on any pack size."));
-    if (caps.receiver_battery) {
-        rows.push_back(choice("battery", "Battery Type", at("battery"), {"LIPO", "LI-ION"},
-            "This receiver's own pack, for its low-supply warning: LiPo amber at 3.5 V a cell, red at 3.3 V; "
-            "Li-ion amber at 3.3 V, red at 3.1 V."));
-        rows.push_back(choice("battery_cells", "Battery Cells", at("battery_cells"), {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
-            "Cells in this receiver's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool "
-            "(a flat 4S reads as a healthy 3S): set it for Li-ion."));
-        std::string help = "Offset added to the receiver's supply voltage reading to match a multimeter.";
-        if (caps.supply_mv > 0) {
-            char h[80];
-            std::snprintf(h, sizeof(h), "Supply calibration offset (raw %.2fV -> %.2fV).", caps.supply_mv / 1000.0f,
-                          std::max(0, caps.supply_mv + p.voltage_offset_mv) / 1000.0f);
-            help = h;
-        }
-        rows.push_back(choice("voltage_offset", "Voltage Offset", at("voltage_offset"), offsets(caps.supply_mv), help));
-    }
     rows.push_back(choice("clock", "Clock", at("clock"), {"OFF", "IDLE ONLY 12H", "IDLE ONLY 24H", "ON 12H", "ON 24H"},
         "When the time is shown at the top of the screen, and how it is written."));
     rows.push_back(choice("dynamic", "Dynamic HUD", at("dynamic"), {"OFF", "SMALL", "MEDIUM", "EXTREME"},
@@ -159,9 +127,6 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
             ? "The radio's current frame and bandwidth under the right panel, and the logs kept on the card beside "
               "the recordings: this receiver's, the radio's frame by frame, and the air unit's flight logs."
             : "Show the radio's current frame and bandwidth under the right panel."));
-    if (caps.link_edge_warning)
-        rows.push_back(choice("link_edge_warning", "Link Edge Warning", at("link_edge_warning"), off_on(),
-            "Amber for a weak link, red for a very weak link or stalled video."));
     if (caps.fps_counter)
         rows.push_back(choice("fps_counter", "FPS Counter", at("fps_counter"), off_on(),
             "Show the screen's frame rate and its slowest frame of the last second in the top right corner, "
@@ -180,6 +145,132 @@ bool set_display_choice(UiPreferences& p, const std::string& id, int v) {
     else if (id == "ui_scale" && v >= 0 && v <= 15) p.ui_scale = v + 5;
     else return false;
     return true;
+}
+
+namespace {
+// ALERTS: a warning that can sound, show, or both. Its choices are the ways
+// this receiver has (OFF first), each as (beep, screen).
+struct Ways { bool beep, screen; };
+std::vector<Ways> ways(bool can_beep, bool can_show) {
+    std::vector<Ways> w{{false, false}};
+    if (can_beep) w.push_back({true, false});
+    if (can_show) w.push_back({false, true});
+    if (can_beep && can_show) w.push_back({true, true});
+    return w;
+}
+std::vector<std::string> way_names(const std::vector<Ways>& w) {
+    std::vector<std::string> out;
+    for (const Ways& x : w) out.push_back(!x.beep && !x.screen ? "OFF" : x.beep && x.screen ? "BOTH" : x.beep ? "BEEP" : "SCREEN");
+    return out;
+}
+int way_at(const std::vector<Ways>& w, bool beep, bool screen) {
+    for (size_t i = 0; i < w.size(); ++i) if (w[i].beep == beep && w[i].screen == screen) return int(i);
+    // A way this receiver has not (a sound with no beeper): what it has of it.
+    for (size_t i = 0; i < w.size(); ++i) if ((w[i].beep && beep) || (w[i].screen && screen)) return int(i);
+    return 0;
+}
+bool any_canopy(const HudCaps& caps) {
+    for (const auto& s : caps.styles) if (s.canopy) return true;
+    return false;
+}
+std::vector<Ways> craft_ways(const HudCaps& caps, bool beeper) { return ways(beeper, any_canopy(caps)); }
+std::vector<Ways> receiver_ways(bool beeper) { return ways(beeper, true); }
+std::vector<Ways> recording_ways(bool beeper) { return ways(beeper, true); }
+void set_bit(int& bits, int bit, bool on) { bits = on ? bits | bit : bits & ~bit; }
+
+struct BeepRow { const char* id; const char* name; int bit; const char* help; };
+// Sounds only (OFF or BEEP), with a beeper.
+const BeepRow kBeepRows[] = {
+    {"beep_keys", "Key Press", kBeepKeys, "A click for each key pressed, BIND's too."},
+    {"beep_link", "Pairing Tones", kBeepPairing, "The pairing window's tones: binding, bound, and failed."},
+};
+}  // namespace
+
+int alerts_choice(const UiPreferences& p, const std::string& id, const HudCaps& caps, bool beeper) {
+    if (id == "alert_craft_battery")
+        return way_at(craft_ways(caps, beeper), beep_on(p.beeps, kBeepCraftBattery), p.hud_warnings);
+    if (id == "alert_receiver_battery")
+        return way_at(receiver_ways(beeper), beep_on(p.beeps, kBeepReceiverBattery), p.supply_warning);
+    if (id == "alert_recording")
+        return way_at(recording_ways(beeper), beep_on(p.beeps, kBeepRecording), p.rec_indicator);
+    if (id == "battery") return p.battery;
+    if (id == "battery_cells") return p.battery_cells;
+    if (id == "voltage_offset") return (p.voltage_offset_mv + 1000) / 50;
+    if (id == "link_edge_warning") return p.link_edge_warning;
+    for (const BeepRow& r : kBeepRows) if (id == r.id) return beep_on(p.beeps, r.bit) ? 1 : 0;
+    return -1;
+}
+
+bool set_alerts_choice(UiPreferences& p, const std::string& id, int v, const HudCaps& caps, bool beeper) {
+    auto in = [&](int n) { return v >= 0 && v < n; };
+    if (id == "alert_craft_battery" || id == "alert_receiver_battery" || id == "alert_recording") {
+        const bool craft = id == "alert_craft_battery", rec = id == "alert_recording";
+        const auto w = craft ? craft_ways(caps, beeper) : rec ? recording_ways(beeper) : receiver_ways(beeper);
+        if (!in(int(w.size()))) return false;
+        set_bit(p.beeps, craft ? kBeepCraftBattery : rec ? kBeepRecording : kBeepReceiverBattery, w[size_t(v)].beep);
+        (craft ? p.hud_warnings : rec ? p.rec_indicator : p.supply_warning) = w[size_t(v)].screen;
+        return true;
+    }
+    if (id == "battery" && in(2)) p.battery = v;
+    else if (id == "battery_cells" && in(7)) p.battery_cells = v;
+    else if (id == "voltage_offset" && in(51)) p.voltage_offset_mv = v * 50 - 1000;
+    else if (id == "link_edge_warning" && in(2)) p.link_edge_warning = v;
+    else {
+        for (const BeepRow& r : kBeepRows)
+            if (id == r.id && in(2)) { set_bit(p.beeps, r.bit, v != 0); return true; }
+        return false;
+    }
+    return true;
+}
+
+std::vector<MenuRow> alerts_rows(const UiPreferences& p, const HudCaps& caps, bool beeper) {
+    std::vector<MenuRow> rows;
+    auto at = [&](const char* id) { return alerts_choice(p, id, caps, beeper); };
+    auto heading = [&](const char* name) {
+        MenuRow h; h.id = h.name = name; h.heading = true;
+        rows.push_back(h);
+    };
+    // Each warning under the side it is about: the air unit's (the quad's
+    // flight pack, which it runs off), the ground unit's own, and the rest.
+    if (const auto w = craft_ways(caps, beeper); w.size() > 1) {
+        heading("AIR UNIT");
+        rows.push_back(choice("alert_craft_battery", "Battery", at("alert_craft_battery"), way_names(w),
+            "When the quad's flight pack runs low, and again when critical, as its flight controller says: set in "
+            "Betaflight (its warning cell voltages), read from its OSD's battery warning or over MSP. BEEP sounds the alarm; "
+            "SCREEN turns the canopy's voltage and CELL track amber, then red and blinking, with LOW BATT or "
+            "LAND NOW."));
+    }
+    if (caps.receiver_battery) {
+        heading("GROUND UNIT");
+        rows.push_back(choice("alert_receiver_battery", "Battery", at("alert_receiver_battery"),
+            way_names(receiver_ways(beeper)),
+            "When this receiver's own pack runs low (amber) and critical (red), as judged from Battery Type and "
+            "Battery Cells below. BEEP sounds the alarm; SCREEN colours its supply on the HUD."));
+        rows.push_back(choice("battery", "Battery Type", at("battery"), {"LIPO", "LI-ION"},
+            "This ground unit's own pack, for its low-battery warning: LiPo amber at 3.5 V a cell, red at 3.3 V; "
+            "Li-ion amber at 3.3 V, red at 3.1 V."));
+        rows.push_back(choice("battery_cells", "Battery Cells", at("battery_cells"), {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
+            "Cells in this ground unit's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool "
+            "(a flat 4S reads as a healthy 3S): set it for Li-ion."));
+        std::string help = "Offset added to the receiver's supply voltage reading to match a multimeter.";
+        if (caps.supply_mv > 0) {
+            char h[80];
+            std::snprintf(h, sizeof(h), "Supply calibration offset (raw %.2fV -> %.2fV).", caps.supply_mv / 1000.0f,
+                          std::max(0, caps.supply_mv + p.voltage_offset_mv) / 1000.0f);
+            help = h;
+        }
+        rows.push_back(choice("voltage_offset", "Voltage Offset", at("voltage_offset"), offsets(caps.supply_mv), help));
+    }
+    heading("OTHER");
+    if (caps.link_edge_warning)
+        rows.push_back(choice("link_edge_warning", "Link", at("link_edge_warning"), {"OFF", "SCREEN"},
+            "The screen's edge amber for a weak link, red for a very weak link or stalled video."));
+    rows.push_back(choice("alert_recording", "Recording", at("alert_recording"), way_names(recording_ways(beeper)),
+        "BEEP: one beep when a recording starts, two when it ends, three when one would not start. SCREEN: REC "
+        "and its running time, small, at the bottom centre while recording."));
+    if (beeper)
+        for (const BeepRow& r : kBeepRows) rows.push_back(choice(r.id, r.name, at(r.id), {"OFF", "BEEP"}, r.help));
+    return rows;
 }
 
 std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& caps) {

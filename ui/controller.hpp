@@ -24,6 +24,9 @@ public:
     HudData hud_data(uint64_t now,bool recording_snapshot=false) const;
     int link_warning() const { return warning_.level(); }
     std::string recording_text(uint64_t now) const;
+    // REC's running time ("0:12"), "" while not recording or with ALERTS >
+    // Recording's SCREEN off.
+    std::string recording_time(uint64_t now) const;
     std::function<void(const UiPreferences&)> save_preferences;
     std::function<std::string(const std::string&, int)> apply_receiver;
 private:

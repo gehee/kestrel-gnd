@@ -514,6 +514,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         kestrel_ui::Input input(o.input, o.control, false);
         auto panel = platform::make_native_panel();
         model.input_sources = input.sources() + panel->sources();
+        model.menu.beeper = panel->has_buzzer();   // ALERTS' sounds
+        // A sound of kind (ui/beeps.hpp), where ALERTS has it on.
+        auto beep = [&](int kind, platform::PanelTone tone = platform::PanelTone::Click) {
+            if (kestrel_ui::beep_on(model.beeps, kind)) panel->beep(tone);
+        };
         model.control_path = o.control;
         model.hud_style = o.vector ? "vector" : "canopy";
         // Passive HUD telemetry can rebuild large canopy images. Keep that
@@ -855,20 +860,21 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             }
             if(recording.telemetry_error!=telemetry_error) {
                 telemetry_error=recording.telemetry_error;
-                if(!telemetry_error.empty()){notice(telemetry_error.c_str());panel->beep(platform::PanelTone::Failure);}
+                if(!telemetry_error.empty()){notice(telemetry_error.c_str());beep(kestrel_ui::kBeepRecording,platform::PanelTone::Failure);}
             }
             if(recording.error!=recording_error) {
                 recording_error=recording.error;
-                if(!recording_error.empty()) {notice(recording_error.c_str());panel->beep(platform::PanelTone::Failure);}
+                if(!recording_error.empty()) {notice(recording_error.c_str());beep(kestrel_ui::kBeepRecording,platform::PanelTone::Failure);
+                    model.backend.media.recording_failure=recording_error;model.backend.media.recording_failure_us=kestrel_ui::monotonic_us();}
             }
             {
                 // Both batteries, as every receiver sounds them (ui/battery_alarm.hpp).
                 const auto alarm_now = kestrel_ui::monotonic_us();
                 const int vrx_mv = model.backend.vrx.local_fresh(alarm_now) ? model.calibrated_voltage_mv() : 0;
                 const int beep_level = battery_alarms.update(alarm_now, vrx_mv, model.battery_cells, model.battery == 1,
-                                                             model.backend.flight);
-                if (beep_level >= 2) panel->beep(platform::PanelTone::Critical);
-                else if (beep_level == 1) panel->beep(platform::PanelTone::Warning);
+                                                             model.backend.flight, model.beeps);
+                if (beep_level >= 2) beep(kestrel_ui::kBeepBatteries, platform::PanelTone::Critical);
+                else if (beep_level == 1) beep(kestrel_ui::kBeepBatteries, platform::PanelTone::Warning);
             }
             for (const auto& event : panel->take()) {
                 if (event.repeat && !model.key_repeat) continue;
@@ -876,31 +882,33 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 if (event.key == platform::PanelKey::Rec) {
                     if(event.repeat)continue;
                     if(model.scene==kestrel_ui::SceneMode::GalleryBrowse) {
-                        controller.key(kestrel_ui::Key::Record);panel->beep();continue;
+                        controller.key(kestrel_ui::Key::Record);beep(kestrel_ui::kBeepKeys);continue;
                     }
                     // Recording cannot start during playback.
                     if(model.scene==kestrel_ui::SceneMode::GalleryPlayback) continue;
-                    try {model.feedback=controller.apply_receiver("record",0);panel->beep();}
-                    catch(const std::exception& e) {notice(e.what());panel->beep(platform::PanelTone::Failure);}
+                    // One beep as a recording starts, two as it ends.
+                    try {const bool was=recorder.is_recording();model.feedback=controller.apply_receiver("record",0);
+                         beep(kestrel_ui::kBeepRecording,was?platform::PanelTone::RecordStop:platform::PanelTone::RecordStart);}
+                    catch(const std::exception& e) {notice(e.what());beep(kestrel_ui::kBeepRecording,platform::PanelTone::Failure);}
                 } else if (event.key == platform::PanelKey::Upgrade) {
                     notice("Button-triggered upgrade is not available yet");
-                    panel->beep(platform::PanelTone::Failure);
+                    beep(kestrel_ui::kBeepKeys, platform::PanelTone::Failure);
                 } else if (event.key == platform::PanelKey::Link) {
                     // The over-video bind overlay (model.bind_state) shows the
                     // progress; the bind button must not open the menu.
                     if (o.radio && o.link.replay_path.empty()) {
                         radio_model.radio().bind();
                         printf("panel: bind button -> binding\n");
-                        panel->beep();
+                        beep(kestrel_ui::kBeepKeys);
                     } else {
                         notice("Binding requires a running radio");
-                        panel->beep(platform::PanelTone::Failure);
+                        beep(kestrel_ui::kBeepPairing, platform::PanelTone::Failure);
                     }
                 } else {
                     kestrel_ui::Key key;
                     if (kestrel_ui::parse_key(bsp::ascent_panel::name(event.key), key)) {
                         controller.key(key, event.repeat);
-                        if (!event.repeat) panel->beep();
+                        if (!event.repeat) beep(kestrel_ui::kBeepKeys);
                     }
                 }
             }
@@ -923,7 +931,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 case gnd::BIND_IDLE: printf("panel: binding ended\n"); break;
                 default: break;
                 }
-                panel->follow_bind(state.bind_state);
+                // ALERTS > Pairing Tones off: the pairing window plays nothing.
+                panel->follow_bind(kestrel_ui::beep_on(model.beeps, kestrel_ui::kBeepPairing) ? state.bind_state
+                                                                                         : gnd::BIND_IDLE);
             }
             const auto ui_now = kestrel_ui::monotonic_us();
             // No Signal on these receivers is the idle screen: the picture gone

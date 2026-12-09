@@ -4,6 +4,7 @@
 // (BatteryAlarms). The AR9311s' panel thread runs it in ascent_main, the VRX
 // Pro's front buttons' thread in app/input.cpp.
 #include "system/flight_telemetry.hpp"
+#include "ui/beeps.hpp"
 #include "ui/hud_battery.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -83,9 +84,11 @@ struct BatteryAlarm {
 // telemetry is fresh (2 s) and says a voltage.
 class BatteryAlarms {
 public:
-    // supply_mv: the calibrated supply, 0 with no fresh reading. The tone to
-    // play now: 0 none, 1 low, 2 critical.
-    int update(uint64_t now_us, int supply_mv, int cells, bool li_ion, const BfTelem& flight) {
+    // supply_mv: the calibrated supply, 0 with no fresh reading. beeps: which
+    // of the two ALERTS sounds (kBeepReceiverBattery, kBeepCraftBattery); each
+    // is still judged, and logged, with its sound off. The tone to play now:
+    // 0 none, 1 low, 2 critical.
+    int update(uint64_t now_us, int supply_mv, int cells, bool li_ion, const BfTelem& flight, int beeps = kBeepAll) {
         const int vrx = supply_.update(supply_alert(supply_mv, cells, li_ion), now_us);
         if (vrx > 0) std::printf("battery: VRX low %.2f V level %d\n", supply_mv / 1000.0f, vrx);
         const bool fresh = flight.stamp_us && (now_us <= flight.stamp_us || now_us - flight.stamp_us < 2000000);
@@ -97,7 +100,7 @@ public:
         }
         const int quad = quad_.update(level, now_us);
         if (quad > 0) std::printf("battery: quad low %.2f V level %d (FC)\n", volts, quad);
-        return std::max(vrx, quad);
+        return std::max(beep_on(beeps, kBeepReceiverBattery) ? vrx : 0, beep_on(beeps, kBeepCraftBattery) ? quad : 0);
     }
 private:
     BatteryAlarm supply_, quad_;

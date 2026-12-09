@@ -16,7 +16,7 @@ struct HudPanelData {
     std::string state, upper_label, lower_label, detail1, detail2;
     bool detail1_quiet = false;
     // Optional colored final reading, kept separate from the neutral row text.
-    std::string detail1_tail, detail2_tail, recording;
+    std::string detail1_tail, detail2_tail;
     int detail1_alert = 0, detail2_alert = 0, lower_alert = 0, supply_alert = 0; // 0 normal, 1 amber, 2 red
     int primary_alert = 0, upper_alert = 0, state_alert = 0; // 0 normal, 1 warn, 2 crit
     bool primary_blink_dim = false;

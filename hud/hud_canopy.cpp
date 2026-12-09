@@ -137,12 +137,14 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     };
 
     // The goggle's own supply, as every receiver judges it
-    // (kestrel_ui::supply_alert): per cell, over the pack set in HUD >
+    // (kestrel_ui::supply_alert): per cell, over the pack set in ALERTS >
     // Battery Type / Battery Cells (else the cells inferred), on the reading
-    // calibrated by Voltage Offset (in.vrx_volts).
+    // calibrated by Voltage Offset (in.vrx_volts); with its Battery's
+    // SCREEN off, never coloured.
     auto volt_rgb = [&](float volts, float base_r, float base_g, float base_b,
                         float& r, float& g, float& b) {
-        alert_into(kestrel_ui::supply_alert((int)lroundf(volts * 1000.0f), prefs_.battery_cells, prefs_.battery == 1), base_r, base_g, base_b, r, g, b);
+        alert_into(prefs_.supply_warning ? kestrel_ui::supply_alert((int)lroundf(volts * 1000.0f), prefs_.battery_cells, prefs_.battery == 1) : 0,
+                   base_r, base_g, base_b, r, g, b);
     };
 
     // Panel height in real pixels, so the vector icons can be rasterized at
@@ -248,7 +250,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     char buf[64];
 
     // The flight pack as every receiver shows it (ui/hud_battery.hpp): the
-    // SAG track off the cell's 10 s average, and with CANOPY+WARNINGS the
+    // SAG track off the cell's 10 s average, and with ALERTS > AIR UNIT > Battery's SCREEN the
     // flight controller's low-battery warning - the headline, its unit and
     // the CELL track in the theme's warn or crit colour, LOW BATT / LAND NOW
     // in the state slot, the headline blinking when critical.
@@ -439,23 +441,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // a fixed offset - the label is drawn after it now.
     float state_x = LXo(kEdge + 46.0f);
 
-    // Recording marker. It sits above the panel's top rule rather than in a
-    // row, because it is a state of this box and not a reading from anything.
-    if (in.rec_active) {
-        float x = LXo(kEdge), y = MY(440.0f);
-        float d = 9.0f * U;
-        canvas_->poly({{x, y}, {x + d, y}, {x + d, y + d}, {x, y + d}},
-                  1.0f, 0.95f, 0.15f, 0.15f);
-        canopy::recording_label(buf, sizeof(buf), in.rec_secs);
-        canvas_->text(buf, x + d + 8.0f * U, MY(442.0f), T_ROW, false, 1.0f, 0.35f, 0.35f);
-    } else if (in.rec_failed[0]) {
-        // Why REC went off by itself, where it was.
-        float x = LXo(kEdge), y = MY(440.0f);
-        float d = 9.0f * U;
-        canvas_->poly({{x, y}, {x + d, y}, {x + d, y + d}, {x, y + d}},
-                  1.0f, 0.95f, 0.15f, 0.15f);
-        canvas_->text(in.rec_failed, x + d + 8.0f * U, MY(442.0f), T_ROW, false, 1.0f, 0.35f, 0.35f);
-    }
+    // REC is not drawn here: the top strip's draw puts it at the bottom
+    // centre, the one place it shows in every state (hud_strip.cpp).
 
     // Headline: voltage, then current in the small slot. Voltage is per cell by
     // default — the same number on any pack size, where a pack figure means

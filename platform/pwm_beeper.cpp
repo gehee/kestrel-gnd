@@ -160,6 +160,8 @@ std::vector<PwmBeeper::Step> PwmBeeper::pattern(Tone tone) const {
     case Tone::Failure: return repeat(3, 200, 100);
     case Tone::LowBattery: return repeat(1, 200, 0);
     case Tone::CriticalBattery: return repeat(3, 200, 100);
+    case Tone::RecordStart: return repeat(1, 150, 0);
+    case Tone::RecordStop: return repeat(2, 150, 120);
     case Tone::Startup:
         if (startup_stock_) return repeat(1, 1500, 0);
         {

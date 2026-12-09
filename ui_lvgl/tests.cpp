@@ -512,7 +512,7 @@ int main(int argc, char** argv) {
             b.flight.stamp_us=now; b.flight.arm=1; b.flight.have_timer=true; b.flight.timer_s=25;
             c.tick(now); c.tick(now+500000);
             auto h=c.hud_data(now+500000);
-            check(h.panels[0].recording=="REC 0:00" && h.panels[0].state=="ARMED","Recording starts immediately, arm transition held");
+            check(c.recording_time(now)=="0:00" && h.panels[0].state=="ARMED","Recording starts immediately, arm transition held");
             check(h.panels[0].upper_label=="CELL","Cell gauge independent of primary voltage preference");
             check(h.panels[1].secondary=="1234" && h.panels[0].detail1.find("1.23km")!=std::string::npos,"Calibrated distance in both wings");
             check(h.panels[1].state=="STANDBY" && h.panels[1].detail1.find("5839@20MHz")!=std::string::npos &&

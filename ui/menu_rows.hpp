@@ -1,5 +1,5 @@
 #pragma once
-// The menu's VIDEO, RADIO, HUD, DISPLAY, DVR and SYSTEM tabs, once for every receiver: their rows in
+// The menu's VIDEO, RADIO, HUD, DISPLAY, DVR, ALERTS and SYSTEM tabs, once for every receiver: their rows in
 // order, their names, help and choices, and what each choice sets in the UI's
 // preferences. A receiver says what it can offer (VideoCaps, RadioCaps,
 // HudCaps, DisplayCaps, DvrCaps, SystemCaps); the rows it makes itself (the air unit's
@@ -14,9 +14,9 @@
 namespace kestrel_ui {
 
 // The styles each HUD has.
-std::vector<HudStyleChoice> canopy_styles();         // OFF, CANOPY, CANOPY+WARNINGS
+std::vector<HudStyleChoice> canopy_styles();         // OFF, CANOPY
 std::vector<HudStyleChoice> vector_styles();         // OFF, VECTOR
-std::vector<HudStyleChoice> canopy_arena_styles();   // OFF, CANOPY, CANOPY+WARNINGS, ARENA, ARENA FULL (every canopy receiver)
+std::vector<HudStyleChoice> canopy_arena_styles();   // OFF, CANOPY, ARENA, ARENA FULL (every canopy receiver)
 
 // The tab's rows for these preferences. Each row of ours has its choices and
 // value; an external one (trick_mode, trick_library) only its place.
@@ -32,6 +32,21 @@ bool set_hud_choice(UiPreferences& p, const std::string& id, int choice, const H
 // receiver (external). ADVANCED is a heading.
 std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& caps);
 int display_choice(const UiPreferences& p, const std::string& id);
+// The ALERTS tab's rows, all ours, each where this receiver has it, under
+// headings for the side each is about:
+//  AIR UNIT     Battery: the flight controller's low-battery warning, BEEP,
+//               and SCREEN on a canopy (hud_warnings)
+//  GROUND UNIT  Battery: its own supply (receiver_battery), BEEP and SCREEN
+//               (the supply in amber and red, supply_warning), then its pack:
+//               Battery Type, Battery Cells, Voltage Offset
+//  OTHER        Link, the edge warning (link_edge_warning); Recording, BEEP
+//               and SCREEN (REC on the HUD, rec_indicator); with a beeper,
+//               Key Press and Pairing Tones, OFF or BEEP
+// A row that can warn both ways reads OFF, BEEP, SCREEN or BOTH; one way
+// only, OFF or that way.
+std::vector<MenuRow> alerts_rows(const UiPreferences& p, const HudCaps& caps, bool beeper);
+int alerts_choice(const UiPreferences& p, const std::string& id, const HudCaps& caps, bool beeper);
+bool set_alerts_choice(UiPreferences& p, const std::string& id, int choice, const HudCaps& caps, bool beeper);
 bool set_display_choice(UiPreferences& p, const std::string& id, int choice);
 
 // The SYSTEM tab's rows, for the zone the menu shows (-1: none chosen): Build,

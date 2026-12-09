@@ -115,9 +115,9 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     kestrel_ui::HudCaps caps;
     caps.styles = kestrel_ui::canopy_arena_styles();
     caps.link_edge_warning = true;
-    // Battery Type and Cells, Voltage Offset: the goggle's own supply warning,
-    // its reading handed in as every receiver's is (ui_update). FPS Counter:
-    // the HUD's frames (hud/osd.cpp run()).
+    // ALERTS > GROUND UNIT > Battery, Battery Type and Cells, Voltage Offset: its
+    // own supply warning, its reading handed in as every receiver's is
+    // (ui_update). FPS Counter: the HUD's frames (hud/osd.cpp run()).
     caps.receiver_battery = true;
     caps.fps_counter = true;
     // Debug: the logs on the card too (ui_save above starts and stops them).
@@ -137,7 +137,6 @@ kestrel_ui::UiPreferences OSD::hud_defaults() {
 void OSD::prefs_take(const kestrel_ui::UiPreferences& p) {
     kestrel_ui::UiPreferences n = p;
     if (n.hud < 0 || n.hud >= kHudStyleCount) n.hud = kHudCanopy;
-    n.hud_warnings = n.hud_warnings && n.hud == kHudCanopy;
     if (n.theme < 0 || n.theme >= hud_theme_count()) n.theme = 0;
     prefs_ = n;
     hud_theme_set(prefs_.theme);
@@ -188,7 +187,7 @@ static int64_t dvr_free_bytes(const char* dir) {
 // The sections each blade holds, as menu_tab numbers, in the order its tabs
 // are listed. VIDEO is the air unit's camera and needs a link to reach.
 std::vector<int> OSD::ui_side_tabs(int side) const {
-    if (side == 0) return { 2, 3, kTabDvr, kTabSystem };
+    if (side == 0) return { 2, 3, kTabDvr, 8, kTabSystem };   // ALERTS before SYSTEM (Model::side_tabs)
     std::vector<int> v;
     if (osd_vars.radio_link.state == 2) v.push_back(0);
     v.push_back(1);

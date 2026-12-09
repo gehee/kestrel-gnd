@@ -183,14 +183,6 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     }
     const float* red = canopy::kAlertRed;
     auto alert_color = [&](int alert, const float* normal) { return canopy::alert_rgb(alert, normal); };
-    if (left && !p.recording.empty()) {
-        const auto at = canopy::project(width_, height_, true, 14, 440, scale_);
-        const int size = std::max(2, int(std::lround(height_ / 120.0f * scale_)));
-        lv_draw_rect_dsc_t square; lv_draw_rect_dsc_init(&square); square.bg_color = color(red);
-        lv_area_t box{int(at.x), int(at.y)-size, int(at.x)+size-1, int(at.y)-1};
-        lv_draw_rect(layer, &square, &box);
-        text_.panel(layer, p.recording, true, 30, 442, canopy::kTextRow, false, red, 1);
-    }
     const float state_width = text_.design_advance(p.state, canopy::kTextState);
     constexpr float rest[] = {0.663f, 0.706f, 0.741f};
     for (float y : {456.0f, 596.0f}) {

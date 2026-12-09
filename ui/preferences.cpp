@@ -73,6 +73,8 @@ UiPreferences load_preferences(Settings& s, const UiPreferences& defaults) {
     }
     if (overlay >= 0 && overlay <= 3) p.hud = overlay;
     if (has(s, hud_warnings)) p.hud_warnings = s.get(hud_warnings);
+    if (has(s, supply_warning)) p.supply_warning = s.get(supply_warning);
+    if (has(s, rec_indicator)) p.rec_indicator = s.get(rec_indicator);
     int bf = has(s, bf_osd) ? s.get(bf_osd) : -1;
     if (bf < 0 && has(s, msp_mode)) bf = s.get(msp_mode) != 0;
     if (bf >= 0) p.bf_osd = bf != 0;
@@ -104,6 +106,8 @@ UiPreferences load_preferences(Settings& s, const UiPreferences& defaults) {
         if (std::isfinite(v)) p.ui_scale = std::clamp(int(std::lround(v * 10)), 5, 20);
     }
     if (has(s, fps_counter)) p.fps_counter = s.get(fps_counter);
+    static_assert(beeps.def == kBeepDefault, "ALERTS' sounds by default, in the settings as in the model");
+    if (has(s, beeps)) { const int v = s.get(beeps); if (v >= 0 && v <= kBeepAll) p.beeps = v; }
     if (has(s, ui_fps)) { const int v = s.get(ui_fps); if (v >= 1 && v <= 60) p.fps = v; }
     if (has(s, ui_details)) p.details = s.get(ui_details);
     if (has(s, key_repeat)) p.repeat = s.get(key_repeat);
@@ -131,6 +135,8 @@ void store_preferences(Settings& s, const UiPreferences& p, const UiPreferences&
     // new key written over it, a choice back to the default would not stick.
     put(hud_overlay, p.hud, p.hud != d.hud || has(s, hud_detail) || has(s, hud_style));
     put(hud_warnings, p.hud_warnings, p.hud_warnings != d.hud_warnings);
+    put(supply_warning, p.supply_warning, p.supply_warning != d.supply_warning);
+    put(rec_indicator, p.rec_indicator, p.rec_indicator != d.rec_indicator);
     put(bf_osd, p.bf_osd ? 1 : 0, p.bf_osd != d.bf_osd || has(s, msp_mode));
     put(volt_mode, p.per_cell ? 0 : 1, p.per_cell != d.per_cell);
     const bool clock = p.clock != d.clock || has(s, clock_show) || has(s, clock_mode) || has(s, show_clock);
@@ -144,6 +150,7 @@ void store_preferences(Settings& s, const UiPreferences& p, const UiPreferences&
     put(link_edge_warning, p.link_edge_warning, p.link_edge_warning != d.link_edge_warning);
     put(ui_scale, p.ui_scale / 10.0f, p.ui_scale != d.ui_scale);
     put(fps_counter, p.fps_counter, p.fps_counter != d.fps_counter);
+    put(beeps, p.beeps, p.beeps != d.beeps);
     put(ui_fps, p.fps, p.fps != d.fps);
     put(ui_details, p.details, p.details != d.details);
     put(key_repeat, p.repeat, p.repeat != d.repeat);

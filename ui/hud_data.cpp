@@ -11,8 +11,15 @@ std::string number(float value, const char* format) {
     char text[80]; std::snprintf(text, sizeof(text), format, value); return text;
 }
 }
+std::string Controller::recording_time(uint64_t now) const {
+    if (!model_.backend.media.recording || !model_.rec_indicator) return {};
+    const auto seconds = was_recording_ && now >= recording_since_ ? (now - recording_since_) / 1000000 : 0;
+    char text[24]; std::snprintf(text, sizeof(text), "%u:%02u", unsigned(seconds / 60), unsigned(seconds % 60));
+    return text;
+}
 std::string Controller::recording_text(uint64_t now) const {
-    if (!model_.backend.media.recording) return {};
+    // ALERTS > Recording's SCREEN: no REC drawn without it.
+    if (!model_.backend.media.recording || !model_.rec_indicator) return {};
     const auto seconds = was_recording_ && now >= recording_since_ ? (now - recording_since_) / 1000000 : 0;
     char text[40]; canopy::recording_label(text, sizeof(text), unsigned(seconds));
     return text;
@@ -42,8 +49,6 @@ void Controller::arena_panels(HudData& data, uint64_t now) const {
         if (in.have_air) in.bar_ms = {std::min(v.air_ms, v.latency_ms), 0, std::max(0.0f, v.latency_ms - v.air_ms), 0};
         else in.bar_ms[0] = v.latency_ms;
     }
-    in.rec_active = m.backend.media.recording;
-    in.rec_secs = in.rec_active && was_recording_ && now >= recording_since_ ? unsigned((now - recording_since_) / 1000000) : 0;
     // The link: the radio's own readings, only while it is up.
     in.connected = t.link_valid(now);
     in.rx_mcs = in.connected ? t.mcs : -1;
@@ -104,7 +109,6 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     left.armed = right.armed = fresh && f.arm == 1;
     const bool use_cell = m.per_cell && f.have_cell_v;
     left.upper_label = "CELL";
-    left.recording = recording_text(now);
     left.lower_label = "SAG";
     if (fresh && (use_cell || f.have_pack_v)) {
         left.primary = number(use_cell ? f.cell_v : f.pack_v, "%.2f"); left.primary_unit = "V";
@@ -120,7 +124,7 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
         left.upper_level = cell_level(f.cell_v);
         left.lower_level = sag_.level(f.cell_v);
     }
-    // CANOPY+WARNINGS (ui/hud_battery.hpp); the vector HUD has no canopy to warn on.
+    // ALERTS > AIR UNIT > Battery's SCREEN (ui/hud_battery.hpp); the vector HUD has no canopy to warn on.
     const int batt_alert = pack_alert(m.hud_warnings && m.hud_style != "vector", fresh, f.batt_alert);
     if (batt_alert > 0) {
         left.primary_alert = batt_alert;
@@ -156,8 +160,9 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
         const int mw = ar_pwr_mw_from_dbm(dbm);
         left.detail2_tail = (mw >= 1000 ? number(mw / 1000.0f, " \xe2\x80\xa2 %.1fW") : " \xe2\x80\xa2 " + std::to_string(mw) + "mW") + left.detail2_tail;
     }
-    // The pack the user set (Battery Type, Battery Cells), else the cells inferred.
-    if (t.local_fresh(now)) left.supply_alert = std::max(0, supply_alert(v_mv, m.battery_cells, m.battery == 1));
+    // The pack the user set (Battery Type, Battery Cells), else the cells
+    // inferred; ALERTS > GROUND UNIT > Battery's SCREEN.
+    if (t.local_fresh(now) && m.supply_warning) left.supply_alert = std::max(0, supply_alert(v_mv, m.battery_cells, m.battery == 1));
     const auto rc = m.rc_signal(now);
     right.upper_label = rc.label(); right.upper_level = rc.level(); right.lower_label = "VIDEO";
     if (fresh && f.have_speed) { right.primary = number(f.speed_kmh, "%.0f"); right.primary_unit = "km/h"; }

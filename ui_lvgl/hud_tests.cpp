@@ -23,7 +23,6 @@ int main(int argc, char** argv) {
         if (argc != 3 && argc != 4) throw std::runtime_error("Usage: hud-tests ASSETS HUD_EXECUTABLE [vector]");
         const bool vector = argc == 4 && std::string(argv[3]) == "vector";
         HudData data; data.status = "NO RF LINK"; data.panels[1].upper_label = "RC RSSI"; data.panels[1].upper_level = 0.45f;
-        data.panels[0].recording = "REC 2:03";
         data.panels[1].detail1_tail = " • 88C"; data.panels[1].detail1_alert = 2;
         data.panels[1].lower_alert = 1;
         const auto wire = encode(data);
@@ -39,11 +38,10 @@ int main(int argc, char** argv) {
             a.arena_panels[0].bars.push_back({0, 0.04f, {{0.5f, {0, 0.9f, 1}}, {0.25f, {1, 1, 0}}}});
             a.arena_panels[1].rows.push_back({0.075f, 0.07f, {"LINK 80%", {0, 0.9f, 1}}, {"STANDBY | ", {1, 0.75f, 0.2f}}});
             a.arena_panels[0].rows.push_back({0.245f, 0.07f, {"   REC  1:15", {1, 0.35f, 0.35f}}, {}});
-            a.arena_panels[0].rows.back().rec_mark = true;
             const auto arena_wire = encode(a);
             const auto back = decode_data(arena_wire);
             check(encode(back) == arena_wire && back.arena_style == 2 && back.arena_panels[1].rows[0].lead.text == "STANDBY | " &&
-                  back.arena_panels[0].rows[0].rec_mark && back.arena_panels[0].bars[0].parts[1].value == 0.25f, "ARENA round trip");
+                  back.arena_panels[0].bars[0].parts[1].value == 0.25f, "ARENA round trip");
             a.arena_panels[0].bars[0].parts[0].value = 1.5f; rejects([&] { encode(a); }, "ARENA bar past its end rejected (whole segments only)");
             a.arena_style = 3; rejects([&] { encode(a); }, "Unknown ARENA style rejected");
         }

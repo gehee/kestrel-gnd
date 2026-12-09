@@ -61,9 +61,6 @@ struct Input {
     // the rest ("[air:, ground:]").
     bool have_breakdown = false, have_air = false, have_stages = true;
     float air_ms = 0, dec_ms = 0, disp_ms = 0;
-    bool rec_active = false;
-    unsigned rec_secs = 0;
-    std::string rec_failed;             // why recording went off by itself, lately
     // The right panel: the link.
     bool connected = false;
     int rx_mcs = -1;                    // the radio's receive MCS index; < 0: none yet
@@ -98,7 +95,6 @@ struct Span {
 struct Row {
     float y = 0, size = 0.07f;
     Span text, lead;
-    bool rec_mark = false;              // the red square before a REC row
 };
 // A bar of segments (VRX Pro stacked_bar), kBarWidth long: each part lights
 // value of it, in its colour, at 0.9 alpha; past the edge it is cut.

@@ -66,7 +66,7 @@ std::string osd_asset(const char* name);
 #include "ui/trick_score.hpp"   // HUD > Trick Score, as every receiver keeps it
 
 // The menu's sections, by menu_tab: drawn on the tab strip, named in the log.
-inline constexpr const char* kTabNames[8] = { "VIDEO", "RADIO", "HUD", "DISPLAY", "DVR", "SYSTEM", "INFO", "SERIAL" };
+inline constexpr const char* kTabNames[9] = { "VIDEO", "RADIO", "HUD", "DISPLAY", "DVR", "SYSTEM", "INFO", "SERIAL", "ALERTS" };
 
 // AR8030 RF menu. The rows are Channel (the channel page, where AUTO is the
 // old Channel Hop), TX Power and Standby Mode; MCS, Bandwidth and LNA Mode were

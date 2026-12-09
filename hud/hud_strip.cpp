@@ -1,5 +1,6 @@
 // What every HUD style shares: the shade behind it, the strip along the top
-// (the clock, REC) - which also settles whether there is an aircraft - and
+// (the clock) - which also settles whether there is an aircraft - REC at the
+// bottom centre, and
 // the edge glowing as the video link weakens.
 #include "platform/supply.hpp"
 #include "platform/temperature.hpp"
@@ -137,68 +138,61 @@ void OSD::draw_top_strip(Frame& f) {
         // canopy's own IDLE sits on the right panel's rail, where it is next to
         // the readings it is qualifying. The word was only ever needed when it
         // was the sole indication, and it no longer is.
-        // The recording indicator has to live here too, not only in the canopy.
-        // The canopy is not drawn at all before the first link, so pressing REC
-        // on an idle goggle started a recording and showed nothing whatsoever -
-        // the only way to know it was running was to look for the file.
-        char rec_buf[32]; rec_buf[0] = '\0';
-        // Only when no panel is already saying it. The canopy carries its own
-        // REC on the left blade and the legacy HUD has one too, so the strip is
-        // the fallback for the one case neither covers: IDLE_1, where the
-        // canopy has never drawn. In IDLE_2 the blades are back - dimmed, but
-        // drawn - and two indicators for one state is worse than none, because
-        // the second one invites you to wonder what it means that is different.
-        const bool panel_has_rec = (canopy_on && canopy_link_up_) || legacy_panels;
-        bool rec_now = DvrRecorder::instance().is_recording() && !panel_has_rec;
-        if (rec_now) {
-            if (rec_started_us == 0) rec_started_us = get_time_us();
-            unsigned rs = (unsigned)((get_time_us() - rec_started_us) / 1000000ULL);
-            canopy::recording_label(rec_buf, sizeof(rec_buf), rs);
-        } else if (!panel_has_rec) {
-            // REC gone off by itself, the card no longer taking it: why, where
-            // it was, for 5 s (drawn before measure_link has it).
-            uint64_t at = 0;
-            const std::string why = DvrRecorder::instance().last_failure(&at);
-            if (!why.empty() && get_time_us() - at < 5000000ULL) {
-                rec_now = true;
-                snprintf(rec_buf, sizeof(rec_buf), "%s", why.c_str());
-            }
-        }
         const bool want_clock = clock_buf[0] && (prefs_.clock_when() == 2 || !aircraft_here);
 
-        // Recording shows the strip even with the clock switched off: the
-        // setting is about wanting the time on screen, not about hiding that
-        // the goggle is writing to the card.
-        if (want_clock || rec_now) {
-            const float clk_w = want_clock ? canvas_->text_width(clock_buf, clk_scale) : 0.0f;
-            const float sep_w = (want_clock && rec_now) ? canvas_->text_width("\xE2\x80\xA2", clk_scale) : 0.0f;
-            const float rec_w = rec_now ? canvas_->text_width(rec_buf, clk_scale) : 0.0f;
-            const float dot_w = rec_now ? icon_sz * 0.45f : 0.0f;
-
-            float total = 0.0f;
-            if (want_clock) total += icon_sz + icon_gap + clk_w;
-            if (want_clock && rec_now) total += gap + sep_w + gap;
-            if (rec_now) total += dot_w + icon_gap + rec_w;
-
-            float x = -total * 0.5f;
+        if (want_clock) {
+            const float clk_w = canvas_->text_width(clock_buf, clk_scale);
+            float x = -(icon_sz + icon_gap + clk_w) * 0.5f;
             canvas_->set_transform(mvp_top);
-            if (want_clock) {
-                canvas_->icon(clock_tex, x, clk_y, icon_sz, icon_sz, 1.0f, 1.0f, 1.0f);
-                x += icon_sz + icon_gap;
-                canvas_->text(clock_buf, x, clk_y, clk_scale, false, 1.0f, 1.0f, 1.0f);
-                x += clk_w;
+            canvas_->icon(clock_tex, x, clk_y, icon_sz, icon_sz, 1.0f, 1.0f, 1.0f);
+            x += icon_sz + icon_gap;
+            canvas_->text(clock_buf, x, clk_y, clk_scale, false, 1.0f, 1.0f, 1.0f);
+        }
+
+        // REC, at the bottom centre between the blades, in every state - idle,
+        // linked, any HUD style - and nowhere else: the top of the picture is
+        // where the pilot looks. A red dot, REC in the quiet colour and the
+        // running time in the theme's text (ALERTS > Recording's SCREEN); or,
+        // for 5 s, why a recording went off by itself, in amber.
+        {
+            const HudTheme& TH = hud_theme_current();
+            char time_buf[16] = {0}, why_buf[32] = {0};
+            if (DvrRecorder::instance().is_recording()) {
+                if (prefs_.rec_indicator) {
+                    if (rec_started_us == 0) rec_started_us = get_time_us();
+                    const unsigned rs = (unsigned)((get_time_us() - rec_started_us) / 1000000ULL);
+                    snprintf(time_buf, sizeof(time_buf), "%u:%02u", rs / 60, rs % 60);
+                }
+            } else {
+                uint64_t at = 0;
+                const std::string why = DvrRecorder::instance().last_failure(&at);
+                if (!why.empty() && get_time_us() - at < 5000000ULL) snprintf(why_buf, sizeof(why_buf), "%s", why.c_str());
             }
-            if (want_clock && rec_now) {
-                x += gap;
-                canvas_->text("\xE2\x80\xA2", x, clk_y, clk_scale, false, 0.45f, 0.5f, 0.55f);
-                x += sep_w + gap;
-            }
-            if (rec_now) {
-                // The same red the canopy's indicator uses, and a dot rather
-                // than a word so it reads as a state at a glance.
-                canvas_->panel(x, clk_y + clk_scale * 0.30f, dot_w, dot_w, 1.0f, 1.0f, 0.25f, 0.25f);
-                x += dot_w + icon_gap;
-                canvas_->text(rec_buf, x, clk_y, clk_scale, false, 1.0f, 0.35f, 0.35f);
+            if (time_buf[0] || why_buf[0]) {
+                // Small: it says a state, it is not a reading to fly by.
+                const float rec_scale = clk_scale * 0.86f, rec_gap = rec_scale * 0.45f;
+                const float rec_y = -frustum_h + hud_margin_t * 1.5f;
+                const float dot_w = rec_scale * 0.26f;   // 8 px at 1080p, as the AR9311s draw it
+                const char* word = time_buf[0] ? "REC" : why_buf;
+                const float word_w = canvas_->text_width(word, rec_scale);
+                const float time_w = time_buf[0] ? rec_gap + canvas_->text_width(time_buf, rec_scale) : 0.0f;
+                const float total = dot_w + rec_gap + word_w + time_w;
+                float x = -total * 0.5f;
+                canvas_->set_transform(mvp_top);
+                // A plate in the canopy's ground colour behind it, so it reads
+                // over a grey or white picture as well as a dark one.
+                const float pad = rec_scale * 0.55f;
+                // panel() squares its alpha (gles_2d.cpp): 0.79 is the AR9311s' 0.62.
+                canvas_->panel(x - pad, rec_y - rec_scale * 0.30f, total + 2 * pad, rec_scale * 1.30f, 0.79f,
+                               TH.ground[0], TH.ground[1], TH.ground[2]);
+                canvas_->panel(x, rec_y + rec_scale * 0.40f, dot_w, dot_w, 1.0f, canopy::kAlertRed[0], canopy::kAlertRed[1], canopy::kAlertRed[2]);
+                x += dot_w + rec_gap;
+                if (time_buf[0]) {
+                    canvas_->text(word, x, rec_y, rec_scale, false, TH.quiet[0], TH.quiet[1], TH.quiet[2]);
+                    canvas_->text(time_buf, x + word_w + rec_gap, rec_y, rec_scale, false, TH.text[0], TH.text[1], TH.text[2]);
+                } else {
+                    canvas_->text(word, x, rec_y, rec_scale, false, canopy::kAlertAmber[0], canopy::kAlertAmber[1], canopy::kAlertAmber[2]);
+                }
             }
         }
 

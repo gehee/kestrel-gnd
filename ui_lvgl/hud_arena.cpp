@@ -63,10 +63,6 @@ void HudView::arena_panel(lv_layer_t* layer, bool left) {
     const float x = g.content_x(left);
     for (const auto& row : panel.rows) {
         const float y = y0 + row.y * s;
-        if (row.rec_mark) {
-            constexpr float red[3] = {0.95f, 0.15f, 0.15f};
-            arena_quad(layer, left, x, y + 0.012f, x + 0.018f * s, y + 0.030f, red, 1);
-        }
         const auto at = g.mockup(left, x, y);
         text_.panel(layer, row.text.text, left, at[0], at[1], row.size, !left, row.text.rgb.data(), 1);
         // The lead before the text: past its end on the left, before its

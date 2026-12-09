@@ -97,12 +97,7 @@ int main() {
         check(view(standby).right.rows[0].lead.text == "STANDBY | ", "The VTX in standby flags the LINK row");
         Input video_only = vrx_pro(false); video_only.latency_ms = 0;
         check(has(view(video_only).left, "LATENCY (gnd): -- | MAX: --"), "Video, no latency measured: --, not a number");
-        Input rec = vrx_pro(false); rec.rec_active = true; rec.rec_secs = 75;
-        v = view(rec);
-        check(v.left.rows.back().text.text == "   REC  1:15" && v.left.rows.back().rec_mark, "Recording: REC and the time, with the mark");
-        rec.rec_active = false; rec.rec_failed = "CARD FULL";
-        check(view(rec).left.rows.back().text.text == "   CARD FULL", "Recording off by itself: why");
-        check(!has(view(vrx_pro(false)).left, "   REC"), "Not recording: no REC row");
+        check(!has(view(vrx_pro(false)).left, "   REC"), "REC is never an ARENA row (it is drawn at the bottom centre)");
 
         // The AR9311, linked: no MAX, no breakdown; every FULL row on the right from the radio.
         v = view(ar9311(true, true));

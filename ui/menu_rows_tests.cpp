@@ -47,10 +47,9 @@ int main() {
         UiPreferences p;
         p.hud = 1;
         auto rows = hud_rows(p, vrx);
-        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Battery Type, Battery Cells, Voltage Offset, "
-                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug, Link Edge Warning",
+        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library, Debug",
               "The VRX Pro's HUD tab, in its order: " + names(rows));
-        check(find(rows, "hud")->options == std::vector<std::string>{"OFF", "CANOPY", "CANOPY+WARNINGS", "ARENA", "ARENA FULL"},
+        check(find(rows, "hud")->options == std::vector<std::string>{"OFF", "CANOPY", "ARENA", "ARENA FULL"},
               "The VRX Pro's styles");
         check(find(rows, "trick_mode")->external && find(rows, "trick_library")->external,
               "The trick rows are the receiver's own");
@@ -65,16 +64,12 @@ int main() {
         ar.receiver_battery = ar.link_edge_warning = ar.fps_counter = true;
         ar.supply_mv = 12000;
         rows = hud_rows(p, ar);
-        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Battery Type, Battery Cells, Voltage Offset, "
-                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug, Link Edge Warning, FPS Counter",
+        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library, "
+                             "Debug, FPS Counter",
               "The AR9311s' HUD tab, in its order: " + names(rows));
-        check(find(rows, "voltage_offset")->value == "0.00 (12.00V)", "Voltage Offset shows the reading it gives");
         UiPreferences w = p;
-        check(set_hud_choice(w, "hud", 2, ar) && w.hud == 1 && w.hud_warnings, "CANOPY+WARNINGS: the canopy, warnings on");
-        check(hud_choice(w, "hud", vrx) == 2, "The VRX Pro has CANOPY+WARNINGS too");
-        HudCaps plain;
-        plain.styles = {{"OFF", 0, false, false}, {"CANOPY", 1, false, true}};
-        check(hud_choice(w, "hud", plain) == 1, "Where there are no warnings to choose, it is the canopy");
+        w.hud_warnings = true;
+        check(set_hud_choice(w, "hud", 0, ar) && w.hud == 0 && w.hud_warnings, "HUD Style leaves the craft's warning as it was");
         walk(p, ar, "AR9311");
 
         HudCaps vec = ar;
@@ -108,6 +103,74 @@ int main() {
                       row->name + " = " + row->options[size_t(c)]);
             }
             check(!set_display_choice(p, id, int(row->options.size())), row->name + " has no choice past its last");
+        }
+        // ALERTS: each warning where the receiver has it, BEEP only with a beeper.
+        {
+            UiPreferences b;
+            auto all = alerts_rows(b, ar, true);
+            check(names(all) == "AIR UNIT, Battery, GROUND UNIT, Battery, Battery Type, Battery Cells, Voltage Offset, "
+                                "OTHER, Link, Recording, Key Press, Pairing Tones",
+                  "ALERTS with a beeper, in its order: " + names(all));
+            check(find(all, "voltage_offset")->value == "0.00 (12.00V)", "Voltage Offset shows the reading it gives");
+            check(find(all, "alert_craft_battery")->options == std::vector<std::string>{"OFF", "BEEP", "SCREEN", "BOTH"} &&
+                  find(all, "alert_craft_battery")->value == "BEEP", "Craft Battery by default: the alarm, no blink");
+            check(find(all, "alert_receiver_battery")->value == "BOTH", "Receiver Battery by default: the alarm and its colour");
+            check(find(all, "link_edge_warning")->value == "SCREEN" && find(all, "AIR UNIT")->heading && find(all, "GROUND UNIT")->heading && find(all, "OTHER")->heading, "Link on, three headings");
+            check(find(all, "beep_keys")->value == "OFF" && find(all, "alert_recording")->value == "BOTH" &&
+                  find(all, "beep_link")->value == "BEEP", "The clicks off by default, the rest on");
+            check(find(all, "alert_recording")->options == std::vector<std::string>{"OFF", "BEEP", "SCREEN", "BOTH"} &&
+                  find(all, "beep_keys")->options == std::vector<std::string>{"OFF", "BEEP"}, "Recording both ways, the clicks a beep");
+            check(set_alerts_choice(b, "alert_recording", 1, ar, true) && !b.rec_indicator && beep_on(b.beeps, kBeepRecording),
+                  "Recording BEEP: no REC on the HUD");
+            b.rec_indicator = true;
+            check(set_alerts_choice(b, "alert_craft_battery", 3, ar, true) && b.hud_warnings &&
+                  beep_on(b.beeps, kBeepCraftBattery), "Craft Battery BOTH: the canopy warns and the alarm sounds");
+            check(set_alerts_choice(b, "alert_receiver_battery", 2, ar, true) && b.supply_warning &&
+                  !beep_on(b.beeps, kBeepReceiverBattery) && beep_on(b.beeps, kBeepCraftBattery),
+                  "Receiver Battery SCREEN: its own bit only");
+            check(set_alerts_choice(b, "beep_keys", 1, ar, true) && beep_on(b.beeps, kBeepKeys), "Key Press on");
+            check(!set_alerts_choice(b, "beep_link", 2, ar, true) && !set_alerts_choice(b, "theme", 0, ar, true) &&
+                  !set_alerts_choice(b, "alert_craft_battery", 4, ar, true), "ALERTS takes only its own choices");
+            // No beeper: no BEEP and no sounds; a sound that is on reads as the screen it has.
+            UiPreferences q;
+            const auto quiet = alerts_rows(q, ar, false);
+            check(names(quiet) == "AIR UNIT, Battery, GROUND UNIT, Battery, Battery Type, Battery Cells, Voltage Offset, OTHER, Link, Recording",
+                  "ALERTS with no beeper: " + names(quiet));
+            check(find(quiet, "alert_craft_battery")->options == std::vector<std::string>{"OFF", "SCREEN"} &&
+                  find(quiet, "alert_craft_battery")->value == "OFF", "No beeper: Craft Battery OFF or SCREEN");
+            check(find(quiet, "alert_receiver_battery")->value == "SCREEN", "No beeper: Receiver Battery SCREEN");
+            check(find(quiet, "alert_recording")->options == std::vector<std::string>{"OFF", "SCREEN"}, "No beeper: Recording OFF or SCREEN");
+            // The vector HUD has no canopy to warn on: with no beeper, no Craft Battery at all.
+            HudCaps vec_only; vec_only.styles = vector_styles();
+            check(!find(alerts_rows(q, vec_only, false), "alert_craft_battery") &&
+                  find(alerts_rows(q, vec_only, true), "alert_craft_battery")->options.size() == 2,
+                  "The vector HUD: Craft Battery is the alarm only");
+            // Every choice of every row, set and read back.
+            for (bool beeper : {false, true})
+                for (const auto& row : alerts_rows(q, ar, beeper)) {
+                    if (row.heading) continue;
+                    for (int c = 0; c < int(row.options.size()); ++c) {
+                        UiPreferences r = q;
+                        check(set_alerts_choice(r, row.id, c, ar, beeper) && alerts_choice(r, row.id, ar, beeper) == c &&
+                              find(alerts_rows(r, ar, beeper), row.id)->value == row.options[size_t(c)],
+                              "ALERTS: " + row.name + " = " + row.options[size_t(c)]);
+                    }
+                }
+            Model m;
+            const auto tabs = m.side_tabs();
+            check(tabs.size() == 5 && tabs[3] == 8 && tabs[4] == 5 && std::string(Model::tab_name(8)) == "ALERTS",
+                  "ALERTS before SYSTEM, beeper or not");
+            m.tab = 8;
+            check(names(m.rows(0)) == "AIR UNIT, Battery, GROUND UNIT, Battery, Battery Type, Battery Cells, Voltage Offset, OTHER, Link, Recording",
+                  "The AR9311s' ALERTS tab with no beeper: " + names(m.rows(0)));
+            m.menu.beeper = true;
+            auto mp = m.preferences();
+            check(set_alerts_choice(mp, "alert_receiver_battery", 1, ar, true), "Receiver Battery BEEP");
+            m.set_preferences(mp);
+            const auto mrows = m.rows(0);
+            check(names(mrows).find("OTHER, Link, Recording") != std::string::npos &&
+                  find(mrows, "alert_receiver_battery")->value == "BEEP" && !m.supply_warning &&
+                  beep_on(m.beeps, kBeepReceiverBattery), "The model keeps ALERTS' choices: " + names(mrows));
         }
         // SYSTEM: the same rows on both, Timezone only where the country has more than one.
         check(names(system_rows(-1, SystemCaps{})) == "Build, Version, Decoder, WiFi AP, WHERE YOU FLY, Amateur Licence, "

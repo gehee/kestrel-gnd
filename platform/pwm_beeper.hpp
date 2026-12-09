@@ -20,7 +20,7 @@ class PwmBeeper {
     // 120); a bind success 1x1500 ms; failure 3x200 ms; the start-up claps
     // ("Let's Go", KESTREL_BEEP_STARTUP=stock for stock's single 1500 ms);
     // a low battery 1x200 ms, critical 3x200 ms a step higher.
-    enum class Tone { Click, Binding, Success, Failure, Startup, LowBattery, CriticalBattery };
+    enum class Tone { Click, Binding, Success, Failure, Startup, LowBattery, CriticalBattery, RecordStart, RecordStop };
 
     // reclaim: this process alone drives the panel (it holds its lock), so a
     // channel found exported is a dead run's and is taken back. sysfs: where

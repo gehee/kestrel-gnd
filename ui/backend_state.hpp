@@ -27,6 +27,10 @@ struct MediaState {
     bool recording_known = false, recording = false;
     bool playback_known = false, playing = false;
     std::string recording_id, playback_id;
+    // Why the last recording went off or would not start, and when: shown
+    // where REC is, for 5 s.
+    std::string recording_failure;
+    uint64_t recording_failure_us = 0;
 };
 struct Telemetry {
     static constexpr int unavailable = std::numeric_limits<int>::min();

@@ -101,7 +101,7 @@ std::vector<uint8_t> encode(const HudData& data) {
     }
     w.u(data.text_scale,1);
     for (const auto& p : data.panels) {
-        for (const auto* text : {&p.detail1_tail, &p.detail2_tail, &p.recording}) w.text(*text);
+        for (const auto* text : {&p.detail1_tail, &p.detail2_tail}) w.text(*text);
         for (int alert : {p.detail1_alert, p.detail2_alert, p.lower_alert, p.supply_alert, p.primary_alert, p.upper_alert, p.state_alert}) {
             if (alert < 0 || alert > 2) throw std::runtime_error("Invalid HUD alert");
             w.u(alert,1);
@@ -121,7 +121,7 @@ std::vector<uint8_t> encode(const HudData& data) {
         }
         w.u(p.rows.size(), 1);
         for (const auto& r : p.rows) {
-            w.fraction(r.y); w.fraction(r.size); w.flag(r.rec_mark);
+            w.fraction(r.y); w.fraction(r.size);
             w.text(r.text.text); rgb(r.text.rgb); w.text(r.lead.text); rgb(r.lead.rgb);
         }
     }
@@ -151,7 +151,7 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
     data.text_scale=int(r.u(1));
     if(data.text_scale<5 || data.text_scale>20) throw std::runtime_error("Invalid HUD text scale");
     for (auto& p : data.panels) {
-        for (auto* text : {&p.detail1_tail, &p.detail2_tail, &p.recording}) *text = r.text();
+        for (auto* text : {&p.detail1_tail, &p.detail2_tail}) *text = r.text();
         for (auto* alert : {&p.detail1_alert, &p.detail2_alert, &p.lower_alert, &p.supply_alert, &p.primary_alert, &p.upper_alert, &p.state_alert}) {
             *alert = int(r.u(1));
             if (*alert > 2) throw std::runtime_error("Invalid HUD alert");
@@ -174,7 +174,7 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
             const size_t rows = r.u(1);
             if (rows > 8) throw std::runtime_error("Too many HUD arena rows");
             for (size_t i = 0; i < rows; ++i) {
-                arena::Row row; row.y = r.fraction(); row.size = r.fraction(); row.rec_mark = r.flag();
+                arena::Row row; row.y = r.fraction(); row.size = r.fraction();
                 row.text.text = r.text(); rgb(row.text.rgb); row.lead.text = r.text(); rgb(row.lead.rgb);
                 p.rows.push_back(std::move(row));
             }

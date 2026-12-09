@@ -375,8 +375,8 @@ class OSD : public display::VideoListener {
         // the canopy's voltage per cell or for the pack, the clock (OFF, IDLE
         // 12H/24H, ON 12H/24H - the time is the system clock's, from the
         // pcf8563 at boot), Dynamic HUD, Debug, the link's screen-edge
-        // warning, CANOPY+WARNINGS, and the goggle's own supply (Battery Type,
-        // Cells, Voltage Offset).
+        // warning, and ALERTS: the craft's and the goggle's own low battery
+        // (its Battery Type, Cells, Voltage Offset), and the beeper's sounds.
         kestrel_ui::UiPreferences prefs_;
         // HUD Style's values, in the order the menu cycles through them: OFF
         // first, since it is where a pilot who wants only their own FC's OSD
@@ -539,14 +539,13 @@ class OSD : public display::VideoListener {
         // you read.
         // INFO (6) and SERIAL (7) came later: they are the air unit's, listed after RADIO on its
         // blade (ui_side_tabs: SERIAL, then INFO), and numbered last so no other tab moves.
-        static const int kMenuTabs = 8;
+        static const int kMenuTabs = 9;   // ALERTS (8) last, so no other tab moves
         static const int kTabDvr = 4, kTabSystem = 5, kTabAirInfo = 6, kTabAirSerial = 7;
         int  arm_seen_ = -1;      // the arm state last frame (frame_timers closes the menu on arming)
         // The HUD tab: the rows every receiver lists (ui/menu_rows.hpp), on prefs_.
         kestrel_ui::HudCaps hud_caps() const;
         static kestrel_ui::UiPreferences hud_defaults();   // a fresh VRX Pro's
-        // prefs_ from `p`: HUD Style in range, CANOPY+WARNINGS only on the canopy,
-        // and the theme drawn in.
+        // prefs_ from `p`: HUD Style in range, and the theme drawn in.
         void prefs_take(const kestrel_ui::UiPreferences& p);
         kestrel_ui::DisplayCaps disp_caps() const;
         kestrel_ui::DvrCaps dvr_caps() const;
@@ -598,6 +597,7 @@ class OSD : public display::VideoListener {
         uint64_t menu_anim_us_ = 0;
         // The sections each side holds, in order (menu_tab numbers); VIDEO is
         // left out while nothing is linked.
+        std::atomic<bool> has_beeper_{false};
         std::vector<int> ui_side_tabs(int side) const;
         // The picture's rectangle and where each blade is, in pixels.
         void ui_blade_rect(int side, int W, int H, float fh, float& x, float& y, float& w, float& h);
@@ -766,11 +766,6 @@ class OSD : public display::VideoListener {
             // Live standby, not the TLV enable/disable setting - see
             // OSD::vtx_low_power and ar8030-power-and-standby-verified.md.
             bool  vtx_low_power = false;
-            bool  rec_active = false;
-            unsigned rec_secs = 0;
-            // REC gone off by itself, the card no longer taking it: what the
-            // DVR said ("CARD FULL"), shown where REC was for 5 s; "" else.
-            char  rec_failed[16] = {0};
             // Left panel
             BfTelem bf;
             float vrx_temp_c = 0.0f;
@@ -922,6 +917,10 @@ class OSD : public display::VideoListener {
         // HUD > Battery Type and Cells, and the quad's (its FC's batt_alert).
         // The tone the front buttons' thread plays now: 0 none, 1 low, 2 critical.
         int battery_alarm(uint64_t now_us);
+        // ALERTS: the box has a beeper (the front panel's thread says so,
+        // app/input.cpp), and whether a sound of `kind` (ui/beeps.hpp) is on.
+        void set_has_beeper(bool on) { has_beeper_.store(on, std::memory_order_relaxed); }
+        bool beep_on(int kind);
         void set_ui_scale(float v);
         void set_decoder_name(std::string name) { decoder_name = name; }
         // The screen in use (display/screen_id.h, "" if none) and the settings

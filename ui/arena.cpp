@@ -62,15 +62,8 @@ Panel left(const Input& in, const Palette& p) {
     // What the link is delivering.
     out.rows.push_back({y, 0.07f, {in.video_active ? format("%dx%d | %d FPS | %.1f Mbps", in.width, in.height, in.fps, in.mbps)
                                                    : std::string("- | 0 FPS | 0.0 Mbps"), grey(dim)}, {}});
-    y += 0.09f;
-    // Recording: a red square and the time, above the line before; or why
-    // it went off by itself.
-    if (in.rec_active || !in.rec_failed.empty()) {
-        Row rec{y, 0.07f, {in.rec_active ? format("   REC  %u:%02u", in.rec_secs / 60, in.rec_secs % 60)
-                                         : "   " + in.rec_failed, {1.0f, 0.35f, 0.35f}}, {}};
-        rec.rec_mark = true;
-        out.rows.push_back(rec);
-    }
+    // REC is not a row here: each engine draws it once, at the bottom centre,
+    // in every HUD style (hud/hud_strip.cpp, ui_lvgl/view.cpp).
     return out;
 }
 

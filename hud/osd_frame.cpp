@@ -497,19 +497,9 @@ void OSD::measure_link(Frame& f) {
     auto& rung = f.rung;
     auto& snr_norm = f.snr_norm;
     auto& quality = f.quality;
-    // The recording, for the canopy's REC and the arena's.
-    if (DvrRecorder::instance().is_recording()) {
-        if (rec_started_us == 0) rec_started_us = get_time_us();
-        canopy.rec_active = true;
-        canopy.rec_secs   = (unsigned)((get_time_us() - rec_started_us) / 1000000ULL);
-    } else {
-        rec_started_us = 0;
-        canopy.rec_failed[0] = '\0';
-        uint64_t at = 0;
-        const std::string why = DvrRecorder::instance().last_failure(&at);
-        if (!why.empty() && get_time_us() - at < 5000000ULL)
-            snprintf(canopy.rec_failed, sizeof(canopy.rec_failed), "%s", why.c_str());
-    }
+    // REC's clock starts with the recording (drawn at the bottom centre by
+    // the top strip's draw, hud_strip.cpp).
+    if (!DvrRecorder::instance().is_recording()) rec_started_us = 0;
     {
         // Debounce the badge: the baseband's status RPC blips for a poll or two
         // while the radio reconfigures an MCS change — flashing IDLE for that

@@ -294,6 +294,15 @@ int main() {
                 heard = std::max(heard, quad.update(t + i * 100000ULL, 0, 0, false, fc));
             }
             check(heard == 2, "the FC's critical batt_alert held 3 s: the critical tone");
+            // ALERTS: each battery's sound on its own.
+            BatteryAlarms craft_off, rx_off;
+            int craft_heard = 0, rx_heard = 0;
+            for (int i = 0; i <= 35; ++i) {
+                fc.stamp_us = t + i * 100000ULL;
+                craft_heard = std::max(craft_heard, craft_off.update(t + i * 100000ULL, 16800, 4, false, fc, kBeepReceiverBattery));
+                rx_heard = std::max(rx_heard, rx_off.update(t + i * 100000ULL, 13600, 4, false, BfTelem{}, kBeepCraftBattery));
+            }
+            check(craft_heard == 0 && rx_heard == 0, "Craft Battery's sound off: no FC alarm; Receiver Battery's off: no supply alarm");
             fc.stamp_us = t;
             check(quad.update(t + 10000000, 0, 0, false, fc) == 0, "stale FC telemetry: no alarm");
         }
@@ -311,7 +320,7 @@ int main() {
             sag.update(t + 8000000, false, true, 3.5f);
             check(sag.average() == 0 && sag.level(3.0f) == 0, "SAG: none once the link is lost");
             check(pack_alert(false, true, 2) == 0 && pack_alert(true, false, 2) == 0 && pack_alert(true, true, 5) == 2,
-                  "the pack warning: CANOPY+WARNINGS and a fresh reading only");
+                  "the pack warning: Craft Battery SCREEN and a fresh reading only");
             check(pack_blink_dim(2, 200000) && !pack_blink_dim(2, 0) && !pack_blink_dim(1, 200000), "critical blinks");
             check(std::string(pack_warning(1, false, 0)) == "LOW BATT" && !pack_warning(2, true, 0) &&
                   std::string(pack_warning(2, true, 1200000)) == "LAND NOW" && !pack_warning(0, false, 0),
@@ -338,7 +347,11 @@ int main() {
             check((left.state == "LAND NOW") == (pack_warning(2, true, now) != nullptr), "LAND NOW takes turns with DISARMED");
             m.hud_warnings = false;
             left = c.hud_data(now).panels[0];
-            check(left.primary_alert == 0 && left.state == "DISARMED", "CANOPY alone: no warning");
+            check(left.primary_alert == 0 && left.state == "DISARMED", "Craft Battery's SCREEN off: no warning");
+            m.backend.vrx.local_stamp_us = now; m.backend.vrx.voltage_mv = 13600; m.battery_cells = 4;
+            check(c.hud_data(now).panels[0].supply_alert == 1, "a low supply in amber");
+            m.supply_warning = false;
+            check(c.hud_data(now).panels[0].supply_alert == 0, "Receiver Battery's SCREEN off: the supply uncoloured");
         }
         std::puts("PASS: rows applied on OK or as they are stepped, and a receiver's own controls");
         return 0;

@@ -1,6 +1,6 @@
 #pragma once
 // The batteries as the HUD shows them, on every receiver: the flight pack's
-// CELL and SAG tracks and its low-battery warning (CANOPY+WARNINGS), and the
+// CELL and SAG tracks and its low-battery warning (ALERTS > AIR UNIT > Battery), and the
 // receiver's own supply. Numbers and words only - each engine draws them
 // (the VRX Pro's canopy in hud/hud_canopy.cpp, the AR9311s' through
 // Controller::hud_data), and the AR9311s' beeper sounds off the same levels.
@@ -26,7 +26,7 @@ private:
 };
 
 // The flight pack's warning, as the flight controller judges it (BfTelem::
-// batt_alert, 1 low, 2 critical): 0 unless the HUD's warnings are on and the
+// batt_alert, 1 low, 2 critical): 0 unless ALERTS > AIR UNIT > Battery shows it and the
 // reading is fresh.
 int pack_alert(bool warnings, bool fresh, int batt_alert);
 // Critical: the headline blinks, dimmed every other 200 ms.

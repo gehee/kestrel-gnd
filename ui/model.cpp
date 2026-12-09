@@ -71,11 +71,12 @@ bool Model::hud_visible() const {
         (mode == SceneMode::GalleryPlayback && playback_hud_enabled && bool(backend.playback_hud));
 }
 const char* Model::tab_name(int t) {
-    static const char* names[] = {"VIDEO", "RADIO", "HUD", "DISPLAY", "DVR", "SYSTEM", "INFO", "SERIAL"};
-    return names[t >= 0 && t < 8 ? t : 0];
+    static const char* names[] = {"VIDEO", "RADIO", "HUD", "DISPLAY", "DVR", "SYSTEM", "INFO", "SERIAL", "ALERTS"};
+    return names[t >= 0 && t < 9 ? t : 0];
 }
 std::vector<int> Model::side_tabs() const {
-    if (side == 0) return {2, 3, 4, 5};
+    // ALERTS (8, numbered last so no other tab moves) before SYSTEM.
+    if (side == 0) return {2, 3, 4, 8, 5};
     return backend.vrx.connected ? std::vector<int>{0, 1, 7, 6} : std::vector<int>{1, 7, 6};
 }
 int Model::remembered_section() const {
@@ -241,6 +242,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         }
         return result;
     }
+    if (tab == 8) return alerts_rows(preferences(), hud_caps(now), menu.beeper);   // the shared ALERTS tab (ui/menu_rows.hpp)
     if (tab == 6) {
         // Stock's placeholders until the air unit has said.
         auto info = [&](const char* key, const char* none = "--") {
@@ -304,6 +306,7 @@ int Model::setting(const std::string& id) const {
     }
     if (const int c = hud_choice(preferences(), id, hud_caps(0)); c >= 0) return c;
     if (const int c = display_choice(preferences(), id); c >= 0) return c;
+    if (const int c = alerts_choice(preferences(), id, hud_caps(0), menu.beeper); c >= 0) return c;
     if (id == "details") return show_details ? 1 : 0;
     if (id == "repeat") return key_repeat ? 1 : 0;
     if (id == "fps") return fps - 1;
@@ -315,7 +318,8 @@ void Model::set_setting(const std::string& id, int value) {
         else receiver_preview_.erase(id);
         return;
     }
-    if (auto p = preferences(); set_hud_choice(p, id, value, hud_caps(0)) || set_display_choice(p, id, value)) set_preferences(p);
+    if (auto p = preferences(); set_hud_choice(p, id, value, hud_caps(0)) || set_display_choice(p, id, value) ||
+                                         set_alerts_choice(p, id, value, hud_caps(0), menu.beeper)) set_preferences(p);
     else if (id == "details") show_details = value != 0;
     else if (id == "repeat") key_repeat = value != 0;
     else if (id == "fps") fps = std::clamp(value + 1, 1, 60);
@@ -330,6 +334,7 @@ void Model::set_preferences(const UiPreferences& p) {
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;
     battery=p.battery; battery_cells=p.battery_cells; voltage_offset_mv=p.voltage_offset_mv;
+    beeps=p.beeps & kBeepAll; supply_warning=p.supply_warning; rec_indicator=p.rec_indicator;
 }
 std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};

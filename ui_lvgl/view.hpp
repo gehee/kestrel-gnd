@@ -46,6 +46,7 @@ private:
     lv_obj_t* bf_object_=nullptr;
     lv_obj_t* debug_object_=nullptr;
     lv_obj_t* fps_object_=nullptr;
+    lv_obj_t* rec_object_=nullptr;   // REC, bottom centre
     std::string fps_text_;
     std::array<uint16_t,1060> bf_grid_{};
     bool bf_visible_=false;
@@ -124,7 +125,7 @@ private:
     lv_obj_t* status_ = nullptr;
     bool old_status_ready_ = false;
     int old_bind_state_ = 0, old_bind_secs_ = 0;
-    std::string clock_text_, recording_text_;
+    std::string clock_text_, rec_time_, rec_why_;
     std::array<lv_obj_t*,2> edge_objects_{};
     std::array<std::vector<uint8_t>,2> edge_pixels_;
     std::array<lv_image_dsc_t,2> edge_images_{};
@@ -160,6 +161,7 @@ private:
     void draw_picker(lv_layer_t* layer);
     void draw_channel(lv_layer_t* layer);
     void draw_status(lv_layer_t* layer);
+    void draw_rec(lv_layer_t* layer);
     float ui_scale_ = 1;
     int applied_scale_ = 0;
     // Moves and sizes the objects whose extent follows the scale, and

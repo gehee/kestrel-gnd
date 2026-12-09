@@ -53,6 +53,7 @@ void OSD::ui_update(uint64_t now) {
     m.menu.display = disp_caps();
     m.menu.dvr = dvr_caps();
     m.menu.system.web_region = true;
+    m.menu.beeper = has_beeper_.load(std::memory_order_relaxed);   // ALERTS' sounds
     m.menu.live_preferences = true;
     m.menu.first_tab[0] = 2;
     m.menu.first_tab[1] = 1;
@@ -133,7 +134,7 @@ void OSD::ui_key(kestrel_ui::Key k) {
     ui_update(now);
     const auto after = m.rows(now);
     auto log = [&](int tab, const kestrel_ui::MenuRow& r, const char* how) {
-        printf("menu: %s > %s: %s (%s)\n", kTabNames[tab >= 0 && tab < 8 ? tab : 0], r.name.c_str(),
+        printf("menu: %s > %s: %s (%s)\n", kTabNames[tab >= 0 && tab < 9 ? tab : 0], r.name.c_str(),
                r.action && r.value.empty() ? r.hint.c_str() : r.value.c_str(), how);
         fflush(stdout);
     };
@@ -143,8 +144,8 @@ void OSD::ui_key(kestrel_ui::Key k) {
     if (m.menu_open && m.stage != MenuStage::Pick &&
         (!was_open || was_stage == MenuStage::Pick || m.tab != was_tab || m.selected != was_sel)) {
         std::string tabs;
-        for (int t : m.side_tabs()) tabs += std::string(tabs.empty() ? "" : " ") + kTabNames[t >= 0 && t < 8 ? t : 0];
-        printf("menu: at %s > %s [%s]\n", kTabNames[m.tab >= 0 && m.tab < 8 ? m.tab : 0],
+        for (int t : m.side_tabs()) tabs += std::string(tabs.empty() ? "" : " ") + kTabNames[t >= 0 && t < 9 ? t : 0];
+        printf("menu: at %s > %s [%s]\n", kTabNames[m.tab >= 0 && m.tab < 9 ? m.tab : 0],
                on_row ? after[m.selected].name.c_str() : "-", tabs.c_str());
         fflush(stdout);
     }
@@ -215,14 +216,21 @@ void OSD::ui_from_osd() {
     if (!menu_scan_open && m.channel_open) { m.channel_open = false; ++m.menu_version; }
 }
 
+bool OSD::beep_on(int kind) {
+    pthread_mutex_lock(&osd_mutex);
+    const int beeps = prefs_.beeps;
+    pthread_mutex_unlock(&osd_mutex);
+    return kestrel_ui::beep_on(beeps, kind);
+}
+
 int OSD::battery_alarm(uint64_t now_us) {
     // Its own reading of the supply (the ADC, at most every 400 ms): the HUD's
     // is taken only while it draws.
     static platform::SupplyReader supply(bsp::board());
     const int raw_mv = supply.millivolts(now_us / 1000);
     pthread_mutex_lock(&osd_mutex);
-    const int cells = prefs_.battery_cells, battery = prefs_.battery, offset = prefs_.voltage_offset_mv;
+    const int cells = prefs_.battery_cells, battery = prefs_.battery, offset = prefs_.voltage_offset_mv, beeps = prefs_.beeps;
     pthread_mutex_unlock(&osd_mutex);
     return battery_alarms_.update(now_us, kestrel_ui::supply_calibrated_mv(raw_mv, offset), cells, battery == 1,
-                                  msp_osd.get_telem());
+                                  msp_osd.get_telem(), beeps);
 }

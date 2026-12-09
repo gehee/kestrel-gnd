@@ -12,7 +12,6 @@ namespace kestrel_ui {
 struct HudStyleChoice {
     const char* label;
     int hud;
-    bool warnings;
     bool canopy;
 };
 
@@ -20,9 +19,9 @@ struct HudStyleChoice {
 struct HudCaps {
     std::vector<HudStyleChoice> styles;
     bool betaflight_assets = true;   // the Betaflight OSD's glyphs are installed
-    bool receiver_battery = false;   // Battery Type, Cells and Voltage Offset: its own supply warning
+    bool receiver_battery = false;   // ALERTS > GROUND UNIT > Battery, its pack and Voltage Offset: its own supply warning
     int supply_mv = 0;               // its supply reading now (0: none), for Voltage Offset's choices
-    bool link_edge_warning = false;  // the row (the setting is read either way)
+    bool link_edge_warning = false;  // ALERTS > Link (the setting is read either way)
     bool fps_counter = false;
     bool card_logs = false;          // Debug also keeps the logs on the card (base/sd_log.hpp)
 };
@@ -84,6 +83,8 @@ struct MenuCaps {
     // VIDEO's and RADIO's lists from these (the receiver keeps them up to
     // date with the link), not from the controls it has (the AR9311s').
     bool own_lists = false;
+    bool beeper = false;   // the box has a beeper this run drives: ALERTS' sounds
+
     VideoCaps video;
     RadioCaps radio;
 };
