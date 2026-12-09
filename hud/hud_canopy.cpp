@@ -198,8 +198,16 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // the settled idle panel and the last frame of the transition are the same
     // drawing. Past the sweep every factor is 1 and costs nothing, which is
     // the state IDLE_2 sits in - dimmed by idle_dim, not by these.
-    const canopy::LinkVisual link_v =
+    canopy::LinkVisual link_v =
         canopy::link_visual(have_aircraft, now_us, canopy_link_prev_, canopy_link_up_, canopy_link_down_);
+    // IDLE_1 with the menu up: the blades are what the menu unfolds from, so
+    // they show, whole and dimmed, as on the AR9311s (ui/hud_data.cpp), and
+    // fade in with the canopy waking rather than appearing at once.
+    if (!link_v.visible && ui_wake_ > 0.0f) {
+        link_v.visible = true;
+        link_v.rule = link_v.shade = link_v.block = 1.0f;
+        link_v.idle_dim = link_v.rail_dim = 0.65f * ui_wake_;
+    }
     if (!link_v.visible) return;             // IDLE_1
     // Nothing else need be driving repaints while the panels move.
     if (link_v.animating) signal_render(prof::kWakeAnim);
