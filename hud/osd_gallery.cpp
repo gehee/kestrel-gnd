@@ -522,14 +522,14 @@ bool OSD::render_gallery(int W, int H) {
     VideoState vs;
     uint64_t last_frame_us;
     pthread_mutex_lock(&osd_mutex);
-    vs = video_state_;
+    vs = reveal_.state();
     last_frame_us = last_fpv_frame_us_;
     pthread_mutex_unlock(&osd_mutex);
     // TRANSITION is live too: the warp into the live picture is the HUD's, and the
     // HUD is not drawn while the gallery is open - a picture that went live while
     // the gallery was up stayed in TRANSITION, and the live tile stayed empty, until
     // Back. The HUD finishes the transition when it is drawn again.
-    const bool live_pic = (vs == VideoState::LIVE || vs == VideoState::TRANSITION);
+    const bool live_pic = (vs == VideoState::Live || vs == VideoState::Transition);
     // A picture stamped after `now` was read is fresh (the age would wrap).
     const bool live_fresh = live_pic && (now <= last_frame_us || now - last_frame_us < 1500000ULL);
 

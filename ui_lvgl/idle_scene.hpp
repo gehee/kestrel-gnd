@@ -15,7 +15,12 @@ public:
     // The artwork's pixels (width x height, ARGB8888) when draw() puts exactly
     // that image on the whole screen, else null.
     const uint32_t* artwork(const Model& model, uint64_t now) const;
+    // Whether draw() is the zoom into the picture (it changes every frame).
+    bool zooming(const Model& model, uint64_t now) const;
 private:
+    std::vector<int> columns_;   // the zoom's source column for each screen column
+    std::vector<uint32_t> faded_;   // a source row faded, picked from by the zoom
+    bool draw_zoom(lv_layer_t* layer, float t);
     std::string path_;
     int width_, height_;
     std::string loaded_theme_;

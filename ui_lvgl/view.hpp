@@ -49,6 +49,12 @@ private:
     bool bf_visible_=false;
     std::string debug_text_;
     std::array<int,2> motion_offset_{};
+    // The canopy awake and a side being picked (canopy::ease_to): the picker's
+    // names fade in with wake_, and each blade lifts or sinks by lift_ (its
+    // HUD wing and its names together, lift_px_ pixels up).
+    float wake_ = 0;
+    std::array<float,2> lift_{};
+    std::array<int,2> lift_px_{};
     // HUD > Trick Score (view_tricks.cpp): one object over the picture, three areas of it
     // repainted - the score band, the popup band, the card - each when it moves or changes.
     lv_obj_t* tricks_obj_=nullptr;
@@ -72,6 +78,7 @@ private:
     std::array<lv_image_dsc_t,6> thumbnail_images_{};
     std::array<std::shared_ptr<const media::Thumbnail>,6> thumbnails_{};
     bool old_status_ = false;
+    VideoReveal::State old_reveal_ = VideoReveal::State::Background;
     uint64_t now_ = 0;
     Telemetry presented_;
     bool initialized_ = false, old_fresh_ = false, old_valid_ = false;
@@ -85,34 +92,20 @@ private:
     int active_menu_side_ = 0;
     bool old_menu_ = false;
     float menu_progress_ = 0;
-    // The dimmer's share of the blade: it follows the blade at rest only. A
-    // dimmer level that changes with every step of the blade repaints every
-    // pixel of the screen, which these receivers cannot do 60 times a second.
-    float dimmer_progress_ = 0;
     // Where the picker labels were painted, per side (x1 > x2: not yet known).
     std::array<lv_area_t,2> picker_text_{{{1,1,0,0},{1,1,0,0}}};
-    // While the blade moves, nothing lies between the dimmer and the blade's
-    // ground in most of it. There the dimmer applies both in one pass: it
-    // stores ground-over-dimmer where nothing is below (no read at all), or
-    // blends the two over the artwork, HUD or OSD below.
+    // No dimmer here: these receivers cannot repaint the whole screen 60
+    // times a second, and a dimmer over the video costs one such frame each
+    // time it appears or changes. While the blade moves, nothing is drawn
+    // below its ground in most of it (no artwork, OSD or HUD region): there
+    // the ground is stored, without reading the screen.
     std::array<lv_area_t,2> solid_{};
     int solids_ = 0;
-    bool solid_clear_ = false;
-    uint32_t solid_dimmer_ = 0, solid_ground_ = 0, solid_argb_ = 0;
-    bool solid_stored_ = false;
+    uint32_t solid_argb_ = 0;
     void plan_solid_ground();
-    void draw_dimmer(lv_layer_t* layer);
-    // The idle artwork under a drawn dimmer: the dimmer stores it already
-    // blended (reading the artwork, never the screen), so the artwork is
-    // drawn on its own only below HUD regions, which lie between the two.
-    bool art_deferred_ = false;
-    lv_layer_t* art_layer_ = nullptr;
-    lv_area_t art_clip_{};
-    std::array<lv_area_t,12> blocked_{};
-    int blocked_count_ = 0;
+    bool store_solid_ground(lv_layer_t* layer);
     bool hud_drawn_at(size_t region) const;
     void draw_idle(lv_layer_t* layer);
-    void draw_deferred_art(lv_layer_t* layer, const lv_area_t& clip);
     bool animating_ = false;
     bool capturing_menu_ = false;
     bool menu_damage_applied_ = false;
@@ -136,7 +129,7 @@ private:
     void draw_edge(lv_layer_t*, int side);
     uint64_t channel_revision_ = 0;
     bool old_channel_ = false;
-    lv_obj_t *screen_ = nullptr, *menu_ = nullptr, *picker_ = nullptr, *idle_object_ = nullptr, *dimmer_ = nullptr;
+    lv_obj_t *screen_ = nullptr, *menu_ = nullptr, *picker_ = nullptr, *idle_object_ = nullptr;
     lv_obj_t *capture_screen_=nullptr,*menu_capture_=nullptr;
     struct MenuLayout {
         float u,help_y;
@@ -169,5 +162,11 @@ private:
     void prepare_menu_snapshot();
     void drop_menu_snapshot();
     static void draw_event(lv_event_t* event);
+public:
+    // --profile: microseconds spent drawing idle art, HUD, picker and the
+    // rest, since the last take.
+    std::array<uint64_t, 4> take_draw_us() { auto t = draw_us_; draw_us_ = {}; return t; }
+private:
+    std::array<uint64_t, 4> draw_us_{};
 };
 } // namespace kestrel_ui

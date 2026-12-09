@@ -111,7 +111,7 @@ void OSD::draw_top_strip(Frame& f) {
             hud_raw_down_us_ = 0;
             if (!hud_connected_) {
                 hud_connected_since_us_ = strip_us;
-                frames_since_connect_   = 0;
+                connect_frames_ = video_frames_.load(std::memory_order_relaxed);
             }
             hud_connected_   = true;
         } else if (hud_connected_) {
@@ -202,6 +202,14 @@ void OSD::draw_top_strip(Frame& f) {
             }
         }
 
+        // HUD > FPS Counter, top right, as the AR9311s show it (ui/frame_rate.hpp).
+        if (prefs_.fps_counter && !frame_rate_.text().empty()) {
+            const char* rate = frame_rate_.text().c_str();
+            const float fps_scale = clk_scale * 0.8f;
+            canvas_->set_transform(mvp_top);
+            canvas_->text(rate, f.frustum_w - hud_margin_t * 2.0f - canvas_->text_width(rate, fps_scale), clk_y,
+                          fps_scale, false, 1.0f, 1.0f, 1.0f);
+        }
     }
 }
 

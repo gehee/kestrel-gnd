@@ -97,6 +97,48 @@ static inline void over_opaque16(uint8x16x4_t *d, uint8x16_t fb, uint8x16_t fg, 
     d->val[2] = vbslq_u8(replace, fr, vbslq_u8(keep, d->val[2], mix_plane(fr, d->val[2], a, inv)));
     d->val[3] = vbslq_u8(replace, a, d->val[3]);
 }
+/* Sixteen pixels over a destination whose alpha is the same in all of them
+ * (the zoom into the picture fades the whole screen evenly): LVGL's result
+ * alpha and colour ratio then depend on the source alpha alone, looked up in
+ * two tables made for that destination alpha, with no division per pixel. */
+typedef struct { int ba; uint8x16x4_t out[4], ratio[4]; } even_tables;
+static void even_tables_make(even_tables *t, unsigned ba)
+{
+    uint8_t out[256], ratio[256];
+    for (unsigned a = 0; a < 256; ++a) {
+        unsigned o = 255 - (((255 - a) * (255 - ba)) >> 8);
+        out[a] = (uint8_t)o;
+        ratio[a] = (uint8_t)(o ? a * 255 / o : 0);
+    }
+    for (int k = 0; k < 4; ++k) { t->out[k] = vld1q_u8_x4(out + 64 * k); t->ratio[k] = vld1q_u8_x4(ratio + 64 * k); }
+    t->ba = (int)ba;
+}
+static inline uint8x16_t lookup256(const uint8x16x4_t *t, uint8x16_t i)
+{
+    uint8x16_t r = vqtbl4q_u8(t[0], i);
+    r = vqtbx4q_u8(r, t[1], vsubq_u8(i, vdupq_n_u8(64)));
+    r = vqtbx4q_u8(r, t[2], vsubq_u8(i, vdupq_n_u8(128)));
+    return vqtbx4q_u8(r, t[3], vsubq_u8(i, vdupq_n_u8(192)));
+}
+static inline void over_even16(uint8x16x4_t *d, uint8x16_t fb, uint8x16_t fg, uint8x16_t fr, uint8x16_t a, even_tables *t)
+{
+    const unsigned ba = vgetq_lane_u8(d->val[3], 0);
+    const uint8x16_t replace = vcgeq_u8(a, vdupq_n_u8(LV_OPA_MAX)), keep = vcleq_u8(a, vdupq_n_u8(LV_OPA_MIN));
+    if (ba <= LV_OPA_MIN) {   /* a transparent destination takes the source whole */
+        d->val[0] = fb; d->val[1] = fg; d->val[2] = fr; d->val[3] = a;
+        return;
+    }
+    if (t->ba != (int)ba) even_tables_make(t, ba);
+    const uint8x16_t ratio = lookup256(t->ratio, a), inv = vmvnq_u8(ratio);
+    const uint8x16_t take = vorrq_u8(replace, vcgeq_u8(ratio, vdupq_n_u8(LV_OPA_MAX)));
+    const uint8x16_t leave = vandq_u8(vmvnq_u8(replace), vorrq_u8(keep, vcleq_u8(ratio, vdupq_n_u8(LV_OPA_MIN))));
+    const uint8x16_t fs[3] = {fb, fg, fr};
+    for (int ch = 0; ch < 3; ++ch)
+        d->val[ch] = vbslq_u8(take, fs[ch], vbslq_u8(leave, d->val[ch], mix_plane(fs[ch], d->val[ch], ratio, inv)));
+    /* LV_OPA_MIN or less keeps the pixel, alpha too; LV_OPA_MAX or more
+     * replaces it with the source's. */
+    d->val[3] = vbslq_u8(replace, a, vbslq_u8(keep, d->val[3], lookup256(t->out, a)));
+}
 /* Whether 16 pixels are all opaque: the smallest value has the smallest alpha. */
 static inline int opaque_at(const uint32_t *p)
 {
@@ -279,6 +321,7 @@ lv_result_t kestrel_argb_image(lv_draw_sw_blend_image_dsc_t *d)
     if (d->mask_buf || d->blend_mode != LV_BLEND_MODE_NORMAL) return LV_RESULT_INVALID;
 #ifdef __aarch64__
     mix_cache cache = {vdupq_n_u32(0), vdupq_n_u32(0), vdupq_n_u32(0)};
+    even_tables tables; tables.ba = -1;
 #endif
     for (int y = 0; y < d->dest_h; ++y) {
         uint32_t *dst = (uint32_t *)((uint8_t *)d->dest_buf + y * d->dest_stride);
@@ -304,17 +347,20 @@ lv_result_t kestrel_argb_image(lv_draw_sw_blend_image_dsc_t *d)
                     continue;
                 }
             }
-            if(!opaque_at(dst + x)) {
+            uint8x16x4_t px = vld4q_u8((const uint8_t *)(dst + x));
+            const uint8_t lowest = vminvq_u8(px.val[3]);
+            const int even = lowest == vmaxvq_u8(px.val[3]);
+            if(lowest != 255 && !even) {
                 for(int k = 0; k < 16; k += 4) image4(dst + x + k, src + x + k, d->opa, &cache);
                 continue;
             }
-            uint8x16x4_t px = vld4q_u8((const uint8_t *)(dst + x));
             const uint8x16x4_t f = vld4q_u8((const uint8_t *)(src + x));
             uint8x16_t a = f.val[3];
             if(d->opa < LV_OPA_MAX)
                 a = vcombine_u8(vshrn_n_u16(vmull_u8(vget_low_u8(a), vdup_n_u8(d->opa)), 8),
                                 vshrn_n_u16(vmull_u8(vget_high_u8(a), vdup_n_u8(d->opa)), 8));
-            over_opaque16(&px, f.val[0], f.val[1], f.val[2], a);
+            if(lowest == 255) over_opaque16(&px, f.val[0], f.val[1], f.val[2], a);
+            else over_even16(&px, f.val[0], f.val[1], f.val[2], a, &tables);
             vst4q_u8((uint8_t *)(dst + x), px);
         }
         for (; x + 4 <= d->dest_w; x += 4) image4(dst + x, src + x, d->opa, &cache);

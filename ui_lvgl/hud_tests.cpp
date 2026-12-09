@@ -71,6 +71,7 @@ int main(int argc, char** argv) {
                 Model model; Controller controller(model);
                 uint64_t now = monotonic_us();
                 model.backend.vrx.stamp_us = now; model.backend.vrx.connected = true; model.backend.vrx.mcs = 10;
+                model.assume_live_video(now);
                 model.backend.vrx.voltage_mv = 11512; model.backend.vrx.cpu_temperature_x100 = 5800;
                 auto& f = model.backend.flight; f.stamp_us = now; f.have_pack_v = true; f.pack_v = 11.8f;
                 f.have_amps = true; f.amps = 0.1f; f.have_rssi = true; f.rssi_pct = 45; f.arm = 0;

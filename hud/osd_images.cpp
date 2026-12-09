@@ -243,9 +243,8 @@ void OSD::draw_bg_png(float fw, float fh, const float* mvp, float warp_t) {
     // Mirror the warp shader's curves exactly:
     //   zoom  = 1 + t² × 8   (geometry expansion ≡ UV zoom into centre)
     //   alpha = max(0, 1 − t² × 1.35)
-    float t2   = warp_t * warp_t;
-    float zoom  = 1.0f + t2 * 8.0f;
-    float alpha = std::max(0.0f, 1.0f - t2 * 1.35f);
+    float zoom  = kestrel_ui::VideoReveal::zoom(warp_t);
+    float alpha = kestrel_ui::VideoReveal::alpha(warp_t);
 
     float qw = fw * zoom;   // expanded quad half-extents
     float qh = fh * zoom;

@@ -117,8 +117,9 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     caps.link_edge_warning = true;
     // Battery Type and Cells, Voltage Offset: the goggle's own supply warning,
     // its reading handed in as every receiver's is (ui_update). FPS Counter:
-    // not here yet.
+    // the HUD's frames (hud/osd.cpp run()).
     caps.receiver_battery = true;
+    caps.fps_counter = true;
     return caps;
 }
 
@@ -443,7 +444,7 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         bg_video_enabled = value != 0;
         settings_.set(hud::setting::bg_video_enabled, bg_video_enabled);
         // Only in idle (BACKGROUND): once FPV has come the frozen last frame stays.
-        ui_player_start_ = bg_video_enabled && (video_state_ == VideoState::BACKGROUND);
+        ui_player_start_ = bg_video_enabled && (reveal_.state() == VideoState::Background);
         ui_player_stop_ = !bg_video_enabled;
         return true;
     }

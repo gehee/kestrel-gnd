@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
             model.backend.vrx.connected=true;model.backend.vrx.mcs=5;
             model.backend.vrx.voltage_mv=12000;
             uint64_t now=1000000;
+            model.assume_live_video(now);
             auto draw=[&] {view.update(now);lv_refr_now(display.lv_display());};
             auto settle=[&] {
                 for(int i=0;i<120;++i) {
@@ -120,8 +121,87 @@ int main(int argc, char** argv) {
             model.backend.export_busy=false;draw();full_matches();
             check(display.pixels()==gallery,"Completed export left stale progress pixels");
         }
+        {
+            // Picking a side over live video: the wings lift and fall each
+            // frame. Every frame is the same as the screen drawn from scratch.
+            kestrel_ui::Display display(width,height,"",0,2);
+            kestrel_ui::Model model;
+            kestrel_ui::Controller controller(model);
+            kestrel_ui::View view(controller,width,height,argv[1]);
+            model.clock=0;model.debug=false;model.bf_osd=false;model.link_edge_warning=false;
+            model.dynamic=2;model.show_hud=true;
+            model.backend.vrx.connected=true;model.backend.vrx.mcs=5;model.backend.vrx.voltage_mv=12000;
+            model.backend.vrx.cpu_temperature_x100=4100;
+            uint64_t now=1000000;
+            model.assume_live_video(now);
+            auto frame=[&] {
+                now+=16667;model.backend.vrx.stamp_us=model.backend.vrx.local_stamp_us=now;
+                controller.tick(now);view.update(now);lv_refr_now(display.lv_display());
+            };
+            for(int i=0;i<60;++i) frame();
+            controller.key(kestrel_ui::Key::Menu);
+            for(auto key:{kestrel_ui::Key::Right,kestrel_ui::Key::Left,kestrel_ui::Key::Right}) {
+                controller.key(key);
+                for(int i=0;i<20;++i) {
+                    // New readings redraw a wing's image while it moves.
+                    if(i==7) model.backend.vrx.cpu_temperature_x100+=700;
+                    if(i==12) model.backend.vrx.voltage_mv-=1500;
+                    const auto before=display.pixels();
+                    frame();
+                    if(i==19) {
+                        // Settled: only the new reading changes the screen.
+                        model.backend.vrx.cpu_temperature_x100+=1100;frame();
+                        check(display.pixels()!=before,"A new reading did not change the picked screen");
+                    }
+                    const auto incremental=display.pixels();
+                    lv_obj_invalidate(lv_screen_active());lv_refr_now(display.lv_display());
+                    check(incremental==display.pixels(),"Picking a side left stale pixels");
+                }
+            }
+        }
+        {
+            // A link coming up: the idle artwork through it and over the
+            // first pictures, then the zoom into the picture. Every frame is
+            // the same as the screen drawn from scratch.
+            kestrel_ui::Display display(width,height,"",0,2);
+            kestrel_ui::Model model;
+            kestrel_ui::Controller controller(model);
+            kestrel_ui::View view(controller,width,height,argv[1]);
+            model.clock=0;model.debug=false;model.bf_osd=false;model.link_edge_warning=false;model.show_hud=true;
+            model.backend.vrx.connected=true;model.backend.vrx.mcs=5;
+            uint64_t now=1000000;
+            int idle=0,zooming=0;
+            std::vector<uint32_t> previous;
+            bool zoom_moved=true;
+            for(int i=0;i<90;++i) {
+                now+=16667;model.backend.vrx.stamp_us=now;
+                if(i>=5) {
+                    // A slow link at first, then the rate the zoom waits for.
+                    model.reveal.picture(now,true,i<40?1.0f:8.0f,0);
+                }
+                model.reveal.tick(now,true);
+                controller.tick(now);view.update(now);lv_refr_now(display.lv_display());
+                const auto incremental=display.pixels();
+                lv_obj_invalidate(lv_screen_active());lv_refr_now(display.lv_display());
+                check(incremental==display.pixels(),"The idle screen giving way to the picture left stale pixels");
+                const auto state=model.reveal.state();
+                if(state==kestrel_ui::VideoReveal::State::Background) ++idle;
+                else if(state==kestrel_ui::VideoReveal::State::Transition) {
+                    // Its first frame is the artwork as it was (no jump), then
+                    // each one moves.
+                    // (Past t = 0.86 it has faded out: nothing left to move.)
+                    const bool shown=kestrel_ui::VideoReveal::alpha(model.reveal.progress(now))>0;
+                    if(zooming++&&shown&&previous==incremental) zoom_moved=false;
+                }
+                previous=incremental;
+            }
+            check(idle>=35,"The artwork through the link coming up and over the slow first pictures");
+            if(zooming<20||!zoom_moved) std::fprintf(stderr,"zoom: %d frames, moved %d\n",zooming,int(zoom_moved));
+            check(zooming>=20&&zoom_moved,"The zoom into the picture moves every frame");
+            check(model.reveal.state()==kestrel_ui::VideoReveal::State::Live,"Live after the zoom");
+        }
         lv_deinit();
-        std::printf("PASS: %dp live/replay translation, bank ignored, held pose and damage\n",height);
+        std::printf("PASS: %dp live/replay translation, bank ignored, held pose and damage, picking a side, zoom into the picture\n",height);
         return 0;
     } catch(const std::exception& e) {
         std::fprintf(stderr,"motion tests: %s\n",e.what());return 1;

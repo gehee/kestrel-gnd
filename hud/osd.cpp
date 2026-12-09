@@ -278,6 +278,12 @@ void OSD::run() {
         pthread_mutex_unlock(&osd_mutex);
         loop_start_us_ = get_time_us();
         if (layer_ready_) render_frame();
+        // The FPS counter: frames drawn, and the slowest one's drawing.
+        if (!prefs_.fps_counter) frame_rate_.reset();
+        else if (layer_ready_) {
+            const uint64_t ended = get_time_us();
+            if (frame_rate_.frame(ended, ended - loop_start_us_)) signal_render();   // the new reading on screen
+        }
     }
 }
 

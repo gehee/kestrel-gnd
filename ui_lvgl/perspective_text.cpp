@@ -88,13 +88,13 @@ float PerspectiveText::design_advance(const std::string& text, float size) const
     return font_.advance(text) * size * scale_ / (canopy::kTextCellHeight * column_);
 }
 void PerspectiveText::panel(lv_layer_t* layer, const std::string& text, bool left, float x,
-                            float y, float size, bool right_align, const float* rgb, float alpha) {
+                            float y, float size, bool right_align, const float* rgb, float alpha, int offset_y) {
     if (text.empty() || alpha <= 0) return;
     size*=scale_;
     // The glyph strip has the same padding/aligned width as the GLES texture.
     const float bitmap_width = float((int(std::ceil(font_.advance(text) + 6)) + 15) & ~15);
     const auto quad = canopy::text_quad(width_, height_, left, x, y, size, bitmap_width, font_.advance(text), right_align, scale_);
-    paint(layer, text, quad, rgb, alpha);
+    paint(layer, text, quad, rgb, alpha, 0, offset_y);
 }
 void PerspectiveText::canvas(lv_layer_t* layer, const std::string& text, float x, float baseline,
                              float pixels, bool right_align, const float* rgb, float alpha,

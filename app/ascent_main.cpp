@@ -14,6 +14,7 @@
 #include "platform/supply.hpp"
 #include "platform/temperature.hpp"
 #include "ui/battery_alarm.hpp"
+#include "ui/frame_rate.hpp"
 #include "ui/hud_battery.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
@@ -546,7 +547,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         uint64_t profile_start = start, profile_loops = 0, profile_drawn = 0, profile_presented = 0, profile_ui_flips = 0;
         uint64_t render_us = 0, overlay_us = 0, longest_loop_us = 0;
         uint64_t longest_render_us = 0, longest_overlay_us = 0;
-        uint64_t rate_start = start, rate_loops = 0, rate_slowest_us = 0, profile_copy_us = 0;
+        std::array<uint64_t, 4> profile_parts{};
+        uint64_t reveal_frames = 0;   // the screen's picture count the reveal last saw
+        uint64_t frame_bytes = 0;
+        uint64_t profile_copy_us = 0, profile_bytes = 0;
+        kestrel_ui::FrameRate frame_rate;
         unsigned screen_source = 0;  // the air unit the screen was last told of
         while (!interrupted && !model.quit && !source_exited && !receiver.screen->failed() &&
                !receiver.decoder->failed()) {
@@ -615,6 +620,20 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // strips are decoded by the joiner's own decoders while the live
             // one lets go, so only the screen sees those.
             model.backend.media.video_stamp_us = std::max(receiver.decoder->last_frame_us(), video.stamp_us);
+            // The idle screen gives way to the picture as on every receiver
+            // (ui/video_reveal.hpp): the screen's pictures, each one clean
+            // (the decoder starts at a keyframe), at the video's rate.
+            if (video.frames > reveal_frames) {
+                const int cap_kbps = settings.get(radio::setting::ar8030_max_kbps);
+                const auto edge = model.reveal.picture(now, true, model.backend.link.video_mbps, cap_kbps);
+                if (edge == kestrel_ui::VideoReveal::Edge::Waiting)
+                    printf("[UI] first picture - live once the video is above %.0f Mbit/s\n",
+                           kestrel_ui::VideoReveal::reveal_mbps(cap_kbps));
+                else if (edge == kestrel_ui::VideoReveal::Edge::Started)
+                    printf("[UI] zoom into the picture after %.1f s: video %.1f Mbit/s%s\n", model.reveal.waited_us() / 1e6,
+                           model.backend.link.video_mbps, model.reveal.timed_out() ? " (timed out)" : "");
+            }
+            reveal_frames = video.frames;
             // Decoded pictures the display drops (another size) are no video
             // on the screen: the idle status shows, not RECEIVING VIDEO.
             if(video.rejected_us && now>=video.rejected_us && now-video.rejected_us<2000000)
@@ -901,6 +920,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 panel->follow_bind(state.bind_state);
             }
             const auto ui_now = kestrel_ui::monotonic_us();
+            // No Signal on these receivers is the idle screen: the picture gone
+            // a while brings it back.
+            if (model.reveal.tick(ui_now, true)) printf("[UI] no picture for a while - back to the idle screen\n");
             controller.tick(ui_now);
             if(recorder.is_recording()) {
                 try {recorder.set_telemetry(app::record_hud(controller,model,ui_now));}
@@ -934,6 +956,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             }
             const auto render_start = kestrel_ui::monotonic_us();
             view.update(ui_now);
+            const auto updated = kestrel_ui::monotonic_us();
             model.hud_pid=hud.pid();model.hud_restarts=hud.restarts();
             const auto presented = display.presentations;
             lv_timer_handler();
@@ -965,21 +988,22 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             frame_deadline=kestrel_ui::next_frame_deadline(frame_deadline,rendered,frame_us);
             usleep(frame_deadline-rendered);
             const auto ended = kestrel_ui::monotonic_us();
-            // The FPS counter: loops (one a refresh while they keep up) and the
-            // slowest one's work, its sleep left out, over the last second.
-            ++rate_loops; rate_slowest_us = std::max(rate_slowest_us, rendered - now);
-            if (ended - rate_start >= 1000000) {
-                if (model.fps_counter) {
-                    char rate[48];
-                    std::snprintf(rate, sizeof(rate), "%.0f FPS  MAX %.1f MS", rate_loops * 1e6 / double(ended - rate_start),
-                                  rate_slowest_us / 1000.0);
-                    model.backend.frame_rate = rate;
-                } else model.backend.frame_rate.clear();
-                rate_start = ended; rate_loops = rate_slowest_us = 0;
-            }
+            // The FPS counter (ui/frame_rate.hpp): loops, one a refresh while
+            // they keep up, and the slowest one's work, its sleep left out.
+            if (!model.fps_counter) { frame_rate.reset(); model.backend.frame_rate.clear(); }
+            else if (frame_rate.frame(ended, rendered - now)) model.backend.frame_rate = frame_rate.text();
             if (o.profile) {
                 ++profile_loops;
                 render_us += overlay_start - render_start;
+                // A slow frame on its own line: what it drew and where it went.
+                const auto parts = view.take_draw_us();
+                for (size_t i = 0; i < parts.size(); ++i) profile_parts[i] += parts[i];
+                if (overlay_start - render_start >= 30000)
+                    printf("profile: slow frame render=%.1fms update=%.1fms drawn=%.0fkpx idle %.1f hud %.1f picker %.1f rest %.1fms "
+                           "menu=%d stage=%d\n", (overlay_start - render_start) / 1000.0, (updated - render_start) / 1000.0,
+                           (display.bytes_written - frame_bytes) / 4000.0, parts[0] / 1000.0, parts[1] / 1000.0,
+                           parts[2] / 1000.0, parts[3] / 1000.0, model.menu_open, int(model.stage));
+                frame_bytes = display.bytes_written;
                 overlay_us += rendered - overlay_start;
                 longest_loop_us = std::max(longest_loop_us, ended - now);
                 longest_render_us = std::max(longest_render_us, overlay_start - render_start);
@@ -991,14 +1015,22 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     // overlay: the UI thread's handover (a wait for the previous
                     // copy); copy: the copier's own time, on the other core.
                     const auto copied_us = copier.copy_us();
+                    // drawn: the pixels LVGL drew, a UI frame on average.
+                    const uint64_t frames = drawn - profile_drawn;
+                    // parts: where the drawing went (the rest of render is LVGL's own).
+                    const auto parts = profile_parts; profile_parts = {};
+                    const double drawn_kpx = frames ? (display.bytes_written - profile_bytes) / 4.0 / 1000.0 / double(frames) : 0;
                     printf("profile: target=%d loops=%.2f/s UI=%.2f fps UI_scanout=%.2f/s HDMI_updates=%.2f/s "
-                           "render=%.1fms overlay=%.1fms copy=%.1fms max_loop=%.1fms max_render=%.1fms max_overlay=%.1fms\n",
+                           "render=%.1fms overlay=%.1fms copy=%.1fms max_loop=%.1fms max_render=%.1fms max_overlay=%.1fms "
+                           "drawn=%.0fkpx/frame parts=idle %.1f hud %.1f picker %.1f rest %.1fms\n",
                            model.fps, profile_loops / seconds, (drawn - profile_drawn) / seconds,
                            (ui_flips-profile_ui_flips)/seconds, (presented - profile_presented) / seconds,
                            render_us / (1000.0 * profile_loops), overlay_us / (1000.0 * profile_loops),
                            (copied_us - profile_copy_us) / (1000.0 * profile_loops),
-                           longest_loop_us / 1000.0, longest_render_us / 1000.0, longest_overlay_us / 1000.0);
-                    profile_copy_us = copied_us;
+                           longest_loop_us / 1000.0, longest_render_us / 1000.0, longest_overlay_us / 1000.0,
+                           drawn_kpx, parts[0] / (1000.0 * profile_loops), parts[1] / (1000.0 * profile_loops),
+                           parts[2] / (1000.0 * profile_loops), parts[3] / (1000.0 * profile_loops));
+                    profile_copy_us = copied_us; profile_bytes = display.bytes_written;
                     profile_start = ended; profile_drawn = drawn; profile_presented = presented;profile_ui_flips=ui_flips;
                     profile_loops = render_us = overlay_us = longest_loop_us = 0;
                     longest_render_us = longest_overlay_us = 0;

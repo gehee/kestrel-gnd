@@ -244,6 +244,21 @@ inline float edge_fade(float a, float target, float dt) {
     const float step = (target > a ? 1.0f / kEdgeInS : 1.0f / kEdgeOutS) * dt;
     return a < target ? std::min(target, a + step) : std::max(target, a - step);
 }
+// The canopy awake (the menu open) and a side being picked, as the VRX Pro
+// moves them (hud/osd_frame.cpp): the picker's names fade in with the wake,
+// the picked blade lifts a little and the other sinks, and both come back to
+// rest when a side unfolds or the menu closes. Each value closes the gap to
+// its target by 1 - e^(-dt/tau) a frame. A lift of 1 is kLiftHalfHeights of
+// the frustum's half height: 3% of the screen's height.
+constexpr float kWakeTau = 0.09f, kLiftTau = 0.08f;
+constexpr float kLiftPicked = 1.0f, kLiftOther = -0.6f, kLiftHalfHeights = 0.06f;
+inline float pick_lift_target(bool picking, bool picked) {
+    return picking ? (picked ? kLiftPicked : kLiftOther) : 0.0f;
+}
+inline float ease_to(float v, float target, float tau, float dt) {
+    v += (target - v) * (1.0f - std::exp(-dt / tau));
+    return std::fabs(target - v) < 0.002f ? target : v;
+}
 // Red's breathing, as a factor on its alpha: t is any microsecond clock.
 inline float edge_pulse(uint64_t t_us) {
     return 0.65f + 0.35f * (0.5f + 0.5f * std::sin((float)(t_us % 10000000ULL) / 1e6f * 7.54f));

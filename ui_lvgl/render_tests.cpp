@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
                 now += 40000;
                 auto& t = model.backend.vrx;
                 t.stamp_us = now; t.connected = true; t.mcs = 1 + frame % 12;
+                if (!frame) model.assume_live_video(now);
                 t.cpu_temperature_x100 = (30 + frame) * 100;
                 t.voltage_mv = 11000 + frame * 100; t.frequency_raw = 5800;
                 t.status_frames = frame + 1;
@@ -111,13 +112,17 @@ int main(int argc, char** argv) {
             }
             // A high-rate MSP feed must not rebuild a large SERIAL snapshot at
             // every packet. Passive values are sampled; keys remain immediate.
+            // The counters show only with a link ("--" without one).
             model.menu_open = true; model.side = 1; model.tab = 7; model.stage = kestrel_ui::MenuStage::Browse;
+            model.backend.vrx.connected = true; model.backend.vrx.mcs = 5;
+            model.assume_live_video(now);
             for (int i = 0; i < 16; ++i) {
-                now += 20000; controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
+                now += 20000; model.backend.vrx.stamp_us = now; controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
             }
             const auto serial_warm = view.menu_snapshots();
             for (int i = 0; i < 50; ++i) {
-                now += 20000; model.backend.serial.stamp_us = now; ++model.backend.serial.frames; model.backend.serial.bytes += 34;
+                now += 20000; model.backend.vrx.stamp_us = now;
+                model.backend.serial.stamp_us = now; ++model.backend.serial.frames; model.backend.serial.bytes += 34;
                 controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
             }
             if (view.menu_snapshots() - serial_warm > 5 || view.menu_snapshots() == serial_warm)
@@ -200,7 +205,7 @@ int main(int argc, char** argv) {
                 model.backend.bf_grid.fill(0);view.update(now);lv_refr_now(display.lv_display());check_incremental();
                 if(display.pixels()!=empty) throw std::runtime_error("Betaflight clear left stale glyph pixels");
             }
-            model.dynamic=2;model.backend.vrx.connected=true;model.backend.vrx.mcs=5;
+            model.dynamic=2;model.backend.vrx.connected=true;model.backend.vrx.mcs=5;model.assume_live_video(now);
             for(int i=0;i<24;++i) {
                 now+=16667;model.backend.vrx.stamp_us=now;
                 model.backend.hud_dx=.04f*std::sin(i*.3f);model.backend.hud_dy=.02f*std::cos(i*.3f);model.backend.hud_bank=.03f*std::sin(i*.3f);
