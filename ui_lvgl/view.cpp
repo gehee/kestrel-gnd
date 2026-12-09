@@ -4,9 +4,11 @@
 #include "ui/hud_theme.hpp"
 #include "ui/channel_page.hpp"
 #include "ui/clock.hpp"
+#include "ui/text_wrap.hpp"
 #include "system/gnd/radio.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -18,6 +20,7 @@
 
 namespace kestrel_ui {
 namespace {
+constexpr float kListText = 20;   // a menu value's size, and a wrapped list's, at scale 1
 lv_color_t color(const float* rgb) { return lv_color_make(uint8_t(rgb[0] * 255), uint8_t(rgb[1] * 255), uint8_t(rgb[2] * 255)); }
 lv_opa_t opacity(float v) { return lv_opa_t(std::clamp(v * 255, 0.0f, 255.0f)); }
 int equal_prefix(const uint32_t* a,const uint32_t* b,int width) {
@@ -300,8 +303,8 @@ void View::prepare_menu_snapshot() {
                     std::tie(a.id,a.name,a.value,a.heading,a.disabled,a.editable,a.action)!=std::tie(b.id,b.name,b.value,b.heading,b.disabled,b.editable,b.action) ||
                     menu.pending(b.id)!=menu_cached_model_->pending(a.id);
                 if(changed) {
-                    const int top=reveal.y1+after.list_top+(i-after.start)*after.row_h;
-                    bands.push_back({reveal.x1,std::max(0,top-2),reveal.x2,std::min(height_-1,top+after.row_h+2)});
+                    const int top=reveal.y1+after.top(i);
+                    bands.push_back({reveal.x1,std::max(0,top-2),reveal.x2,std::min(height_-1,top+after.heights[i]+2)});
                 }
             }
             if(before.help_lines!=after.help_lines) bands.push_back({reveal.x1,
@@ -744,9 +747,31 @@ View::MenuLayout View::menu_layout(const Model& menu_model,int w,int h) const {
     }
     const float help_y = h - pad - 18 * 1.4f * u * help_lines.size();
     const float list_bottom = help_y - 20 * u;
-    const int visible = std::clamp(int((list_bottom - list_top - extra) / row_h), 3, 16);
-    const int start = std::clamp(menu_model.selected - (visible - 1) / 2, 0, std::max(0, int(rows.size()) - visible));
-    return {u,help_y,pad,row_h,list_top,extra,start,visible,rows,help_lines};
+    const int n = int(rows.size()), selected = menu_model.selected;
+    std::vector<int> heights(rows.size(), row_h);
+    std::vector<std::vector<std::string>> wrapped(rows.size());
+    const float list_size = kListText * u, line_h = list_size * 1.4f;
+    bool taller = false;
+    for (int i = 0; i < n; ++i) {
+        if (rows[i].heading || rows[i].id != "caps") continue;
+        wrapped[i] = wrap_list(rows[i].value, w - 2 * pad, [&](const std::string& t) { return text_.canvas_advance(t, list_size); });
+        heights[i] = std::max(row_h, int(std::ceil(line_h * wrapped[i].size() + row_h - line_h)));
+        taller = taller || heights[i] > row_h;
+    }
+    const int room = int(list_bottom - list_top - extra);
+    int visible = std::clamp(room / row_h, 3, 16);
+    int start = std::clamp(selected - (visible - 1) / 2, 0, std::max(0, n - visible));
+    if (taller) {
+        // Rows of their own heights: the selected one in, then as many as fit
+        // after it, then before it.
+        auto span = [&](int a, int b) { int t = 0; for (int r = a; r < b; ++r) t += heights[r]; return t; };
+        while (start < selected && span(start, selected + 1) > room) ++start;
+        int used = 0; visible = 0;
+        while (start + visible < n && visible < 16 && (used + heights[start + visible] <= room || start + visible <= selected))
+            used += heights[start + visible++];
+        while (start > 0 && start + visible >= n && visible < 16 && used + heights[start - 1] <= room) { --start; ++visible; used += heights[start]; }
+    }
+    return {u,help_y,pad,row_h,list_top,extra,start,visible,rows,help_lines,heights,wrapped};
 }
 void View::draw_menu(lv_layer_t* layer) {
     const auto& menu_model = menu_preview_ ? *menu_preview_ : model_;
@@ -806,7 +831,7 @@ void View::draw_menu(lv_layer_t* layer) {
     auto outside = [&](int top, int bottom) { return y + bottom + row_h < clip.y1 || y + top - row_h > clip.y2; };
     int ry = list_top;
     for (int i = start; i < std::min(int(rows.size()), start + visible); ++i) {
-        const int band = row_h + (i == menu_model.selected && editing ? extra : 0);
+        const int band = layout.heights[i] + (i == menu_model.selected && editing ? extra : 0);
         if (outside(ry, ry + band)) { ry += rows[i].heading ? row_h : band; continue; }
         if (rows[i].heading) {
             text_.canvas(layer, rows[i].name, pad, ry + row_h * 0.72f, 15 * u, false, th.quiet, 0.9f * content_alpha, x, y);
@@ -815,10 +840,19 @@ void View::draw_menu(lv_layer_t* layer) {
         }
         const bool selected = i == menu_model.selected;
         const bool expanded = selected && editing;
-        const int rh = row_h + (expanded ? extra : 0);
+        const int rh = layout.heights[i] + (expanded ? extra : 0);
         if (selected) {
             rect(layer, x + pad / 2, y + ry + 2, w - pad, rh - 4, lit, 0.95f * content_alpha);
             rect(layer, x + pad / 2, y + ry + 2, w - pad, rh - 4, th.accent, content_alpha, std::max(1, int(3 * u)));
+        }
+        if (!layout.wrapped[i].empty()) {
+            // A list (AIR UNIT > CAPABILITIES): its lines under its heading,
+            // at the values' size, as the VRX Pro draws it.
+            const float list_size = kListText * u, line_h = list_size * 1.4f;
+            for (size_t l = 0; l < layout.wrapped[i].size(); ++l)
+                text_.canvas(layer, layout.wrapped[i][l], pad, ry + (row_h - line_h) * 0.5f + line_h * l + line_h * 0.5f + list_size * 0.36f,
+                             list_size, false, th.text, content_alpha * (selected ? 1 : 0.82f), x, y);
+            ry += rh; continue;
         }
         const float baseline = ry + row_h * 0.5f + 23 * u * 0.36f;
         text_.canvas(layer, rows[i].name, pad, baseline, 23 * u, false, rows[i].disabled ? th.quiet : th.text, content_alpha * (selected || rows[i].disabled ? 1 : 0.82f), x, y);

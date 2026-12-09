@@ -136,6 +136,11 @@ private:
         int pad,row_h,list_top,extra,start,visible;
         std::vector<MenuRow> rows;
         std::vector<std::string> help_lines;
+        // Each row's height, and a list row's lines (AIR UNIT > CAPABILITIES,
+        // wrapped as on the VRX Pro): a row of them is as tall as they need.
+        std::vector<int> heights;
+        std::vector<std::vector<std::string>> wrapped;
+        int top(int i) const { int y = list_top; for (int r = start; r < i; ++r) y += heights[r]; return y; }
     };
     std::optional<MenuLayout> menu_cached_layout_;
     const MenuLayout* capture_layout_=nullptr;

@@ -3,6 +3,7 @@
 #include "ui/controller.hpp"
 #include "ui/hud_theme.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 int main(int argc, char** argv) {
@@ -131,6 +132,25 @@ int main(int argc, char** argv) {
             controller.key(kestrel_ui::Key::Down);
             now += 20000; controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
             if (view.menu_snapshots() == before_key) throw std::runtime_error("Serial snapshot throttling delayed a navigation key");
+            // AIR UNIT > CAPABILITIES: a long list wraps onto lines under its
+            // heading, as on the VRX Pro, and selecting it scrolls it into view
+            // (KESTREL_SHOT: the frame, to look at).
+            model.side = 1; model.tab = 6; model.stage = kestrel_ui::MenuStage::Browse;
+            model.backend.air_info = {{"model", "Ascent Lite"}, {"os", "fpvOS 2026.12"}, {"ver", "1.4.2"}, {"proto", "7"},
+                                      {"radio", "0.9"}, {"radiofw", "open8030"}, {"kernel", "4.9.84"}, {"sensor", "SC231AI"},
+                                      {"caps", "Radio Clock, Live TX Power, Auto Hop, IMU Samples, Tricks, Anti-Flicker, "
+                                               "Max Exposure, Camera Modes, Stream Recording, Analog Passthrough"}};
+            {
+                const auto rows = model.rows(now);
+                int caps = -1;
+                for (int i = 0; i < int(rows.size()); ++i) if (rows[i].id == "caps") caps = i;
+                if (caps < 0) throw std::runtime_error("AIR UNIT has no Capabilities row");
+                model.selected = caps;
+            }
+            for (int i = 0; i < 12; ++i) {
+                now += 20000; model.backend.vrx.stamp_us = now; controller.tick(now); view.update(now); lv_refr_now(display.lv_display());
+            }
+            if (const char* shot = std::getenv("KESTREL_SHOT")) display.dump(shot);
             // Exercise the actual right-wing gauge with RSSI-only telemetry.
             // Keep its source/label fixed so a pixel change proves that the
             // filled rung changed, rather than just the caption.

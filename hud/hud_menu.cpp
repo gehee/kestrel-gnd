@@ -11,6 +11,7 @@
 // Drawn the gallery's way, in screen pixels from the top left, y down
 // (osd_screen.cpp): one flat ground, a ring on what is selected.
 
+#include "ui/text_wrap.hpp"
 #include "hud/osd_detail.hpp"
 #include "hud/osd.hpp"
 #include "ui/hud_theme.hpp"
@@ -237,16 +238,8 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
         const bool on = (idx == sel);
         if (it.id == "caps") {                         // a list, wrapped where ", " allows
             const float lh = f_row * 1.4f, room = w - 2 * pad;
-            std::vector<std::string> lines(1);
-            const std::string text = it.value;
-            for (size_t p = 0; p < text.size();) {
-                size_t e = text.find(", ", p);
-                const std::string part = text.substr(p, e == std::string::npos ? std::string::npos : e + 1 - p);
-                p = e == std::string::npos ? text.size() : e + 2;
-                const std::string trial = lines.back().empty() ? part : lines.back() + " " + part;
-                if (!lines.back().empty() && px_text_w(trial.c_str(), f_row) > room) lines.push_back(part);
-                else lines.back() = trial;
-            }
+            const std::vector<std::string> lines = kestrel_ui::wrap_list(it.value, room,
+                [&](const std::string& t) { return px_text_w(t.c_str(), f_row); });
             const float rh = std::fmax(row_h, lh * (float)lines.size() + (row_h - lh));
             if (ry + rh > list_bottom + 6 * u) break;  // no room for all of it: stop above the help
             if (on) {
