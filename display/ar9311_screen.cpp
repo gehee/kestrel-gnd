@@ -261,6 +261,7 @@ class Ar9311Screen final : public PlaneScreen {
     std::array<Buffer, 3> ui_{};
     std::array<Slot, 3> slots_{};
     std::array<base::DamageRows, 3> ui_damage_;
+    unsigned ui_x_ = 0, ui_y_ = 0, ui_w_ = 0, ui_h_ = 0;   // place_ui(); 0 x 0: the whole screen
     bool first_overlay_ = true;
     std::vector<AscentMode> supported_modes_;
     Properties connector_, crtc_, primary_, overlay_;
@@ -869,9 +870,15 @@ class Ar9311Screen final : public PlaneScreen {
     void overlay(const uint32_t *argb, unsigned width, unsigned height) override {
         overlay_damage(argb, width, height, {{0, 0, int(width), int(height)}});
     }
+    bool place_ui(unsigned x, unsigned y, unsigned w, unsigned h) override {
+        if (!w || !h || x + w > unsigned(width_) || y + h > unsigned(height_) || !first_overlay_) return false;
+        ui_x_ = x; ui_y_ = y; ui_w_ = w; ui_h_ = h;
+        for (auto& dirty : ui_damage_) dirty = base::DamageRows(int(w), int(h));
+        return true;
+    }
     void overlay_damage(const uint32_t *argb, unsigned width, unsigned height,
                         const std::vector<base::Damage>& damage) override {
-        if (!argb || width != unsigned(width_) || height != unsigned(height_))
+        if (!argb || width != (ui_w_ ? ui_w_ : unsigned(width_)) || height != (ui_h_ ? ui_h_ : unsigned(height_)))
             throw std::invalid_argument("UI plane geometry");
         // This state belongs exclusively to the UI producer. Even a dropped
         // update must remain dirty in every buffer until its next upload.
@@ -906,7 +913,7 @@ class Ar9311Screen final : public PlaneScreen {
         for (unsigned row = 0; row < height; ++row) {
             const auto [left, right] = dirty.rows()[row];
             if (left < right)
-                memcpy(b.pixels + row * b.pitch + left * 4, argb + row * width + left, (right - left) * 4);
+                memcpy(b.pixels + (row + ui_y_) * b.pitch + (left + ui_x_) * 4, argb + row * width + left, (right - left) * 4);
         }
         dirty.clear();
         {

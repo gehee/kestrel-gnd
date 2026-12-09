@@ -12,6 +12,41 @@
 #include <stdexcept>
 
 namespace kestrel_ui {
+// An ARGB8888 picture box-filtered down to w x h (each output pixel the
+// premultiplied average of the source pixels it covers, in 1/256ths).
+std::vector<uint8_t> IdleScene::shrink(const std::vector<uint8_t>& in, int iw, int ih, int w, int h) {
+    std::vector<uint8_t> out(size_t(w) * h * 4);
+    std::vector<uint32_t> acc(size_t(w) * 4);
+    std::vector<uint32_t> weight(static_cast<size_t>(w));
+    // Horizontal spans: output column x takes source columns [x0, x1).
+    std::vector<int> x0(w + 1);
+    for (int x = 0; x <= w; ++x) x0[x] = int(int64_t(x) * iw / w);
+    for (int y = 0; y < h; ++y) {
+        std::fill(acc.begin(), acc.end(), 0u);
+        std::fill(weight.begin(), weight.end(), 0u);
+        const int y0 = int(int64_t(y) * ih / h), y1 = std::max(y0 + 1, int(int64_t(y + 1) * ih / h));
+        for (int sy = y0; sy < y1; ++sy) {
+            const uint8_t* row = in.data() + size_t(sy) * iw * 4;
+            for (int x = 0; x < w; ++x) {
+                const int a = x0[x], b = std::max(a + 1, x0[x + 1]);
+                for (int sx = a; sx < b; ++sx) {
+                    const uint8_t* p = row + size_t(sx) * 4;   // B G R A
+                    const uint32_t al = p[3];
+                    acc[x * 4] += p[0] * al; acc[x * 4 + 1] += p[1] * al; acc[x * 4 + 2] += p[2] * al;
+                    acc[x * 4 + 3] += al;
+                    ++weight[x];
+                }
+            }
+        }
+        uint8_t* o = out.data() + size_t(y) * w * 4;
+        for (int x = 0; x < w; ++x) {
+            const uint32_t al = acc[x * 4 + 3];
+            for (int c = 0; c < 3; ++c) o[x * 4 + c] = al ? uint8_t(acc[x * 4 + c] / al) : 0;
+            o[x * 4 + 3] = uint8_t(al / std::max(1u, weight[x]));
+        }
+    }
+    return out;
+}
 IdleScene::IdleScene(const std::string& assets, int w, int h)
     : path_(assets + "/idle-scenes.kui"), width_(w), height_(h),
       text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {}
@@ -34,10 +69,13 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
     auto word = [&](int offset) { return uint32_t(header[offset]) | uint32_t(header[offset + 1]) << 8 |
         uint32_t(header[offset + 2]) << 16 | uint32_t(header[offset + 3]) << 24; };
     if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIB", 4) ||
-        (word(4) != 1 && word(4) != 2) || word(8) != unsigned(width_) || word(12) != unsigned(height_) ||
-        width_ < 1 || width_ > 4096 || height_ < 1 || height_ > 2160 || !word(16) || word(16) > 64)
+        (word(4) != 1 && word(4) != 2) || word(8) < unsigned(width_) || word(12) < unsigned(height_) ||
+        word(8) > 4096 || word(12) > 2160 || width_ < 1 || height_ < 1 || !word(16) || word(16) > 64)
         throw std::runtime_error("Invalid static idle artwork: " + path_);
-    const uint64_t bytes = uint64_t(width_) * height_ * 4;
+    // Baked at the screen's size; a smaller view (Picture Size) takes it
+    // shrunk, once per theme.
+    const int baked_w = int(word(8)), baked_h = int(word(12));
+    const uint64_t bytes = uint64_t(baked_w) * baked_h * 4;
     const uint64_t length = 20 + word(16) * (32 + bytes);
     file.seekg(0, std::ios::end);
     if (file.tellg() != std::streamoff(length)) throw std::runtime_error("Invalid static idle artwork length: " + path_);
@@ -61,6 +99,7 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
                     off += n;
                 }
             }
+            if (baked_w != width_ || baked_h != height_) pixels_ = shrink(pixels_, baked_w, baked_h, width_, height_);
             image_.header.magic = LV_IMAGE_HEADER_MAGIC;
             image_.header.cf = LV_COLOR_FORMAT_ARGB8888;
             image_.header.w = width_; image_.header.h = height_; image_.header.stride = width_ * 4;

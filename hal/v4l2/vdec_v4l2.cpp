@@ -123,6 +123,19 @@ void queue(int fd, v4l2_buf_type type, unsigned index, size_t size, size_t used,
     checked(fd, VIDIOC_QBUF, &b, "queue buffer");
 }
 } // namespace
+VdecV4l2::Place VdecV4l2::place(unsigned w, unsigned h, int pct) {
+    if (pct >= 100 || pct < 50 || w < 64 || h < 64) return {0, 0, w, h};
+    Place p;
+    p.w = w * unsigned(pct) / 100 & ~15u;
+    p.h = h * unsigned(pct) / 100 & ~1u;
+    p.x = (w - p.w) / 2 & ~63u;
+    p.y = (h - p.h) / 2 & ~1u;
+    return p;
+}
+// The fpvOS wave5 controls (kernel patches 0037 and the scaler's).
+constexpr uint32_t cid_offset_y = V4L2_CID_CODEC_BASE | 0x1f01, cid_offset_cb = V4L2_CID_CODEC_BASE | 0x1f02,
+                   cid_offset_cr = V4L2_CID_CODEC_BASE | 0x1f03, cid_scale_w = V4L2_CID_CODEC_BASE | 0x1f04,
+                   cid_scale_h = V4L2_CID_CODEC_BASE | 0x1f05;
 VdecV4l2::VdecV4l2(VideoCodec codec, std::string device, std::shared_ptr<hal::FrameSink> sink,
                    std::atomic<bool> *stop, bool offline)
     : offline_(offline), codec_(codec), device_(std::move(device)), sink_(std::move(sink)), stop_(stop),
@@ -394,10 +407,42 @@ void VdecV4l2::decode() {
                 checked(dev.fd, VIDIOC_G_CTRL, &c, "capture buffer minimum");
                 if (c.value < 1 || c.value > int(max_buffers) - 3)
                     throw std::runtime_error("capture pool too large");
+                // Picture Size: the decoder's scaler writes the picture
+                // smaller, centred; the rest of each buffer stays black.
+                const Place at = place(width, height, picture_scale_.load());
+                const bool scaled = at.w != width && !left && !top;
+                if (scaled) {
+                    const uint32_t chroma = stride * coded_height, row = (at.y / 2) * (stride / 2) + at.x / 2;
+                    const std::pair<uint32_t, int32_t> set[] = {
+                        {cid_scale_w, int32_t(at.w)}, {cid_scale_h, int32_t(at.h)},
+                        {cid_offset_y, int32_t(at.y * stride + at.x)}, {cid_offset_cb, int32_t(chroma + row)},
+                        {cid_offset_cr, int32_t(chroma * 5 / 4 + row)}};
+                    bool ok = true;
+                    for (const auto& s : set) {
+                        v4l2_control k{};
+                        k.id = s.first; k.value = s.second;
+                        if (ioctl_retry(dev.fd, VIDIOC_S_CTRL, &k) < 0) { ok = false; break; }
+                    }
+                    if (!ok) {
+                        // An older kernel: the picture at full size.
+                        for (uint32_t id : {cid_scale_w, cid_scale_h, cid_offset_cb}) {
+                            v4l2_control k{}; k.id = id; ioctl_retry(dev.fd, VIDIOC_S_CTRL, &k);
+                        }
+                        fprintf(stderr, "v4l2: no decoder scaler (%s); Picture Size needs newer fpvOS\n", strerror(errno));
+                    } else
+                        printf("v4l2: picture %ux%u at %u,%u (Picture Size %d%%)\n", at.w, at.h, at.x, at.y,
+                               picture_scale_.load());
+                }
                 ncap = allocate(dev.fd, capture_type, c.value + (offline_ ? 1 : 3), cap);
                 for (unsigned i = 0; i < ncap; ++i) {
                     if (cap[i]->size < size_t(stride) * coded_height * 3 / 2)
                         throw std::runtime_error("short capture allocation");
+                    if (scaled) {
+                        // Black (BT.601 video range), once: the decoder never writes the border.
+                        auto* px = static_cast<uint8_t*>(cap[i]->ptr);
+                        memset(px, 16, size_t(stride) * coded_height);
+                        memset(px + size_t(stride) * coded_height, 128, size_t(stride) * coded_height / 2);
+                    }
                     queue(dev.fd, capture_type, i, cap[i]->size, 0);
                 }
                 auto t = capture_type;

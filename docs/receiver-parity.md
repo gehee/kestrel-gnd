@@ -65,8 +65,8 @@ Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
 | Gallery | *strip* | *grid, export/delete* | same | same | Design |
 | Video decode | *slice by slice, early tops* | *whole frame* | same | same | Not checked whether the AR9311 could do slices |
 | Refresh Sync | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 display controller can |
-| Picture Size | ✓ | ✗ | ✗ | ✗ | AR9311 display driver doesn't scale yet (software) |
-| Zoom into the picture | ✓ | *≈30 fps* | *≈30 fps* | *≈30 fps* | Shared rules; no lock screen before it on any receiver (e46c5d62). The AR9311 zooms its artwork in software (about 32 ms frames on the SteadyDigital, the first two 50–60 ms) |
+| Picture Size | ✓ | ✓ | ✓ | ✓ | AR9311: the Wave521C decoder's own scaler writes the picture smaller, centred in a black buffer (fpvOS kernel patch 0048, on next), and the UI is drawn at its size over it; a change restarts the session. Needs an fpvOS image with 0048 (an older one shows full-size video under the smaller UI). No measurable CPU cost; seen on the SteadyDigital at 80% |
+| Idle-to-video transition (450 ms) | ✓ | *≈30 fps animation* | same | same | Shared rules; no lock screen before it on any receiver (e46c5d62). The AR9311 zooms its idle artwork in software (about 32 ms frames on the SteadyDigital, the first two 50–60 ms). Only the transition: live video runs at its full rate on every receiver |
 | Background video | ✓ | ✗ | ✗ | ✗ | Probably hardware: no GPU, memory bandwidth limits |
 | Screen recording | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 has an encoder |
 | WiFi phone view | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 boards have WiFi |
@@ -127,3 +127,5 @@ Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
   - the Betaflight OSD at 720p (1 px shadow);
   - a theme change recolouring the OSD;
   - BOUND and ALREADY LINKED while linked.
+  - Picture Size other than 80%, at 720p, and with ARENA (its panels bake at the smaller size, as the canopy's wings do);
+  - ARENA FULL's CPU (video stopped during its measurement).

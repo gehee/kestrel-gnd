@@ -25,6 +25,7 @@ private:
         lv_image_dsc_t image{};
         int x = 0, y = 0;
         void load(const std::string& path, int width, int height);
+        static bool fits(const std::string& path, int width, int height);
         void bake(int width, int height, bool left, float s);
         void describe(int width, int height);
     } assets_[2];

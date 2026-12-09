@@ -3,7 +3,9 @@
 #include "hal/v4l2/vdec_v4l2.hpp"
 namespace platform {
 std::shared_ptr<Vdec> make_software_decoder(const SoftwareSetup& config,VideoCodec codec,std::shared_ptr<hal::FrameSink> sink,std::atomic<bool>* stop) {
-    return std::make_shared<VdecV4l2>(codec,config.decoder_device,std::move(sink),stop);
+    auto decoder=std::make_shared<VdecV4l2>(codec,config.decoder_device,std::move(sink),stop);
+    decoder->set_picture_scale(config.picture_scale);
+    return decoder;
 }
 SoftwareReceiver make_software_receiver(const SoftwareSetup &config, VideoCodec codec, std::atomic<bool> *stop) {
     SoftwareReceiver r;

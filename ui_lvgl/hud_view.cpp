@@ -24,6 +24,11 @@ void HudView::Asset::load(const std::string& path, int width, int height) {
         throw std::runtime_error("Invalid HUD asset length");
     describe(int(w), int(h));
 }
+bool HudView::Asset::fits(const std::string& path, int width, int height) {
+    std::ifstream in(path, std::ios::binary); uint8_t header[12]{};
+    if (!in.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIA", 4)) return true;   // load() says why
+    return le32(header + 4) == uint32_t(width) && le32(header + 8) == uint32_t(height);
+}
 void HudView::Asset::bake(int width, int height, bool left, float s) {
     auto m = bake_wedge(width, height, left, s);
     if (m.alpha.empty()) throw std::runtime_error("HUD ground off screen");
@@ -51,8 +56,10 @@ HudView::HudView(int w, int h, const std::string& assets, int scale, bool arena)
         layout_ = {uint32_t(w), uint32_t(h), {g.region(true), g.region(false), status}};
     } else {
         // The build bakes the 1.0x ground; any other scale bakes its own, once.
-        if (scale_ == 1) { assets_[0].load(assets + "/canopy-left.kui", w, h); assets_[1].load(assets + "/canopy-right.kui", w, h); }
-        else { assets_[0].bake(w, h, true, scale_); assets_[1].bake(w, h, false, scale_); }
+        // So does a view smaller than the screen the build baked for (Picture Size).
+        if (scale_ == 1 && Asset::fits(assets + "/canopy-left.kui", w, h)) {
+            assets_[0].load(assets + "/canopy-left.kui", w, h); assets_[1].load(assets + "/canopy-right.kui", w, h);
+        } else { assets_[0].bake(w, h, true, scale_); assets_[1].bake(w, h, false, scale_); }
         layout_ = {uint32_t(w), uint32_t(h), {
             canopy_wing_region(w, h, true, scale_), canopy_wing_region(w, h, false, scale_), status}};
     }
