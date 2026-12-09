@@ -94,9 +94,7 @@ private:
     float menu_progress_ = 0;
     // Where the picker labels were painted, per side (x1 > x2: not yet known).
     std::array<lv_area_t,2> picker_text_{{{1,1,0,0},{1,1,0,0}}};
-    // No dimmer here: these receivers cannot repaint the whole screen 60
-    // times a second, and a dimmer over the video costs one such frame each
-    // time it appears or changes. While the blade moves, nothing is drawn
+    // While the blade moves, nothing is drawn
     // below its ground in most of it (no artwork, OSD or HUD region): there
     // the ground is stored, without reading the screen.
     std::array<lv_area_t,2> solid_{};

@@ -106,10 +106,6 @@ struct Board {
     SupplyAdc   supply;         // battery / input voltage
     Temperature temperature;    // the SoC's (platform/temperature.hpp)
     Radio       radio;
-    // The built-in panel's Linux backlight, its class directory (brightness,
-    // max_brightness). Empty for a box on HDMI, whose brightness is the
-    // monitor's own (platform/backlight.hpp).
-    const char *backlight;
     // The supply where the kernel gives it (platform/supply.hpp reads these,
     // in order, when `supply` above has no ADC path), and the beeper
     // (platform/pwm_beeper.hpp). One runtime serves every unit of a family:

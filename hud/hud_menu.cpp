@@ -304,8 +304,8 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
     if (start + visible < n) arrow(x + w * 0.5f, list_bottom + 6 * u, false);
 }
 
-// The canopy awake, drawn over the HUD: a light dimming, the two blades'
-// names while one is being picked, a blade unfolded into its settings, the
+// The canopy awake, drawn over the HUD: the two blades' names while one is
+// being picked, a blade unfolded into its settings, the
 // right blade unfolded into the channel band. fh is the frustum's half height.
 void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
     const float fh = geo.frustum_h;
@@ -336,11 +336,8 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
     const float open_any = std::max(ui_open_[0], ui_open_[1]);
 
     px_begin(W, H, px + pw * 0.5f, py + ph * 0.5f, 1.0f, 1.0f);
-    // The picture stays the thing to look at: dimmed only a little.
-    px_fill(px, py, pw, ph, T.ground, ui_wake_ * 0.10f + open_any * 0.06f);
-
     // Picking: each blade's name over it, slanted and in depth with it
-    // (draw_canopy_pick), between the dimming and anything unfolding.
+    // (draw_canopy_pick), under anything unfolding.
     const float pick = ui_wake_ * (1.0f - open_any) * (1.0f - ui_band_);
     if (pick > 0.003f) {
         px_flush();

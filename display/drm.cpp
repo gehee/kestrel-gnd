@@ -1278,26 +1278,3 @@ void DrmDevice::cond_signal() {
 	ret = pthread_mutex_unlock(&video_mutex);
 	assert(!ret);	
 }
-bool DrmDevice::set_display_property(const char* name, uint64_t value) {
-    if (!output_list) return false;
-    uint32_t conn_id = output_list->connector.id;
-    if (!conn_id) return false;
-
-    drmModeObjectProperties *props =
-        drmModeObjectGetProperties(drm_fd, conn_id, DRM_MODE_OBJECT_CONNECTOR);
-    if (!props) return false;
-    uint32_t prop_id = 0;
-    for (uint32_t i = 0; i < props->count_props && !prop_id; i++) {
-        drmModePropertyRes *p = drmModeGetProperty(drm_fd, props->props[i]);
-        if (!p) continue;
-        if (!strcmp(p->name, name)) prop_id = p->prop_id;
-        drmModeFreeProperty(p);
-    }
-    drmModeFreeObjectProperties(props);
-    if (!prop_id) return false;
-
-    int ret = drmModeObjectSetProperty(drm_fd, conn_id, DRM_MODE_OBJECT_CONNECTOR,
-                                       prop_id, value);
-    if (ret) printf("drm: set %s=%llu failed (%d)\n", name, (unsigned long long)value, ret);
-    return ret == 0;
-}

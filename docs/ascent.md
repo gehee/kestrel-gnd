@@ -225,10 +225,10 @@ and background. Render tests also compare incremental frames against full redraw
 during opening and closing, and check that passive counters refresh at a bounded
 rate while navigation remains immediate.
 
-The menu blade unfolds and folds in 0.24 s. Unlike the VRX Pro, these
-receivers draw no dimmer behind the open menu: a dimmer that appears or changes
-level repaints all 1920x1080 pixels, which these receivers cannot blend in one
-60 Hz frame (40 to 60 ms on the SteadyDigital). A moving frame repaints only the
+The menu blade unfolds and folds in 0.24 s, with no dimmer behind it (on any
+receiver): a dimmer that appears or changes level repaints all 1920x1080
+pixels, which these receivers cannot blend in one 60 Hz frame (40 to 60 ms on
+the SteadyDigital). A moving frame repaints only the
 blade's old and new bounds and the fading picker labels. Where nothing is drawn
 below the moving blade (no artwork, Betaflight OSD or HUD region), its ground is
 stored without reading the screen.

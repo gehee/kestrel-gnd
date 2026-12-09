@@ -78,8 +78,6 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     // of one setting, silently disagreeing.
     dvr_screen = settings_.get(dvr::setting::dvr_screen);
     dvr_dir_ = settings_.get(dvr::setting::dvr_dir);
-    brightness_ = settings_.get(hud::setting::brightness);
-    if (dev) dev->set_display_property("brightness", brightness_);
     show_all_adapters = true;
     bg_video_enabled = settings_.get(hud::setting::bg_video_enabled);
     no_signal_ = settings_.get(base::setting::no_signal);

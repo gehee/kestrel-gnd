@@ -90,13 +90,13 @@ int main() {
         check(hud_choice(arena, "hud", ar) == 1, "ARENA where there is none: the HUD on");
         // DISPLAY: the VRX Pro's rows as its menu had them, the AR9311s' as theirs.
         DisplayCaps vrx_screen{true, true, true};
-        check(names(display_rows(p, vrx_screen)) == "Theme, Background Video, Picture Size, UI Scaling, Brightness, "
+        check(names(display_rows(p, vrx_screen)) == "Theme, Background Video, Picture Size, UI Scaling, "
                                                     "No Signal, ADVANCED, Screen Mode, Refresh Sync, Sync Margin, Frame Mode",
               "The VRX Pro's DISPLAY tab, in its order");
         vrx_screen.sync_margin = false;
         check(!find(display_rows(p, vrx_screen), "sync_margin"), "Sync Margin only with Refresh Sync on");
         const auto screen = display_rows(p, DisplayCaps{});
-        check(names(screen) == "Theme, Background Video, Picture Size, UI Scaling, Brightness, ADVANCED, Screen Mode, Frame Mode",
+        check(names(screen) == "Theme, Background Video, Picture Size, UI Scaling, ADVANCED, Screen Mode, Frame Mode",
               "The AR9311s' DISPLAY tab, in its order");
         check(find(screen, "ADVANCED")->heading && find(screen, "screen_mode")->external, "A heading, and the screen's own rows");
         check(find(screen, "ui_scale")->value == "1.0x" && find(screen, "ui_scale")->options.size() == 16, "UI Scaling 0.5x .. 2.0x");

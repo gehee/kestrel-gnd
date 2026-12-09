@@ -170,8 +170,8 @@ int main(int argc, char** argv) {
         controller.key(Key::Enter); controller.key(Key::Down); check(model.theme == 2, "Theme preview");
         model.tab = 2; controller.key(Key::Enter);
         check(model.theme == 1 && model.stage == MenuStage::Browse, "Changing rows during editing cancels; it cannot activate another action");
-        model.tab = 3; model.selected = 4; controller.key(Key::Down);
-        check(model.selected == 6, "Navigation skips the ADVANCED group heading");
+        model.tab = 3; model.selected = 3; controller.key(Key::Down);
+        check(model.selected == 5, "Navigation skips the ADVANCED group heading");
         model.selected = 1; controller.key(Key::Enter);
         check(model.stage == MenuStage::Browse, "Unavailable controls cannot start editing");
         model.tab = 2; model.selected = 0; controller.key(Key::Enter); controller.key(Key::Up); controller.key(Key::Enter);
@@ -499,30 +499,6 @@ int main(int argc, char** argv) {
             check(m.focus_row("screen_mode",now) && m.side==0 && m.rows(now)[m.selected].id=="screen_mode",
                   "Focus finds the Screen Mode row wherever it is");
             check(!m.focus_row("no such row",now),"Focus on a missing row fails");
-        }
-        {
-            // DISPLAY > Brightness: the monitor's (read-only) unless the platform
-            // publishes a backlight control, then its levels, applied on OK.
-            Model m; Controller c(m); const uint64_t now=10000000;
-            auto brightness_row=[&]{ check(m.focus_row("brightness",now),"Brightness row present"); return m.rows(now)[m.selected]; };
-            auto row=brightness_row();
-            check(row.value=="MONITOR" && !row.editable && !row.action,"HDMI: Brightness is the monitor's, read-only");
-            auto& control=m.backend.controls["brightness"];
-            control.known=true; control.enabled=true; control.value=50; control.text="50%";
-            for(int p=10;p<=100;p+=10) control.choices.push_back({p,std::to_string(p)+"%"});
-            row=brightness_row();
-            check(row.editable && row.value=="50%" && row.options.size()==10 && row.options.front()=="10%","Backlight: Brightness editable, at its level");
-            std::string asked; int applied=-1;
-            c.apply_receiver=[&](const std::string& id,int value){asked=id;applied=value;return std::string("Brightness 60%");};
-            c.key(Key::Menu); m.focus_row("brightness",now); m.stage=MenuStage::Browse;
-            c.key(Key::Enter); c.key(Key::Down);
-            check(m.rows(now)[m.selected].value=="60%" && asked.empty(),"A step previews the next level, nothing written yet");
-            c.key(Key::Enter);
-            check(asked=="brightness" && applied==60 && m.feedback=="Brightness 60%","OK applies the level as a percent");
-            control.choices.resize(1);
-            check(!brightness_row().editable,"A single level is not a choice");
-            control.enabled=false;
-            check(brightness_row().disabled,"A backlight that failed is shown disabled");
         }
         {
             Model m; Controller c(m); auto& b=m.backend;

@@ -9,8 +9,7 @@ namespace hud::setting {
 // How far up the air unit's camera is tilted on the airframe, degrees: found
 // at each arming, saved for the next flight.
 inline constexpr Setting<int> imu_cam_tilt_deg{"imu_cam_tilt_deg", 0};
-// DISPLAY > Brightness, Picture Scale (percent); UI Scale is the UI's (ui/settings.hpp).
-inline constexpr Setting<int> brightness{"brightness", 50};
+// DISPLAY > Picture Scale (percent); UI Scale is the UI's (ui/settings.hpp).
 inline constexpr Setting<int> picture_scale{"picture_scale", 100};
 // The menu's background clip, the canopy's antialiased edges, 4x MSAA.
 inline constexpr Setting<bool> bg_video_enabled{"bg_video_enabled", true};

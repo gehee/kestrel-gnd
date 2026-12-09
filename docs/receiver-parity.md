@@ -71,10 +71,8 @@ Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
 | Screen recording | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 has an encoder |
 | WiFi phone view | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 boards have WiFi |
 | Screen modes | *many, VRR, Auto* | *1080p50/60, 720p50–120* | same | *fixed panel (Nano VRX: HDMI)* | Fixed panel is hardware; more modes is driver work |
-| Brightness | *HDMI picture control* | ✗ | ✗ | *VR04 HD only* | Hardware |
 | Analog receiver | ✓ | ✗ | ✗ | ✗ | Hardware |
 | Beeper, supply reading | ✓ | ✓ | ✗ | ✓ | Hardware |
-| Dimmer behind the open menu | ✓ | ✗ | ✗ | ✗ | Speed: it repainted the whole screen each time it appeared or changed level |
 
 ## Checked on hardware
 
