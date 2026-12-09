@@ -27,6 +27,8 @@ public:
     float ui_scale() const { return ui_scale_; }
     // The picker labels' band, at the scale: they sit over the blades.
     lv_area_t picker_band() const;
+    // How far the idle wordmark and "Ready" are moved across, in pixels.
+    int title_dx() const { return title_dx_; }
 private:
     const Controller& controller_;
     const Model& model_;
@@ -92,6 +94,10 @@ private:
     int active_menu_side_ = 0;
     bool old_menu_ = false;
     float menu_progress_ = 0;
+    // The wordmark and "Ready" aside while a blade is unfolded (0..1, linear),
+    // toward the side away from it; title_dx_ is the move in pixels.
+    float title_open_ = 0;
+    int title_side_ = 0, title_dx_ = 0;
     // Where the picker labels were painted, per side (x1 > x2: not yet known).
     std::array<lv_area_t,2> picker_text_{{{1,1,0,0},{1,1,0,0}}};
     // While the blade moves, nothing is drawn

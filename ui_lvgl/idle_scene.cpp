@@ -49,7 +49,75 @@ std::vector<uint8_t> IdleScene::shrink(const std::vector<uint8_t>& in, int iw, i
 }
 IdleScene::IdleScene(const std::string& assets, int w, int h)
     : path_(assets + "/idle-scenes.kui"), width_(w), height_(h),
-      text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {}
+      text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) { load_title(assets + "/idle-title.kui"); }
+void IdleScene::load_title(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return;   // Older or minimal assets: the wordmark stays put.
+    uint8_t header[44]{};
+    auto word = [&](int offset) { return int(uint32_t(header[offset]) | uint32_t(header[offset + 1]) << 8 |
+        uint32_t(header[offset + 2]) << 16 | uint32_t(header[offset + 3]) << 24); };
+    Title t;
+    if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIT", 4) || word(4) != 1 ||
+        word(8) != width_ || word(12) != height_)
+        throw std::runtime_error("Invalid idle title: " + path);
+    t.x = word(16); t.y = word(20); t.w = word(24); t.h = word(28); t.sx = word(32); t.sw = word(36); t.shift = word(40);
+    if (t.w < 1 || t.h < 1 || t.x < 0 || t.y < 0 || t.x + t.w > width_ || t.y + t.h > height_ || t.sx < 0 ||
+        t.sx > t.x || t.sx + t.sw > width_ || t.sx + t.sw < t.x + t.w || t.shift < 0 || t.shift > width_)
+        throw std::runtime_error("Invalid idle title geometry: " + path);
+    t.plain.resize(size_t(t.sw) * t.h);
+    std::vector<uint8_t> bytes(t.plain.size() * 4);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size())))
+        throw std::runtime_error("Truncated idle title: " + path);
+    for (size_t i = 0; i < t.plain.size(); ++i)
+        t.plain[i] = uint32_t(bytes[i * 4]) | uint32_t(bytes[i * 4 + 1]) << 8 | uint32_t(bytes[i * 4 + 2]) << 16 | uint32_t(bytes[i * 4 + 3]) << 24;
+    for (auto& layer : t.layers) {
+        layer.resize(size_t(t.w) * t.h);
+        if (!file.read(reinterpret_cast<char*>(layer.data()), std::streamsize(layer.size())))
+            throw std::runtime_error("Truncated idle title: " + path);
+    }
+    title_ = std::move(t);
+}
+void IdleScene::colour_title(const HudTheme& theme) {
+    // As the bake draws them (ui_idle_bake: wordmark_layer), each layer over
+    // the last in its own colour, kept premultiplied to go over the background.
+    static const float shadow1[] = {0, 0, .05f}, shadow2[] = {0, 0, .03f};
+    const float* colours[] = {shadow1, shadow2, theme.text, theme.accent};
+    title_.sprite.assign(size_t(title_.w) * title_.h, 0);
+    for (int l = 0; l < 4; ++l) {
+        const uint32_t rgb[3] = {uint32_t(colours[l][0] * 255), uint32_t(colours[l][1] * 255), uint32_t(colours[l][2] * 255)};
+        const auto& mask = title_.layers[size_t(l)];
+        for (size_t i = 0; i < title_.sprite.size(); ++i) {
+            const uint32_t a = mask[i]; if (!a) continue;
+            const uint32_t d = title_.sprite[i], keep = 255 - a;
+            auto mix = [&](uint32_t src, int shift) { return (src * a + ((d >> shift) & 255) * keep + 127) / 255; };
+            title_.sprite[i] = mix(255, 24) << 24 | mix(rgb[0], 16) << 16 | mix(rgb[1], 8) << 8 | mix(rgb[2], 0);
+        }
+    }
+}
+bool IdleScene::set_title_dx(int dx, lv_area_t* dirty) {
+    dx = std::clamp(dx, -title_.shift, title_.shift);
+    if (dx == title_dx_ || pixels_.empty() || title_.sprite.empty()) return false;
+    auto* pixels = reinterpret_cast<uint32_t*>(pixels_.data());
+    const int x0 = title_.x + dx;
+    const int from = std::max(x0, title_.sx), to = std::min(x0 + title_.w, title_.sx + title_.sw);
+    for (int row = 0; row < title_.h; ++row) {
+        uint32_t* out = pixels + size_t(title_.y + row) * width_ + title_.sx;
+        const uint32_t* plain = title_.plain.data() + size_t(row) * title_.sw;
+        std::memcpy(out, plain, size_t(title_.sw) * 4);
+        const uint32_t* sprite = title_.sprite.data() + size_t(row) * title_.w;
+        for (int x = from; x < to; ++x) {
+            const uint32_t s = sprite[x - x0]; if (!s) continue;
+            const uint32_t keep = 255 - (s >> 24), b = out[x - title_.sx];
+            auto ch = [&](int shift) { return ((s >> shift) & 255) + ((((b >> shift) & 255) * keep + 127) / 255); };
+            out[x - title_.sx] = 0xFF000000u | std::min(255u, ch(16)) << 16 | std::min(255u, ch(8)) << 8 | std::min(255u, ch(0));
+        }
+    }
+    const int old_x = title_.x + title_dx_;
+    *dirty = {std::min(old_x, x0), title_.y, std::max(old_x, x0) + title_.w - 1, title_.y + title_.h - 1};
+    title_dx_ = dx;
+    lv_image_cache_drop(&image_);
+    return true;
+}
 IdleScene::~IdleScene() { drop_image(); }
 void IdleScene::drop_image() {
     lv_image_cache_drop(&image_); lv_image_header_cache_drop(&image_);
@@ -105,6 +173,9 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
             image_.header.w = width_; image_.header.h = height_; image_.header.stride = width_ * 4;
             image_.data_size = pixels_.size(); image_.data = pixels_.data();
             loaded_theme_ = theme;
+            // The artwork has the word centred again; set_title_dx moves it.
+            title_dx_ = 0;
+            if (!title_.layers[0].empty()) colour_title(hud_theme_at(model.theme));
             return true;
         }
         file.seekg(bytes, std::ios::cur);

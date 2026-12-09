@@ -268,6 +268,28 @@ int main(int argc, char** argv) {
                 if(band.y1<0 || band.y2>=1080 || band.y2-band.y1<int(40*scale/10.0f))
                     throw std::runtime_error("Picker labels' band is off screen or collapsed");
             }
+            // An unfolded blade moves the wordmark and "Ready" aside, toward
+            // the other side (the VRX Pro's draw_idle_title), and back after.
+            // From the idle screen at rest, at 1.0x.
+            model.ui_scale=10;model.menu_open=false;model.stage=kestrel_ui::MenuStage::Pick;
+            for(int i=0;i<60;++i) {now+=16667;view.update(now);lv_refr_now(display.lv_display());}
+            const auto idle_before=display.pixels();
+            for(int side:{0,1}) {
+                model.menu_open=true;model.side=side;model.tab=side?7:3;model.stage=kestrel_ui::MenuStage::Browse;++model.menu_version;
+                for(int i=0;i<40;++i) {now+=16667;view.update(now);lv_refr_now(display.lv_display());}
+                std::printf("wordmark moved %d px with the %s blade\n",view.title_dx(),side?"right":"left");
+                if(view.title_dx()!=(side?-326:326)) throw std::runtime_error("An unfolded blade did not move the wordmark aside");
+                model.menu_open=false;model.stage=kestrel_ui::MenuStage::Pick;
+                for(int i=0;i<40;++i) {now+=16667;view.update(now);lv_refr_now(display.lv_display());}
+                if(view.title_dx()!=0) throw std::runtime_error("The wordmark did not come back when the blade folded");
+                const auto after=display.pixels();
+                // The wordmark's band only: the screen-edge glow fades on its own clock.
+                int worst=0;
+                for(size_t i=380*1920;i<600*1920;++i) for(int s:{0,8,16})
+                    worst=std::max(worst,std::abs(int((after[i]>>s)&255)-int((idle_before[i]>>s)&255)));
+                if(worst>3) { std::printf("the wordmark's band differs by %d after it came back\n",worst);
+                    throw std::runtime_error("The idle picture was not the same once the wordmark came back"); }
+            }
             model.ui_scale=10;view.update(now);lv_refr_now(display.lv_display());check_incremental();
             // UI Scaling also changes the open menu's typography and spacing.
             // Measure the selected row, rather than merely checking for any

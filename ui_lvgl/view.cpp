@@ -584,14 +584,14 @@ void View::draw_status(lv_layer_t* layer) {
     if (bind.head.empty()) {
         const IdleReady r = idle_ready();
         const std::string lead = std::string(r.lead) + " ";
-        const float lw = text_.canvas_advance(lead, px), x = (width_ - lw - text_.canvas_advance(r.word, px)) / 2;
+        const float lw = text_.canvas_advance(lead, px), x = (width_ - lw - text_.canvas_advance(r.word, px)) / 2 + title_dx_;
         shadowed(lead, x, baseline, px, theme.text, 1);
         shadowed(r.word, x + lw, baseline, px, theme.accent, 1);
         return;
     }
-    shadowed(bind.head, (width_ - text_.canvas_advance(bind.head, px)) / 2, baseline, px, theme.accent, 1);
+    shadowed(bind.head, (width_ - text_.canvas_advance(bind.head, px)) / 2 + title_dx_, baseline, px, theme.accent, 1);
     const float cpx = px * 0.52f, cby = baseline + px * 0.62f;
-    shadowed(bind.sub, (width_ - text_.canvas_advance(bind.sub, cpx)) / 2, cby, cpx, theme.quiet, 0.9f);
+    shadowed(bind.sub, (width_ - text_.canvas_advance(bind.sub, cpx)) / 2 + title_dx_, cby, cpx, theme.quiet, 0.9f);
 }
 void View::draw_gallery(lv_layer_t* layer) {
     // As the VRX Pro's gallery: its words and controls follow UI Scaling (uw),
@@ -895,6 +895,8 @@ void View::update(uint64_t now) {
     menu_damage_applied_=false; frame_layout_.reset();
     apply_scale();
     text_.begin_frame(); const bool idle_reloaded = idle_.prepare(model_, now);
+    // A reloaded artwork has the wordmark centred: put it back where it was.
+    if (idle_reloaded && title_dx_) { lv_area_t dirty; idle_.set_title_dx(title_dx_, &dirty); }
     now_ = now;
     const bool gallery=model_.scene==SceneMode::GalleryBrowse ||
         (model_.scene==SceneMode::GalleryPlayback && model_.playback_controls_visible);
@@ -1032,7 +1034,23 @@ void View::update(uint64_t now) {
     const float next = model_.hud_visible() ? menu_progress_ + std::clamp(target - menu_progress_, -dt / 0.24f, dt / 0.24f) : 0;
     const bool moving = next != menu_progress_;
     const bool wing_visibility_changed = (menu_progress_ == 0) != (next == 0);
-    animating_ = moving || pick_moving || model_.visual.animating || edge_fade_ != edge_target || (edge_fade_ > 0 && edge_level_ == 2);
+    // The wordmark and "Ready" move into the part of the picture an unfolded
+    // blade leaves free, as on the VRX Pro (draw_idle_title: 0.34 of the
+    // half-width, eased), and back as it folds. Not for the channel page or
+    // the trick library, which are not a blade up one side.
+    const bool title_aside = unfolded && !model_.channel_open && !model_.library_open;
+    if (title_aside) title_side_ = model_.side;
+    title_open_ = std::clamp(title_open_ + std::clamp((title_aside ? 1.0f : 0.0f) - title_open_, -dt / 0.24f, dt / 0.24f), 0.0f, 1.0f);
+    const float title_ease = title_open_ * title_open_ * (3 - 2 * title_open_);
+    const int title_dx = int(std::lround((title_side_ == 0 ? 1 : -1) * title_ease * 0.17f * width_));
+    const bool title_moving = title_dx != title_dx_;
+    if (title_moving) {
+        lv_area_t dirty;
+        if (idle_.set_title_dx(title_dx, &dirty)) lv_obj_invalidate_area(idle_object_, &dirty);
+        title_dx_ = title_dx;
+        lv_obj_invalidate(status_);
+    }
+    animating_ = moving || pick_moving || title_moving || model_.visual.animating || edge_fade_ != edge_target || (edge_fade_ > 0 && edge_level_ == 2);
     menu_progress_ = next;
     if (unfolded) active_menu_side_ = model_.side;
     const bool right_side = active_menu_side_ != 0;

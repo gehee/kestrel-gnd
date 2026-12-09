@@ -27,7 +27,7 @@ def main():
         shutil.copyfile(a.output/'menu-fonts/canopy-font-OFL.txt', profile/'canopy-font-OFL.txt')
         subprocess.run([str(a.wedge_tool), str(w), str(h), str(profile)], check=True)
         subprocess.run([str(a.idle_tool), str(a.font), str(a.background), str(w), str(h),
-                        str(profile/'idle-scenes.kui')], check=True)
+                        str(profile/'idle-scenes.kui'), str(profile/'idle-title.kui')], check=True)
         subprocess.run([str(a.bf_tool), str(a.font), str(profile/'betaflight.kui'), str(h)], check=True)
     (a.output/'profiles.stamp').write_text('1280x720\n1920x1080\n')
 

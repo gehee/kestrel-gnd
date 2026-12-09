@@ -53,7 +53,7 @@ def main():
             if not source.is_dir():
                 raise SystemExit(f"Missing generated UI profile: {source}")
             if profile != "menu-fonts":
-                for name in ("idle-scenes.kui", "betaflight.kui", "canopy-font.kuf",
+                for name in ("idle-scenes.kui", "idle-title.kui", "betaflight.kui", "canopy-font.kuf",
                              "canopy-left.kui", "canopy-right.kui"):
                     if not (source/name).is_file():
                         raise SystemExit(f"Missing UI asset: {source/name}")

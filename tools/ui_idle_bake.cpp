@@ -12,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 using Surface = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
@@ -62,10 +63,68 @@ void mask(cairo_t* cr, cairo_surface_t* image, double x, double y, double scale,
     cairo_save(cr); cairo_translate(cr, x, y); cairo_scale(cr, scale, scale);
     color(cr, rgb); cairo_mask_surface(cr, image, 0, 0); cairo_restore(cr);
 }
+const float kShadow1[] = {0, 0, .05f}, kShadow2[] = {0, 0, .03f}, kWhite[] = {1, 1, 1};
+// The wordmark in four layers, in drawing order: two shadow passes (both
+// halves of the word), then "fpv" in the theme's text and "OS" in its accent.
+void wordmark_layer(cairo_t* cr, int layer, int width, int height, cairo_surface_t* head, cairo_surface_t* tail,
+                    const float* rgb) {
+    const double h = height * .3315, x = width * .5 - h * 4, y = height * .46 - h * .5, sh = h * .018;
+    if (layer < 2) {
+        const double d = layer == 0 ? sh * 2 : sh;
+        for (auto* part : {head, tail}) mask(cr, part, x + d, y + d, h / 256, rgb);
+    } else mask(cr, layer == 2 ? head : tail, x, y, h / 256, rgb);
+}
+// The wordmark apart from the picture, for the receiver to slide it aside
+// while a blade unfolds over its side (the VRX Pro's draw_idle_title: 0.34
+// of the half-width). KUIT: the word's rectangle, the plain background under
+// the whole of its path (shift either way), and its four layers as A8
+// masks, which the receiver colours for the theme as the artwork does.
+void title(const char* path, int width, int height, cairo_surface_t* background, cairo_surface_t* head,
+           cairo_surface_t* tail) {
+    auto plain = surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height));
+    {
+        auto cr = context(plain.get());
+        cairo_set_source_rgb(cr.get(), 0, 0, 0); cairo_paint(cr.get());
+        cairo_scale(cr.get(), double(width) / cairo_image_surface_get_width(background),
+                    double(height) / cairo_image_surface_get_height(background));
+        cairo_set_source_surface(cr.get(), background, 0, 0); cairo_paint(cr.get());
+    }
+    std::vector<Surface> layers;
+    int x1 = width, y1 = height, x2 = -1, y2 = -1;
+    for (int layer = 0; layer < 4; ++layer) {
+        layers.push_back(surface(cairo_image_surface_create(CAIRO_FORMAT_A8, width, height)));
+        auto cr = context(layers.back().get());
+        wordmark_layer(cr.get(), layer, width, height, head, tail, kWhite);
+        cairo_surface_flush(layers.back().get());
+        const auto* a = cairo_image_surface_get_data(layers.back().get());
+        const int stride = cairo_image_surface_get_stride(layers.back().get());
+        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x)
+            if (a[y * stride + x]) { x1 = std::min(x1, x); x2 = std::max(x2, x); y1 = std::min(y1, y); y2 = std::max(y2, y); }
+    }
+    if (x2 < x1) throw std::runtime_error("empty wordmark");
+    const int w = x2 - x1 + 1, h = y2 - y1 + 1, shift = int(std::lround(width * .17));
+    const int sx = std::max(0, x1 - shift), sw = std::min(width, x2 + 1 + shift) - sx;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write("KUIT", 4);
+    for (int v : {1, width, height, x1, y1, w, h, sx, sw, shift}) word(out, uint32_t(v));
+    cairo_surface_flush(plain.get());
+    const auto* bg = cairo_image_surface_get_data(plain.get());
+    const int bg_stride = cairo_image_surface_get_stride(plain.get());
+    for (int y = y1; y <= y2; ++y) for (int x = sx; x < sx + sw; ++x) {
+        uint32_t pixel; std::memcpy(&pixel, bg + y * bg_stride + x * 4, 4); word(out, pixel);
+    }
+    for (auto& layer : layers) {
+        const auto* a = cairo_image_surface_get_data(layer.get());
+        const int stride = cairo_image_surface_get_stride(layer.get());
+        for (int y = y1; y <= y2; ++y) out.write(reinterpret_cast<const char*>(a + y * stride + x1), w);
+    }
+    if (!out) throw std::runtime_error("idle title write failed");
+}
 }
 int main(int argc, char** argv) {
     try {
-        if (argc != 6) throw std::runtime_error("usage: ui-idle-bake FONT BACKGROUND_PNG WIDTH HEIGHT OUTPUT");
+        if (argc != 6 && argc != 7)
+            throw std::runtime_error("usage: ui-idle-bake FONT BACKGROUND_PNG WIDTH HEIGHT OUTPUT [TITLE_OUTPUT]");
         const int width = std::stoi(argv[3]), height = std::stoi(argv[4]);
         if (width < 640 || width > 4096 || height < 360 || height > 2160)
             throw std::runtime_error("unsupported idle image dimensions");
@@ -80,6 +139,7 @@ int main(int argc, char** argv) {
         FcPatternDestroy(pattern);
         auto background = surface(cairo_image_surface_create_from_png(argv[2]));
         auto head = logo(false, face.get()), tail = logo(true, face.get());
+        if (argc == 7) title(argv[6], width, height, background.get(), head.get(), tail.get());
         std::ofstream out(argv[5], std::ios::binary | std::ios::trunc);
         out.write("KUIB", 4);
         for (uint32_t v : {1u, uint32_t(width), uint32_t(height), uint32_t(hud_theme_count())}) word(out, v);
@@ -96,14 +156,8 @@ int main(int argc, char** argv) {
             cairo_scale(cr.get(), double(width) / cairo_image_surface_get_width(background.get()),
                         double(height) / cairo_image_surface_get_height(background.get()));
             cairo_set_source_surface(cr.get(), background.get(), 0, 0); cairo_paint(cr.get()); cairo_restore(cr.get());
-            const double h = height * .3315, x = width * .5 - h * 4, y = height * .46 - h * .5, sh = h * .018;
-            const float shadow1[] = {0, 0, .05f}, shadow2[] = {0, 0, .03f};
-            for (auto* part : {head.get(), tail.get()}) {
-                mask(cr.get(), part, x + sh * 2, y + sh * 2, h / 256, shadow1);
-                mask(cr.get(), part, x + sh, y + sh, h / 256, shadow2);
-            }
-            mask(cr.get(), head.get(), x, y, h / 256, theme.text);
-            mask(cr.get(), tail.get(), x, y, h / 256, theme.accent);
+            const float* colors[] = {kShadow1, kShadow2, theme.text, theme.accent};
+            for (int layer = 0; layer < 4; ++layer) wordmark_layer(cr.get(), layer, width, height, head.get(), tail.get(), colors[layer]);
             // The status word ("Ready", or the live binding state) is drawn at
             // run time (View::draw_status) at height*0.867, so it is not baked
             // into the artwork any more.
