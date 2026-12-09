@@ -266,10 +266,6 @@ public:
     // or on screen. The OSD releases its buffers by this, not by count.
     bool osd_fb_in_use(uint32_t fb_id);
 
-    // Hardware picture controls on the HDMI connector (brightness, contrast,
-    // saturation, hue - all 0..100, default 50). These act on the whole display
-    // pipeline, so they lift the video and the OSD together.
-    bool set_display_property(const char* name, uint64_t value) override;
 
     // FrontBuffer mode never waits for a vblank - the frame is memcpy'd straight
     // into the scanout buffer and is live as soon as the copy lands. Record the

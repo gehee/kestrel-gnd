@@ -325,9 +325,6 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         Choices sizes;
         for (int v = 60; v <= 100; v += 5) sizes.push_back({v, v >= 100 ? std::string("FULL") : text("%d%%", v)});
         setting("picture_size", std::min(100, std::max(60, dev ? dev->picture_scale() / 5 * 5 : 100)), sizes, true);
-        Choices levels;
-        for (int v = 0; v <= 100; v += 5) levels.push_back({v, std::to_string(v)});
-        setting("brightness", brightness_ / 5 * 5, levels, true);
     }
     setting("no_signal", no_signal_.load(),
             {{base::kNoSignalIdle, "IDLE SCREEN"}, {base::kNoSignalLast, "LAST PICTURE"}}, true)
@@ -452,13 +449,6 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         // Video and HUD shrink together, black all round: for optics that clip the frame.
         if (dev) dev->set_picture_scale(value);
         settings_.set(hud::setting::picture_scale, value);
-        return true;
-    }
-    if (id == "brightness") {
-        // The HDMI connector's picture control: lifts the video and the OSD together.
-        brightness_ = value;
-        if (dev) dev->set_display_property("brightness", brightness_);
-        settings_.set(hud::setting::brightness, brightness_);
         return true;
     }
     if (id == "no_signal") {

@@ -501,7 +501,6 @@ class OSD : public display::VideoListener {
         // 47C->64C in lockstep). See ar8030_link.cpp and
         // vtx-standby-detection-via-cmd05-bytes2930.md.
         std::atomic<bool> vtx_low_power{false};
-        int  brightness_ = 50;         // HDMI connector brightness, 0..100
         // 30 s max-hold energy per radio channel index, and when it was last set
         // (0: never). As many as gnd::ScanSample carries: at 32 the radio's 42
         // channels wrote past the end of both arrays.

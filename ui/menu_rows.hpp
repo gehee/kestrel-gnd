@@ -27,7 +27,7 @@ int hud_choice(const UiPreferences& p, const std::string& id, const HudCaps& cap
 bool set_hud_choice(UiPreferences& p, const std::string& id, int choice, const HudCaps& caps);
 
 // The DISPLAY tab's rows: Theme and UI Scaling are ours (the UI's
-// preferences); Background Video, Picture Size, Brightness, No Signal, Screen
+// preferences); Background Video, Picture Size, No Signal, Screen
 // Mode, Refresh Sync, Sync Margin and Frame Mode are the screen's, made by the
 // receiver (external). ADVANCED is a heading.
 std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& caps);

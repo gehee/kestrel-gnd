@@ -105,10 +105,6 @@ public:
     virtual double mode_refresh_hz() const = 0;
     // Blocks until the next vblank: its sequence number and time (CLOCK_MONOTONIC us).
     virtual bool wait_vblank(uint32_t* seq, uint64_t* ts_us) = 0;
-    // Hardware picture controls on the screen's connector (brightness,
-    // contrast, saturation, hue - 0..100, default 50): the video and the HUD
-    // together.
-    virtual bool set_display_property(const char* name, uint64_t value) = 0;
     // Refresh Sync changed (FOLLOW wants the fastest mode): Screen Mode Auto
     // chooses again.
     virtual void refollow() = 0;

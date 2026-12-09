@@ -199,7 +199,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         for (auto& row : display_rows(preferences(), menu.display)) {
             if (!row.external) { result.push_back(std::move(row)); continue; }
             // The receiver's own control where it has one; else the AR9311's.
-            if (row.id != "brightness" && row.id != "screen_mode" && row.id != "picture_size" && backend.controls.count(row.id))
+            if (row.id != "screen_mode" && row.id != "picture_size" && backend.controls.count(row.id))
                 result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "bg_video")
                 result.push_back(reading("bg_video", row.name, "STATIC", "The compiled artwork is cached and drawn only when it changes."));
@@ -207,12 +207,6 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                 result.push_back(backend.controls.count("picture_size")
                     ? unavailable("picture_size", row.name, "Shrink the picture and HUD if your optics clip the edges. The screen restarts to take the new size.")
                     : reading("picture_size", row.name, "FULL", "Picture Size needs this receiver's own control."));
-            // Editable only where the platform publishes a backlight control
-            // (a built-in panel); on HDMI it is the monitor's.
-            else if (row.id == "brightness")
-                result.push_back(backend.controls.count("brightness")
-                    ? unavailable("brightness", row.name, "The built-in screen's backlight. Saved, and set again at the next start.")
-                    : reading("brightness", row.name, "MONITOR", "Use the external monitor's brightness control. HDMI does not expose a local panel backlight."));
             else if (row.id == "screen_mode")
                 result.push_back(backend.controls.count("screen_mode")
                     ? unavailable("screen_mode", row.name, "Select the HDMI output resolution and refresh rate. Confirm the new picture within 15 seconds or it will revert.")

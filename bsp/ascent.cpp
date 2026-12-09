@@ -11,7 +11,7 @@ namespace bsp {
 // found there.
 static const Board kAscent = {
     "ascent", {{"", 0, 1}, 0, 0, nullptr, 0}, {{"", 0, 1}, 0}, {{"", 0, 1}, 1, 0, 1},
-    {"", "ar9311_temp", "temp1_input"}, {""}, "",
+    {"", "ar9311_temp", "temp1_input"}, {""},
     {{"ar9311_temp", "in0_input", 0}, {"", "", 0}},
     {{"1000000.pwm", 0, 1000000, 20, 0}, {"", 0, 1}, 0, 0, {"", 0, 0, 0, 0}}};
 const Board &ascent() {

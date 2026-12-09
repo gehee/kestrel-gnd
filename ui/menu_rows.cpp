@@ -189,7 +189,6 @@ std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& cap
     rows.push_back(external("picture_size", "Picture Size", "Shrink the whole picture if your optics clip the edges."));
     rows.push_back(choice("ui_scale", "UI Scaling", display_choice(p, "ui_scale"), std::move(scales),
         "Size of the HUD's type and the menu's contents. The panels stay put."));
-    rows.push_back(external("brightness", "Brightness", "Panel backlight. Lifts video and HUD together."));
     if (caps.no_signal) rows.push_back(external("no_signal", "No Signal", "What the screen shows when the video stops."));
     MenuRow advanced; advanced.id = advanced.name = "ADVANCED"; advanced.heading = true;
     rows.push_back(advanced);
