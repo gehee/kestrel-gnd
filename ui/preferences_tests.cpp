@@ -70,6 +70,16 @@ int main() {
             Settings last; last.load(conf);
             check(last.text(hud::setting::hud_overlay) == "1", "Back to the default is written over the old choice");
         }
+        {   // Only older keys in the file: a choice back to the default is written over them.
+            write(conf, "hud_style: 0\nhud_detail: 1\nmsp_mode: 0\nshow_clock: false\n");
+            Settings s; s.load(conf);
+            UiPreferences vrx; vrx.hud = 1; vrx.bf_osd = true; vrx.clock = 2;
+            const UiPreferences old = load_preferences(s, vrx);
+            check(old.hud == 2 && !old.bf_osd && old.clock == 0, "The older keys read as ARENA, no OSD, no clock");
+            store_preferences(s, vrx, vrx); s.flush();
+            Settings back; back.load(conf);
+            check(load_preferences(back, vrx) == vrx, "Back to the defaults sticks over the older keys");
+        }
         {   // A file the VRX Pro wrote, older keys and all.
             write(conf, "hud_overlay: 2\nclock_show: 1\nclock_mode: 2\nvolt_mode: 0\nui_scale: 1.200000\n"
                         "hud_reactivity: true\nbf_osd: -1\nmsp_mode: 0\nhud_theme: 1\n");

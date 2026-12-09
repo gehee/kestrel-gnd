@@ -96,6 +96,8 @@ public:
     std::string apply(const std::string& id,int value,const BackendState& state) {
         const auto at=state.controls.find("channel");
         if(at==state.controls.end() || !at->second.enabled) throw std::runtime_error("Channel scan is unavailable");
+        // Channel Hop OFF on a picked channel: already off, the channel kept.
+        if(id=="channel_hop" && !value && !state.channels.automatic) return "Channel Hop off: the link stays on its channel";
         if(id=="channel_hop" || value<=0) {
             const bool hop=id=="channel_hop" && value!=0;
             if(!state.channels.auto_channels) throw std::runtime_error(channel_auto_text(state.channels));

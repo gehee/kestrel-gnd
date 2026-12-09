@@ -30,15 +30,25 @@ class VdecV4l2 final : public Vdec {
     // Resuming restamps what waited: a pause is not age (the stale rule).
     void pause_input(bool on) override;
     // Picture Size, % (60..100): the decoder's own scaler (Wave521C, fpvOS
-    // wave5 controls) writes each picture this much smaller, centred in a
-    // black full-size buffer, so the screen shows it as it is. Read when the
-    // decoded stream starts; 100, or a driver without the scaler: full size.
-    void set_picture_scale(int pct) { picture_scale_ = pct; }
-    // Where a w x h picture goes at pct, as the decoder places it: the UI
-    // drawn over it takes the same rectangle. x a multiple of 64 and y of 2
-    // (the planes' 32-byte offsets), w of 16, h of 2.
+    // wave5 controls) writes each picture this much smaller in a black
+    // full-size buffer, where the UI is on a screen_w x screen_h screen (the
+    // screen scales the buffer to itself). Read when the decoded stream
+    // starts; 100, or no exact place for it (fit): full size.
+    void set_picture_size(unsigned screen_w, unsigned screen_h, int pct) {
+        screen_w_ = screen_w; screen_h_ = screen_h; picture_scale_ = pct;
+    }
+    // Where the UI goes on a w x h screen at pct: x a multiple of 64 and y
+    // of 2, w of 16, h of 2 (a picture the screen's size is placed there).
     struct Place { unsigned x = 0, y = 0, w = 0, h = 0; };
     static Place place(unsigned w, unsigned h, int pct);
+    // Where a w x h picture goes so that, scaled to the screen, it lands on
+    // place(screen_w, screen_h, pct) within 2 screen pixels with the
+    // decoder's alignment (x of 64, w of 16, y and h of 2); the whole w x h
+    // when it cannot (the picture full size under the smaller UI).
+    static Place fit(unsigned w, unsigned h, unsigned screen_w, unsigned screen_h, int pct);
+    // The last decoded stream's Picture Size: 0 none asked, 1 scaled, 2 full
+    // size although asked (no exact place, a cropped stream, no scaler).
+    static int picture_state() { return picture_state_.load(); }
 
   private:
     // What goes into one OUTPUT buffer: bytes (a keyframe's parameter sets,
@@ -68,6 +78,8 @@ class VdecV4l2 final : public Vdec {
     std::atomic<bool> ready_{false}, failed_{false}, quit_{false};
     std::atomic<bool> paused_{false};
     std::atomic<int> picture_scale_{100};
+    std::atomic<unsigned> screen_w_{0}, screen_h_{0};
+    static inline std::atomic<int> picture_state_{0};
     std::atomic<uint64_t> frames_{0}, dropped_{0}, last_frame_us_{0};
     std::atomic<uint64_t> overflows_{0}, oversized_{0}, capture_errors_{0}, peak_pending_{0}, peak_wait_us_{0};
     std::atomic<uint64_t> held_{0}, copied_{0};

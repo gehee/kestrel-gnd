@@ -127,11 +127,13 @@ void store_preferences(Settings& s, const UiPreferences& p, const UiPreferences&
         if (differs || !s.text(key).empty()) s.set(key, value);
     };
     put(hud_theme, p.theme, p.theme != d.theme);
-    put(hud_overlay, p.hud, p.hud != d.hud);
+    // An older key the load falls back to counts as in the file: without the
+    // new key written over it, a choice back to the default would not stick.
+    put(hud_overlay, p.hud, p.hud != d.hud || has(s, hud_detail) || has(s, hud_style));
     put(hud_warnings, p.hud_warnings, p.hud_warnings != d.hud_warnings);
-    put(bf_osd, p.bf_osd ? 1 : 0, p.bf_osd != d.bf_osd);
+    put(bf_osd, p.bf_osd ? 1 : 0, p.bf_osd != d.bf_osd || has(s, msp_mode));
     put(volt_mode, p.per_cell ? 0 : 1, p.per_cell != d.per_cell);
-    const bool clock = p.clock != d.clock || !s.text(clock_show).empty() || !s.text(clock_mode).empty();
+    const bool clock = p.clock != d.clock || has(s, clock_show) || has(s, clock_mode) || has(s, show_clock);
     if (clock && p.clock == 0) s.set(clock_show, 0);
     else if (clock) {
         s.set(clock_show, p.clock <= 2 ? 1 : 2);
