@@ -11,6 +11,7 @@
 #include "ui/idle_screen.hpp"
 #include "ui/video_reveal.hpp"
 #include "ui/frame_rate.hpp"
+#include "ui/text_wrap.hpp"
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -179,6 +180,15 @@ int main() {
             m.library_open = true;
             c.key(Key::Left);
             check(!m.library_open, "Left closes it too");
+        }
+        // A list wrapped where ", " allows (ui/text_wrap.hpp): one character, one unit.
+        {
+            auto chars = [](const std::string& t) { return float(t.size()); };
+            const auto l = wrap_list("Radio Clock, Auto Hop, IMU, Anti-Flicker", 24, chars);
+            check(l == std::vector<std::string>{"Radio Clock, Auto Hop,", "IMU, Anti-Flicker"}, "Wrap: at the commas, each kept");
+            check(wrap_list("A, B", 100, chars) == std::vector<std::string>{"A, B"}, "Wrap: a short list on one line");
+            check(wrap_list("Longer than the room", 5, chars) == std::vector<std::string>{"Longer than the room"},
+                  "Wrap: an item longer than the room on its own line");
         }
         // The FPS counter, as both engines count it (ui/frame_rate.hpp).
         {
