@@ -374,7 +374,7 @@ class OSD : public display::VideoListener {
         // (the overlay over the video, HudStyle below), Betaflight's own OSD,
         // the canopy's voltage per cell or for the pack, the clock (OFF, IDLE
         // 12H/24H, ON 12H/24H - the time is the system clock's, from the
-        // pcf8563 at boot), Dynamic HUD, Debug Info, the link's screen-edge
+        // pcf8563 at boot), Dynamic HUD, Debug, the link's screen-edge
         // warning, CANOPY+WARNINGS, and the goggle's own supply (Battery Type,
         // Cells, Voltage Offset).
         kestrel_ui::UiPreferences prefs_;
@@ -755,7 +755,7 @@ class OSD : public display::VideoListener {
             int   v_w = 0, v_h = 0, fps = 0;
             float mbps = 0.0f;
             float link_mbps = 0.0f;      // what the link carries at its MCS now (the radio's figure), 0 = unknown
-            char  debug[64] = {0};       // HUD > Debug Info's line under the right panel, "" = none
+            char  debug[64] = {0};       // HUD > Debug's line under the right panel, "" = none
             bool  have_lat = false;
             float lat_med_ms = 0.0f;
             // SPLIT: each slice of the picture on its own, top to bottom (0: none).

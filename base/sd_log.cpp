@@ -192,7 +192,7 @@ void set_enabled(bool on) {
             chunk.swap(pending);
             lost = dropped; dropped = 0;
         }
-        static const char kOff[] = "sd-log: off (HUD > Debug Info)\n";
+        static const char kOff[] = "sd-log: off (HUD > Debug)\n";
         chunk += kOff;
         write_out(fd, chunk, lost);
         close(fd);
@@ -241,7 +241,7 @@ void set_enabled(bool on) {
         file_fd = fd;
         path_now = path;
     }
-    printf("sd-log: this log is also in %s (HUD > Debug Info is on)\n", path.c_str());
+    printf("sd-log: this log is also in %s (HUD > Debug is on)\n", path.c_str());
 }
 
 std::string current_path() {

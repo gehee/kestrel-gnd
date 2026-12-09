@@ -66,7 +66,7 @@ enum CamField { CAM_EV = 1, CAM_SAT, CAM_CONTRAST, CAM_SHARPNESS,
                 // or 40), sky cmd 0x41 - kestrel-air only. 0x30F.
                 CAM_MAX_BW,
                 // Ours: the air unit's flight logs on or off (HUD >
-                // Debug Info), sky cmd 0x42 - kestrel-air only. Not a
+                // Debug), sky cmd 0x42 - kestrel-air only. Not a
                 // menu command id (0x310 up are the RF controls).
                 CAM_AIR_LOGS,
                 // Ours, not menu ids either: AUTO in a known country

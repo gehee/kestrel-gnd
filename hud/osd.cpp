@@ -83,7 +83,7 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     no_signal_ = settings_.get(base::setting::no_signal);
     // The HUD's preferences, as every receiver keeps them (ui/settings.hpp,
     // the older keys read as before): the style, Betaflight's OSD, the
-    // canopy's voltage, the clock, Dynamic HUD, Debug Info, the link warning.
+    // canopy's voltage, the clock, Dynamic HUD, Debug, the link warning.
     try { prefs_take(kestrel_ui::load_preferences(settings_, hud_defaults())); }
     catch (const std::exception& e) {
         fprintf(stderr, "hud: preferences: %s; the defaults\n", e.what());

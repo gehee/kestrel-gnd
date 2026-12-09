@@ -24,6 +24,7 @@ struct HudCaps {
     int supply_mv = 0;               // its supply reading now (0: none), for Voltage Offset's choices
     bool link_edge_warning = false;  // the row (the setting is read either way)
     bool fps_counter = false;
+    bool card_logs = false;          // Debug also keeps the logs on the card (base/sd_log.hpp)
 };
 
 // What a receiver's DISPLAY tab offers besides the rows every one has.

@@ -12,7 +12,7 @@
 // time. The newest kKeep logs are kept: each starts with its number
 // ("sd-log: log #N"), as the clock may not say which is newest.
 //
-// Only while HUD > Debug Info is on: each time it is turned on, a new log
+// Only while HUD > Debug is on: each time it is turned on, a new log
 // from then on.
 namespace sd_log {
 // Where the logs go; nothing is written before set_enabled(true).

@@ -597,7 +597,7 @@ void OSD::measure_link(Frame& f) {
         canopy.link_freq_mhz = link_copy.tx_freq;
         canopy.link_bw_idx = link_copy.bw_step;
         canopy.link_mbps = link_copy.state == 2 ? link_copy.rx_data_rate_kbps / 1000.0f : 0.0f;
-        // HUD > Debug Info: the frame our radio runs, read off its state word,
+        // HUD > Debug: the frame our radio runs, read off its state word,
         // and the mode that length is - each of the six is its own length:
         // short (2), standard (0), long (1), at 40 MHz and at 20 or narrower.
         canopy.debug[0] = 0;

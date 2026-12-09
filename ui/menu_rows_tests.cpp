@@ -48,7 +48,7 @@ int main() {
         p.hud = 1;
         auto rows = hud_rows(p, vrx);
         check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Battery Type, Battery Cells, Voltage Offset, "
-                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug Info, Link Edge Warning",
+                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug, Link Edge Warning",
               "The VRX Pro's HUD tab, in its order: " + names(rows));
         check(find(rows, "hud")->options == std::vector<std::string>{"OFF", "CANOPY", "CANOPY+WARNINGS", "ARENA", "ARENA FULL"},
               "The VRX Pro's styles");
@@ -66,7 +66,7 @@ int main() {
         ar.supply_mv = 12000;
         rows = hud_rows(p, ar);
         check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Battery Type, Battery Cells, Voltage Offset, "
-                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug Info, Link Edge Warning, FPS Counter",
+                             "Clock, Dynamic HUD, Trick Score, Trick Library, Debug, Link Edge Warning, FPS Counter",
               "The AR9311s' HUD tab, in its order: " + names(rows));
         check(find(rows, "voltage_offset")->value == "0.00 (12.00V)", "Voltage Offset shows the reading it gives");
         UiPreferences w = p;

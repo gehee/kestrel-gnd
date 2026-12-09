@@ -154,8 +154,11 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     rows.push_back(external("trick_library", "Trick Library",
         "Every trick the score reads: a quad flying it, how it is flown, its points, and how often you have "
         "landed it."));
-    rows.push_back(choice("debug", "Debug Info", at("debug"), off_on(),
-        "Show the radio's current frame and bandwidth under the right panel."));
+    rows.push_back(choice("debug", "Debug", at("debug"), off_on(),
+        caps.card_logs
+            ? "The radio's current frame and bandwidth under the right panel, and the logs kept on the card beside "
+              "the recordings: this receiver's, the radio's frame by frame, and the air unit's flight logs."
+            : "Show the radio's current frame and bandwidth under the right panel."));
     if (caps.link_edge_warning)
         rows.push_back(choice("link_edge_warning", "Link Edge Warning", at("link_edge_warning"), off_on(),
             "Amber for a weak link, red for a very weak link or stalled video."));

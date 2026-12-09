@@ -120,6 +120,8 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     // the HUD's frames (hud/osd.cpp run()).
     caps.receiver_battery = true;
     caps.fps_counter = true;
+    // Debug: the logs on the card too (ui_save above starts and stops them).
+    caps.card_logs = true;
     return caps;
 }
 

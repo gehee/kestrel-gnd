@@ -864,7 +864,7 @@ void Ar8030Link::poll_resends() {
         if (tf > 0) add.push_back({(uint64_t)tf, (uint8_t)v});
     }
     if (si.retry_known_frames) { resend_done_frame_ = si.retry_frame; resend_done_valid_ = true; }
-    // The per-frame log (with the SD log, HUD > Debug Info): every frame both
+    // The per-frame log (with the SD log, HUD > Debug): every frame both
     // the quality ring and the resend map know, once, oldest first. Calibrates
     // the link policy simulator (Open8030 tools/policy_sim).
     if (quality && si.q_frame) {

@@ -983,7 +983,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         canvas_->text(buf, x, BL(base, T_ROW), T_ROW, true, ltr, ltg, ltb);
     }
 
-    // HUD > Debug Info: one line under the panel's bottom rail (596), lined
+    // HUD > Debug: one line under the panel's bottom rail (596), lined
     // up with the rows' text.
     if (in.debug[0]) {
         const float base = MY(612.0f) + 0.25f * T_LABEL;
