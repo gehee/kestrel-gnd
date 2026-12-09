@@ -22,6 +22,7 @@
 #include "utils/math_utils.hpp"
 #include "ui/idle_screen.hpp"
 #include "ui/battery_alarm.hpp"
+#include "ui/frame_rate.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
 #include "hud/gallery.hpp"
@@ -31,6 +32,7 @@
 #include "render/canvas.hpp"
 #include "motion/trick_moves.hpp"
 #include "ui/menu_rows.hpp"
+#include "ui/video_reveal.hpp"
 #include "ui/receiver_controls.hpp"
 #include "ui/controller.hpp"
 #include "ui/format_card_flow.hpp"
@@ -181,33 +183,18 @@ class OSD : public display::VideoListener {
         float wrap_depth = 3.2f;
 
         // --- Background video + warp-zoom transition ---
-        enum class VideoState { BACKGROUND, TRANSITION, LIVE };
-        // Written by the renderer (BACKGROUND -> TRANSITION, under osd_mutex)
-        // and the HUD; the renderer reads it without the lock.
-        std::atomic<VideoState> video_state_{VideoState::BACKGROUND};
+        // When the warp-zoom into live video starts and how it runs, as every
+        // receiver has it (ui/video_reveal.hpp). The renderer feeds it pictures
+        // (under osd_mutex while Background), the HUD ticks it under osd_mutex;
+        // its state is read without the lock.
+        using VideoState = kestrel_ui::VideoReveal::State;
+        kestrel_ui::VideoReveal reveal_;
         std::atomic<uint64_t> last_fpv_frame_us_{0};   // last frame notify timestamp (the renderer)
-        uint64_t   transition_start_us_  = 0;   // when warp zoom started
         uint64_t   last_bg_signal_us_    = 0;   // throttles idle bg-video redraws
-        // The fpvOS warp-zoom into live video. Was disabled at 0 (974c86e):
-        // it was written for a handoff out of the idle title, and the
-        // acquiring screen claimed the same 450ms window, so the two fought
-        // over it. Fixed properly now - acquiring and holding both exclude
-        // VideoState::TRANSITION (render_frame) instead of the warp being turned
-        // off - so this can carry the real duration again.
-        static constexpr float TRANSITION_DURATION_US = 450000.0f;
-        // The first connection's warp waits for the video to pass this rate
-        // (or 2 below the Max Bitrate cap, if lower), or for the timeout after
-        // its first clean picture (notify_video_frame).
-        static constexpr float    kRevealMbps      = 5.0f;
-        static constexpr uint64_t kRevealTimeoutUs = 5000000;
-        uint64_t reveal_wait_us_ = 0;   // the first clean picture of the wait, 0 = none yet
         // DISPLAY > No Signal (base::NoSignal). IDLE SCREEN: the picture gone
         // for kNoSignalIdleAfterUs takes the HUD back to the idle screen
-        // (frame_video), and the next keyframe warps it in again at once -
-        // idle_return_: no wait for the bitrate, which is the first
-        // connection's (notify_video_frame).
+        // (frame_video), and the next keyframe warps it in again at once.
         std::atomic<int> no_signal_{base::kNoSignalIdle};
-        bool idle_return_ = false;
 
         BgVideoPlayer* bg_player_ = nullptr;
 
@@ -439,9 +426,6 @@ class OSD : public display::VideoListener {
         uint64_t canopy_arm_change_ = 0;
         // The SAG track's 10 s average of the cell (ui/hud_battery.hpp).
         kestrel_ui::CellSag canopy_sag_;
-        // When video actually arrived, so the lock animation plays on the real
-        // event rather than on a timer. Zero while still acquiring.
-        uint64_t lock_locked_us_ = 0;
         // Link-acquired sweep. Zero until the radio has linked at least once,
         // which is also what says "do not draw the panels yet".
         bool     canopy_link_prev_  = false;
@@ -484,16 +468,14 @@ class OSD : public display::VideoListener {
         // connection - and then the picture froze anyway, because that frame was
         // the whole of the backlog. Ten frames is a fifth of a second of real
         // video at 60fps and nothing a stray frame can fake.
-        static constexpr unsigned kFramesForVideo = 10;
+
         uint64_t hud_connected_since_us_ = 0;
-        std::atomic<unsigned> frames_since_connect_{0};   // the renderer counts, the HUD resets
+        // Pictures shown (the renderer counts), and the count when the HUD
+        // last saw an aircraft connect: kFramesForVideo since then is video on
+        // this link (the link warning's evidence).
+        static constexpr uint64_t kFramesForVideo = 10;
+        std::atomic<uint64_t> video_frames_{0}, connect_frames_{0};
         int  dist_shown() const { return dist_m_; }   // metres, -1 no ranging
-        // The acquiring screen runs for at least this long from the link edge,
-        // the same edge the canopy's rebuild sweep fires on. Without it the
-        // screen is hostage to how fast the air unit dumps its startup buffer:
-        // frames captured 16.7ms apart arrive 0-4ms apart, so ten of them land
-        // inside a few milliseconds and the screen is gone before it is seen.
-        kestrel_ui::LockScreen lock_;   // the lock screen's when (ui/idle_screen.hpp)
         render::ImageId clock_tex = 0;   // canopy icons are vectors now (vec_icons.hpp)
         // Set by the radio, read by the HUD: atomics, no lock.
         std::atomic<float> vtx_cpu_c{0.0f};   // air-side SoC, cmd 0x05 byte 1
@@ -845,11 +827,10 @@ class OSD : public display::VideoListener {
             float bg_r = 0.005f, bg_g = 0.015f, bg_b = 0.04f;   // deep midnight blue
             // The video (frame_video) and the lock (draw_backdrop).
             uint64_t now_us = 0;
-            VideoState vs = VideoState::BACKGROUND, prev_vs = VideoState::BACKGROUND;
+            VideoState vs = VideoState::Background, prev_vs = VideoState::Background;
             float trans_t = 0.0f;
             bool  video_active = false;
-            bool  seen_this_link = false, acquiring = false, holding = false, lock_screen = false;
-            float lock_fade = 0.0f;
+            bool  seen_this_link = false;
             // The arena panels' layout (draw_arena_left).
             float panel_width = 0.0f, panel_height = 0.0f, slant_offset_x = 0.0f, slant_offset_y = 0.0f;
             float bx = 0.0f, rx = 0.0f, bg_bx = 0.0f, bg_rx = 0.0f, panel_bottom_y = 0.0f;
@@ -898,6 +879,9 @@ class OSD : public display::VideoListener {
         // no hold, the blocks and their colour follow the link as it is.
         kestrel_ui::LinkWarning link_warning_{0};
         uint64_t loop_start_us_ = 0;     // when the last frame began, for pacing
+        // HUD > FPS Counter (ui/frame_rate.hpp): the HUD's frames, counted by
+        // run() and drawn top right by draw_top_strip(); the OSD thread only.
+        kestrel_ui::FrameRate frame_rate_;
         // Render pacing (see OSD::run). An animation asked for another frame
         // (drawn 16.7 ms after the last one started, not at once); new MSP
         // data arrived (redrawn only if what the HUD shows from it changed).

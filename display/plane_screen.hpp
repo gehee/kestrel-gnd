@@ -31,6 +31,7 @@ class PlaneScreen : public hal::FrameSink {
         int width = 0, height = 0, fps = 0;
         float latency_ms = -1;
         uint64_t pts_us = 0; // timestamp of the last completed video flip
+        uint64_t frames = 0; // pictures shown so far
         // The last decoded picture this pipeline could not scan out (its size
         // or format): dropped, not shown, not a display failure.
         uint64_t rejected_us = 0;

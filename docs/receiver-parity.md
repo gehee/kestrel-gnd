@@ -8,7 +8,7 @@ Engines: the VRX Pro draws with GLES (`hud/` + `render/`), the AR9311
 receivers with LVGL (`ui_lvgl/`). What they share is in `ui/`, which has no
 drawing code.
 
-Last updated 2026-12-08, at 6d98cb37 on `shared-ui-model`.
+Last updated 2026-12-08, at 6a8fc05c on `shared-ui-model`.
 
 ## Shared so far
 
@@ -26,8 +26,11 @@ Last updated 2026-12-08, at 6d98cb37 on `shared-ui-model`.
 | Low-battery beep (new on the VRX Pro) | 0d949554 |
 | VRX Pro preferences held in the shared form | fe56f7ed |
 | Idle and lock screens: when and what they say | 463a44f3 |
+| The idle screen giving way to the picture: when the zoom starts (5 Mbit/s, or 5 s after the first clean picture), its 450 ms curves, the idle screen's return after 1.5 s without a picture (`ui/video_reveal.hpp`) | 5ec11fc0 |
 | Betaflight OSD offered on the VRX Pro (was ASSETS MISSING) | 231fbfc3 |
 | SoC temperature: one reader (`platform/temperature.hpp`), each board naming its sensor | 6d98cb37 |
+| Picking a side: names fade in, the picked blade lifts and the other sinks (numbers in `ui/canopy.hpp`) | 3d307676 |
+| FPS counter (`ui/frame_rate.hpp`), now on the VRX Pro too | 693892ce |
 
 ## Still written twice
 
@@ -36,8 +39,6 @@ Last updated 2026-12-08, at 6d98cb37 on `shared-ui-model`.
 | Drawing the HUD, menu and pages | GLES | LVGL | Nothing: two engines by design. Only layout numbers could be shared. |
 | Betaflight OSD glyphs | Drawn in code with Cairo (`msp/betaflight_glyphs.cpp`) | Loaded from a generated atlas (`ui_lvgl/betaflight.cpp`) | One glyph source. Having two caused ASSETS MISSING on the VRX Pro (fixed in 231fbfc3). |
 | Gallery | Strip with a stats tile, on its own side of the menu | Grid with export and delete, from a DVR row | A design decision first |
-| What sends the unit to the idle screen | Background video, then the zoom into the picture | The video pipeline's own stall rules | Tied to each video pipeline; the words and timing are shared |
-| FPS counter | Missing (`fps_counter = false`) | ✓ | Small: draw it on the VRX Pro from the shared row |
 | HUD styles | Canopy, Arena | Canopy; Vector only with `--vector`, never in the menu | Each style drawn in the other engine, or Vector dropped |
 | Radio firmware switch | ✓ in the menu | Read-only row | AR9311 code to do the switch; the row is shared |
 
@@ -47,20 +48,20 @@ Last updated 2026-12-08, at 6d98cb37 on `shared-ui-model`.
 
 | Feature | VRX Pro | Ascent VRX | SteadyDigital | P1 ground units | Why |
 |---|---|---|---|---|---|
-| Low receiver battery beep | ✓ | ✓ | ✗ | ✓ | SteadyDigital: no supply reading or beeper (hardware) |
+| Low receiver battery beep | ✓ | ✓ | ✗ | ✓ | SteadyDigital: no supply sensor or beeper (hardware) |
 | Receiver battery rows | ✓ | ✓ | *shown, no reading* | ✓ | Same as above |
 | Right panel VTX power text | ✓ | ✓ | ✓ | ✓ | Shared |
-| Lock screen | *on every connection without a picture* | *stage line, until the first picture* | same | same | Words shared; the trigger depends on the video pipeline |
 | Idle clock | ✓ | ✓ | ✓ | ✓ | Shared |
 | Betaflight OSD | ✓ | ✓ | ✓ | ✓ | Glyphs drawn two ways |
 | SoC temperature on the HUD | ✓ | ✓ | ✓ | ✓ | Shared reader |
-| FPS counter | ✗ | ✓ | ✓ | ✓ | Software |
+| FPS counter | ✓ | ✓ | ✓ | ✓ | Shared |
 | HUD styles | *Canopy, Arena* | *Canopy* | same | same | Software |
 | Radio firmware switch from the menu | ✓ | ✗ | ✗ | ✗ | Software |
 | Gallery | *strip* | *grid, export/delete* | same | same | Design |
 | Video decode | *slice by slice, early tops* | *whole frame* | same | same | Not checked whether the AR9311 could do slices |
 | Refresh Sync | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 display controller can |
 | Picture Size | ✓ | ✗ | ✗ | ✗ | AR9311 display driver doesn't scale yet (software) |
+| Zoom into the picture | ✓ | *≈30 fps* | *≈30 fps* | *≈30 fps* | Shared rules; no lock screen before it on any receiver (e46c5d62). The AR9311 zooms its artwork in software (about 32 ms frames on the SteadyDigital, the first two 50–60 ms) |
 | Background video | ✓ | ✗ | ✗ | ✗ | Probably hardware: no GPU, memory bandwidth limits |
 | Screen recording | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 has an encoder |
 | WiFi phone view | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 boards have WiFi |
@@ -68,6 +69,35 @@ Last updated 2026-12-08, at 6d98cb37 on `shared-ui-model`.
 | Brightness | *HDMI picture control* | ✗ | ✗ | *VR04 HD only* | Hardware |
 | Analog receiver | ✓ | ✗ | ✗ | ✗ | Hardware |
 | Beeper, supply reading | ✓ | ✓ | ✗ | ✓ | Hardware |
+| Dimmer behind the open menu | ✓ | ✗ | ✗ | ✗ | Speed: it repainted the whole screen each time it appeared or changed level |
+
+## Checked on hardware
+
+- Menu walks on 463a44f3: the VRX Pro, every tab, 630 checks, none failed; the
+  SteadyDigital, 303 checks to RADIO, one failed (no video within 15 s of
+  taking the air unit out of standby), SERIAL and INFO not reached.
+- Betaflight OSD offered as ON/OFF on the VRX Pro (231fbfc3).
+- VRX temperature on the SteadyDigital's HUD (6d98cb37).
+- Picking a side on the SteadyDigital (3d307676): the blades lift and sink as on the
+  VRX Pro. The VRX Pro's light dimming of the picture on wake is left out on
+  purpose (a full-screen repaint every frame).
+- Switching sides on the SteadyDigital over live video (3d307676): 43 fps, from 19.
+- No dimmer behind the menu on the SteadyDigital (fa3b6771): opening the
+  picker takes 31–35 ms frames instead of one of 46–58 ms, and the full-screen
+  frames at the end of an unfold and the start of a fold (40–60 ms) are gone.
+  Unfolding or folding a blade is still about 25 fps (30–48 ms frames, most of
+  it drawing the menu).
+- The SteadyDigital has no supply sensor: all 16 SAR ADC channels read 0, on
+  USB and on battery, also with GPIO 105 (which stock's shared app sets before
+  reading channel 0) high or low; the only I2C chip is the HDMI bridge.
+- UI Scaling resizing the whole UI on the SteadyDigital (28242aa2).
+- The zoom into the picture on the SteadyDigital (5ec11fc0): the artwork stays over
+  the first pictures, the zoom starts 0.9 to 1.8 s later once the video passes
+  5 Mbit/s. Since d6ef3893 and 6a8fc05c its frames are about 32 ms (the
+  first two, near no zoom, 50 to 60 ms), of which the HUD over it takes 10
+  to 14 ms; it was 32 to 82 ms with 17 to 24 ms of HUD. Memory bound: two
+  cores or streaming stores gain nothing in a bench on the unit. No ACQUIRING
+  VIDEO before it since dfce07a0.
 
 ## Not checked on hardware yet
 
@@ -76,8 +106,8 @@ Last updated 2026-12-08, at 6d98cb37 on `shared-ui-model`.
   - low and critical beeps;
   - the lock screen on a reconnect;
   - every HUD setting surviving a restart;
-  - Betaflight OSD switching on and off (231fbfc3);
-  - the VRX temperature after the shared reader (6d98cb37).
+  - the VRX temperature on the HUD after the shared reader (6d98cb37);
+  - the FPS counter (693892ce).
 - AR9311:
   - the stage line during ACQUIRING;
   - BOUND and ALREADY LINKED while linked.

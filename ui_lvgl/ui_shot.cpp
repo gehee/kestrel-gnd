@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
             model.menu_open=false;
             model.backend.link={1234,4,101,4.4f,9.7f,false,true,88};
             model.backend.video={now+10000000,1920,1080,60,42};
+            model.assume_live_video(now);
             model.backend.media.recording=true;
             model.backend.media.recording_id="render-fixture";
             model.backend.vrx.frequency_mhz=5839;

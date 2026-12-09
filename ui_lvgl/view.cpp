@@ -100,12 +100,9 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_set_style_bg_opa(screen_, LV_OPA_TRANSP, 0);
     lv_obj_remove_flag(screen_, LV_OBJ_FLAG_SCROLLABLE);
     idle_object_ = lv_obj_create(screen_);
-    dimmer_ = lv_obj_create(screen_);
-    for (auto* object : {idle_object_, dimmer_}) {
-        lv_obj_remove_style_all(object); lv_obj_set_size(object, w, h);
-        lv_obj_remove_flag(object, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_event_cb(object, draw_event, LV_EVENT_DRAW_MAIN, this);
-    }
+    lv_obj_remove_style_all(idle_object_); lv_obj_set_size(idle_object_, w, h);
+    lv_obj_remove_flag(idle_object_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(idle_object_, draw_event, LV_EVENT_DRAW_MAIN, this);
     // Bake native-size alpha strips once. Pulsing changes only their opacity;
     // it neither regenerates glyphs nor asks the HUD worker to redraw wings.
     const int depth = h * 15 / 100;
@@ -205,7 +202,11 @@ lv_area_t View::picker_band() const {
         }
     }
     const int margin = std::max(4, height_ / 108);
-    return {0, std::clamp(int(y1) - margin, 0, height_ - 1), width_ - 1, std::clamp(int(y2) + margin, 0, height_ - 1)};
+    // Room for the names to move with their blade: up when it is picked, down
+    // when the other one is (canopy::kLiftPicked, kLiftOther).
+    const float lift = canopy::kLiftHalfHeights * height_ * 0.5f;
+    const int up = int(std::ceil(lift * canopy::kLiftPicked)), down = int(std::ceil(-lift * canopy::kLiftOther));
+    return {0, std::clamp(int(y1) - margin - up, 0, height_ - 1), width_ - 1, std::clamp(int(y2) + margin + down, 0, height_ - 1)};
 }
 void View::apply_scale() {
     if (applied_scale_ == model_.ui_scale) return;
@@ -369,8 +370,8 @@ void View::draw_event(lv_event_t* e) {
     auto* self = static_cast<View*>(lv_event_get_user_data(e));
     auto* target = lv_event_get_target(e);
     auto* layer = lv_event_get_layer(e);
+    const auto started = monotonic_us();
     if (target == self->idle_object_) self->draw_idle(layer);
-    else if (target == self->dimmer_) self->draw_dimmer(layer);
     else if (target == self->edge_objects_[0] || target == self->edge_objects_[1])
         self->draw_edge(layer, target == self->edge_objects_[0] ? 0 : 1);
     else if (target == self->menu_ || target == self->menu_capture_) self->draw_menu(layer);
@@ -399,36 +400,52 @@ void View::draw_event(lv_event_t* e) {
     else if(target==self->fps_object_) self->text_.canvas(layer,self->fps_text_,self->width_-18*self->unit(),32.0f*self->unit(),
         self->fit(self->fps_text_,20.0f*self->unit(),lv_obj_get_width(self->fps_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).text,1);
     else for (size_t i = 0; i < self->hud_objects_.size(); ++i) if (target == self->hud_objects_[i]) { self->draw_hud(layer, i); break; }
+    // --profile: where a frame's drawing goes, by part.
+    const auto& huds = self->hud_objects_;
+    const int part = target == self->idle_object_ ? 0 : target == self->picker_ ? 2 :
+                     std::find(huds.begin(), huds.end(), target) != huds.end() ? 1 : 3;
+    self->draw_us_[part] += monotonic_us() - started;
 }
 void View::plan_solid_ground() {
     solids_ = 0;
     // Only the live, moving blade (a settled one is its snapshot image), and
-    // nothing drawn between the dimmer and the blade.
+    // nothing drawn below it there.
     if (menu_progress_ <= 0 || menu_progress_ >= 1 || model_.channel_open || lv_obj_has_flag(menu_, LV_OBJ_FLAG_HIDDEN) ||
-        !(model_.menu_open || dimmer_progress_ > 0) || edge_opacity_) return;
-    const lv_opa_t dim = opacity((model_.menu_open ? 0.10f : 0.0f) + dimmer_progress_ * 0.06f);
+        edge_opacity_ || LV_USE_OS != LV_OS_NONE || idle_.paints(model_, now_) || bf_visible_) return;
     const lv_opa_t ground = opacity(0.94f * std::min(1.0f, menu_progress_ * 1.6f));
-    if (dim <= LV_OPA_MIN || ground <= LV_OPA_MIN || ground >= LV_OPA_MAX) return;
+    if (ground <= LV_OPA_MIN || ground >= LV_OPA_MAX) return;
     const auto reveal = menu_reveal(menu_progress_);
-    // The picker labels fade between the dimmer and the blade: their band
-    // keeps the general path.
+    // The picker labels fade below the blade: their band keeps the general
+    // path.
     lv_area_t band; lv_obj_get_coords(picker_, &band);
     if (!lv_obj_has_flag(picker_, LV_OBJ_FLAG_HIDDEN)) {
         if (reveal.y1 < band.y1) solid_[solids_++] = {reveal.x1, reveal.y1, reveal.x2, std::min(reveal.y2, band.y1 - 1)};
         if (reveal.y2 > band.y2) solid_[solids_++] = {reveal.x1, std::max(reveal.y1, band.y2 + 1), reveal.x2, reveal.y2};
     } else solid_[solids_++] = reveal;
-    // Whether anything is drawn below the dimmer there.
-    solid_clear_ = !idle_.paints(model_, now_) && !bf_visible_;
-    for (size_t i = 0; i < hud_objects_.size() && solid_clear_; ++i) {
+    // No HUD region below either.
+    for (size_t i = 0; i < hud_objects_.size(); ++i) {
         if (!hud_drawn_at(i)) continue;
         lv_area_t area, overlap; lv_obj_get_coords(hud_objects_[i], &area);
-        for (int j = 0; j < solids_; ++j) if (intersect(overlap, area, solid_[j])) solid_clear_ = false;
+        for (int j = 0; j < solids_; ++j) if (intersect(overlap, area, solid_[j])) { solids_ = 0; return; }
     }
     const lv_color_t c = color(hud_theme_at(model_.theme).ground);
-    const uint32_t rgb = uint32_t(c.red) << 16 | uint32_t(c.green) << 8 | c.blue;
-    solid_dimmer_ = uint32_t(dim) << 24 | rgb; solid_ground_ = uint32_t(ground) << 24 | rgb;
-    // Over the cleared buffer the dimmer is itself; the ground goes over it.
-    solid_argb_ = kestrel_argb_mix(solid_ground_, solid_dimmer_);
+    // The ground over the cleared buffer: itself.
+    solid_argb_ = kestrel_argb_mix(uint32_t(ground) << 24 | uint32_t(c.red) << 16 | uint32_t(c.green) << 8 | c.blue, 0);
+}
+bool View::store_solid_ground(lv_layer_t* layer) {
+    auto* buf = layer->draw_buf;
+    if (!solids_ || capturing_menu_ || !buf || buf->header.cf != LV_COLOR_FORMAT_ARGB8888) return false;
+    // Every queued task has drawn (one synchronous software unit): the
+    // buffer is final below the blade.
+    for (auto* t = layer->draw_task_head; t; t = t->next) if (t->state != LV_DRAW_TASK_STATE_READY) return false;
+    const int stride = int(buf->header.stride / 4);
+    for (int i = 0; i < solids_; ++i) {
+        lv_area_t a;
+        if (!intersect(a, solid_[i], layer->_clip_area)) continue;
+        auto* first = reinterpret_cast<uint32_t*>(buf->data + size_t(a.y1 - layer->buf_area.y1) * buf->header.stride) + (a.x1 - layer->buf_area.x1);
+        for (int y = 0; y <= a.y2 - a.y1; ++y) std::fill_n(first + size_t(y) * stride, a.x2 - a.x1 + 1, solid_argb_);
+    }
+    return true;
 }
 bool View::hud_drawn_at(size_t i) const {
     // As draw_hud() decides; hidden objects are not drawn at all.
@@ -438,86 +455,7 @@ bool View::hud_drawn_at(size_t i) const {
                                     (role == hud_ipc::Role::RightWing && active_menu_side_ == 1)));
 }
 void View::draw_idle(lv_layer_t* layer) {
-    art_deferred_ = false;
-    const auto* buf = layer->draw_buf;
-    if (LV_USE_OS == LV_OS_NONE && buf && buf->header.cf == LV_COLOR_FORMAT_ARGB8888 && !bf_visible_ &&
-        (model_.menu_open || dimmer_progress_ > 0) && idle_.artwork(model_, now_)) {
-        // The dimmer, next in this area, stores the artwork with itself. HUD
-        // regions are drawn in between: the artwork goes below them here.
-        const lv_area_t clip = layer->_clip_area;
-        bool apart = true;
-        blocked_count_ = 0;
-        for (size_t i = 0; i < hud_objects_.size() && apart; ++i) {
-            if (!hud_drawn_at(i)) continue;
-            lv_area_t area, part, overlap; lv_obj_get_coords(hud_objects_[i], &area);
-            if (!intersect(part, area, clip)) continue;
-            // Overlapping regions would get the artwork twice.
-            for (int j = 0; j < blocked_count_ && apart; ++j) apart = !intersect(overlap, part, blocked_[j]);
-            if (blocked_count_ == int(blocked_.size())) apart = false;
-            else blocked_[blocked_count_++] = part;
-        }
-        if (apart) {
-            art_deferred_ = true; art_layer_ = layer; art_clip_ = clip;
-            for (int j = 0; j < blocked_count_; ++j) { layer->_clip_area = blocked_[j]; idle_.draw(layer, model_, now_); }
-            layer->_clip_area = clip;
-            return;
-        }
-    }
     idle_.draw(layer, model_, now_);
-}
-void View::draw_deferred_art(lv_layer_t* layer, const lv_area_t& clip) {
-    // The artwork where draw_idle() left it to the dimmer: outside the HUD regions.
-    const lv_area_t kept = layer->_clip_area;
-    split(clip, blocked_.data(), blocked_count_, [&](const lv_area_t& piece, unsigned mask) {
-        if (mask) return;
-        layer->_clip_area = piece; idle_.draw(layer, model_, now_);
-    });
-    layer->_clip_area = kept;
-}
-void View::draw_dimmer(lv_layer_t* layer) {
-    solid_stored_ = false;
-    const bool deferred = art_deferred_;
-    art_deferred_ = false;
-    const bool art = deferred && art_layer_ == layer && !std::memcmp(&art_clip_, &layer->_clip_area, sizeof art_clip_);
-    if (deferred && !art) draw_deferred_art(art_layer_, art_clip_);
-    if (!model_.menu_open && dimmer_progress_ <= 0) { if (art) draw_deferred_art(layer, art_clip_); return; }
-    const float* ground = hud_theme_at(model_.theme).ground;
-    const float alpha = (model_.menu_open ? 0.10f : 0.0f) + dimmer_progress_ * 0.06f;
-    const lv_opa_t dim = opacity(alpha);
-    const int solids = solids_ && dim == solid_dimmer_ >> 24 ? solids_ : 0;
-    auto* buf = layer->draw_buf;
-    bool direct = (solids || art) && dim > LV_OPA_MIN && dim < LV_OPA_MAX && LV_USE_OS == LV_OS_NONE && buf &&
-                  buf->header.cf == LV_COLOR_FORMAT_ARGB8888;
-    // Every queued task has drawn (one synchronous software unit): the
-    // buffer is final below the dimmer.
-    for (auto* t = layer->draw_task_head; direct && t; t = t->next) direct = t->state == LV_DRAW_TASK_STATE_READY;
-    if (!direct) {
-        if (art) draw_deferred_art(layer, art_clip_);
-        rect(layer, 0, 0, width_, height_, ground, alpha);
-        return;
-    }
-    // Pieces in the blade's solids get the dimmer and the blade's ground
-    // together; the others the dimmer alone. Each reads the artwork where it
-    // was deferred, else the pixels below (nothing at all over a cleared
-    // solid).
-    const lv_color_t c = color(ground);
-    const uint32_t dim_argb = uint32_t(dim) << 24 | uint32_t(c.red) << 16 | uint32_t(c.green) << 8 | c.blue;
-    lv_area_t areas[2 + std::tuple_size<decltype(blocked_)>::value];
-    int n = 0;
-    for (int i = 0; i < solids; ++i) areas[n++] = solid_[i];
-    if (art) for (int i = 0; i < blocked_count_; ++i) areas[n++] = blocked_[i];
-    const uint32_t* pixels = art ? idle_.artwork(model_, now_) : nullptr;
-    const int stride = int(buf->header.stride / 4);
-    split(layer->_clip_area, areas, n, [&](const lv_area_t& a, unsigned mask) {
-        const bool solid = mask & ((1u << solids) - 1);
-        auto* first = reinterpret_cast<uint32_t*>(buf->data + size_t(a.y1 - layer->buf_area.y1) * buf->header.stride) + (a.x1 - layer->buf_area.x1);
-        const int w = a.x2 - a.x1 + 1, h = a.y2 - a.y1 + 1;
-        if (solid && solid_clear_) for (int y = 0; y < h; ++y) std::fill_n(first + size_t(y) * stride, w, solid_argb_);
-        else if (pixels && !(mask >> solids))
-            kestrel_argb_fills(first, stride, pixels + size_t(a.y1) * width_ + a.x1, width_, w, h, solid ? 2 : 1, dim_argb, solid_ground_);
-        else kestrel_argb_fills(first, stride, first, stride, w, h, solid ? 2 : 1, dim_argb, solid_ground_);
-    });
-    solid_stored_ = solids > 0;
 }
 void View::sync_hud_objects() {
     if (hud_layout_ == hud_->layout()) return;
@@ -543,19 +481,22 @@ void View::draw_hud(lv_layer_t* layer, size_t index) {
 }
 void View::draw_picker(lv_layer_t* layer) {
     const auto& th = hud_theme_at(model_.theme);
-    const float alpha = 1 - menu_progress_;
+    // In with the canopy's wake, out as a blade unfolds (and back as it folds).
+    const float alpha = (1 - menu_progress_) * wake_;
     // Mockup rows: the same at any scale (sizes and rows both grow with it).
     const auto frame = canopy::screen_frame(width_, height_);
     text_.set_scale(ui_scale_);
     for (int side = 0; side < 2; ++side) {
         const bool selected = side == model_.side;
         text_.collect_bounds(&picker_text_[side]);
+        // Lifted or lowered with their blade, as on the VRX Pro, where they
+        // are set in the blade's own space.
         text_.panel(layer, picker_labels[side][0], side == 0, 14,
                     407 + canopy::kTextState * 0.25f / frame.U,
-                    canopy::kTextState, side != 0, selected ? th.accent : th.quiet, alpha);
+                    canopy::kTextState, side != 0, selected ? th.accent : th.quiet, alpha, lift_px_[side]);
         text_.panel(layer, picker_labels[side][1], side == 0, 14,
                     427 + canopy::kTextUnit * 0.25f / frame.U,
-                    canopy::kTextUnit, side != 0, selected ? th.text : th.quiet, alpha * (selected ? 0.85f : 0.6f));
+                    canopy::kTextUnit, side != 0, selected ? th.text : th.quiet, alpha * (selected ? 0.85f : 0.6f), lift_px_[side]);
     }
     text_.collect_bounds(nullptr);
     text_.set_scale(1);
@@ -826,8 +767,7 @@ void View::draw_menu(lv_layer_t* layer) {
     const float u=layout.u;
     const int pad=layout.pad,row_h=layout.row_h;
     const float ground_alpha = 0.94f * std::min(1.0f, menu_progress_ * 1.6f);
-    if (solid_stored_ && !capturing_menu_) {
-        // The dimmer already stored this ground over itself in solid_.
+    if (store_solid_ground(layer)) {
         lv_area_t pieces[5];
         for (int i = 0, n = carve(reveal, solid_.data(), solids_, pieces); i < n; ++i)
             rect(layer, pieces[i].x1, pieces[i].y1, pieces[i].x2 - pieces[i].x1 + 1, pieces[i].y2 - pieces[i].y1 + 1, th.ground, ground_alpha);
@@ -918,7 +858,7 @@ void View::draw_menu(lv_layer_t* layer) {
 
 }
 void View::update(uint64_t now) {
-    menu_damage_applied_=false; frame_layout_.reset(); solid_stored_=false;
+    menu_damage_applied_=false; frame_layout_.reset();
     apply_scale();
     text_.begin_frame(); const bool idle_reloaded = idle_.prepare(model_, now);
     now_ = now;
@@ -993,6 +933,24 @@ void View::update(uint64_t now) {
     hud_->update(hud_data, now);
     sync_hud_objects();
     const bool hud_changed = hud_revision_ != hud_->revision();
+    const float dt = last_tick_ ? std::min(0.1f, float(now - last_tick_) / 1000000) : 0;
+    last_tick_ = now;
+    // The canopy awake and a side being picked, as on the VRX Pro: the picked
+    // blade lifts a little and the other sinks. A stall is not a leap.
+    const float step = std::min(dt, 1.0f / 30.0f);
+    const bool picking = model_.menu_open && model_.stage == MenuStage::Pick && !model_.channel_open && !model_.library_open;
+    const float old_wake = wake_;
+    const auto old_lift_px = lift_px_;
+    wake_ = canopy::ease_to(wake_, model_.menu_open ? 1.0f : 0.0f, canopy::kWakeTau, step);
+    for (int side = 0; side < 2; ++side) {
+        lift_[side] = canopy::ease_to(lift_[side], canopy::pick_lift_target(picking, model_.side == side), canopy::kLiftTau, step);
+        // A lift of 1 is kLiftHalfHeights of the half height, up the screen.
+        lift_px_[side] = -int(std::lround(lift_[side] * canopy::kLiftHalfHeights * height_ * 0.5f));
+    }
+    const bool pick_moving = wake_ != old_wake || lift_px_ != old_lift_px ||
+                             wake_ != (model_.menu_open ? 1.0f : 0.0f) ||
+                             lift_[0] != canopy::pick_lift_target(picking, model_.side == 0) ||
+                             lift_[1] != canopy::pick_lift_target(picking, model_.side == 1);
     const float pixels_per_world=height_/(2*std::tan(.785f/2)*3.2f);
     const bool motion=model_.hud_visible() && model_.dynamic && !model_.menu_open;
     const float dx=replay?model_.backend.playback_dx:model_.backend.hud_dx;
@@ -1001,16 +959,18 @@ void View::update(uint64_t now) {
     // Preserve bank telemetry for recording, but keep live and replay panels level.
     const std::array<int,2> offset{motion?int(std::lround(dx*pixels_per_world)):0,
         motion?-int(std::lround(dy*pixels_per_world)):0};
-    if(offset!=motion_offset_) {
-        for(auto* object:hud_objects_) {
+    if(offset!=motion_offset_ || lift_px_!=old_lift_px) {
+        for(size_t i=0;i<hud_objects_.size();++i) {
+            auto* object=hud_objects_[i];
+            const auto role=hud_layout_.regions[i].role;
+            const int lift=role==hud_ipc::Role::LeftWing?lift_px_[0]:role==hud_ipc::Role::RightWing?lift_px_[1]:0;
+            const int old_lift=role==hud_ipc::Role::LeftWing?old_lift_px[0]:role==hud_ipc::Role::RightWing?old_lift_px[1]:0;
             if(offset[0]!=motion_offset_[0]) lv_obj_set_style_translate_x(object,offset[0],0);
-            if(offset[1]!=motion_offset_[1]) lv_obj_set_style_translate_y(object,offset[1],0);
+            if(offset[1]+lift!=motion_offset_[1]+old_lift) lv_obj_set_style_translate_y(object,offset[1]+lift,0);
         }
         // LVGL invalidates both the old and new bounds; no full-screen damage.
         motion_offset_=offset;
     }
-    const float dt = last_tick_ ? std::min(0.1f, float(now - last_tick_) / 1000000) : 0;
-    last_tick_ = now;
     const int warning = model_.link_edge_warning ? (replay?model_.backend.playback_warning:controller_.link_warning()) : 0;
     const float edge_target = warning && model_.hud_visible() ? 1 : 0;
     edge_fade_ = canopy::edge_fade(edge_fade_, edge_target, dt);
@@ -1033,12 +993,7 @@ void View::update(uint64_t now) {
     const float next = model_.hud_visible() ? menu_progress_ + std::clamp(target - menu_progress_, -dt / 0.24f, dt / 0.24f) : 0;
     const bool moving = next != menu_progress_;
     const bool wing_visibility_changed = (menu_progress_ == 0) != (next == 0);
-    // Held while the blade moves; the frame that brings it to rest (or hides
-    // it) takes the new level, so landing repaints the screen once.
-    const float dimmer = next == 0 || next == 1 ? next : dimmer_progress_;
-    const bool dimmer_changed = dimmer != dimmer_progress_;
-    dimmer_progress_ = dimmer;
-    animating_ = moving || dimmer_changed || model_.visual.animating || edge_fade_ != edge_target || (edge_fade_ > 0 && edge_level_ == 2);
+    animating_ = moving || pick_moving || model_.visual.animating || edge_fade_ != edge_target || (edge_fade_ > 0 && edge_level_ == 2);
     menu_progress_ = next;
     if (unfolded) active_menu_side_ = model_.side;
     const bool right_side = active_menu_side_ != 0;
@@ -1047,7 +1002,8 @@ void View::update(uint64_t now) {
     if (moving || old_tab_ != model_.tab || model_.menu_version != menu_version_) lv_obj_set_pos(menu_, mx, 0);
     hidden(menu_, next <= 0 || model_.channel_open || model_.library_open);
     // The picker fades back in as the blade folds into the canopy.
-    hidden(picker_, model_.channel_open || model_.library_open || menu_progress_ == 1 || (!model_.menu_open && menu_progress_ == 0));
+    hidden(picker_, model_.channel_open || model_.library_open || menu_progress_ == 1 ||
+                    (!model_.menu_open && menu_progress_ == 0 && wake_ == 0));
     hidden(channel_,!model_.channel_open);
     if(model_.channel_open && (old_channel_!=model_.channel_open || channel_revision_!=model_.backend.channels.revision ||
                               menu_version_!=model_.menu_version || old_theme_!=model_.theme)) lv_obj_invalidate(channel_);
@@ -1089,6 +1045,19 @@ void View::update(uint64_t now) {
         const auto reveal = menu_reveal(next); lv_obj_invalidate_area(menu_, &reveal);
     }
     if (appearance || menu) lv_obj_invalidate(picker_);
+    else if (wake_ != old_wake || lift_px_ != old_lift_px) {
+        // The names fading in with the wake, or moving with their blade: where
+        // each side's were painted, and the same moved by its blade's step. Not
+        // the whole band: across the screen it is half a million pixels.
+        if (picker_text_[0].x1 > picker_text_[0].x2 || picker_text_[1].x1 > picker_text_[1].x2) lv_obj_invalidate(picker_);
+        else for (int side = 0; side < 2; ++side) {
+            lv_area_t moved = picker_text_[side];
+            const int dy = lift_px_[side] - old_lift_px[side];
+            moved.y1 += dy; moved.y2 += dy;
+            lv_obj_invalidate_area(picker_, &picker_text_[side]);
+            if (dy) lv_obj_invalidate_area(picker_, &moved);
+        }
+    }
     else if (moving) {
         // The labels fade with the blade; the rest of the picker band is empty.
         if (picker_text_[0].x1 > picker_text_[0].x2 || picker_text_[1].x1 > picker_text_[1].x2) lv_obj_invalidate(picker_);
@@ -1109,9 +1078,14 @@ void View::update(uint64_t now) {
     // Static artwork stays centered behind either menu; only visibility/theme or
     // acquisition text changes invalidate it.
     const bool idle_appearance = !initialized_ || old_fresh_ != fresh || old_valid_ != valid || old_details_ != model_.show_details || old_hud_visible_ != hud_visible;
-    if (idle_reloaded || idle_appearance || status_visible != old_status_ || (valid && old_menu_ != model_.menu_open)) lv_obj_invalidate(idle_object_);
-    if (appearance || dimmer_changed || old_menu_ != model_.menu_open) lv_obj_invalidate(dimmer_);
-    old_status_ = status_visible;
+    // The idle screen's own changes: the zoom into the picture repaints it
+    // every frame; the reveal's state changes it.
+    const auto reveal = model_.reveal.state();
+    const bool zooming = idle_.zooming(model_, now);
+    if (zooming) animating_ = true;
+    if (idle_reloaded || idle_appearance || status_visible != old_status_ || (valid && old_menu_ != model_.menu_open) ||
+        zooming || reveal != old_reveal_) lv_obj_invalidate(idle_object_);
+    old_status_ = status_visible; old_reveal_ = reveal;
     presented_ = t; initialized_ = true;
     old_fresh_ = fresh; old_valid_ = valid; old_theme_ = model_.theme;
     old_menu_ = model_.menu_open; old_tab_ = model_.tab; old_selected_ = model_.selected;

@@ -20,8 +20,10 @@ public:
     float scale() const { return scale_; }
     float canvas_advance(const std::string& text, float pixels) const;
     float design_advance(const std::string& text, float size) const;
+    // offset_y: pixels the whole panel is moved by (a blade lifted), outside
+    // the raster's key, so moving it never draws the glyphs again.
     void panel(lv_layer_t* layer, const std::string& text, bool left, float x,
-               float y, float size, bool right_align, const float* rgb, float alpha);
+               float y, float size, bool right_align, const float* rgb, float alpha, int offset_y = 0);
     void canvas(lv_layer_t* layer, const std::string& text, float x, float baseline,
                 float pixels, bool right_align, const float* rgb, float alpha,
                 int offset_x = 0, int offset_y = 0);

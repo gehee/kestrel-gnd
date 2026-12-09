@@ -1,7 +1,12 @@
 #include "idle_scene.hpp"
+#include "src/draw/lv_draw_private.h"
 #include "ui/hud_theme.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #include <fstream>
 #include <cstring>
 #include <stdexcept>
@@ -17,7 +22,7 @@ void IdleScene::drop_image() {
 }
 bool IdleScene::prepare(const Model& model, uint64_t now) {
     text_.begin_frame();
-    if (!model.hud_visible() || !model.show_status(now) || model.backend.vrx.link_valid(now)) return false;
+    if (!paints(model, now)) return false;
     const std::string theme = hud_theme_at(model.theme).name;
     if (loaded_theme_ == theme) return false;
     if (!loaded_theme_.empty() && model.pending("theme")) return false;
@@ -68,29 +73,102 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
     throw std::runtime_error("Static idle theme missing; rebuild assets: " + theme);
 }
 bool IdleScene::paints(const Model& model, uint64_t now) const {
-    // With a link, only while the lock screen is up (Model::lock_view): once
-    // this connection has had a picture, a stall dims the HUD instead.
-    return model.hud_visible() && model.show_status(now) && (!model.backend.vrx.link_valid(now) || model.lock_view.acquiring);
+    (void)now;
+    // The artwork until the zoom into the picture has run (Model::reveal):
+    // through the link coming up (no lock screen here: the artwork holds until
+    // the picture zooms out of it) and over the first pictures until they are
+    // worth showing. Once live, a stall dims the HUD instead, and the picture
+    // gone a while brings the idle screen back. Never over a recording playing.
+    if (!model.hud_visible() || model.scene == SceneMode::GalleryPlayback) return false;
+    return model.reveal.state() != VideoReveal::State::Live;
+}
+bool IdleScene::zooming(const Model& model, uint64_t now) const {
+    return paints(model, now) && model.reveal.state() == VideoReveal::State::Transition;
 }
 const uint32_t* IdleScene::artwork(const Model& model, uint64_t now) const {
-    if (!paints(model, now) || model.backend.vrx.link_valid(now) || pixels_.empty()) return nullptr;
+    if (!paints(model, now) || model.reveal.state() != VideoReveal::State::Background ||
+        pixels_.empty()) return nullptr;
     return reinterpret_cast<const uint32_t*>(pixels_.data());
+}
+// A row's alpha scaled by k/256 (straight alpha: colour untouched).
+static void fade_row(uint32_t* out, const uint32_t* in, int n, uint32_t k) {
+    int i = 0;
+    if (k >= 256) { std::memcpy(out, in, size_t(n) * 4); return; }
+#if defined(__ARM_NEON)
+    const uint32x4_t rgb = vdupq_n_u32(0xffffffu);
+    for (; i + 4 <= n; i += 4) {
+        const uint32x4_t v = vld1q_u32(in + i);
+        const uint32x4_t a = vshrq_n_u32(vmulq_n_u32(vshrq_n_u32(v, 24), k), 8);
+        vst1q_u32(out + i, vorrq_u32(vandq_u32(v, rgb), vshlq_n_u32(a, 24)));
+    }
+#endif
+    for (; i < n; ++i) out[i] = (((in[i] >> 24) * k >> 8) << 24) | (in[i] & 0xffffffu);
+}
+bool IdleScene::draw_zoom(lv_layer_t* layer, float t) {
+    // The artwork zoomed into the centre and faded (VideoReveal's curves),
+    // nearest pixel, stored over the cleared screen: nothing is below it.
+    auto* buf = layer->draw_buf;
+    if (pixels_.empty() || LV_USE_OS != LV_OS_NONE || !buf || buf->header.cf != LV_COLOR_FORMAT_ARGB8888) return false;
+    for (auto* task = layer->draw_task_head; task; task = task->next)
+        if (task->state != LV_DRAW_TASK_STATE_READY) return false;
+    const lv_area_t& c = layer->_clip_area;
+    const lv_area_t& b = layer->buf_area;
+    const lv_area_t a{std::max(c.x1, b.x1), std::max(c.y1, b.y1), std::min(c.x2, b.x2), std::min(c.y2, b.y2)};
+    if (a.x1 > a.x2 || a.y1 > a.y2) return true;
+    const float zoom = VideoReveal::zoom(t);
+    const uint32_t k = uint32_t(std::lround(VideoReveal::alpha(t) * 256));
+    if (k == 0) return true;   // faded out: the cleared screen is the picture
+    if (columns_.size() != size_t(width_)) columns_.resize(width_);
+    if (faded_.size() != size_t(width_)) faded_.resize(width_);
+    const float cx = (width_ - 1) * 0.5f, cy = (height_ - 1) * 0.5f;
+    for (int x = a.x1; x <= a.x2; ++x)
+        columns_[x] = std::clamp(int(std::lround(cx + (x - cx) / zoom)), 0, width_ - 1);
+    // The source columns this area needs: one span, a narrower one the
+    // further in the zoom is. It is faded once into a cached row, then picked
+    // from; memory, not arithmetic, is what this costs on the AR9311.
+    const int s0 = columns_[a.x1], span = columns_[a.x2] - s0 + 1, w = a.x2 - a.x1 + 1;
+    const bool identity = span == w;   // one source pixel per screen pixel
+    for (int x = a.x1; x <= a.x2; ++x) columns_[x] -= s0;
+    const auto* src = reinterpret_cast<const uint32_t*>(pixels_.data());
+    // Zoomed in, screen rows repeat the one above (the same source row): each
+    // source row is made once, then copied down.
+    const uint32_t* made = nullptr;
+    int made_sy = -1;
+    const size_t bytes = size_t(w) * 4;
+    for (int y = a.y1; y <= a.y2; ++y) {
+        const int sy = std::clamp(int(std::lround(cy + (y - cy) / zoom)), 0, height_ - 1);
+        uint32_t* out = reinterpret_cast<uint32_t*>(buf->data + size_t(y - layer->buf_area.y1) * buf->header.stride) +
+                        (a.x1 - layer->buf_area.x1);
+        if (sy == made_sy) { std::memcpy(out, made, bytes); continue; }
+        const uint32_t* row = src + size_t(sy) * width_ + s0;
+        made = out; made_sy = sy;
+        if (identity && k >= 256) { std::memcpy(out, row, bytes); continue; }
+        uint32_t* f = identity ? out : faded_.data();
+        fade_row(f, row, span, k);
+        if (identity) continue;
+        const int* col = columns_.data() + a.x1;
+        int x = 0;
+        for (; x + 4 <= w; x += 4) {
+            out[x] = f[col[x]]; out[x + 1] = f[col[x + 1]];
+            out[x + 2] = f[col[x + 2]]; out[x + 3] = f[col[x + 3]];
+        }
+        for (; x < w; ++x) out[x] = f[col[x]];
+    }
+    return true;
 }
 void IdleScene::draw(lv_layer_t* layer, const Model& model, uint64_t now) {
     if (!paints(model, now)) return;
     const auto& theme = hud_theme_at(model.theme);
-    if (model.backend.vrx.link_valid(now)) {
-        // A radio link is not a decoded picture: the lock screen's words, as
-        // every receiver says them (ui/idle_screen.hpp) - which stage it is in.
-        const auto& f = model.backend.flight;
-        const bool telemetry = f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 3000000;
-        const std::string title = lock_heading(),
-            status = lock_stage(model.backend.vrx.connected, model.backend.vrx.frequency_mhz, true, telemetry);
-        const float size = 34 * height_ / 1080.0f * std::clamp(model.ui_scale, 5, 20) / 10.0f;
-        text_.canvas(layer, title, (width_ - text_.canvas_advance(title,size)) / 2,
-                     height_ * 0.48f, size, false, theme.text, 1);
-        text_.canvas(layer, status, (width_ - text_.canvas_advance(status,size*.5f)) / 2,
-                     height_ * 0.53f, size * 0.5f, false, theme.accent, 1);
+    if (zooming(model, now)) {
+        const float t = model.reveal.progress(now);
+        if (pixels_.empty() || draw_zoom(layer, t)) return;
+        // Elsewhere than the AR9311's own buffer: LVGL scales it (slowly).
+        lv_draw_image_dsc_t d; lv_draw_image_dsc_init(&d); d.src = &image_;
+        d.scale_x = d.scale_y = uint32_t(LV_SCALE_NONE * VideoReveal::zoom(t));
+        d.pivot = {width_ / 2, height_ / 2};
+        d.opa = lv_opa_t(std::lround(VideoReveal::alpha(t) * 255));
+        lv_area_t area{0, 0, width_ - 1, height_ - 1};
+        lv_draw_image(layer, &d, &area);
         return;
     }
     if (!pixels_.empty()) {

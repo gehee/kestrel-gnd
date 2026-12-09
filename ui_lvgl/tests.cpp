@@ -527,6 +527,7 @@ int main(int argc, char** argv) {
             b.vrx.connected=true; b.vrx.mcs=5; b.vrx.stamp_us=now; b.vrx.frequency_mhz=5839;
             b.link={1234,4,101,4.4f,9.7f,true,true,88};
             b.video={now,1920,1080,59,42};
+            m.assume_live_video(now);
             b.media.recording=true; b.media.recording_id="first";
             b.flight.stamp_us=now; b.flight.arm=1; b.flight.have_timer=true; b.flight.timer_s=25;
             c.tick(now); c.tick(now+500000);

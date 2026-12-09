@@ -5,6 +5,7 @@
 #include "ui/hud_battery.hpp"
 #include "ui/clock.hpp"
 #include "ui/idle_screen.hpp"
+#include "ui/video_reveal.hpp"
 #include "ui/menu_caps.hpp"
 #include "system/gnd/link_range.hpp"
 #include <string>
@@ -132,10 +133,9 @@ public:
     std::string last_key = "--", input_sources = "stdin", control_path;
     std::string feedback;
     // Binding progress for the over-video bind overlay (gnd::BindState; 0 = idle).
-    // The lock screen, as every receiver decides it (ui/idle_screen.hpp),
-    // updated by Controller::tick.
-    LockScreen lock;
-    LockScreen::View lock_view;
+    // The idle screen giving way to the picture (ui/video_reveal.hpp): fed
+    // the pictures and ticked by the receiver's loop.
+    VideoReveal reveal;
     int bind_state = 0;
     int bind_secs_left = 0;
     unsigned bind_peer = 0;
@@ -166,6 +166,9 @@ public:
     bool pending(const std::string& id) const { return pending_.count(id) != 0; }
     std::string status(uint64_t now) const;
     bool show_status(uint64_t now) const;
+    // Screenshots, tests and benches that start on live video: the idle
+    // screen gone already (no zoom). The receiver's loop feeds reveal otherwise.
+    void assume_live_video(uint64_t now) { reveal.assume_live(now); }
     RcSignal rc_signal(uint64_t now) const;
     SceneMode scene_mode() const;
     bool hud_visible() const;

@@ -253,7 +253,24 @@ int main() {
                 check(dst[at]==(x<width?reference((uint32_t(opacity)<<24)|0x134de6,bg[at]):bg[at]));
             }
         }
-        puts("ARGB blend matches LVGL across alpha pairs, masks (sparse ones too, over flat panels), opaque sources and destinations, double fills from any buffer, opacity thresholds, strides, tails and cached spans");
+        // Over an evenly faded destination (the zoom into the picture): every
+        // destination alpha, every source alpha, opacities, changing colours.
+        for(unsigned ba=0;ba<256;++ba) for(int opacity:{255,254,200}) {
+            for(size_t i=0;i<src.size();++i) {
+                rng=rng*1664525+1013904223; src[i]=(uint32_t(i&255)<<24)|(rng&0xffffff);
+                rng=rng*1664525+1013904223; bg[i]=(ba<<24)|(rng&0xffffff);
+            }
+            dst=bg;lv_draw_sw_blend_image_dsc_t e{};
+            e.src_buf=src.data()+1;e.dest_buf=dst.data()+1;e.dest_w=width;e.dest_h=1;
+            e.src_stride=e.dest_stride=stride*4;e.opa=opacity;e.blend_mode=LV_BLEND_MODE_NORMAL;
+            check(kestrel_argb_image(&e)==LV_RESULT_OK);
+            for(int x=0;x<stride;++x) {
+                const auto at=1+x; uint32_t f=src[at];
+                if(opacity<LV_OPA_MAX) f=(f&0xffffff)|((((f>>24)*opacity)>>8)<<24);
+                check(dst[at]==(x<width?reference(f,bg[at]):bg[at]));
+            }
+        }
+        puts("ARGB blend matches LVGL across alpha pairs, evenly faded destinations, masks (sparse ones too, over flat panels), opaque sources and destinations, double fills from any buffer, opacity thresholds, strides, tails and cached spans");
         return 0;
     } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }
 }

@@ -225,22 +225,13 @@ and background. Render tests also compare incremental frames against full redraw
 during opening and closing, and check that passive counters refresh at a bounded
 rate while navigation remains immediate.
 
-The menu blade unfolds and folds in 0.24 s. The full-screen dimmer behind it
-takes its opened or folded level in the frame that brings the blade to rest, not
-step by step: a level that changes every frame repaints all 1920x1080 pixels,
-which these receivers cannot blend 60 times a second. A moving frame repaints
-only the blade's old and new bounds and the fading picker labels, and under the
-blade the dimmer and the blade's ground are applied in one pass. On the
-SteadyView (two Cortex-A53 at 800 MHz, the Gnd485's SoC),
-`kestrel-ui-animation-bench <assets>/1920x1080 60 0 paced` measures the unfold
-at about 13 ms a frame (32 ms before), and the frame that lands it, a full
-repaint, at about 30 ms. Without a link the idle artwork lies under the menu.
-The dimmer then stores the artwork already dimmed, and under the moving blade
-with the blade's ground too, in one pass that reads the artwork and never the
-screen; the artwork is drawn on its own only below HUD regions, which lie
-between the two. On the SteadyView a moving frame over the artwork renders in 7
-to 13 ms (12 to 25 ms before), and the frame that lands the blade in about 32 ms
-(61 ms).
+The menu blade unfolds and folds in 0.24 s. Unlike the VRX Pro, these
+receivers draw no dimmer behind the open menu: a dimmer that appears or changes
+level repaints all 1920x1080 pixels, which these receivers cannot blend in one
+60 Hz frame (40 to 60 ms on the SteadyDigital). A moving frame repaints only the
+blade's old and new bounds and the fading picker labels. Where nothing is drawn
+below the moving blade (no artwork, Betaflight OSD or HUD region), its ground is
+stored without reading the screen.
 
 ## Dynamic HUD movement
 

@@ -9,6 +9,8 @@
 #include "ui/right_panel_text.hpp"
 #include "ui/battery_alarm.hpp"
 #include "ui/idle_screen.hpp"
+#include "ui/video_reveal.hpp"
+#include "ui/frame_rate.hpp"
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -178,6 +180,18 @@ int main() {
             c.key(Key::Left);
             check(!m.library_open, "Left closes it too");
         }
+        // The FPS counter, as both engines count it (ui/frame_rate.hpp).
+        {
+            FrameRate r;
+            check(!r.frame(1000000, 0) && r.text().empty(), "FPS: the first frame only starts the count");
+            bool out = false;
+            for (int i = 1; i <= 60; ++i) out = r.frame(1000000 + i * 16667, i == 30 ? 4200 : 1000);
+            check(out && r.text() == "60 FPS  MAX 4.2 MS", "FPS: frames a second and the slowest one's work");
+            check(!r.frame(2100000, 1000) && r.text() == "60 FPS  MAX 4.2 MS", "FPS: the reading held until the next second");
+            r.reset();
+            check(r.text().empty() && !r.frame(5000000, 0) && !r.frame(5500000, 0) && r.frame(6000000, 2000) &&
+                  r.text() == "2 FPS  MAX 2.0 MS", "FPS: switched off and on, counted afresh");
+        }
         // The right panel's rows, as both engines show them (ui/right_panel_text.hpp).
         {
             const std::string dot = " \xE2\x80\xA2 ";
@@ -197,24 +211,46 @@ int main() {
             check(rate_line(8, 0, 25, slices, 2, 720, 0) == "8.0Mbps" + dot + "23|27ms" + dot + "720p", "rate: each slice's latency");
             check(rate_line(0, 0, -1, nullptr, 0, 0, 0) == "--" + dot + "--" + dot + "--", "rate: nothing known");
         }
-        // The idle and lock screens, as every receiver says them (ui/idle_screen.hpp).
+        // The idle screen and the bind words, as every receiver says them (ui/idle_screen.hpp).
         {
-            LockScreen lock;
             const uint64_t t = 20000000;
-            check(!lock.update(t, false, false, false, true).on(), "no aircraft: no lock screen");
-            auto v = lock.update(t, true, false, false, true);
-            check(v.acquiring && v.fade == 1.0f, "connected, no video yet: acquiring");
-            check(!lock.update(t, true, false, true, true).on(), "not over the menu");
-            check(!lock.update(t, true, false, false, false).on(), "not during the warp into the picture");
-            v = lock.update(t + 1000000, true, true, false, true);
-            check(v.holding && !v.acquiring && v.fade == 0.5f, "video: held to 1.2 s, fading over the last 0.4 s");
-            check(!lock.update(t + 1300000, true, true, false, true).on(), "then gone");
-            LockScreen ar;
-            check(ar.update_reported(t, true, 0, false).acquiring, "reported: acquiring until a picture is reported");
-            check(!ar.update_reported(t + 2000000, true, t + 1900000, false).on(), "a picture since the link came up");
-            check(!ar.update_reported(t + 9000000, true, t + 1900000, false).on(), "a stall after it: no lock screen, the HUD dims");
-            ar.update_reported(t + 10000000, false, t + 1900000, false);
-            check(ar.update_reported(t + 11000000, true, t + 1900000, false).acquiring, "a new connection acquires again");
+            // The idle screen giving way to the picture (ui/video_reveal.hpp).
+            VideoReveal r;
+            using RS = VideoReveal::State;
+            check(r.state() == RS::Background && r.progress(t) == 0, "starts on the idle screen");
+            check(r.picture(t, false, 9, 0) == VideoReveal::Edge::None && r.state() == RS::Background, "no clean picture yet: no wait");
+            check(r.picture(t + 20000, true, 1, 0) == VideoReveal::Edge::Waiting, "the first clean picture starts the wait");
+            check(r.picture(t + 40000, false, 4.9f, 0) == VideoReveal::Edge::None, "below 5 Mbit/s: still waiting");
+            check(r.picture(t + 60000, false, 5.1f, 0) == VideoReveal::Edge::Started && r.state() == RS::Transition,
+                  "above 5 Mbit/s: the zoom starts");
+            r.tick(t + 60000 + 225000, true);
+            check(std::abs(r.progress(t + 60000 + 225000) - 0.5f) < 1e-3f, "half way at 225 ms");
+            check(VideoReveal::zoom(0) == 1 && VideoReveal::zoom(1) == 9 && VideoReveal::alpha(0) == 1 && VideoReveal::alpha(1) == 0,
+                  "zoom 1 to 9, opacity 1 to 0");
+            r.tick(t + 60000 + 450000, true);
+            check(r.state() == RS::Live && r.progress(t + 600000) == 1, "live after 450 ms");
+            check(!r.tick(t + 60000 + 1400000, true) && r.state() == RS::Live, "a picture 1.4 s late: still live");
+            check(r.tick(t + 60000 + 1500000, true) && r.state() == RS::Background, "1.5 s without one: the idle screen again");
+            check(r.picture(t + 3000000, true, 0.5f, 0) == VideoReveal::Edge::Started, "back from it: the first clean picture zooms in");
+            VideoReveal last;
+            last.picture(t, true, 9, 0);
+            last.tick(t + 500000, false);
+            check(!last.tick(t + 9000000, false) && last.state() == RS::Live, "LAST PICTURE: no idle screen on a stall");
+            VideoReveal slow;
+            slow.picture(t, true, 1, 0);
+            bool started = false;
+            for (uint64_t at = t + 20000; at < t + 5000000; at += 20000) started |= slow.picture(at, false, 1, 0) == VideoReveal::Edge::Started;
+            check(!started, "a slow link waits");
+            check(slow.picture(t + 5000000, false, 1, 0) == VideoReveal::Edge::Started && slow.timed_out(), "up to 5 s");
+            VideoReveal capped;
+            capped.picture(t, true, 1, 0);
+            check(VideoReveal::reveal_mbps(4000) == 2.0f && capped.picture(t + 20000, false, 2.1f, 4000) == VideoReveal::Edge::Started,
+                  "a 4 Mbit/s cap: 2 below it is enough");
+            VideoReveal gap;
+            gap.picture(t, true, 1, 0);
+            gap.picture(t + 4000000, false, 1, 0);
+            check(gap.picture(t + 6000000, false, 1, 0) == VideoReveal::Edge::None, "pictures stopping start the wait over");
+            check(gap.picture(t + 6020000, true, 1, 0) == VideoReveal::Edge::Waiting, "from the next clean one");
             check(lock_stage(false, 0, false, false) == "SEARCHING" && lock_stage(true, 5800, false, false) == "LINK 5800 MHz" &&
                   lock_stage(true, 0, false, false) == "LINK UP" && lock_stage(true, 5800, true, false) == "HANDSHAKE" &&
                   lock_stage(true, 5800, true, true) == "WAITING FOR KEYFRAME", "the lock screen's stages");

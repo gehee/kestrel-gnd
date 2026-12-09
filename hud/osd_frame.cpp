@@ -5,6 +5,7 @@
 #include "hud/osd_detail.hpp"
 #include "system/gnd/link_range.hpp"
 #include "ui/right_panel_text.hpp"
+#include "ui/canopy.hpp"
 
 void OSD::render_frame() {
     if (!layer_ready_) return;
@@ -344,10 +345,10 @@ void OSD::frame_take(Frame& f) {
         };
         const bool band = menu_open && menu_scan_open;
         const bool lib = menu_open && lib_open_;
-        follow(ui_wake_, menu_open ? 1.0f : 0.0f, 0.09f);
+        follow(ui_wake_, menu_open ? 1.0f : 0.0f, canopy::kWakeTau);
         for (int i = 0; i < 2; i++) {
             const bool picking = menu_open && ui_stage_ == 0;
-            follow(ui_lift_[i], picking ? (ui_side_ == i ? 1.0f : -0.6f) : 0.0f, 0.08f);
+            follow(ui_lift_[i], canopy::pick_lift_target(picking, ui_side_ == i), canopy::kLiftTau);
             follow(ui_open_[i], (menu_open && ui_stage_ == 1 && ui_side_ == i && !(band && i == 1) && !lib) ? 1.0f : 0.0f, 0.09f);
         }
         follow(ui_band_, band ? 1.0f : 0.0f, 0.09f);
@@ -397,45 +398,19 @@ void OSD::frame_video(Frame& f) {
     bool restart_bg = false;
     {
         pthread_mutex_lock(&osd_mutex);
-        prev_vs = video_state_; // snapshot BEFORE any changes this frame
-        // BACKGROUND → TRANSITION → LIVE, and back to BACKGROUND only with
-        // DISPLAY > No Signal IDLE SCREEN (below): with LAST PICTURE the frozen
-        // last frame stays on disconnect, and the background video is not
-        // restarted after the first FPV lock.
-        // Advance transition.
-        if (video_state_ == VideoState::TRANSITION) {
-            if (TRANSITION_DURATION_US <= 0.0f) {
-                // Zero duration means the warp is switched off. Take the branch
-                // explicitly rather than dividing by it: on the frame where the
-                // keyframe lands the elapsed time is also 0, and 0/0 is a NaN
-                // that fails every comparison - which would park the state
-                // machine in TRANSITION for good.
-                trans_t = 1.0f;
-                video_state_ = VideoState::LIVE;
-            } else {
-                trans_t = (float)(now_us - transition_start_us_) / TRANSITION_DURATION_US;
-                if (trans_t >= 1.0f) {
-                    trans_t = 1.0f;
-                    video_state_ = VideoState::LIVE;
-                }
-            }
+        prev_vs = reveal_.state(); // snapshot BEFORE any changes this frame
+        // BACKGROUND → TRANSITION → LIVE (ui/video_reveal.hpp), and back to
+        // BACKGROUND only with DISPLAY > No Signal IDLE SCREEN: with LAST
+        // PICTURE the frozen last frame stays on disconnect, and the background
+        // video is not restarted after the first FPV lock. The idle screen's
+        // return restarts the background video, and the next keyframe brings
+        // the picture in by the warp.
+        if (reveal_.tick(now_us, no_signal_.load(std::memory_order_relaxed) == base::kNoSignalIdle)) {
+            restart_bg = true;
+            printf("[OSD] no picture for %.1f s - back to the idle screen\n", (now_us - reveal_.last_picture_us()) / 1e6);
         }
-        // DISPLAY > No Signal IDLE SCREEN: the picture gone for a while takes
-        // the HUD back to the idle screen (the background video again, if it
-        // is on), and the next keyframe brings it in by the warp - LAST
-        // PICTURE keeps the frozen last frame, as LIVE always did.
-        if (no_signal_.load(std::memory_order_relaxed) == base::kNoSignalIdle &&
-            video_state_ != VideoState::BACKGROUND) {
-            const uint64_t last = last_fpv_frame_us_;
-            if (last && now_us > last && now_us - last >= base::kNoSignalIdleAfterUs) {
-                video_state_ = VideoState::BACKGROUND;
-                reveal_wait_us_ = 0;
-                idle_return_ = true;
-                restart_bg = true;
-                printf("[OSD] no picture for %.1f s - back to the idle screen\n", (now_us - last) / 1e6);
-            }
-        }
-        vs = video_state_;
+        trans_t = reveal_.progress(now_us);
+        vs = reveal_.state();
         pthread_mutex_unlock(&osd_mutex);
     }
     if (restart_bg && bg_video_enabled && bg_player_) bg_player_->start();   // (outside the mutex: start() blocks)
@@ -443,7 +418,7 @@ void OSD::frame_video(Frame& f) {
     // Stop bg video decode once warp-zoom completes (outside mutex — stop() blocks).
     // (Restarted only by No Signal IDLE SCREEN's return, above.)
     if (bg_video_enabled && bg_player_ &&
-        prev_vs == VideoState::TRANSITION && vs == VideoState::LIVE) {
+        prev_vs == VideoState::Transition && vs == VideoState::Live) {
         fprintf(stderr, "[BgVideo] FPV connected — stopping background decode\n");
         bg_player_->stop();
     }
@@ -455,7 +430,7 @@ void OSD::frame_video(Frame& f) {
     // it is fresh, not an age wrapped round to forever.
     {
         const uint64_t t = get_time_us(), last = last_fpv_frame_us_;
-        video_active = (vs == VideoState::LIVE) && (t <= last || t - last < 1500000ULL);
+        video_active = (vs == VideoState::Live) && (t <= last || t - last < 1500000ULL);
     }
 
     // Upload / import latest bg video frame while not fully live (video path only)
@@ -496,9 +471,9 @@ void OSD::frame_wings(Frame& f) {
         // sinks; a blade unfolding into its settings (or the right one into
         // the channel band, which takes the whole bottom) sinks out of the way
         // under them, since what unfolds is that blade.
-        const float lift_l = ui_lift_[0] * 0.06f * frustum_h -
+        const float lift_l = ui_lift_[0] * canopy::kLiftHalfHeights * frustum_h -
                              std::max(ui_open_[0], ui_band_) * 0.9f * frustum_h;
-        const float lift_r = ui_lift_[1] * 0.06f * frustum_h -
+        const float lift_r = ui_lift_[1] * canopy::kLiftHalfHeights * frustum_h -
                              std::max(ui_open_[1], ui_band_) * 0.9f * frustum_h;
         model_l[12] = hud_dx;
         model_l[13] = hud_dy + lift_l;

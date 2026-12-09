@@ -49,6 +49,7 @@ int main(int argc, char** argv) {
             kestrel_ui::Controller controller(model);
             kestrel_ui::View view(controller, 1920, 1080, argv[1], &hud);
             uint64_t now = 1000000;
+            model.assume_live_video(now);
             auto frames = [&](int n) {
                 for (int i = 0; i < n; ++i) {
                     now += 33000; model.backend.vrx.stamp_us = now; model.backend.vrx.connected = true;

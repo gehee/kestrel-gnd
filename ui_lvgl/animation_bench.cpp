@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
                 const uint64_t now = kestrel_ui::monotonic_us();
                 if (now < next) { usleep(unsigned(std::min<uint64_t>(2000, next - now))); continue; }
                 model.backend.vrx.stamp_us = now; model.backend.vrx.connected = true; model.backend.vrx.mcs = 10;
+                if (model.reveal.state() != kestrel_ui::VideoReveal::State::Live) model.assume_live_video(now);
                 model.backend.vrx.voltage_mv = 11400; model.backend.vrx.cpu_temperature_x100 = 5800;
                 const auto stage = !navigate && ((now - started) / 360000) % 2 ? kestrel_ui::MenuStage::Pick : kestrel_ui::MenuStage::Browse;
                 if (model.stage != stage) { model.stage = stage; ++model.menu_version; }
