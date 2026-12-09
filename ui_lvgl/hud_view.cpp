@@ -36,15 +36,26 @@ void HudView::Asset::describe(int w, int h) {
     image.header.w = w; image.header.h = h; image.header.stride = w;
     image.data_size = pixels.size(); image.data = pixels.data();
 }
-HudView::HudView(int w, int h, const std::string& assets, int scale)
-    : width_(w), height_(h), scale_(std::clamp(scale, 5, 20) / 10.0f), text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {
-    // The build bakes the 1.0x ground; any other scale bakes its own, once.
-    if (scale_ == 1) { assets_[0].load(assets + "/canopy-left.kui", w, h); assets_[1].load(assets + "/canopy-right.kui", w, h); }
-    else { assets_[0].bake(w, h, true, scale_); assets_[1].bake(w, h, false, scale_); }
+HudView::HudView(int w, int h, const std::string& assets, int scale, bool arena)
+    : width_(w), height_(h), scale_(std::clamp(scale, 5, 20) / 10.0f), arena_layout_(arena),
+      text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {
     text_.set_scale(scale_);
-    layout_ = {uint32_t(w), uint32_t(h), {
-        canopy_wing_region(w, h, true, scale_), canopy_wing_region(w, h, false, scale_),
-        {uint32_t(w / 4), uint32_t(h / 3), uint32_t(w / 2), uint32_t(h / 5), hud_ipc::Role::Status}}};
+    const hud_ipc::Region status{uint32_t(w / 4), uint32_t(h / 3), uint32_t(w / 2), uint32_t(h / 5), hud_ipc::Role::Status};
+    if (arena) {
+        // ARENA: its panels baked once, as the canopy's ground is.
+        const ArenaGeometry g(w, h, scale_);
+        for (int side = 0; side < 2; ++side) {
+            arena_[side].mask = bake_arena_panel(g, side == 0);
+            if (arena_[side].mask.ground.empty()) throw std::runtime_error("HUD arena panel off screen");
+        }
+        layout_ = {uint32_t(w), uint32_t(h), {g.region(true), g.region(false), status}};
+    } else {
+        // The build bakes the 1.0x ground; any other scale bakes its own, once.
+        if (scale_ == 1) { assets_[0].load(assets + "/canopy-left.kui", w, h); assets_[1].load(assets + "/canopy-right.kui", w, h); }
+        else { assets_[0].bake(w, h, true, scale_); assets_[1].bake(w, h, false, scale_); }
+        layout_ = {uint32_t(w), uint32_t(h), {
+            canopy_wing_region(w, h, true, scale_), canopy_wing_region(w, h, false, scale_), status}};
+    }
     layout_.validate();
     // An inactive LVGL screen keeps inline test rendering isolated from the
     // UI's active screen. The worker uses the same View with its own display.
@@ -57,13 +68,18 @@ HudView::HudView(int w, int h, const std::string& assets, int scale)
         lv_obj_add_event_cb(objects_[i], draw_event, LV_EVENT_DRAW_MAIN, this);
     }
 }
-HudView::~HudView() { if (screen_) lv_obj_delete(screen_); }
+HudView::~HudView() {
+    if (screen_) lv_obj_delete(screen_);
+    for (auto& a : arena_) { lv_image_cache_drop(&a.image); lv_image_header_cache_drop(&a.image); }
+}
 void HudView::render(const HudData& data, HudBuffer& buffer, uint32_t slot) {
     if (data.theme < 0 || data.theme >= hud_theme_count() || !(buffer.layout() == layout_))
         throw std::runtime_error("Invalid HUD theme or renderer buffer layout");
     // The text keeps the renderer's scale, as its layout does: a frame of
     // another scale is drawn at this one until the new renderer takes over.
     data_ = data; text_.begin_frame();
+    // Between frames, never in a draw callback: no draw task holds the image.
+    if (arena_layout_ && data_.arena_style) arena_theme(data_.theme);
     for (size_t i = 0; i < objects_.size(); ++i) {
         const auto& r = layout_.regions[i]; lv_draw_buf_t draw{};
         if (lv_draw_buf_init(&draw, r.width, r.height, LV_COLOR_FORMAT_ARGB8888, r.width * 4,
@@ -77,7 +93,10 @@ void HudView::draw_event(lv_event_t* event) {
     if (!self->data_.enabled) return;
     auto* target = lv_event_get_target(event); auto* layer = lv_event_get_layer(event);
     if (target == self->objects_[2]) self->status(layer);
-    else self->panel(layer, target == self->objects_[0]);
+    // The style this renderer was laid out for, only: the other one waits
+    // for its own renderer (HudClient starts it).
+    else if (self->data_.arena_style) { if (self->arena_layout_) self->arena_panel(layer, target == self->objects_[0]); }
+    else if (!self->arena_layout_) self->panel(layer, target == self->objects_[0]);
 }
 void HudView::track(lv_layer_t* layer, bool left, float start, float end, float y, float height,
                     int segments, float level, const float* rgb, float alpha, float block) {

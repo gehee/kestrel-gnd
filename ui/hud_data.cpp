@@ -1,5 +1,6 @@
 #include "ui/controller.hpp"
 #include "ui/right_panel_text.hpp"
+#include "ui/hud_theme.hpp"
 #include <cstdio>
 #include "system/gnd/radio.hpp"
 #include "system/air/power.hpp"
@@ -15,6 +16,59 @@ std::string Controller::recording_text(uint64_t now) const {
     const auto seconds = was_recording_ && now >= recording_since_ ? (now - recording_since_) / 1000000 : 0;
     char text[40]; canopy::recording_label(text, sizeof(text), unsigned(seconds));
     return text;
+}
+void Controller::arena_panels(HudData& data, uint64_t now) const {
+    const auto& m = model_;
+    const auto& t = m.backend.vrx;
+    const auto& link = m.backend.link;
+    const auto& v = m.backend.video;
+    arena::Input in;
+    in.full = data.arena_style == 2;
+    in.video_active = v.stamp_us && now >= v.stamp_us && now - v.stamp_us < 2000000;
+    in.width = v.width; in.height = v.height; in.fps = v.fps;
+    in.mbps = link.video_mbps;
+    // This receiver measures the whole way, capture to scan-out (each
+    // second's median), and keeps no MAX nor the ground's stages: the bar is
+    // the air's part (capture to the first slice here, when the radio knows
+    // it) and the ground's (the rest, in decode's colour), or the total.
+    in.latency_ms = v.latency_ms;
+    in.have_latency_max = false;
+    in.to_scanout = true;
+    in.have_air = v.air_ms >= 0;
+    in.air_ms = v.air_ms;
+    in.have_breakdown = in.have_air;
+    in.have_stages = false;
+    if (in.video_active && v.latency_ms > 0) {
+        if (in.have_air) in.bar_ms = {std::min(v.air_ms, v.latency_ms), 0, std::max(0.0f, v.latency_ms - v.air_ms), 0};
+        else in.bar_ms[0] = v.latency_ms;
+    }
+    in.rec_active = m.backend.media.recording;
+    in.rec_secs = in.rec_active && was_recording_ && now >= recording_since_ ? unsigned((now - recording_since_) / 1000000) : 0;
+    // The link: the radio's own readings, only while it is up.
+    in.connected = t.link_valid(now);
+    in.rx_mcs = in.connected ? t.mcs : -1;
+    in.quality = in.connected ? link_quality_ : 0;
+    const bool radio = in.connected && link.radio_valid;
+    in.have_snr = in.have_gains = in.have_fec = radio;
+    in.snr = link.snr_db; in.gains_cur = link.gains_cur; in.gains_max = link.gains_max; in.fec_error = link.fec_error;
+    in.power = in.connected ? vtx_power_text(link.air_power_mw, link.air_live_dbm, link.standby) : std::string();
+    in.standby = in.connected && link.standby;
+    in.have_rate = in.connected;
+    in.rx_mbps = link.link_mbps;
+    in.have_band = in.connected && (t.frequency_mhz > 0 || link.bandwidth_step >= 0);
+    in.freq_mhz = t.frequency_mhz; in.bw_step = link.bandwidth_step;
+    const auto& th = hud_theme_at(m.theme);
+    auto view = arena::view(in, {{th.data[0], th.data[1], th.data[2]}, {th.accent[0], th.accent[1], th.accent[2]}});
+    // The bars in whole segments, as they are drawn at this scale: a reading
+    // that moves within one draws nothing new.
+    const int total = arena::bar_segments(m.ui_scale / 10.0f);
+    for (auto* panel : {&view.left, &view.right})
+        for (auto& bar : panel->bars) {
+            const auto counts = arena::segments(bar, total);
+            for (size_t i = 0; i < bar.parts.size(); ++i)
+                bar.parts[i].value = counts[i] > 0 ? std::min(1.0f, (counts[i] + 0.25f) / total) : 0.0f;
+        }
+    data.arena_panels = {std::move(view.left), std::move(view.right)};
 }
 HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     const auto& m = model_;
@@ -129,6 +183,11 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     right.detail2 = rate_line(linked ? link.video_mbps : 0, linked ? link.link_mbps : 0,
                               video_fresh && v.latency_ms >= 0 ? float(v.latency_ms) : -1, nullptr, 0,
                               video_fresh ? int(v.height) : 0, int(v.fps)) + "   \xee\x80\x81";
+    // ARENA in place of the canopy, as on the VRX Pro (hud_arena.cpp).
+    if ((data.arena_style = m.arena_style())) {
+        for (auto& p : data.panels) p.visible = false;
+        arena_panels(data, now);
+    }
     // Renderer-neutral, display-ready instruments. The passive View never
     // infers units, cell count, capacity, signal source or telemetry freshness.
     auto add = [&](HudMetricId id, const char* label, bool valid, std::string value, const char* unit = "") -> HudMetric& {

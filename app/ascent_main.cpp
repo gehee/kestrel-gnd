@@ -518,7 +518,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // until the UI has finished drawing them.
         const auto hud_executable=std::filesystem::read_symlink("/proc/self/exe").parent_path() /
             (o.vector ? "kestrel-hud-vector" : "kestrel-hud");
-        kestrel_ui::HudClient hud(screen_w,screen_h,o.assets,hud_executable.string(),model.ui_scale);
+        kestrel_ui::HudClient hud(screen_w,screen_h,o.assets,hud_executable.string(),model.ui_scale,model.arena_style()!=0);
         kestrel_ui::View view(controller, screen_w, screen_h, o.assets, &hud);
         model.backend.bf_available=view.betaflight_available();
         uint32_t bf_version=~uint32_t(0);
@@ -638,7 +638,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // on the screen: the idle status shows, not RECEIVING VIDEO.
             if(video.rejected_us && now>=video.rejected_us && now-video.rejected_us<2000000)
                 model.backend.media.video_stamp_us=0;
-            model.backend.video = {video.stamp_us, video.width, video.height, video.fps, video.latency_ms};
+            model.backend.video = {video.stamp_us, video.width, video.height, video.fps, video.latency_ms, -1};
+            if (const auto timing = radio_model.timing().state(); timing.air_delay_valid)
+                model.backend.video.air_ms = timing.air_delay_ms;
             const auto state = radio_model.radio().state();
             auto &telemetry = model.backend.vrx;
             // Video buffers a stall or a relink filled go back to the kernel

@@ -963,7 +963,8 @@ void View::update(uint64_t now) {
     if(rate!=fps_text_ || old_theme_!=model_.theme) {fps_text_=rate;lv_obj_invalidate(fps_object_);}
     auto clock=replay?(model_.hud_visible() && model_.clock?model_.backend.playback_clock:std::string()):model_.clock_text(std::time(nullptr),now);
     auto hud_data = controller_.hud_data(now);
-    const auto recording = hud_data.enabled && hud_data.panels[0].visible && model_.hud_style != "vector" ? std::string() : replay?std::string():controller_.recording_text(now);
+    // The canopy's REC, or ARENA's, else the clock's.
+    const auto recording = hud_data.enabled && (hud_data.panels[0].visible || hud_data.arena_style) && model_.hud_style != "vector" ? std::string() : replay?std::string():controller_.recording_text(now);
     if (recording != recording_text_) { recording_text_ = recording; lv_obj_invalidate(clock_); }
     if(clock!=clock_text_ || old_theme_!=model_.theme) {
         clock_text_=clock; lv_obj_invalidate(clock_);
@@ -1104,8 +1105,17 @@ void View::update(uint64_t now) {
     if (appearance || (menu && next == 0)) {
         for (auto* object : hud_objects_) lv_obj_invalidate(object);
     } else {
+        // Only the pixels the renderer changed, within each region it changed.
         if (hud_changed) for (size_t i = 0; i < hud_objects_.size(); ++i)
-            if (hud_->changed_regions() & (1u << i)) lv_obj_invalidate(hud_objects_[i]);
+            if (hud_->changed_regions() & (1u << i)) {
+                const auto d = hud_->damage(i);
+                lv_area_t area; lv_obj_get_coords(hud_objects_[i], &area);
+                const int64_t x1 = area.x1 + int64_t(d.x), y1 = area.y1 + int64_t(d.y);
+                lv_area_t part{int32_t(std::min<int64_t>(x1, area.x2)), int32_t(std::min<int64_t>(y1, area.y2)),
+                               int32_t(std::min<int64_t>(x1 + int64_t(d.width) - 1, area.x2)),
+                               int32_t(std::min<int64_t>(y1 + int64_t(d.height) - 1, area.y2))};
+                lv_obj_invalidate_area(hud_objects_[i], &part);
+            }
         if (wing_visibility_changed) {
             for (size_t i = 0; i < hud_objects_.size(); ++i)
                 if ((hud_layout_.regions[i].role == hud_ipc::Role::LeftWing && active_menu_side_ == 0) ||

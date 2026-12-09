@@ -109,7 +109,7 @@ bool Model::focus_row(const std::string& id, uint64_t now) {
 }
 HudCaps Model::hud_caps(uint64_t now) const {
     HudCaps caps = menu.hud;
-    if (caps.styles.empty()) caps.styles = hud_style == "vector" ? vector_styles() : canopy_styles();
+    if (caps.styles.empty()) caps.styles = hud_style == "vector" ? vector_styles() : canopy_arena_styles();
     caps.betaflight_assets = backend.bf_available;
     caps.supply_mv = now && backend.vrx.local_fresh(now) ? backend.vrx.voltage_mv : 0;
     return caps;
@@ -329,7 +329,7 @@ void Model::set_preferences(const UiPreferences& p) {
         p.battery<0 || p.battery>1 || p.battery_cells<0 || p.battery_cells>6 ||
         p.voltage_offset_mv<-1000 || p.voltage_offset_mv>1500 || (p.voltage_offset_mv%50)!=0)
         throw std::invalid_argument("Invalid UI preferences");
-    theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud != 0; hud_warnings = p.hud_warnings; per_cell = p.per_cell;
+    theme = p.theme; fps = p.fps; show_details = p.details; key_repeat = p.repeat; show_hud = p.hud != 0; if (p.hud) hud_overlay = p.hud; hud_warnings = p.hud_warnings; per_cell = p.per_cell;
     clock=p.clock;
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;

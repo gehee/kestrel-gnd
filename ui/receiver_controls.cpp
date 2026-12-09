@@ -22,6 +22,11 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
     details.video_mbps = linked ? g.video_mbps : 0;
     details.link_mbps = linked ? g.link.rx_data_rate_kbps / 1000.0f : 0;
     details.standby = linked && unit.low_power;
+    details.radio_valid = linked;
+    details.snr_db = linked ? g.link.snr : 0;
+    details.fec_error = linked ? g.link.fec_error : 0;
+    details.gains_cur = linked ? g.link.gains_cur : 0;
+    details.gains_max = linked ? g.link.gains_max : 0;
     details.vtx_temperature_valid = linked && unit.vtx_temp_valid;
     details.vtx_temperature_c = unit.vtx_cpu_c;
     const std::array<uint32_t,5> versions{camera_.version(),encoder_.version(),air_.version(),unit_.version(),ground_.version()};

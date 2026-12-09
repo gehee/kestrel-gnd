@@ -2,6 +2,7 @@
 #include "hud_buffer.hpp"
 #include "hud_renderer.hpp"
 #include "perspective_text.hpp"
+#include "arena_panel.hpp"
 #include "lvgl.h"
 
 namespace kestrel_ui {
@@ -9,8 +10,10 @@ namespace kestrel_ui {
 // input socket, telemetry parsing, command path or framebuffer access.
 class HudView final : public HudRenderer {
 public:
-    // scale: the UI scale in tenths (5..20), for the renderer's life.
-    HudView(int width, int height, const std::string& assets, int scale = 10);
+    // scale: the UI scale in tenths (5..20), for the renderer's life; arena:
+    // laid out for HUD Style ARENA (its regions, its panels baked), not the
+    // canopy - a renderer draws the one it was made for.
+    HudView(int width, int height, const std::string& assets, int scale = 10, bool arena = false);
     ~HudView() override;
     const hud_ipc::Layout& layout() const override { return layout_; }
     void render(const HudData& data, HudBuffer& buffer, uint32_t slot) override;
@@ -25,8 +28,16 @@ private:
         void bake(int width, int height, bool left, float s);
         void describe(int width, int height);
     } assets_[2];
+    // ARENA's hex panels: baked once, put in the theme's ground when it changes.
+    struct ArenaPanel {
+        ArenaPanelMask mask;
+        std::vector<uint8_t> pixels;
+        lv_image_dsc_t image{};
+        int theme = -1;
+    } arena_[2];
     int width_, height_;
     float scale_;  // the UI scale, 1 = 1.0x
+    bool arena_layout_ = false;
     hud_ipc::Layout layout_;
     PerspectiveText text_;
     HudData data_;
@@ -35,6 +46,9 @@ private:
     static void draw_event(lv_event_t* event);
     void panel(lv_layer_t* layer, bool left);
     void status(lv_layer_t* layer);
+    void arena_panel(lv_layer_t* layer, bool left);                // hud_arena.cpp
+    void arena_theme(int theme);
+    void arena_quad(lv_layer_t* layer, bool left, float x0, float y0, float x1, float y1, const float* rgb, float alpha);
     void track(lv_layer_t* layer, bool left, float start, float end, float y, float height,
                int segments, float level, const float* rgb, float alpha, float block);
 };

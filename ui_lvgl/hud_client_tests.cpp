@@ -63,8 +63,19 @@ int main() {
             std::ifstream in(log); std::string line, lines;
             int started = 0;
             while (std::getline(in, line)) { ++started; lines += line + "\n"; }
-            if (started != 2 || lines.find("--scale 12") == std::string::npos || lines.find("--scale 20") == std::string::npos)
+            if (started != 2 || lines.find("--scale 12 --arena 0") == std::string::npos || lines.find("--scale 20") == std::string::npos)
                 throw std::runtime_error("renderers started at the wrong scales, or one per step:\n" + lines);
+            // ARENA: a renderer laid out for it, started as a new scale is;
+            // ARENA to ARENA FULL keeps it.
+            d.arena_style = 1; run(20, 500000);
+            const pid_t arena = scaled.pid();
+            d.arena_style = 2; run(20, 500000);
+            if (!scaled.arena() || scaled.pid() == at12 || scaled.pid() != arena || scaled.restarts() != 0)
+                throw std::runtime_error("ARENA did not start one renderer laid out for it");
+            std::ifstream again(log); started = 0; lines.clear();
+            while (std::getline(again, line)) { ++started; lines += line + "\n"; }
+            if (started != 3 || lines.find("--scale 20 --arena 1") == std::string::npos)
+                throw std::runtime_error("ARENA's renderer started wrong:\n" + lines);
             unlink(log.c_str()); unlink(quiet.c_str());
         }
         rmdir(dir);

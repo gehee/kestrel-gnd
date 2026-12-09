@@ -52,6 +52,21 @@ int main(int argc, char** argv) {
             shot("canopy_amber_recording");
             model.backend.vrx.mcs=2; shot("canopy_red_recording");
             model.backend.vrx.mcs=8; model.backend.media.recording=false; model.show_details=true; shot("canopy_details");
+            // HUD Style ARENA and ARENA FULL: the radio's own readings of the link.
+            {
+                auto& l=model.backend.link;
+                l.radio_valid=true; l.snr_db=24.5f; l.fec_error=0.04f; l.gains_cur=3; l.gains_max=7; l.air_live_dbm=27; model.backend.video.air_ms=24.4f;
+                model.hud_overlay=2; shot("arena");
+                model.hud_overlay=3; shot("arena_full");
+                model.backend.media.recording=true; model.backend.link.standby=true; shot("arena_full_recording_standby");
+                model.backend.media.recording=false; model.backend.link.standby=false;
+                model.theme=1; shot("arena_full_ember"); model.theme=0;
+                // No link and no video: grey, and only what is known.
+                model.backend.vrx.connected=false; model.backend.video={}; l.radio_valid=false;
+                shot("arena_full_unlinked");
+                model.backend.vrx.connected=true; model.backend.video={now+10000000,1920,1080,60,42}; l.radio_valid=true;
+                model.hud_overlay=1;
+            }
             // The channel band and the gallery, which UI Scaling resizes too.
             model.channel_open=true; model.channel_mhz=5800;
             model.backend.channels.fresh=true; model.backend.channels.current_mhz=5800; ++model.backend.channels.revision;

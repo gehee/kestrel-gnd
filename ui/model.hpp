@@ -145,9 +145,13 @@ public:
     uint64_t hud_restarts = 0;
     bool simulated = false;
     std::string hud_style = "canopy";
+    // HUD Style with the HUD on (show_hud): 1 CANOPY (VECTOR), 2 ARENA, 3 ARENA FULL.
+    int hud_overlay = 1;
+    // ARENA (1) or ARENA FULL (2) in force, else 0: HudData::arena_style.
+    int arena_style() const { return show_hud && hud_style != "vector" && hud_overlay >= 2 ? hud_overlay - 1 : 0; }
     canopy::LinkVisual visual;
     int calibrated_voltage_mv() const { return supply_calibrated_mv(backend.vrx.voltage_mv, voltage_offset_mv); }
-    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings}; }
+    UiPreferences preferences() const { return {theme, fps, show_details, key_repeat, show_hud ? hud_overlay : 0, per_cell, clock, bf_osd, debug, dynamic, ui_scale, link_edge_warning, fps_counter, battery, battery_cells, voltage_offset_mv, hud_warnings}; }
     std::string clock_text(std::time_t wall_time, uint64_t now) const;
     void set_preferences(const UiPreferences& p);
     std::vector<int> side_tabs() const;

@@ -79,11 +79,17 @@ struct LinkDetails {
     float vtx_temperature_c = 0;
     int air_live_dbm = 0;   // the air unit's power now (air::RadioState::live_dbm); 0: not known
     int gnd_live_dbm = 0;   // our radio's own (uplink) power now (gnd::RadioState::live_dbm); 0: not known
+    // The radio's own readings of the video it receives (gnd::LinkStats),
+    // while linked (radio_valid): what the ARENA HUD's right panel shows.
+    bool radio_valid = false;
+    float snr_db = 0, fec_error = 0;   // fec_error: the pre-FEC codeword error ratio
+    int gains_cur = 0, gains_max = 0;  // receive gain, its step and its top
 };
 struct VideoDetails {
     uint64_t stamp_us = 0;
     int width = 0, height = 0, fps = 0;
     float latency_ms = -1; // capture to completed scanout; -1 if air clock unknown
+    float air_ms = -1;     // of it, capture to the first slice's arrival here (gnd::Timing); -1 not known
 };
 struct ReceiverState {
     Telemetry vrx;

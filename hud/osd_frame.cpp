@@ -532,14 +532,11 @@ void OSD::measure_link(Frame& f) {
         // stock capture we replay installs (see kStockRfSetup) and what section
         // 24 found it accepts. Scaling by raw MCS/12 would make a downshift
         // 12->10 move the bar by 17%; over the rungs it is a clear seventh.
-        const int kMcsRungs = (int)(sizeof(kMcsLadder) / sizeof(kMcsLadder[0]));
-        rung = -1;
-        for (int i = 0; i < kMcsRungs; i++)
-            if (link_copy.rx_mcs_val >= kMcsLadder[i]) rung = i;   // nearest rung at or below
+        rung = kestrel_ui::arena::rung(link_copy.rx_mcs_val);   // nearest rung at or below
         // A working link never shows an empty bar: the lowest rung is 1/7, and
         // "no rung" (an MCS below the ladder, or none reported) is what reads
         // as empty.
-        snr_norm = (rung < 0) ? 0.0f : (float)(rung + 1) / (float)kMcsRungs;
+        snr_norm = kestrel_ui::arena::rung_level(rung);
         // The composite, drawn as a thin second strip inside the same gauge so
         // the two can be watched against each other in real time. The blocks
         // above are what the link IS doing; this is what it is ABOUT to do.
@@ -560,24 +557,13 @@ void OSD::measure_link(Frame& f) {
         // min() of the two: either one alone ruins the picture, and averaging
         // would let a fat SNR margin mask interference - the exact blind spot
         // raw SNR had.
-        quality = 0.0f;
-        if (rung >= 0) {
-            float margin_db     = link_copy.snr - kMcsDownDb[rung];
-            float margin_health = std::max(0.0f, std::min(1.0f, margin_db / 6.0f));
-            float ldpc_health   = 1.0f - std::max(0.0f, std::min(1.0f,
-                                        (link_copy.fec_error - 0.10f) / 0.40f));
-            quality = std::min(margin_health, ldpc_health);
-        }
         // Smoothed once, here, so the strip and the LINK figure below cannot
         // disagree - they are the same measurement shown two ways. Only while
         // connected: a dropped link would otherwise decay the average with
-        // readings that mean nothing.
-        static float quality_ewma = -1.0f;
-        if (connected) {
-            quality_ewma = (quality_ewma < 0.0f) ? quality
-                                                 : 0.9f * quality_ewma + 0.1f * quality;
-            quality = quality_ewma;
-        }
+        // readings that mean nothing. As every receiver has it (ui/arena.hpp).
+        static kestrel_ui::arena::QualityAverage quality_average;
+        quality = quality_average.update(connected,
+            kestrel_ui::arena::link_quality(rung, link_copy.snr, link_copy.fec_error));
         // Range left: what the link can still give up to hold on as the
         // signal fades - its levers and blocks in system/gnd/link_range.hpp,
         // which the native Ascent's canopy reads too.

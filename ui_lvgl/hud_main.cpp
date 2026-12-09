@@ -16,7 +16,7 @@ void stop(int) { stopped = 1; }
 }
 int main(int argc, char** argv) {
     try {
-        int ipc = -1, width = 0, height = 0, scale = 10; std::string assets;
+        int ipc = -1, width = 0, height = 0, scale = 10, arena = 0; std::string assets;
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i]; if (++i == argc) throw std::runtime_error("Missing HUD option");
             if (key == "--ipc-fd") ipc = std::stoi(argv[i]);
@@ -24,9 +24,10 @@ int main(int argc, char** argv) {
             else if (key == "--height") height = std::stoi(argv[i]);
             else if (key == "--assets") assets = argv[i];
             else if (key == "--scale") scale = std::stoi(argv[i]);
+            else if (key == "--arena") arena = std::stoi(argv[i]);
             else throw std::runtime_error("Unknown HUD option");
         }
-        if (ipc < 0 || width < 640 || width > 4096 || height < 360 || height > 2160 || assets.empty() || scale < 5 || scale > 20)
+        if (ipc < 0 || width < 640 || width > 4096 || height < 360 || height > 2160 || assets.empty() || scale < 5 || scale > 20 || arena < 0 || arena > 1)
             throw std::runtime_error("Invalid HUD setup arguments");
         std::setvbuf(stdout, nullptr, _IOLBF, 0);
         struct sigaction action{}; action.sa_handler = stop; sigemptyset(&action.sa_mask);
@@ -44,7 +45,7 @@ int main(int argc, char** argv) {
                 #else
                 constexpr auto style = kestrel_ui::HudStyle::Canopy;
                 #endif
-                auto renderer = kestrel_ui::make_hud_renderer(style, width, height, assets, scale);
+                auto renderer = kestrel_ui::make_hud_renderer(style, width, height, assets, scale, arena != 0);
                 auto& view = *renderer;
                 using namespace kestrel_ui::hud_ipc;
                 while (!stopped && !send(ipc, Type::Hello, 0, encode(view.layout()))) { pollfd p{ipc, POLLOUT, 0}; ::poll(&p, 1, 100); }
@@ -74,9 +75,13 @@ int main(int argc, char** argv) {
                         const uint64_t started = kestrel_ui::monotonic_us();
                         view.render(*latest, *buffer, uint32_t(slot));
                         Frame f{uint32_t(slot), kestrel_ui::monotonic_us() - started, view.cache_bytes(), view.rasters()};
-                        for (size_t i = 0; i < view.layout().regions.size(); ++i)
-                            if (last_slot < 0 || std::memcmp(buffer->region(uint32_t(last_slot), i), buffer->region(uint32_t(slot), i), view.layout().regions[i].bytes()))
-                                f.changed_regions |= 1u << i;
+                        // What changed, and where: the UI draws only that again.
+                        for (size_t i = 0; i < view.layout().regions.size(); ++i) {
+                            const auto& r = view.layout().regions[i];
+                            f.damage[i] = last_slot < 0 ? Rect{0, 0, r.width, r.height}
+                                : changed_area(buffer->region(uint32_t(last_slot), i), buffer->region(uint32_t(slot), i), r.width, r.height);
+                            if (!f.damage[i].empty()) f.changed_regions |= 1u << i;
+                        }
                         while (!stopped && !send(ipc, Type::Frame, latest_seq, encode(f))) { pollfd p{ipc, POLLOUT, 0}; ::poll(&p, 1, 100); }
                         leases[slot] = latest_seq; rendered_seq = latest_seq; last_slot = slot;
                     }

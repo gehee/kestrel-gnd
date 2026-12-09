@@ -52,6 +52,13 @@ void Controller::tick(uint64_t now) {
         }
         arm_seen_ = arm;
     }
+    {
+        // As the VRX Pro (measure_link): each tick, while linked.
+        const bool linked = m.backend.vrx.link_valid(now) && m.backend.link.radio_valid;
+        const auto& link = m.backend.link;
+        link_quality_ = quality_average_.update(linked,
+            linked ? arena::link_quality(arena::rung(m.backend.vrx.mcs), link.snr_db, link.fec_error) : 0.0f);
+    }
     m.visual = canopy::link_visual(m.backend.vrx.link_valid(now), now, previous_, up_, down_);
     const auto& f = m.backend.flight;
     sag_.update(now, m.backend.vrx.link_valid(now),

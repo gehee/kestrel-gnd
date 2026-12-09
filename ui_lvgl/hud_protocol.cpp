@@ -1,4 +1,5 @@
 #include "hud_protocol.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -106,6 +107,24 @@ std::vector<uint8_t> encode(const HudData& data) {
             w.u(alert,1);
         }
     }
+    // ARENA, last: a recording made before it decodes without (decode_data).
+    if (data.arena_style < 0 || data.arena_style > 2) throw std::runtime_error("Invalid HUD arena style");
+    w.u(data.arena_style, 1);
+    if (data.arena_style) for (const auto& p : data.arena_panels) {
+        if (p.bars.size() > 4 || p.rows.size() > 8) throw std::runtime_error("Too many HUD arena rows");
+        auto rgb = [&](const arena::Rgb& c) { for (float v : c) w.fraction(v); };
+        w.u(p.bars.size(), 1);
+        for (const auto& b : p.bars) {
+            if (b.parts.size() > 6) throw std::runtime_error("Too many HUD arena bar parts");
+            w.fraction(b.y); w.fraction(b.height); w.u(b.parts.size(), 1);
+            for (const auto& part : b.parts) { w.fraction(part.value); rgb(part.rgb); }
+        }
+        w.u(p.rows.size(), 1);
+        for (const auto& r : p.rows) {
+            w.fraction(r.y); w.fraction(r.size); w.flag(r.rec_mark);
+            w.text(r.text.text); rgb(r.text.rgb); w.text(r.lead.text); rgb(r.lead.rgb);
+        }
+    }
     return w.out;
 }
 HudData decode_data(const std::vector<uint8_t>& bytes) {
@@ -138,14 +157,63 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
             if (*alert > 2) throw std::runtime_error("Invalid HUD alert");
         }
     }
+    if (r.at < bytes.size()) {
+        data.arena_style = int(r.u(1));
+        if (data.arena_style > 2) throw std::runtime_error("Invalid HUD arena style");
+        if (data.arena_style) for (auto& p : data.arena_panels) {
+            auto rgb = [&](arena::Rgb& c) { for (float& v : c) v = r.fraction(); };
+            const size_t bars = r.u(1);
+            if (bars > 4) throw std::runtime_error("Too many HUD arena bars");
+            for (size_t i = 0; i < bars; ++i) {
+                arena::Bar b; b.y = r.fraction(); b.height = r.fraction();
+                const size_t parts = r.u(1);
+                if (parts > 6) throw std::runtime_error("Too many HUD arena bar parts");
+                for (size_t j = 0; j < parts; ++j) { arena::Part part; part.value = r.fraction(); rgb(part.rgb); b.parts.push_back(part); }
+                p.bars.push_back(std::move(b));
+            }
+            const size_t rows = r.u(1);
+            if (rows > 8) throw std::runtime_error("Too many HUD arena rows");
+            for (size_t i = 0; i < rows; ++i) {
+                arena::Row row; row.y = r.fraction(); row.size = r.fraction(); row.rec_mark = r.flag();
+                row.text.text = r.text(); rgb(row.text.rgb); row.lead.text = r.text(); rgb(row.lead.rgb);
+                p.rows.push_back(std::move(row));
+            }
+        }
+    }
     r.end(); return data;
+}
+Rect unite(const Rect& a, const Rect& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    const uint32_t x = std::min(a.x, b.x), y = std::min(a.y, b.y);
+    return {x, y, std::max(a.x + a.width, b.x + b.width) - x, std::max(a.y + a.height, b.y + b.height) - y};
+}
+Rect changed_area(const uint8_t* a, const uint8_t* b, uint32_t width, uint32_t height) {
+    const size_t stride = size_t(width) * 4;
+    uint32_t top = height, bottom = 0, left = width, right = 0;
+    for (uint32_t y = 0; y < height; ++y) {
+        const uint8_t* p = a + y * stride; const uint8_t* q = b + y * stride;
+        if (!std::memcmp(p, q, stride)) continue;
+        top = std::min(top, y); bottom = y;
+        uint32_t x0 = 0, x1 = width - 1;
+        while (x0 < left && !std::memcmp(p + x0 * 4, q + x0 * 4, 4)) ++x0;
+        while (x1 > right && x1 > x0 && !std::memcmp(p + x1 * 4, q + x1 * 4, 4)) --x1;
+        left = std::min(left, x0); right = std::max(right, x1);
+    }
+    if (top == height) return {};
+    return {left, top, right - left + 1, bottom - top + 1};
 }
 std::vector<uint8_t> encode(const Frame& frame) {
     if (frame.slot > 1) throw std::runtime_error("Invalid HUD frame slot");
-    Writer w; w.u(frame.slot, 4); w.u(frame.render_us, 8); w.u(frame.cache_bytes, 8); w.u(frame.rasters, 8); w.u(frame.changed_regions, 4); return w.out;
+    Writer w; w.u(frame.slot, 4); w.u(frame.render_us, 8); w.u(frame.cache_bytes, 8); w.u(frame.rasters, 8); w.u(frame.changed_regions, 4);
+    for (const auto& d : frame.damage) { w.u(d.x, 4); w.u(d.y, 4); w.u(d.width, 4); w.u(d.height, 4); }
+    return w.out;
 }
 Frame decode_frame(const std::vector<uint8_t>& bytes) {
     Reader r{bytes}; Frame f; f.slot = uint32_t(r.u(4)); f.render_us = r.u(8); f.cache_bytes = r.u(8); f.rasters = r.u(8); f.changed_regions = uint32_t(r.u(4));
+    // (A release carries no damage.)
+    if (r.at < bytes.size())
+        for (auto& d : f.damage) { d.x = uint32_t(r.u(4)); d.y = uint32_t(r.u(4)); d.width = uint32_t(r.u(4)); d.height = uint32_t(r.u(4)); }
     r.end(); if (f.slot > 1) throw std::runtime_error("Invalid HUD frame slot"); return f;
 }
 bool send(int socket, Type type, uint64_t sequence, const std::vector<uint8_t>& payload, int fd) {

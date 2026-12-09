@@ -2,6 +2,7 @@
 #include "ui/model.hpp"
 #include "ui/link_warning.hpp"
 #include "ui/hud_battery.hpp"
+#include "ui/arena.hpp"
 
 namespace kestrel_ui {
 class Controller {
@@ -30,6 +31,11 @@ private:
     bool previous_ = false;
     uint64_t up_ = 0, down_ = 0;
     CellSag sag_;
+    // The link's health, smoothed (ARENA's gauge strip and LINK figure).
+    arena::QualityAverage quality_average_;
+    float link_quality_ = 0;
+    // ARENA's panels: what this receiver knows, in their words (hud_data.cpp).
+    void arena_panels(HudData& data, uint64_t now) const;
     LinkWarning warning_;
     uint64_t recording_since_ = 0, armed_since_ = 0;
     std::string recording_id_;
