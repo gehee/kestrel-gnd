@@ -92,8 +92,8 @@ int main(int argc, char** argv) {
             Model local; local.backend.vrx.cpu_temperature_x100 = 5300; local.backend.vrx.local_stamp_us = 1000000;
             Controller lc(local);
             const auto shown = lc.hud_data(2000000, false).panels[0].detail2;
-            check(shown.find("VRX 53C") != std::string::npos, "VRX temperature shown without a link");
-            check(lc.hud_data(7000000, false).panels[0].detail2.find("VRX --C") != std::string::npos,
+            check(shown.find("53C") != std::string::npos, "VRX temperature shown without a link");
+            check(lc.hud_data(7000000, false).panels[0].detail2.find("--C") != std::string::npos,
                   "VRX temperature stale 5 s after its last reading");
             // Its own TX power after it, as on the VRX Pro; nothing until the radio says it.
             check(lc.hud_data(2000000, false).panels[0].detail2_tail.find("mW") == std::string::npos, "VRX power before it is known");
@@ -513,6 +513,14 @@ int main(int argc, char** argv) {
             c.tick(now); c.tick(now+500000);
             auto h=c.hud_data(now+500000);
             check(c.recording_time(now)=="0:00" && h.panels[0].state=="ARMED","Recording starts immediately, arm transition held");
+            check(c.hud_data(now).panels[0].recording && c.hud_data(now).panels[0].rec_dot &&
+                  !c.hud_data(now+600000).panels[0].rec_dot && c.hud_data(now+1100000).panels[0].rec_dot,
+                  "REC's dot lit half of each second from the recording's start");
+            m.debug = true; b.wifi_ap = true;
+            check(c.hud_data(now).panels[0].wifi && !c.hud_data(now).panels[0].debug, "WiFi's icon; no Debug icon where Debug is not offered");
+            m.menu.hud.card_logs = true;
+            check(c.hud_data(now).panels[0].debug && !c.hud_data(now).panels[1].debug, "Debug's icon on the left blade only");
+            m.debug = false; b.wifi_ap = false; m.menu.hud.card_logs = false;
             check(h.panels[0].upper_label=="CELL","Cell gauge independent of primary voltage preference");
             check(h.panels[1].secondary=="1234" && h.panels[0].detail1.find("1.23km")!=std::string::npos,"Calibrated distance in both wings");
             check(h.panels[1].state=="STANDBY" && h.panels[1].detail1.find("5839@20MHz")!=std::string::npos &&

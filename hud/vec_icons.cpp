@@ -1,4 +1,5 @@
 #include "hud/vec_icons.hpp"
+#include "ui/status_icons.hpp"
 
 #include <cairo/cairo.h>
 #include <cmath>
@@ -66,6 +67,29 @@ void path_distance(cairo_t* cr) {
     cairo_stroke(cr);
 }
 
+// The ARM line's status icons, from the strokes the AR9311 draws too.
+void path_status(cairo_t* cr, canopy::StatusIcon which) {
+    for (const auto& s : canopy::status_icon(which).strokes) {
+        cairo_set_line_width(cr, s.width);
+        if (s.points.size() == 1) {
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, s.points[0].x, s.points[0].y, s.width * 0.5, 0.0, 2.0 * M_PI);
+            cairo_fill(cr);
+            continue;
+        }
+        cairo_move_to(cr, s.points[0].x, s.points[0].y);
+        for (size_t i = 1; i < s.points.size(); i++) cairo_line_to(cr, s.points[i].x, s.points[i].y);
+        if (s.closed) cairo_close_path(cr);
+        cairo_stroke(cr);
+    }
+}
+void path_wifi(cairo_t* cr)  { path_status(cr, canopy::StatusIcon::Wifi); }
+void path_debug(cairo_t* cr) { path_status(cr, canopy::StatusIcon::Debug); }
+Ink status_ink(canopy::StatusIcon which) {
+    const auto s = canopy::status_icon(which);
+    return { s.ink_x, s.ink_y, s.ink_w, s.ink_h };
+}
+
 struct Def {
     void (*path)(cairo_t*);
     Ink  ink;
@@ -77,7 +101,11 @@ const Def& def_for(VecIcon which) {
     static const Def kDrone    = { path_drone,    { 2.1,  2.1, 27.8, 27.8 } };
     static const Def kGoggles  = { path_goggles,  { 1.2,  9.2, 29.6, 13.6 } };
     static const Def kDistance = { path_distance, { 2.4,  8.8, 27.2, 14.4 } };
+    static const Def kWifi     = { path_wifi,  status_ink(canopy::StatusIcon::Wifi) };
+    static const Def kDebug    = { path_debug, status_ink(canopy::StatusIcon::Debug) };
     switch (which) {
+        case VecIcon::Wifi:     return kWifi;
+        case VecIcon::Debug:    return kDebug;
         case VecIcon::Goggles:  return kGoggles;
         case VecIcon::Distance: return kDistance;
         case VecIcon::Drone:

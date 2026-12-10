@@ -114,6 +114,15 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
         left.primary = number(use_cell ? f.cell_v : f.pack_v, "%.2f"); left.primary_unit = "V";
     }
     if (fresh && f.have_amps) { left.secondary = number(f.amps, "%.1f"); left.secondary_unit = "A"; }
+    left.recording = !recording_time(now).empty();   // ALERTS > Recording's SCREEN
+    left.wifi = m.backend.wifi_ap;
+    left.debug = m.debug && m.menu.hud.card_logs;   // only where Debug is offered
+    left.rec_dot = left.recording && (!was_recording_ || now < recording_since_ || (now - recording_since_) / 500000 % 2 == 0);
+    {
+        const auto& media = m.backend.media;
+        if (!media.recording && !media.recording_failure.empty() && now >= media.recording_failure_us &&
+            now - media.recording_failure_us < 5000000) left.rec_failed = media.recording_failure;
+    }
     if (fresh && f.arm == 0) left.state = "DISARMED";
     else if (left.armed) {
         if (f.have_timer && now >= armed_since_ && now - armed_since_ >= 1800000) { char text[24]; std::snprintf(text, sizeof(text), "%d'%02d\"", f.timer_s / 60, f.timer_s % 60); left.state = text; }
@@ -145,11 +154,10 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     const bool linked = t.link_valid(now);
     const int distance = linked ? link.distance_m : -1;
     if (distance >= 0) left.detail1 += std::string(have_mode ? "  • " : "• ") + "\xee\x80\x82 " + (distance >= 1000 ? number(distance / 1000.0f, "%.2fkm") : std::to_string(distance) + "m");
-    left.detail1_quiet = !have_mode && distance < 0;
     const bool temperature = t.local_fresh(now) && t.cpu_temperature_x100 != Telemetry::unavailable;
     // The VRX Pro's thresholds and words (ui/canopy.hpp).
     const auto temperature_alert = canopy::temperature_alert;
-    left.detail2 = "\xee\x80\x81   " + (temperature ? number(t.cpu_temperature_x100 / 100.0f, "VRX %.0fC") : "VRX --C");
+    left.detail2 = "\xee\x80\x81   " + (temperature ? number(t.cpu_temperature_x100 / 100.0f, "%.0fC") : "--C");
     left.detail2_alert = temperature ? temperature_alert(t.cpu_temperature_x100 / 100.0f) : 0;
     // Local hardware readings may be absent independently of the RF link.
     const int v_mv = m.calibrated_voltage_mv();

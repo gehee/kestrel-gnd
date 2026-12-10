@@ -218,7 +218,6 @@ void Ar8030Link::publish_link_stats() {
     // The video link's own width, where the events have said (ar_libre).
     if (video_bw_idx_.load() >= 0) st.bw_step = video_bw_idx_.load();
     st.frame_us = (float)frame_clock_.local_period();
-    st.frame_mode_asked = air_ver_seen_ && !air_kestrel_ ? 0 : frame_mode.load();   // stock air: standard
 
     last_link_kbps = st.rx_data_rate_kbps;   // for the periodic stat line
     last_bw_idx    = st.bw_step;           // live RF bandwidth gear

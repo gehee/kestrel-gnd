@@ -37,10 +37,8 @@ struct LinkStats {
     // 5 40 MHz, -1 unknown (bw_step_label()). A step, not MHz: an int of
     // MHz made 2.5 a "2".
     int bw_step = 0;
-    // The radio's TDD frame, us (0: not known), and the frame mode asked of
-    // it (2 short, 0 standard).
+    // The radio's TDD frame, us (0: not known).
     float frame_us = 0;
-    int frame_mode_asked = 0;
     bool pwr_auto = false;      // TX power adaptation on
     uint32_t data_rate_kbps = 0;      // sending
     int tx_mcs_val = 0;

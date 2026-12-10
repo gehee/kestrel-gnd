@@ -14,9 +14,16 @@ struct HudPanelData {
     float upper_level = 0, lower_level = 0, state_opacity = 0;
     std::string primary = "--", primary_unit, secondary, secondary_unit;
     std::string state, upper_label, lower_label, detail1, detail2;
-    bool detail1_quiet = false;
     // Optional colored final reading, kept separate from the neutral row text.
     std::string detail1_tail, detail2_tail;
+    // REC on the ARM line, before the state (the left panel): shown while
+    // recording, its dot lit half of each second (rec_dot); or why a
+    // recording went off, for 5 s.
+    bool recording = false, rec_dot = false;
+    // Beside REC, outboard: the WiFi AP on, and Debug on (logs to the card),
+    // as icons (ui/status_icons.hpp).
+    bool wifi = false, debug = false;
+    std::string rec_failed;
     int detail1_alert = 0, detail2_alert = 0, lower_alert = 0, supply_alert = 0; // 0 normal, 1 amber, 2 red
     int primary_alert = 0, upper_alert = 0, state_alert = 0; // 0 normal, 1 warn, 2 crit
     bool primary_blink_dim = false;

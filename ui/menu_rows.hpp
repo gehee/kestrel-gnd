@@ -49,12 +49,14 @@ int alerts_choice(const UiPreferences& p, const std::string& id, const HudCaps& 
 bool set_alerts_choice(UiPreferences& p, const std::string& id, int choice, const HudCaps& caps, bool beeper);
 bool set_display_choice(UiPreferences& p, const std::string& id, int choice);
 
-// The SYSTEM tab's rows, for the zone the menu shows (-1: none chosen): Build,
-// Version, Decoder, WiFi AP, then WHERE YOU FLY (a heading) with Amateur
-// Licence, Area, Country, and Timezone where the country has more than one
-// zone (region_timezone_listed). All external: the receiver gives the values,
-// the region's from region_choices (ui/region_controls.hpp).
-std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps);
+// The SYSTEM tab's rows, for the zone the menu shows (-1: none chosen): WiFi
+// AP, Debug, FPS Counter (where HudCaps::fps_counter), then WHERE YOU FLY (a
+// heading) with Amateur Licence, Area, Country, and Timezone where the country
+// has more than one zone (region_timezone_listed), then INFO (a heading) with
+// what can only be read: Build, Version, Decoder. Debug and FPS Counter are
+// ours (hud_choice); the rest external: the receiver gives the values, the
+// region's from region_choices (ui/region_controls.hpp).
+std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPreferences& p = {}, const HudCaps& hud = {});
 
 // VIDEO: Video Mode, Max Bitrate, [Strips, Max Exposure, Anti-Flicker], then
 // the camera's: Rotate, [Scene], EV, White Balance, Saturation, Contrast,

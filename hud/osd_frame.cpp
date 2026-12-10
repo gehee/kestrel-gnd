@@ -497,8 +497,8 @@ void OSD::measure_link(Frame& f) {
     auto& rung = f.rung;
     auto& snr_norm = f.snr_norm;
     auto& quality = f.quality;
-    // REC's clock starts with the recording (drawn at the bottom centre by
-    // the top strip's draw, hud_strip.cpp).
+    // REC's clock starts with the recording (drawn on the canopy's ARM
+    // line, hud_canopy.cpp).
     if (!DvrRecorder::instance().is_recording()) rec_started_us = 0;
     {
         // Debounce the badge: the baseband's status RPC blips for a poll or two
@@ -587,26 +587,6 @@ void OSD::measure_link(Frame& f) {
         canopy.link_freq_mhz = link_copy.tx_freq;
         canopy.link_bw_idx = link_copy.bw_step;
         canopy.link_mbps = link_copy.state == 2 ? link_copy.rx_data_rate_kbps / 1000.0f : 0.0f;
-        // HUD > Debug: the frame our radio runs, read off its state word,
-        // and the mode that length is - each of the six is its own length:
-        // short (2), standard (0), long (1), at 40 MHz and at 20 or narrower.
-        canopy.debug[0] = 0;
-        if (prefs_.debug) {
-            static const struct { float us; int mode; } kFrames[] = {
-                { 3250.56f, 2 }, { 4233.60f, 0 }, { 5398.40f, 1 },
-                { 4650.88f, 2 }, { 5633.92f, 0 }, { 7964.80f, 1 },
-            };
-            const float T = link_copy.frame_us;
-            const int want = link_copy.frame_mode_asked;
-            int mode = -1;
-            for (const auto& f : kFrames) if (fabsf(T - f.us) < 2.0f) mode = f.mode;
-            const char* name = mode == 2 ? "SHORT" : mode == 0 ? "STANDARD" : mode == 1 ? "LONG" : "?";
-            if (T > 0.0f)
-                snprintf(canopy.debug, sizeof(canopy.debug), "FRAME %.2fms %s%s", T / 1000.0f, name,
-                         mode < 0 || mode == want ? "" : want == 2 ? " (ASKED SHORT)" : " (ASKED STANDARD)");
-            else
-                snprintf(canopy.debug, sizeof(canopy.debug), "FRAME --");
-        }
     }
 }
 

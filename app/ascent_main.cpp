@@ -679,12 +679,6 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             } else {
                 flight_controller.reset_hud_motion();model.backend.hud_dx=model.backend.hud_dy=model.backend.hud_bank=0;
             }
-            if(telemetry.link_valid(now)) {
-                // rx_mcs_val is the radio's index: the MCS it names is two under it.
-                char details[128];std::snprintf(details,sizeof(details),"%.0f us / %s / %s MHz / MCS %d",state.link.frame_us,
-                    state.link.frame_mode_asked==2?"SHORT":"STANDARD",gnd::bw_step_label(state.link.bw_step),ar_mcs_label(state.link.rx_mcs_val));
-                model.backend.radio_debug=details;
-            } else model.backend.radio_debug="";
             // Native ranging is metres; the legacy raw field is not reused.
             telemetry.distance_raw = kestrel_ui::Telemetry::unavailable;
             model.backend.service.connected = o.radio;

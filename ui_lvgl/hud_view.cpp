@@ -1,6 +1,8 @@
 #include "hud_view.hpp"
 #include "canopy_wedge.hpp"
 #include "ui/hud_theme.hpp"
+#include "ui/status_icons.hpp"
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -184,6 +186,27 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     const float* red = canopy::kAlertRed;
     auto alert_color = [&](int alert, const float* normal) { return canopy::alert_rgb(alert, normal); };
     const float state_width = text_.design_advance(p.state, canopy::kTextState);
+    // REC, on the same line as the state (the flight timer, once armed), in a
+    // gap of its own before it, towards the screen edge - as the VRX Pro draws it (hud/hud_canopy.cpp).
+    // A round red dot that flashes while recording, then REC; or, steady, why
+    // a recording went off, in amber.
+    const bool rec_on = left && (p.recording || !p.rec_failed.empty());
+    const std::string rec_word = p.recording ? std::string("REC") : p.rec_failed;
+    constexpr float rec_dot = 8.4f, rec_sp = 6;
+    const float rec_word_w = rec_on ? text_.design_advance(rec_word, canopy::kTextRow) : 0.0f;
+    const float rec_w = rec_dot + rec_sp + rec_word_w;
+    // Outboard of REC, what else is on: the WiFi AP (accent) and Debug
+    // (amber), as icons - the VRX Pro's shapes (ui/status_icons.hpp).
+    struct StatusMark { bool on; canopy::StatusIcon shape; const float* rgb; };
+    const StatusMark marks[2] = {{left && p.wifi, canopy::StatusIcon::Wifi, th.accent},
+                                 {left && p.debug, canopy::StatusIcon::Debug, canopy::kAlertAmber}};
+    float icons_w = 0;
+    for (const auto& m : marks)
+        if (m.on) { const auto s = canopy::status_icon(m.shape); icons_w += canopy::kStatusIconH * s.ink_w / s.ink_h + canopy::kStatusSp; }
+    const bool bar_on = rec_on || icons_w > 0;
+    const float bar_w = rec_on ? icons_w + rec_w : std::max(0.0f, icons_w - canopy::kStatusSp);
+    const float rec_b = p.state.empty() ? state_x - 8 + bar_w + 18 : state_x - 8 - 6;
+    const float rec_a = std::max(0.0f, rec_b - bar_w - 18), bar_x = rec_a + 8, rec_x = bar_x + icons_w;
     constexpr float rest[] = {0.663f, 0.706f, 0.741f};
     for (float y : {456.0f, 596.0f}) {
         const float reach = p.picked ? 252 : 252 * p.rule;
@@ -191,8 +214,16 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             const float x0 = -canopy::kBleed + (252 + canopy::kBleed) * i / 32;
             const float x1 = std::min(reach, -canopy::kBleed + (252 + canopy::kBleed) * (i + 1) / 32);
             if (x1 <= x0) continue;
-            std::array<std::array<float, 2>, 2> spans{{{x0, x1}, {0, 0}}};
-            if (!p.state.empty() && y == 456) spans = {{{x0, std::min(x1, state_x - 8)}, {std::max(x0, state_x + state_width + 10), x1}}};
+            // Broken around the state label and REC's gap, on the ARM line.
+            std::array<std::array<float, 2>, 3> spans{{{x0, x1}, {0, 0}, {0, 0}}};
+            if (y == 456 && (!p.state.empty() || bar_on)) {
+                std::vector<std::array<float, 2>> gaps;
+                if (bar_on) gaps.push_back({rec_a, rec_b});
+                if (!p.state.empty()) gaps.push_back({state_x - 8, state_x + state_width + 10});
+                float from = x0; size_t n = 0;
+                for (const auto& g : gaps) { spans[n++] = {from, std::min(x1, g[0])}; from = std::max(from, g[1]); }
+                spans[n] = {std::max(x0, from), x1};
+            }
             for (auto span : spans) {
                 if (span[1] <= span[0]) continue;
                 const auto a = canopy::project(width_, height_, left, span[0], y, scale_), b = canopy::project(width_, height_, left, span[1], y, scale_);
@@ -219,17 +250,71 @@ void HudView::panel(lv_layer_t* layer, bool left) {
         canopy::kTextState, !left,
         p.state_alert ? theme_alert_color(p.state_alert, th.accent) : (left && p.armed ? th.accent : th.quiet),
         p.state_alert && p.primary_blink_dim ? content * 0.30f : (left ? content * p.state_opacity : p.state_opacity));
+    {
+        // The icons' strokes, projected point by point onto the blade, each
+        // icon centred on the rail.
+        float x = bar_x;
+        for (const auto& m : marks) {
+            if (!m.on) continue;
+            const auto s = canopy::status_icon(m.shape);
+            const float k = canopy::kStatusIconH / s.ink_h;   // design units per icon unit
+            auto at = [&](canopy::IconPoint q) {
+                return canopy::project(width_, height_, true, x + (q.x - s.ink_x) * k, 456 - canopy::kStatusIconH / 2 + (q.y - s.ink_y) * k, scale_);
+            };
+            // Pixels per design unit here, down the blade.
+            const auto t0 = at({s.ink_x, s.ink_y}), t1 = at({s.ink_x, s.ink_y + s.ink_h});
+            const float px = std::fabs(t1.y - t0.y) / canopy::kStatusIconH;
+            for (const auto& st : s.strokes) {
+                const float w = std::max(1.0f, st.width * k * px);
+                if (st.points.size() == 1) {
+                    const auto c = at(st.points[0]);
+                    lv_draw_rect_dsc_t dot; lv_draw_rect_dsc_init(&dot); dot.bg_color = color(m.rgb); dot.bg_opa = opacity(p.dim * p.block);
+                    dot.radius = LV_RADIUS_CIRCLE;
+                    lv_area_t box{int32_t(std::lround(c.x - w / 2)), int32_t(std::lround(c.y - w / 2)),
+                                  int32_t(std::lround(c.x + w / 2)) - 1, int32_t(std::lround(c.y + w / 2)) - 1};
+                    lv_draw_rect(layer, &dot, &box);
+                    continue;
+                }
+                const size_t n = st.points.size(), segments = st.closed ? n : n - 1;
+                for (size_t i = 0; i < segments; ++i) {
+                    const auto a = at(st.points[i]), b = at(st.points[(i + 1) % n]);
+                    lv_draw_line_dsc_t line; lv_draw_line_dsc_init(&line);
+                    line.p1 = {int32_t(std::lround(a.x)), int32_t(std::lround(a.y))}; line.p2 = {int32_t(std::lround(b.x)), int32_t(std::lround(b.y))};
+                    line.width = int32_t(std::lround(w)); line.round_start = line.round_end = 1;
+                    line.color = color(m.rgb); line.opa = opacity(p.dim * p.block);
+                    lv_draw_line(layer, &line);
+                }
+            }
+            x += canopy::kStatusIconH * s.ink_w / s.ink_h + canopy::kStatusSp;
+        }
+    }
+    if (rec_on) {
+        const auto a = canopy::project(width_, height_, true, rec_x, 456 - rec_dot / 2, scale_);
+        const auto b = canopy::project(width_, height_, true, rec_x + rec_dot, 456 + rec_dot / 2, scale_);
+        if (!p.recording || p.rec_dot) {
+            lv_draw_rect_dsc_t dot; lv_draw_rect_dsc_init(&dot); dot.bg_color = color(red); dot.bg_opa = opacity(p.dim * p.block);
+            dot.radius = LV_RADIUS_CIRCLE;
+            lv_area_t box{int32_t(std::lround(a.x)), int32_t(std::lround(a.y)), int32_t(std::lround(b.x)) - 1, int32_t(std::lround(b.y)) - 1};
+            lv_draw_rect(layer, &dot, &box);
+        }
+        const float wx = rec_x + rec_dot + rec_sp, ty = 456 + canopy::kTextRow * scale_ / frame.U / 2;
+        text_.panel(layer, rec_word, true, wx, ty, canopy::kTextRow, false, p.recording ? th.text : canopy::kAlertAmber, p.dim * p.block);
+    }
     if (!data_.details) return;
+    // The two rows are the link's distance and this unit's own readings: the
+    // right panel's brightness, not a stale flight controller's 0.75
+    // (hud_canopy.cpp likewise).
+    const float row_content = p.dim * p.block;
     auto row = [&](const std::string& body, const std::string& tail, float y, const float* body_color, const float* tail_color) {
         if (left) {
-            text_.panel(layer, body, true, 14, y, canopy::kTextRow, false, body_color, content);
-            text_.panel(layer, tail, true, 14 + text_.design_advance(body, canopy::kTextRow), y, canopy::kTextRow, false, tail_color, content);
+            text_.panel(layer, body, true, 14, y, canopy::kTextRow, false, body_color, row_content);
+            text_.panel(layer, tail, true, 14 + text_.design_advance(body, canopy::kTextRow), y, canopy::kTextRow, false, tail_color, row_content);
         } else {
-            text_.panel(layer, tail, false, 14, y, canopy::kTextRow, true, tail_color, content);
-            text_.panel(layer, body, false, 14 + text_.design_advance(tail, canopy::kTextRow), y, canopy::kTextRow, true, body_color, content);
+            text_.panel(layer, tail, false, 14, y, canopy::kTextRow, true, tail_color, row_content);
+            text_.panel(layer, body, false, 14 + text_.design_advance(tail, canopy::kTextRow), y, canopy::kTextRow, true, body_color, row_content);
         }
     };
-    row(p.detail1, p.detail1_tail, 560, p.detail1_quiet ? th.quiet : th.text, alert_color(p.detail1_alert, th.text));
+    row(p.detail1, p.detail1_tail, 560, th.text, alert_color(p.detail1_alert, th.text));
     row(p.detail2, p.detail2_tail, 584, alert_color(p.detail2_alert, th.text), alert_color(p.supply_alert, th.text));
 }
 void HudView::status(lv_layer_t* layer) {

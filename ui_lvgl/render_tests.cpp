@@ -373,11 +373,10 @@ int main(int argc, char** argv) {
             const int before=red_count(0,600,700,820), low_before=red_count(640,1020,1280,1080);
             model.backend.media.recording=true; model.backend.media.recording_id="pixel-test";
             draw();
-            if(red_count(640,1020,1280,1080)<low_before+20)throw std::runtime_error("REC dot missing at the bottom centre with details hidden");
-            if(red_count(0,600,700,820)>before+10)throw std::runtime_error("REC still drawn on the canopy");
+            if(red_count(0,600,700,820)<before+20)throw std::runtime_error("REC missing from the canopy's ARM line with details hidden");
+            if(red_count(640,1020,1280,1080)>low_before+10)throw std::runtime_error("REC still drawn at the bottom centre");
             check_incremental();
             model.show_hud=false; draw();
-            if(red_count(640,1020,1280,1080)<20)throw std::runtime_error("REC missing at the bottom centre with the HUD off");
             if(red_count(650,0,1270,90)>10)throw std::runtime_error("REC drawn at the top");
             check_incremental();
             model.backend.media.recording=false; draw();

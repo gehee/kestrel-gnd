@@ -19,6 +19,7 @@
 #include "ui/canopy.hpp"
 #include "ui/hud_battery.hpp"
 #include "ui/right_panel_text.hpp"
+#include "ui/status_icons.hpp"
 #include "base/time_util.h"
 #include <cmath>
 #include <cstdio>
@@ -441,9 +442,6 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // a fixed offset - the label is drawn after it now.
     float state_x = LXo(kEdge + 46.0f);
 
-    // REC is not drawn here: the top strip's draw puts it at the bottom
-    // centre, the one place it shows in every state (hud_strip.cpp).
-
     // Headline: voltage, then current in the small slot. Voltage is per cell by
     // default — the same number on any pack size, where a pack figure means
     // nothing until you know the cell count.
@@ -511,33 +509,120 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
             for (int i = 0; i < 3; i++) wc[i] = batt_rgb[i] * k;
         }
         float y = MY(456.0f);
+        // REC, on the same line: a gap of its own in the rule, before the
+        // state label (the flight timer, once armed), towards the screen edge -
+        // a round red dot lit half of each second, then REC in the theme's
+        // text white (ALERTS > Recording's SCREEN); or, for 5 s, why a recording
+        // went off, in amber. The one place REC is drawn (ui_lvgl/hud_view.cpp
+        // likewise).
+        bool rec_now = false, rec_lit = false;
+        char rec_why[32] = {0};
+        if (DvrRecorder::instance().is_recording()) {
+            if (prefs_.rec_indicator) {
+                if (rec_started_us == 0) rec_started_us = now_us;
+                rec_now = true;
+                rec_lit = (now_us - rec_started_us) / 500000ULL % 2 == 0;
+                signal_render(prof::kWakeAnim);   // keep the flash going on a still screen
+            }
+        } else {
+            uint64_t at = 0;
+            const std::string why = DvrRecorder::instance().last_failure(&at);
+            if (!why.empty() && now_us - at < 5000000ULL) snprintf(rec_why, sizeof(rec_why), "%s", why.c_str());
+        }
+        const bool rec_on = rec_now || rec_why[0];
+        const char* rec_word = rec_now ? "REC" : rec_why;
+        // Design units along the blade: the dot, a space, the word.
+        const float rec_dot = 8.4f, rec_sp = 6.0f;
+        const float rec_word_w = rec_on ? canvas_->text_width(rec_word, T_ROW) / UX : 0.0f;
+        const float rec_w = rec_dot + rec_sp + rec_word_w;
+        // Outboard of REC, the other things left on: the WiFi AP (in the
+        // accent, live state) and Debug (amber: logs going to the card) -
+        // icons, only those that are on (ui/status_icons.hpp, the AR9311's
+        // too). REC sits nearest the label, WiFi nearest the screen's edge.
+        // The group is this unit's state, not the flight controller's: it does
+        // not take the 0.75 of a stale flight controller.
+        const float sdim = f_block * idle_dim;
+        struct StatusMark { bool on; VecIcon icon; canopy::StatusIcon shape; const float* rgb; float w; };
+        StatusMark marks[2] = {
+            {in.wifi_on, VecIcon::Wifi, canopy::StatusIcon::Wifi, TH.accent, 0.0f},
+            {prefs_.debug, VecIcon::Debug, canopy::StatusIcon::Debug, canopy::kAlertAmber, 0.0f},
+        };
+        float icons_w = 0.0f;                 // design units, each icon's trailing space included
+        for (auto& m : marks) {
+            if (!m.on) continue;
+            const auto shape = canopy::status_icon(m.shape);
+            m.w = canopy::kStatusIconH * shape.ink_w / shape.ink_h * U / UX;
+            icons_w += m.w + canopy::kStatusSp;
+        }
+        const bool bar_on = rec_on || icons_w > 0.0f;
+        const float bar_w = rec_on ? icons_w + rec_w : std::max(0.0f, icons_w - canopy::kStatusSp);
+        float lx = (state_x - LX) / UX;       // back to design units
+        float gap_a = 0.0f, gap_b = 0.0f;     // the state label's gap, if any
         if (tag) {
             // The label sits in a gap in the rule. Its width is measured, so
             // the second segment starts where the text actually ends.
             // Aligned with the current figure above it rather than tucked
             // against the voltage, which put it far closer to the big number
             // than to anything it belongs with.
-            float lx    = (state_x - LX) / UX;       // back to design units
             float tw_px = canvas_->text_width(tag, T_STATE) / UX;
-            float gap_a = lx - 8.0f, gap_b = lx + tw_px + 10.0f;
-            rule(true, -kBleed, gap_a, y, 2.2f * U, kRailAlpha);
-            if (gap_b < kFrameEnd)
-                rule(true, gap_b, kFrameEnd, y, 2.2f * U, kRailAlpha);
+            gap_a = lx - 8.0f; gap_b = lx + tw_px + 10.0f;
+        }
+        // The group's gap ends where the label's begins (or takes its place
+        // without one), and never starts off the screen's edge.
+        const float rec_b = tag ? gap_a - 6.0f : lx - 8.0f + bar_w + 18.0f;
+        const float rec_a = std::max(0.0f, rec_b - bar_w - 18.0f), bar_x = rec_a + 8.0f;
+        const float rec_x = bar_x + icons_w;
+        // The rule, broken where each of them sits, from the screen's edge.
+        {
+            float from = -kBleed;
+            if (bar_on) { if (rec_a > from) rule(true, from, rec_a, y, 2.2f * U, kRailAlpha); from = rec_b; }
+            if (tag) { if (gap_a > from) rule(true, from, gap_a, y, 2.2f * U, kRailAlpha); from = std::max(from, gap_b); }
+            if (from < kFrameEnd) rule(true, from, kFrameEnd, y, 2.2f * U, kRailAlpha);
+        }
+        if (tag) {
             // The label takes the colour of the state it names, and only once
             // the wipe has reached it - it is part of the line, not a caption
             // beside it.
             const float* lc = warning ? wc : (front >= gap_a) == armed ? nc : oc;
-            // Sits centred on the rail it interrupts, so a taller label grows
-            // both ways rather than drifting off the line.
             // Centred on the rail: half the glyph height sits below the line,
             // half above, so growing the label does not walk it off the rule.
             float half_px = (T_STATE / U) * 0.5f;
             canvas_->text(tag, LXo(lx), MY(456.0f + half_px), T_STATE, false, lc[0], lc[1], lc[2]);
-        } else {
-            // No label to interrupt it (no flight controller talking): the rail runs the
-            // full length, to the same boundary as the other rails and the right panel's,
-            // rather than stopping short where the label would have been.
-            rule(true, -kBleed, kFrameEnd, y, 2.2f * U, kRailAlpha);
+        }
+        {
+            // Each icon centred on the rail, rasterized at its drawn size.
+            const float h = canopy::kStatusIconH * U;
+            const int px = in.frustum_h > 0.0f ? (int)lroundf(h / (in.frustum_h * 2.0f) * (float)screen_px_h) : 16;
+            float x = bar_x;
+            for (const auto& m : marks) {
+                if (!m.on) continue;
+                float asp = 1.0f;
+                if (render::ImageId t = vec_icon_texture(*canvas_, m.icon, px, &asp))
+                    canvas_->icon(t, LXo(x), MY(456.0f) - h * 0.5f, h * asp, h, m.rgb[0] * sdim, m.rgb[1] * sdim, m.rgb[2] * sdim);
+                x += m.w + canopy::kStatusSp;
+            }
+        }
+        if (rec_on) {
+            const float half_px = (T_ROW / U) * 0.5f;
+            const float* red = canopy::kAlertRed;
+            if (!rec_now || rec_lit) {
+                // A disc: the dot's centre on the rail, round on screen.
+                const float cx = LXo(rec_x + rec_dot * 0.5f), cy = MY(456.0f);
+                const float rx = rec_dot * 0.5f * UX, ry = rec_dot * 0.5f * U;
+                std::vector<math::Vec2> disc;
+                for (int i = 0; i < 24; i++) {
+                    const float t = (float)i / 24.0f * 6.2831853f;
+                    disc.push_back({cx + rx * cosf(t), cy + ry * sinf(t)});
+                }
+                canvas_->poly(disc, 1.0f, red[0] * sdim, red[1] * sdim, red[2] * sdim);
+            }
+            const float wx = rec_x + rec_dot + rec_sp;
+            if (rec_now) {
+                canvas_->text(rec_word, LXo(wx), MY(456.0f + half_px), T_ROW, false, TH.text[0] * sdim, TH.text[1] * sdim, TH.text[2] * sdim);
+            } else {
+                const float* am = canopy::kAlertAmber;
+                canvas_->text(rec_word, LXo(wx), MY(456.0f + half_px), T_ROW, false, am[0] * sdim, am[1] * sdim, am[2] * sdim);
+            }
         }
         // Same weight and brightness as the top rail. It was a 1.2px hairline at
         // 0.42 - a deliberate accent - but next to a 2.2px rule at 0.95 it read
@@ -621,7 +706,11 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // They used to be two different dimmed tints (a 0.8/0.85/0.9 icon and a
     // flat 0.62 grey label), which read as muddy next to a white number on
     // the same panel.
-    const float ir = kWhiteR * dim, ig = kWhiteG * dim, ib = kWhiteB * dim;
+    // The two rows are the link's distance and this unit's own readings, not
+    // the flight controller's, so they take the right panel's brightness and
+    // not the 0.75 of a stale flight controller.
+    const float row_dim = f_block * idle_dim;
+    const float ir = kWhiteR * row_dim, ig = kWhiteG * row_dim, ib = kWhiteB * row_dim;
     const float tr = ir, tg = ig, tb = ib;
 
     // Drone row: what the aircraft is doing, and how far away it is doing it.
@@ -655,7 +744,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         float x    = LXo(kEdge);
         icon(VecIcon::Goggles, x, base, ir, ig, ib);
         x += iw + igap;
-        snprintf(buf, sizeof(buf), "VRX %.0fC", in.vrx_temp_c);
+        snprintf(buf, sizeof(buf), "%.0fC", in.vrx_temp_c);   // the goggles icon says whose
         float vr, vg, vb;
         temp_rgb(in.vrx_temp_c, tr, tg, tb, vr, vg, vb);
         canvas_->text(buf, x, BL(base, T_ROW), T_ROW, false, vr, vg, vb);
@@ -679,14 +768,6 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
             snprintf(buf, sizeof(buf), "%.1fV", in.vrx_volts);
             canvas_->text(buf, x, BL(base, T_ROW), T_ROW, false, br, bg, bb);
             x += canvas_->text_width(buf, T_ROW);
-        }
-
-        // The goggle's WiFi access point on: a 2.4 GHz transmitter beside the
-        // RC link, and the web page open to anyone in range - worth seeing.
-        // In the theme's accent, the colour of live state.
-        if (in.wifi_on) {
-            x += igap * 1.6f;
-            canvas_->text("WIFI", x, BL(base, T_ROW), T_ROW, false, kLimeR * dim, kLimeG * dim, kLimeB * dim);
         }
     }
 
@@ -968,13 +1049,6 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         icon(VecIcon::Goggles, x, base, lir, lig, lib);
         x -= igap;
         canvas_->text(buf, x, BL(base, T_ROW), T_ROW, true, ltr, ltg, ltb);
-    }
-
-    // HUD > Debug: one line under the panel's bottom rail (596), lined
-    // up with the rows' text.
-    if (in.debug[0]) {
-        const float base = MY(612.0f) + 0.25f * T_LABEL;
-        canvas_->text(in.debug, RXo(kEdge) - iw - igap, BL(base, T_LABEL), T_LABEL, true, ltr, ltg, ltb);
     }
 }
 

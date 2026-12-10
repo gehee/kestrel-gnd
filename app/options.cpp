@@ -124,7 +124,7 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 
 	// SYSTEM > Time Zone: its TZ, before any thread reads the time.
 	zones::load(settings);
-	// HUD > Debug on: the log on the recordings partition too, named
+	// SYSTEM > Debug on: the log on the recordings partition too, named
 	// as the recordings are (fpvOS_YYYYMMDD_HHMMSS.log), so it survives a
 	// power-off; and the air unit's flight logs (sent at link-up).
 	sd_log::init(settings.get(dvr::setting::dvr_dir));

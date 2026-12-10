@@ -47,7 +47,7 @@ int main() {
         UiPreferences p;
         p.hud = 1;
         auto rows = hud_rows(p, vrx);
-        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library, Debug",
+        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library",
               "The VRX Pro's HUD tab, in its order: " + names(rows));
         check(find(rows, "hud")->options == std::vector<std::string>{"OFF", "CANOPY", "ARENA", "ARENA FULL"},
               "The VRX Pro's styles");
@@ -64,9 +64,14 @@ int main() {
         ar.receiver_battery = ar.link_edge_warning = ar.fps_counter = true;
         ar.supply_mv = 12000;
         rows = hud_rows(p, ar);
-        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library, "
-                             "Debug, FPS Counter",
+        check(names(rows) == "HUD Style, Betaflight OSD, Canopy Voltage, Clock, Dynamic HUD, Trick Score, Trick Library",
               "The AR9311s' HUD tab, in its order: " + names(rows));
+        check(names(system_rows(-1, SystemCaps{}, p, ar)) == "WiFi AP, FPS Counter, WHERE YOU FLY, Amateur Licence, "
+                                                             "Area, Country, INFO, Build, Version, Decoder",
+              "SYSTEM: FPS Counter, no Debug without card logs, the read-only rows under INFO");
+        HudCaps logs; logs.card_logs = true;
+        check(names(system_rows(-1, SystemCaps{}, p, logs)).rfind("WiFi AP, Debug, WHERE YOU FLY", 0) == 0,
+              "SYSTEM: Debug where it keeps logs on the card");
         UiPreferences w = p;
         w.hud_warnings = true;
         check(set_hud_choice(w, "hud", 0, ar) && w.hud == 0 && w.hud_warnings, "HUD Style leaves the craft's warning as it was");
@@ -173,8 +178,8 @@ int main() {
                   beep_on(m.beeps, kBeepReceiverBattery), "The model keeps ALERTS' choices: " + names(mrows));
         }
         // SYSTEM: the same rows on both, Timezone only where the country has more than one.
-        check(names(system_rows(-1, SystemCaps{})) == "Build, Version, Decoder, WiFi AP, WHERE YOU FLY, Amateur Licence, "
-                                                      "Area, Country",
+        check(names(system_rows(-1, SystemCaps{})) == "WiFi AP, WHERE YOU FLY, Amateur Licence, Area, Country, "
+                                                      "INFO, Build, Version, Decoder",
               "SYSTEM with no area chosen: no Timezone");
         const int toronto = zones::find("America/Toronto");
         check(toronto >= 0 && find(system_rows(toronto, SystemCaps{}), "timezone"), "Canada: Timezone listed");

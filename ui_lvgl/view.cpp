@@ -158,9 +158,6 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_set_size(bf_object_,w,h);lv_obj_remove_flag(bf_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(bf_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_move_to_index(bf_object_,1);
-    debug_object_=lv_obj_create(screen_);lv_obj_remove_style_all(debug_object_);
-    lv_obj_remove_flag(debug_object_,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(debug_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     // The freestyle tricks: over the HUD and the menu (hidden while it is open), under the gallery.
     tricks_obj_=lv_obj_create(screen_);lv_obj_remove_style_all(tricks_obj_);
     lv_obj_set_size(tricks_obj_,w,h);lv_obj_remove_flag(tricks_obj_,LV_OBJ_FLAG_SCROLLABLE);
@@ -176,9 +173,6 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_add_event_cb(gallery_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_add_flag(gallery_,LV_OBJ_FLAG_HIDDEN);
     // Above everything, in the top right corner the blade never reaches.
-    rec_object_=lv_obj_create(screen_);lv_obj_remove_style_all(rec_object_);
-    lv_obj_remove_flag(rec_object_,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(rec_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
     fps_object_=lv_obj_create(screen_);lv_obj_remove_style_all(fps_object_);
     lv_obj_remove_flag(fps_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(fps_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
@@ -232,11 +226,8 @@ void View::apply_scale() {
     const int status_top = std::max(0, int(baseline - px * 1.3f));
     place(status_, 0, status_top, w, std::min(h, int(baseline + px * 1.1f)) - status_top);
     place(clock_, w / 3, 0, w / 3, int(96 * u));
-    const int debug_w = std::min(w, int(w / 3 * std::max(1.0f, ui_scale_)));
-    place(debug_object_, w - debug_w, h - int(36 * u), debug_w, int(36 * u));
     const int fps_w = std::min(w / 2, int(w / 4 * std::max(1.0f, ui_scale_)));
     place(fps_object_, w - fps_w, 0, fps_w, int(54 * u));
-    place(rec_object_, w / 4, h - int(48 * u), w / 2, int(48 * u));
     picker_text_ = {{{1, 1, 0, 0}, {1, 1, 0, 0}}};
     gallery_signature_.clear();
     lv_obj_invalidate(screen_);
@@ -390,10 +381,7 @@ void View::draw_event(lv_event_t* e) {
         const float x=(self->width_-self->text_.canvas_advance(self->clock_text_,size))/2;
         self->text_.canvas(layer,self->clock_text_,x,36.0f*u,size,false,hud_theme_at(self->model_.theme).text,.9f);
     }
-    else if (target == self->rec_object_) self->draw_rec(layer);
     else if(target==self->bf_object_ && self->bf_visible_) self->bf_atlas_.draw(layer,self->bf_grid_,self->width_,self->height_,color(hud_theme_at(self->model_.theme).text));
-    else if(target==self->debug_object_) self->text_.canvas(layer,self->debug_text_,self->width_-18*self->unit(),self->height_-12*self->unit(),
-        self->fit(self->debug_text_,18.0f*self->unit(),lv_obj_get_width(self->debug_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).quiet,1);
     else if(target==self->gallery_) self->draw_gallery(layer);
     else if(target==self->tricks_obj_) self->draw_tricks(layer);
     else if(target==self->library_obj_) self->draw_library(layer);
@@ -564,31 +552,6 @@ void View::draw_channel(lv_layer_t* layer) {
     label("LEFT / RIGHT  Select     UP  Quietest     DOWN  Current     OK  Apply     BACK  Close",pad,height_-46*u,20,theme.text);
     label(!scan.fresh?"Scan stale; waiting for radio":model_.feedback,pad,height_-17*u,18,theme.quiet);
 }
-void View::draw_rec(lv_layer_t* layer) {
-    // REC at the bottom centre, small, as the VRX Pro draws it (hud/hud_strip.cpp):
-    // a red dot, REC in the quiet colour, the time in the theme's text; or why a
-    // recording went off, in amber.
-    if (rec_time_.empty() && rec_why_.empty()) return;
-    const auto& theme = hud_theme_at(model_.theme);
-    static const float red[] = {1.0f, 0.30f, 0.25f}, amber[] = {1.0f, 0.72f, 0.15f};
-    const float u = unit(), size = 18.0f * u, gap = size * 0.45f, baseline = height_ - 18.0f * u;
-    const int dot = std::max(2, int(size * 0.45f));
-    const std::string& word = rec_time_.empty() ? rec_why_ : std::string("REC");
-    const float word_w = text_.canvas_advance(word, size);
-    const float time_w = rec_time_.empty() ? 0.0f : gap + text_.canvas_advance(rec_time_, size);
-    const float total = dot + gap + word_w + time_w;
-    float x = (width_ - total) / 2;
-    // A plate in the canopy's ground colour behind it, so it reads over a
-    // grey or white picture as well as a dark one (as hud/hud_strip.cpp).
-    const float pad = size * 0.55f;
-    rect(layer, int(x - pad), int(baseline - size * 1.00f), int(total + 2 * pad), int(size * 1.30f), theme.ground, 0.62f);
-    rect(layer, int(x), int(baseline - size * 0.70f), dot, dot, red, 1);
-    x += dot + gap;
-    if (rec_time_.empty()) { text_.canvas(layer, word, x, baseline, size, false, amber, 1); return; }
-    text_.canvas(layer, word, x, baseline, size, false, theme.quiet, 1);
-    text_.canvas(layer, rec_time_, x + word_w + gap, baseline, size, false, theme.text, 1);
-}
-
 void View::draw_status(lv_layer_t* layer) {
     // Where the artwork used to bake "Ready": the idle word ("HD Ready"), same
     // font, size and place, or the pairing window's headline and the line
@@ -981,22 +944,10 @@ void View::update(uint64_t now) {
             lv_obj_invalidate_area(bf_object_,&area);
         }
     }
-    const auto debug=!replay && model_.debug && model_.hud_visible() && !model_.menu_open?model_.backend.radio_debug:std::string();
-    if(debug!=debug_text_ || old_theme_!=model_.theme) {debug_text_=debug;lv_obj_invalidate(debug_object_);}
     const auto rate=model_.fps_counter?model_.backend.frame_rate:std::string();
     if(rate!=fps_text_ || old_theme_!=model_.theme) {fps_text_=rate;lv_obj_invalidate(fps_object_);}
     auto clock=replay?(model_.hud_visible() && model_.clock?model_.backend.playback_clock:std::string()):model_.clock_text(std::time(nullptr),now);
     auto hud_data = controller_.hud_data(now);
-    // REC at the bottom centre in every state and HUD style, and nowhere else
-    // (as the VRX Pro draws it, hud/hud_strip.cpp); or, for 5 s, why a
-    // recording went off or would not start.
-    const auto& media = model_.backend.media;
-    const auto rec_time = replay ? std::string() : controller_.recording_time(now);
-    const auto rec_why = !replay && rec_time.empty() && !media.recording && !media.recording_failure.empty() &&
-        now >= media.recording_failure_us && now - media.recording_failure_us < 5000000 ? media.recording_failure : std::string();
-    if (rec_time != rec_time_ || rec_why != rec_why_ || old_theme_ != model_.theme) {
-        rec_time_ = rec_time; rec_why_ = rec_why; lv_obj_invalidate(rec_object_);
-    }
     if(clock!=clock_text_ || old_theme_!=model_.theme) {
         clock_text_=clock; lv_obj_invalidate(clock_);
     }

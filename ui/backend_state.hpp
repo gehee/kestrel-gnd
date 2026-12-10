@@ -191,9 +191,10 @@ struct BackendState : ReceiverState {
     std::array<uint16_t,53*20> bf_grid{};
     bool bf_available=false;
     float hud_dx=0,hud_dy=0,hud_bank=0;
-    std::string radio_debug;
     // The FPS counter's text, from the main loop once a second (empty: hidden).
     std::string frame_rate;
+    // This receiver's WiFi AP up (none on the Ascent image yet).
+    bool wifi_ap=false;
     ChannelState channels;
     TrickState tricks;
     std::shared_ptr<const std::vector<TrickLibraryMove>> trick_library;

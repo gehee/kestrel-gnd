@@ -122,15 +122,6 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     rows.push_back(external("trick_library", "Trick Library",
         "Every trick the score reads: a quad flying it, how it is flown, its points, and how often you have "
         "landed it."));
-    rows.push_back(choice("debug", "Debug", at("debug"), off_on(),
-        caps.card_logs
-            ? "The radio's current frame and bandwidth under the right panel, and the logs kept on the card beside "
-              "the recordings: this receiver's, the radio's frame by frame, and the air unit's flight logs."
-            : "Show the radio's current frame and bandwidth under the right panel."));
-    if (caps.fps_counter)
-        rows.push_back(choice("fps_counter", "FPS Counter", at("fps_counter"), off_on(),
-            "Show the screen's frame rate and its slowest frame of the last second in the top right corner, "
-            "menu open or not."));
     return rows;
 }
 
@@ -294,14 +285,21 @@ std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& cap
     return rows;
 }
 
-std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps) {
+std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPreferences& p, const HudCaps& hud) {
     std::vector<MenuRow> rows;
-    rows.push_back(external("build", "Build", "When this receiver application was built."));
-    rows.push_back(external("version", "Version", "The receiver application version and source revision."));
-    rows.push_back(external("decoder", "Decoder", "The hardware video decoder."));
+    auto heading = [&](const char* name) { MenuRow h; h.id = h.name = name; h.heading = true; rows.push_back(h); };
+    auto at = [&](const char* id) { return hud_choice(p, id, hud); };
     rows.push_back(external("wifi", "WiFi AP", "The VRX's own WiFi access point, for the phone view."));
-    MenuRow where; where.id = where.name = "WHERE YOU FLY"; where.heading = true;
-    rows.push_back(where);
+    // Only where it keeps logs on the card: that is all it does.
+    if (hud.card_logs)
+        rows.push_back(choice("debug", "Debug", at("debug"), off_on(),
+            "Keep logs on the card beside the recordings: this receiver's, the radio's frame by frame, "
+            "and the air unit's flight logs."));
+    if (hud.fps_counter)
+        rows.push_back(choice("fps_counter", "FPS Counter", at("fps_counter"), off_on(),
+            "Show the screen's frame rate and its slowest frame of the last second in the top right corner, "
+            "menu open or not."));
+    heading("WHERE YOU FLY");
     rows.push_back(external("licence", "Amateur Licence",
         "Whether you hold an amateur radio licence. With it, the amateur band of your country's ITU region "
         "reads OK on the channel page; your licence sets the power."));
@@ -311,10 +309,14 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps) {
     if (caps.web_region) area.help += " Or set it from a phone, on the VRX's web page.";
     rows.push_back(area);
     rows.push_back(external("country", "Country", "The country you fly in: its rules for the radio's channels."));
-    // Last, so hiding it moves no other row.
     if (region_timezone_listed(zone))
         rows.push_back(external("timezone", "Timezone",
             "Which of the country's time zones the clock shows. The channel rules are the country's either way."));
+    // What can only be read, last.
+    heading("INFO");
+    rows.push_back(external("build", "Build", "When this receiver application was built."));
+    rows.push_back(external("version", "Version", "The receiver application version and source revision."));
+    rows.push_back(external("decoder", "Decoder", "The hardware video decoder."));
     return rows;
 }
 

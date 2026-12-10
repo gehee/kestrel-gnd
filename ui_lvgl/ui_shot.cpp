@@ -57,6 +57,30 @@ int main(int argc, char** argv) {
             model.backend.vrx.frequency_mhz=5839;
             model.backend.vrx.mcs=5;
             shot("canopy_amber_recording");
+            {
+                // REC on the ARM line: disarmed, armed with the flight timer, and a failure.
+                auto& fl = model.backend.flight;
+                fl.stamp_us = now; fl.have_cell_v = fl.have_amps = fl.have_timer = true;
+                fl.cell_v = 3.92f; fl.amps = 12.4f; fl.arm = 0; fl.timer_s = 75;
+                model.backend.vrx.mcs = 8; fl.stamp_us = now; shot("canopy_rec_disarmed");
+                fl.arm = 1; for (int i = 0; i < 60; ++i) { fl.stamp_us = now; frame(); } // The dot's phase from a fresh recording: lit 1.04 s in, dark 0.64 s in.
+                model.backend.media.recording_id = "dot-lit"; for (int i = 0; i < 10; ++i) { fl.stamp_us = now; frame(); }
+                fl.stamp_us = now; shot("canopy_rec_armed");
+                model.backend.media.recording_id = "dot-dark"; fl.stamp_us = now; shot("canopy_rec_armed_dark");
+                model.backend.media.recording = false;
+                model.backend.media.recording_failure = "CARD FULL"; model.backend.media.recording_failure_us = now + 16 * 40000;
+                fl.stamp_us = now; shot("canopy_rec_failed");
+                // The status group: WiFi and Debug icons outboard of REC.
+                model.backend.media.recording_failure.clear();
+                model.backend.wifi_ap = true; model.debug = true; model.menu.hud.card_logs = true;
+                model.backend.media.recording = true; model.backend.media.recording_id = "status";
+                for (int i = 0; i < 4; ++i) { fl.stamp_us = now; frame(); } fl.stamp_us = now; shot("canopy_status_icons");
+                model.backend.media.recording = false; for (int i = 0; i < 4; ++i) { fl.stamp_us = now; frame(); }
+                fl.stamp_us = now; shot("canopy_status_no_rec");
+                model.backend.wifi_ap = false; model.debug = false; model.menu.hud.card_logs = false;
+                model.backend.media.recording_failure.clear(); model.backend.media.recording = true;
+                fl = {}; model.backend.vrx.mcs = 5;
+            }
             model.backend.vrx.mcs=2; shot("canopy_red_recording");
             model.backend.vrx.mcs=8; model.backend.media.recording=false; model.show_details=true; shot("canopy_details");
             // HUD Style ARENA and ARENA FULL: the radio's own readings of the link.

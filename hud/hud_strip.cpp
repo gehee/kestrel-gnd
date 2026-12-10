@@ -1,6 +1,5 @@
 // What every HUD style shares: the shade behind it, the strip along the top
-// (the clock) - which also settles whether there is an aircraft - REC at the
-// bottom centre, and
+// (the clock) - which also settles whether there is an aircraft - and
 // the edge glowing as the video link weakens.
 #include "platform/supply.hpp"
 #include "platform/temperature.hpp"
@@ -149,54 +148,7 @@ void OSD::draw_top_strip(Frame& f) {
             canvas_->text(clock_buf, x, clk_y, clk_scale, false, 1.0f, 1.0f, 1.0f);
         }
 
-        // REC, at the bottom centre between the blades, in every state - idle,
-        // linked, any HUD style - and nowhere else: the top of the picture is
-        // where the pilot looks. A red dot, REC in the quiet colour and the
-        // running time in the theme's text (ALERTS > Recording's SCREEN); or,
-        // for 5 s, why a recording went off by itself, in amber.
-        {
-            const HudTheme& TH = hud_theme_current();
-            char time_buf[16] = {0}, why_buf[32] = {0};
-            if (DvrRecorder::instance().is_recording()) {
-                if (prefs_.rec_indicator) {
-                    if (rec_started_us == 0) rec_started_us = get_time_us();
-                    const unsigned rs = (unsigned)((get_time_us() - rec_started_us) / 1000000ULL);
-                    snprintf(time_buf, sizeof(time_buf), "%u:%02u", rs / 60, rs % 60);
-                }
-            } else {
-                uint64_t at = 0;
-                const std::string why = DvrRecorder::instance().last_failure(&at);
-                if (!why.empty() && get_time_us() - at < 5000000ULL) snprintf(why_buf, sizeof(why_buf), "%s", why.c_str());
-            }
-            if (time_buf[0] || why_buf[0]) {
-                // Small: it says a state, it is not a reading to fly by.
-                const float rec_scale = clk_scale * 0.86f, rec_gap = rec_scale * 0.45f;
-                const float rec_y = -frustum_h + hud_margin_t * 1.5f;
-                const float dot_w = rec_scale * 0.26f;   // 8 px at 1080p, as the AR9311s draw it
-                const char* word = time_buf[0] ? "REC" : why_buf;
-                const float word_w = canvas_->text_width(word, rec_scale);
-                const float time_w = time_buf[0] ? rec_gap + canvas_->text_width(time_buf, rec_scale) : 0.0f;
-                const float total = dot_w + rec_gap + word_w + time_w;
-                float x = -total * 0.5f;
-                canvas_->set_transform(mvp_top);
-                // A plate in the canopy's ground colour behind it, so it reads
-                // over a grey or white picture as well as a dark one.
-                const float pad = rec_scale * 0.55f;
-                // panel() squares its alpha (gles_2d.cpp): 0.79 is the AR9311s' 0.62.
-                canvas_->panel(x - pad, rec_y - rec_scale * 0.30f, total + 2 * pad, rec_scale * 1.30f, 0.79f,
-                               TH.ground[0], TH.ground[1], TH.ground[2]);
-                canvas_->panel(x, rec_y + rec_scale * 0.40f, dot_w, dot_w, 1.0f, canopy::kAlertRed[0], canopy::kAlertRed[1], canopy::kAlertRed[2]);
-                x += dot_w + rec_gap;
-                if (time_buf[0]) {
-                    canvas_->text(word, x, rec_y, rec_scale, false, TH.quiet[0], TH.quiet[1], TH.quiet[2]);
-                    canvas_->text(time_buf, x + word_w + rec_gap, rec_y, rec_scale, false, TH.text[0], TH.text[1], TH.text[2]);
-                } else {
-                    canvas_->text(word, x, rec_y, rec_scale, false, canopy::kAlertAmber[0], canopy::kAlertAmber[1], canopy::kAlertAmber[2]);
-                }
-            }
-        }
-
-        // HUD > FPS Counter, top right, as the AR9311s show it (ui/frame_rate.hpp).
+        // SYSTEM > FPS Counter, top right, as the AR9311s show it (ui/frame_rate.hpp).
         if (prefs_.fps_counter && !frame_rate_.text().empty()) {
             const char* rate = frame_rate_.text().c_str();
             const float fps_scale = clk_scale * 0.8f;

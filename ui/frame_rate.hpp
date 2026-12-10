@@ -1,5 +1,5 @@
 #pragma once
-// The FPS counter (HUD > FPS Counter), as every receiver shows it: frames a
+// The FPS counter (SYSTEM > FPS Counter), as every receiver shows it: frames a
 // second over the last second, and the slowest one's work, its wait left out
 // ("60 FPS  MAX 4.2 MS"). The AR9311s count their UI loop, one a refresh
 // while it keeps up (app/ascent_main.cpp); the VRX Pro its HUD frames, which

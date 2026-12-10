@@ -19,6 +19,8 @@ enum class VecIcon {
     Drone,      // ring quad, top-down
     Goggles,    // twin-lens FPV goggle
     Distance,   // span marker, |<->|
+    Wifi,       // the WiFi AP on: a dot and two waves (ui/status_icons.hpp)
+    Debug,      // Debug on: a bug (ui/status_icons.hpp)
 };
 
 // Rasterize (or return a cached) icon whose ink is `px_h` pixels tall.

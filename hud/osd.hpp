@@ -755,7 +755,6 @@ class OSD : public display::VideoListener {
             int   v_w = 0, v_h = 0, fps = 0;
             float mbps = 0.0f;
             float link_mbps = 0.0f;      // what the link carries at its MCS now (the radio's figure), 0 = unknown
-            char  debug[64] = {0};       // HUD > Debug's line under the right panel, "" = none
             bool  have_lat = false;
             float lat_med_ms = 0.0f;
             // SPLIT: each slice of the picture on its own, top to bottom (0: none).
@@ -876,7 +875,7 @@ class OSD : public display::VideoListener {
         // no hold, the blocks and their colour follow the link as it is.
         kestrel_ui::LinkWarning link_warning_{0};
         uint64_t loop_start_us_ = 0;     // when the last frame began, for pacing
-        // HUD > FPS Counter (ui/frame_rate.hpp): the HUD's frames, counted by
+        // SYSTEM > FPS Counter (ui/frame_rate.hpp): the HUD's frames, counted by
         // run() and drawn top right by draw_top_strip(); the OSD thread only.
         kestrel_ui::FrameRate frame_rate_;
         // Render pacing (see OSD::run). An animation asked for another frame
