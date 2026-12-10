@@ -9,6 +9,7 @@
 #endif
 #include <fstream>
 #include <cstring>
+#include <cstdio>
 #include <stdexcept>
 
 namespace kestrel_ui {
@@ -57,9 +58,16 @@ void IdleScene::load_title(const std::string& path) {
     auto word = [&](int offset) { return int(uint32_t(header[offset]) | uint32_t(header[offset + 1]) << 8 |
         uint32_t(header[offset + 2]) << 16 | uint32_t(header[offset + 3]) << 24); };
     Title t;
-    if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIT", 4) || word(4) != 1 ||
-        word(8) != width_ || word(12) != height_)
+    if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIT", 4) || word(4) != 1)
         throw std::runtime_error("Invalid idle title: " + path);
+    // Baked for the full screen; under a Picture Size below 100% the UI (and
+    // the scenes, shrunk to it) is smaller: the wordmark stays put in the
+    // scene, as with assets that have no title, rather than the session
+    // failing at every start (a crash loop until picture_scale is reset).
+    if (word(8) != width_ || word(12) != height_) {
+        printf("idle: title baked for %dx%d, UI is %dx%d - the wordmark stays put\n", word(8), word(12), width_, height_);
+        return;
+    }
     t.x = word(16); t.y = word(20); t.w = word(24); t.h = word(28); t.sx = word(32); t.sw = word(36); t.shift = word(40);
     if (t.w < 1 || t.h < 1 || t.x < 0 || t.y < 0 || t.x + t.w > width_ || t.y + t.h > height_ || t.sx < 0 ||
         t.sx > t.x || t.sx + t.sw > width_ || t.sx + t.sw < t.x + t.w || t.shift < 0 || t.shift > width_)
