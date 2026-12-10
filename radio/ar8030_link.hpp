@@ -385,6 +385,12 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // handshake has to ride a link that is actually up: sent before the
         // radios have associated it goes into the air and nothing answers.
         int      last_link_state = -1;
+        // The last handshake's first frame sent with the link up (-1: none),
+        // and whether connect_bb()'s went over the link the run loop is about
+        // to see come up - with the link-event count at its end.
+        int      hs_linked_from_ = -1;
+        bool     connect_hs_on_link_ = false;
+        unsigned connect_hs_events_ = 0;
         uint64_t retune_down_ms_ = 0;          // the link dropped right after a bandwidth change (0: no)
         uint64_t link_lost_ms_ = 0;            // a link went down and has not come back (0: none)
         bool     lost_reopened_ = false;       // reopened for that loss: not again until a link
