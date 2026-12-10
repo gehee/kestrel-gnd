@@ -472,6 +472,32 @@ int main(int argc, char** argv) {
             check(warning.level()==0,"Paused gallery is not a live video stall");
         }
         {
+            // A new link: nothing until 3 s after its first picture.
+            LinkWarning warning(2000000,3000000);
+            warning.update(1000000,true,2,true,0,false);
+            check(warning.level()==0,"No warning before the first picture");
+            warning.update(2000000,true,2,true,2000000,false);
+            warning.update(2500000,true,2,true,2000000,false);
+            check(warning.level()==0,"Neither range nor a stall in the 3 s after it");
+            warning.update(4999999,true,2,true,4999999,false);
+            check(warning.level()==0,"Still settling");
+            warning.update(5000000,true,1,true,5000000,false);
+            check(warning.level()==0,"Settled, but the MCS is still climbing");
+            warning.update(5600000,true,1,true,5000000,false);
+            check(warning.level()==2,"Settled: a frozen picture counts");
+            warning.update(5700000,true,0,true,5700000,false);
+            warning.update(8000000,true,1,true,8000000,false);
+            check(warning.level()==1,"The MCS was fine once: the range counts");
+            warning.update(8100000,false,0,true,8000000,false);
+            warning.update(9000000,true,2,true,8000000,false);
+            warning.update(18999999,true,2,true,8000000,false);
+            check(warning.level()==0,"Settling again on the next link, no picture yet");
+            warning.update(23999999,true,2,true,8000000,false);
+            check(warning.level()==0,"No picture: the range waits 15 s");
+            warning.update(24000000,true,2,true,8000000,false);
+            check(warning.level()==2,"No picture at all: the range counts 15 s in");
+        }
+        {
             // The VRX Pro's: no hold.
             LinkWarning warning(0);
             warning.update(1000000,true,2,true,1000000,false);

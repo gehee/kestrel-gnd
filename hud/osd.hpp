@@ -873,7 +873,7 @@ class OSD : public display::VideoListener {
         bool  link_watch_      = false;
         // The video link's warning (osd_frame.cpp), as every receiver judges it:
         // no hold, the blocks and their colour follow the link as it is.
-        kestrel_ui::LinkWarning link_warning_{0};
+        kestrel_ui::LinkWarning link_warning_{0, 3000000};
         uint64_t loop_start_us_ = 0;     // when the last frame began, for pacing
         // SYSTEM > FPS Counter (ui/frame_rate.hpp): the HUD's frames, counted by
         // run() and drawn top right by draw_top_strip(); the OSD thread only.
