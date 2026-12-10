@@ -39,7 +39,7 @@ private:
     float link_quality_ = 0;
     // ARENA's panels: what this receiver knows, in their words (hud_data.cpp).
     void arena_panels(HudData& data, uint64_t now) const;
-    LinkWarning warning_;
+    LinkWarning warning_{2000000, 3000000};
     uint64_t recording_since_ = 0, armed_since_ = 0;
     std::string recording_id_;
     bool was_recording_ = false, was_armed_ = false;

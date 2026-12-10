@@ -15,8 +15,16 @@ void Controller::tick(uint64_t now) {
         } else ++i;
     }
     const auto& media = m.backend.media;
-    warning_.update(now, m.backend.vrx.link_valid(now), m.link_range(now).warning(),
-                    media.video_monitored, media.video_stamp_us, m.backend.playback_busy);
+    const gnd::LinkRange range_now = m.link_range(now);
+    {
+        const int was = warning_.level();
+        warning_.update(now, m.backend.vrx.link_valid(now), range_now.blocks < 0 ? -1 : range_now.warning(),
+                        media.video_monitored, media.video_stamp_us, m.backend.playback_busy);
+        if (warning_.level() != was)
+            printf("[UI] screen edge %s (range blocks %d, last picture %lld ms ago)\n",
+                   warning_.level() == 2 ? "red" : warning_.level() == 1 ? "amber" : "clear", range_now.blocks,
+                   media.video_stamp_us && now >= media.video_stamp_us ? (long long)((now - media.video_stamp_us) / 1000) : -1LL);
+    }
     if (media.recording && (!was_recording_ || media.recording_id != recording_id_)) recording_since_ = now;
     was_recording_ = media.recording; recording_id_ = media.recording_id;
     const int arm = arm_state(now);
