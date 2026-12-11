@@ -69,6 +69,7 @@ int hud_choice(const UiPreferences& p, const std::string& id, const HudCaps& cap
     if (id == "dynamic") return p.dynamic;
     if (id == "debug") return p.debug;
     if (id == "fps_counter") return p.fps_counter;
+    if (id == "rec_on_arm") return p.rec_on_arm;
     return -1;
 }
 
@@ -83,6 +84,7 @@ bool set_hud_choice(UiPreferences& p, const std::string& id, int v, const HudCap
     else if (id == "dynamic" && in(4)) p.dynamic = v;
     else if (id == "debug" && in(2)) p.debug = v;
     else if (id == "fps_counter" && in(2)) p.fps_counter = v;
+    else if (id == "rec_on_arm" && in(2)) p.rec_on_arm = v;
     else return false;
     return true;
 }
@@ -402,7 +404,7 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
     return rows;
 }
 
-std::vector<MenuRow> dvr_rows(const DvrCaps& caps) {
+std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p) {
     std::vector<MenuRow> rows;
     MenuRow source = external("dvr_source", "Source", caps.screen_source
         ? "What REC captures: the FPV stream, or the screen."
@@ -411,6 +413,9 @@ std::vector<MenuRow> dvr_rows(const DvrCaps& caps) {
     rows.push_back(source);
     if (caps.record)
         rows.push_back(external("record", "Recording", "Start or stop recording; the REC button does the same."));
+    rows.push_back(choice("rec_on_arm", "Record on Arm", p.rec_on_arm ? 1 : 0, off_on(),
+        "REC starts when the aircraft arms, and stops 3 s after it disarms (unless it arms again by then). "
+        "A recording started or stopped with REC is left as it is."));
     if (caps.gallery)
         rows.push_back(external("gallery", "Gallery", "Browse and play recordings."));
     rows.push_back(external("folder", "Folder", "Where recordings are written."));

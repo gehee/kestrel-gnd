@@ -224,12 +224,21 @@ int main() {
         // DVR: the VRX Pro's four rows; the AR9311s add Recording and Gallery
         // and format the whole card.
         DvrCaps dvr;
-        check(names(dvr_rows(dvr)) == "Source, Folder, Space Left, Format DVR", "DVR on a VRX Pro without a screen encoder");
+        check(names(dvr_rows(dvr)) == "Source, Record on Arm, Folder, Space Left, Format DVR", "DVR on a VRX Pro without a screen encoder");
         check(!find(dvr_rows(dvr), "dvr_source")->editable, "Source a reading without the screen");
         dvr.screen_source = true;
         check(find(dvr_rows(dvr), "dvr_source")->editable, "Source a choice with the screen");
         DvrCaps ascent{false, true, true, true};
-        check(names(dvr_rows(ascent)) == "Source, Recording, Gallery, Folder, Space Left, Format SD Card", "DVR on the AR9311s");
+        check(names(dvr_rows(ascent)) == "Source, Recording, Record on Arm, Gallery, Folder, Space Left, Format SD Card", "DVR on the AR9311s");
+        {
+            UiPreferences on; on.rec_on_arm = true;
+            const auto* row = find(dvr_rows(ascent, on), "rec_on_arm");
+            check(row && row->editable && row->value == "ON" && find(dvr_rows(ascent), "rec_on_arm")->value == "OFF",
+                  "Record on Arm: OFF by default, ON as the preference has it");
+            UiPreferences q; HudCaps none;
+            check(set_hud_choice(q, "rec_on_arm", 1, none) && q.rec_on_arm && hud_choice(q, "rec_on_arm", none) == 1,
+                  "Record on Arm takes its choice into the preferences");
+        }
         std::puts("PASS: every receiver's VIDEO, RADIO, HUD, DISPLAY, DVR and SYSTEM tabs from one list");
         return 0;
     } catch (const std::exception& e) {

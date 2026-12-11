@@ -43,7 +43,7 @@ int main() {
         p.theme = 2; p.fps = 30; p.details = false; p.repeat = false; p.per_cell = false; p.clock = 3;
         p.bf_osd = true; p.debug = true; p.dynamic = 3; p.ui_scale = 13; p.link_edge_warning = false;
         p.fps_counter = true; p.battery = 1; p.battery_cells = 4; p.voltage_offset_mv = 850; p.hud_warnings = true;
-        p.beeps = kBeepKeys | kBeepPairing; p.supply_warning = false;
+        p.beeps = kBeepKeys | kBeepPairing; p.supply_warning = false; p.rec_on_arm = true;
         {
             Settings s; s.load(conf); store_preferences(s, p); s.flush();
             Settings back; back.load(conf);

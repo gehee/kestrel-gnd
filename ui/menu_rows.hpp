@@ -68,9 +68,10 @@ std::vector<MenuRow> video_rows(const VideoCaps& caps);
 // Firmware, [Link Profile], Auto Standby. All external.
 std::vector<MenuRow> radio_rows(const RadioCaps& caps);
 
-// DVR: Source, [Recording], [Gallery], Folder, Space Left, then Format SD
-// Card or Format DVR. All external: the recorder gives the values. Source is
-// editable only with screen_source.
-std::vector<MenuRow> dvr_rows(const DvrCaps& caps);
+// DVR: Source, [Recording], Record on Arm, [Gallery], Folder, Space Left,
+// then Format SD Card or Format DVR. All external but Record on Arm (a UI
+// preference, rec_on_arm): the recorder gives the values. Source is editable
+// only with screen_source.
+std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p = {});
 
 } // namespace kestrel_ui

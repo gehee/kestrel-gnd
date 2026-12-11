@@ -75,6 +75,7 @@ UiPreferences load_preferences(Settings& s, const UiPreferences& defaults) {
     if (has(s, hud_warnings)) p.hud_warnings = s.get(hud_warnings);
     if (has(s, supply_warning)) p.supply_warning = s.get(supply_warning);
     if (has(s, rec_indicator)) p.rec_indicator = s.get(rec_indicator);
+    if (has(s, dvr_on_arm)) p.rec_on_arm = s.get(dvr_on_arm);
     int bf = has(s, bf_osd) ? s.get(bf_osd) : -1;
     if (bf < 0 && has(s, msp_mode)) bf = s.get(msp_mode) != 0;
     if (bf >= 0) p.bf_osd = bf != 0;
@@ -137,6 +138,7 @@ void store_preferences(Settings& s, const UiPreferences& p, const UiPreferences&
     put(hud_warnings, p.hud_warnings, p.hud_warnings != d.hud_warnings);
     put(supply_warning, p.supply_warning, p.supply_warning != d.supply_warning);
     put(rec_indicator, p.rec_indicator, p.rec_indicator != d.rec_indicator);
+    put(dvr_on_arm, p.rec_on_arm, p.rec_on_arm != d.rec_on_arm);
     put(bf_osd, p.bf_osd ? 1 : 0, p.bf_osd != d.bf_osd || has(s, msp_mode));
     put(volt_mode, p.per_cell ? 0 : 1, p.per_cell != d.per_cell);
     const bool clock = p.clock != d.clock || has(s, clock_show) || has(s, clock_mode) || has(s, show_clock);

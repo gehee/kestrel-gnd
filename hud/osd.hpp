@@ -23,6 +23,7 @@
 #include "ui/idle_screen.hpp"
 #include "ui/battery_alarm.hpp"
 #include "ui/frame_rate.hpp"
+#include "ui/record_on_arm.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
 #include "hud/gallery.hpp"
@@ -542,6 +543,9 @@ class OSD : public display::VideoListener {
         static const int kMenuTabs = 9;   // ALERTS (8) last, so no other tab moves
         static const int kTabDvr = 4, kTabSystem = 5, kTabAirInfo = 6, kTabAirSerial = 7;
         int  arm_seen_ = -1;      // the arm state last frame (frame_timers closes the menu on arming)
+        kestrel_ui::RecordOnArm rec_on_arm_;   // DVR > Record on Arm, driven by frame_timers
+        int rec_ask_ = 0;                      // its ask, under osd_mutex (take_rec_on_arm)
+        std::string rec_ask_file_;
         // The HUD tab: the rows every receiver lists (ui/menu_rows.hpp), on prefs_.
         kestrel_ui::HudCaps hud_caps() const;
         static kestrel_ui::UiPreferences hud_defaults();   // a fresh VRX Pro's
@@ -920,6 +924,10 @@ class OSD : public display::VideoListener {
         // app/input.cpp), and whether a sound of `kind` (ui/beeps.hpp) is on.
         void set_has_beeper(bool on) { has_beeper_.store(on, std::memory_order_relaxed); }
         bool beep_on(int kind);
+        // DVR > Record on Arm's ask of the recorder, taken by the front
+        // panel's thread (app/input.cpp), which records and beeps as REC does:
+        // 0 nothing, 1 start, 2 stop `file` (only if it is still the one open).
+        int take_rec_on_arm(std::string& file);
         void set_ui_scale(float v);
         void set_decoder_name(std::string name) { decoder_name = name; }
         // The screen in use (display/screen_id.h, "" if none) and the settings

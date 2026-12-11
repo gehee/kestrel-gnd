@@ -80,6 +80,15 @@ void* vrx_button_thread_func(void* arg) {
 		// lock and opens files, none of which is safe inside a signal.
 		// kill -USR1 is how the DVR is driven over ssh.
 		if (signals_take_rec_toggle()) toggle_recording(*panel, "SIGUSR1", osd);
+		// DVR > Record on Arm: as REC, beeps and all - a start only if nothing
+		// records, a stop only of the file the arming opened.
+		if (osd) {
+			std::string file;
+			const int ask = osd->take_rec_on_arm(file);
+			DvrRecorder& r = DvrRecorder::instance();
+			if (ask == 1 && !r.is_recording()) toggle_recording(*panel, "armed", osd);
+			else if (ask == 2 && r.is_recording() && r.current_file() == file) toggle_recording(*panel, "disarmed", osd);
+		}
 		if (g_radio && g_radio->version() != radio_version) {
 			radio_version = g_radio->version();
 			// ALERTS > Pairing Tones off: the pairing window plays nothing.

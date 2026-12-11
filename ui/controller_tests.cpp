@@ -12,6 +12,7 @@
 #include "ui/video_reveal.hpp"
 #include "ui/frame_rate.hpp"
 #include "ui/text_wrap.hpp"
+#include "ui/record_on_arm.hpp"
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -161,6 +162,37 @@ int main() {
             dvr_storage_controls(b, "/mnt/dvr", int64_t(3) << 30);
             check(b.controls["space"].text == "3.0 GB" && storage_text(-1) == "--" && storage_text(512 << 20) == "512 MB",
                   "Space Left");
+        }
+        // DVR > Record on Arm, as both receivers drive it.
+        {
+            using A = RecordOnArm::Action;
+            RecordOnArm r;
+            check(r.update(0, 1, false, false, "") == A::None, "Off: arming records nothing");
+            check(r.update(100, 0, true, false, "") == A::None, "On: disarmed, nothing");
+            check(r.update(200, 1, true, false, "") == A::Start, "On: the arming starts REC");
+            check(r.update(300, 1, true, true, "a.mp4") == A::None && r.file() == "a.mp4", "Its file is ours");
+            check(r.update(400, -1, true, true, "a.mp4") == A::None && r.update(5000, -1, true, true, "a.mp4") == A::None,
+                  "The link quiet stops nothing");
+            check(r.update(5100, 1, true, true, "a.mp4") == A::None, "Armed again after the quiet: no second start");
+            check(r.update(6000, 0, true, true, "a.mp4") == A::None && r.update(8000, 1, true, true, "a.mp4") == A::None &&
+                  r.update(9000, 0, true, true, "a.mp4") == A::None && r.update(11999, 0, true, true, "a.mp4") == A::None,
+                  "Re-armed within 3 s keeps recording; 3 s from the last disarm not yet up");
+            check(r.update(12000, 0, true, true, "a.mp4") == A::Stop && r.file().empty(), "3 s after the disarm it stops");
+            RecordOnArm g;   // the goggles started with the craft already armed
+            check(g.update(0, 1, true, false, "") == A::Start, "The first word, armed, starts REC");
+            RecordOnArm mine;   // a recording the pilot started
+            check(mine.update(0, 1, true, true, "p.mp4") == A::None && mine.update(100, 0, true, true, "p.mp4") == A::None &&
+                  mine.update(5000, 0, true, true, "p.mp4") == A::None, "One the pilot started is theirs");
+            RecordOnArm stopped;   // REC pressed while it records
+            stopped.update(0, 1, true, false, ""); stopped.update(100, 1, true, true, "b.mp4");
+            check(stopped.update(200, 1, true, false, "") == A::None && stopped.file().empty() &&
+                  stopped.update(300, 1, true, true, "c.mp4") == A::None && stopped.update(400, 0, true, true, "c.mp4") == A::None &&
+                  stopped.update(5000, 0, true, true, "c.mp4") == A::None, "Stopped with REC, the next one is the pilot's");
+            RecordOnArm failed;   // the recorder would not start
+            failed.update(0, 1, true, false, "");
+            check(failed.update(2500, 1, true, false, "") == A::None && failed.update(2600, 1, true, true, "d.mp4") == A::None &&
+                  failed.update(2700, 0, true, true, "d.mp4") == A::None && failed.update(9000, 0, true, true, "d.mp4") == A::None,
+                  "A start that never opened a file claims no later one");
         }
         // HUD > Trick Library's page, as both receivers take its keys.
         {

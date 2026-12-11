@@ -220,8 +220,9 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
     if (tab == 4) {
         // The shared DVR tab (ui/menu_rows.hpp): the recorder's rows.
         std::vector<MenuRow> result;
-        for (const auto& row : dvr_rows(menu.dvr)) {
-            if (row.id == "dvr_source" && !backend.controls.count(row.id)) result.push_back(reading(row.id, row.name, "FPV STREAM", row.help));
+        for (const auto& row : dvr_rows(menu.dvr, preferences())) {
+            if (row.id == "rec_on_arm") result.push_back(row);
+            else if (row.id == "dvr_source" && !backend.controls.count(row.id)) result.push_back(reading(row.id, row.name, "FPV STREAM", row.help));
             else result.push_back(unavailable(row.id, row.name, row.help));
         }
         return result;
@@ -336,7 +337,7 @@ void Model::set_preferences(const UiPreferences& p) {
     bf_osd=p.bf_osd;debug=p.debug;dynamic=p.dynamic;
     ui_scale=p.ui_scale; link_edge_warning=p.link_edge_warning; fps_counter=p.fps_counter;
     battery=p.battery; battery_cells=p.battery_cells; voltage_offset_mv=p.voltage_offset_mv;
-    beeps=p.beeps & kBeepAll; supply_warning=p.supply_warning; rec_indicator=p.rec_indicator;
+    beeps=p.beeps & kBeepAll; supply_warning=p.supply_warning; rec_indicator=p.rec_indicator; rec_on_arm=p.rec_on_arm;
 }
 std::string Model::clock_text(std::time_t wall_time,uint64_t now) const {
     if(!hud_visible() || !clock || (clock<=2 && !show_status(now))) return {};

@@ -29,6 +29,7 @@
 #include "ui/region_controls.hpp"
 #include "dvr/dvr_sink.hpp"
 #include "dvr/stream_recorder.hpp"
+#include "ui/record_on_arm.hpp"
 #include "dvr/thumbnails.hpp"
 #include "app/recorded_hud.hpp"
 #include "dvr/settings.hpp"
@@ -303,6 +304,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         receiver.decoder=source_decoder;
         if(o.recordings.empty()) o.recordings=settings.get(dvr::setting::dvr_dir);
         dvr::StreamRecorder recorder(o.recordings,codec,1920,1080,60);
+        kestrel_ui::RecordOnArm record_on_arm;
         dvr::StreamPlayer player(o.recordings,{
             [&](bool playing){thumbnails.cancel();preview_sink->playback_floor=0;receiver.screen->hold_video(playing);source_decoder->playback(playing);},
             [&]{return source_decoder->playback_ready();},
@@ -796,6 +798,23 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             was_gallery=in_gallery;
             model.backend.media.recording_known=true; model.backend.media.recording=recording.recording;
             model.backend.media.recording_id=recording.file;
+            {
+                // DVR > Record on Arm (ui/record_on_arm.hpp, the VRX Pro's too):
+                // started and stopped as the REC button does. The flight
+                // controller quiet for 2 s is not known (-1), and stops nothing.
+                const auto act=record_on_arm.update(now/1000,controller.arm_state(now),model.rec_on_arm,recording.recording,recording.file);
+                if(act!=kestrel_ui::RecordOnArm::Action::None) {
+                    const bool start=act==kestrel_ui::RecordOnArm::Action::Start;
+                    if(start) printf("dvr: armed - recording\n");
+                    else printf("dvr: disarmed 3 s - recording %s stopped\n",recording.file.c_str());
+                    // As the REC button: one beep as it starts, two as it
+                    // ends, the failure tone when it would not start.
+                    try {controller.apply_receiver("record",0);
+                         beep(kestrel_ui::kBeepRecording,start?platform::PanelTone::RecordStart:platform::PanelTone::RecordStop);}
+                    catch(const std::exception& e) {printf("dvr: record on arm: %s\n",e.what());
+                         beep(kestrel_ui::kBeepRecording,platform::PanelTone::Failure);}
+                }
+            }
             auto& rec=model.backend.controls["record"]; rec={};rec.known=true;rec.action=true;
             rec.enabled=recorder.is_recording() || (!playback.busy && recording.storage_ready && model.backend.media.video_fresh(now));
             rec.text=recorder.is_recording()?"STOP":recording.finishing?"SAVING":"START";

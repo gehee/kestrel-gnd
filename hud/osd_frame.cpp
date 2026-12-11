@@ -186,6 +186,21 @@ void OSD::frame_timers() {
         printf("menu: closed - armed\n");
         render_requested = true;
     }
+    // DVR > Record on Arm (ui/record_on_arm.hpp, the AR9311s' too). The
+    // recorder opens and closes files, and the beeper is the front panel's,
+    // so its thread carries the ask out as it does REC (app/input.cpp).
+    {
+        DvrRecorder& r = DvrRecorder::instance();
+        const std::string open = r.current_file();
+        const auto act = rec_on_arm_.update(get_time_us() / 1000, arm, prefs_.rec_on_arm, r.is_recording(), open);
+        if (act == kestrel_ui::RecordOnArm::Action::Start) {
+            printf("dvr: armed - recording\n");
+            rec_ask_ = 1; rec_ask_file_.clear();
+        } else if (act == kestrel_ui::RecordOnArm::Action::Stop) {
+            printf("dvr: disarmed 3 s - recording %s stopped\n", open.c_str());
+            rec_ask_ = 2; rec_ask_file_ = open;
+        }
+    }
     if (arm >= 0) arm_seen_ = arm;
     // SYSTEM > Time Zone, picked in the menu or from a phone: its TZ goes into
     // force here, on the thread that draws the clock (setenv() must not race

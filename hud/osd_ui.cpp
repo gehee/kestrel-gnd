@@ -216,6 +216,15 @@ void OSD::ui_from_osd() {
     if (!menu_scan_open && m.channel_open) { m.channel_open = false; ++m.menu_version; }
 }
 
+int OSD::take_rec_on_arm(std::string& file) {
+    pthread_mutex_lock(&osd_mutex);
+    const int ask = rec_ask_;
+    file = rec_ask_file_;
+    rec_ask_ = 0; rec_ask_file_.clear();
+    pthread_mutex_unlock(&osd_mutex);
+    return ask;
+}
+
 bool OSD::beep_on(int kind) {
     pthread_mutex_lock(&osd_mutex);
     const int beeps = prefs_.beeps;
