@@ -582,7 +582,13 @@ int main(int argc, char** argv) {
             check(h.panels[1].secondary=="1234" && h.panels[0].detail1.find("1.23km")!=std::string::npos,"Calibrated distance in both wings");
             check(h.panels[1].state=="STANDBY" && h.panels[1].detail1.find("5839@20MHz")!=std::string::npos &&
                   h.panels[1].detail1.find("25mW (A)")!=std::string::npos,"Native link details populated (in standby: its 13 dBm, AUTO)");
-            check(h.panels[1].detail1_alert==2 && h.panels[1].lower_alert==1,"Temperature and link alerts independent");
+            // The link's amber waits for it to settle (ui/link_warning.hpp):
+            // with no picture monitored, 15 s after link-up for the range.
+            check(h.panels[1].lower_alert==0,"No link alert while a new link settles");
+            uint64_t later=now;
+            for(int i=0;i<32;++i){ later+=500000; b.vrx.stamp_us=later; c.tick(later); }
+            const auto settled=c.hud_data(later);
+            check(settled.panels[1].detail1_alert==2 && settled.panels[1].lower_alert==1,"Temperature and link alerts independent");
             check(h.panels[1].detail2.find("4.4/9.7Mbps")!=std::string::npos && h.panels[1].detail2.find("42ms • 1080p60")!=std::string::npos,"Measured stream statistics and snapped camera mode");
             m.show_hud=false; m.show_details=false;
             c.tick(now+65000000);
