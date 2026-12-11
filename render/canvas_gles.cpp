@@ -988,10 +988,11 @@ void CanvasGles::text(const char* text, float x, float y, float scale, bool righ
 // rather than re-rendering glyph-by-glyph.
 void CanvasGles::text_wipe(const char* text, float x, float y, float scale,
                          bool right_align, float r, float g, float b,
-                         float reveal) {
+                         float reveal, float from) {
     if (!text || !text[0]) return;
     reveal = fmaxf(0.0f, fminf(1.0f, reveal));
-    if (reveal <= 0.0f) return;
+    from = fmaxf(0.0f, fminf(1.0f, from));
+    if (reveal <= from) return;
     const TextCache::Entry* hit = text_.get(text);
     if (!hit) return;
     const auto& cached = *hit;
@@ -1005,24 +1006,26 @@ void CanvasGles::text_wipe(const char* text, float x, float y, float scale,
     float tx = x;
     if (right_align) tx = x - cached.text_w * px_to_units;
 
-    if (reveal >= 1.0f) {
+    if (reveal >= 1.0f && from <= 0.0f) {
         icon(cached.tex, tx, y, (float)cached.w * px_to_units, scale, r, g, b, 1.0f);
         return;
     }
 
     // Crop to the revealed part of the GLYPHS, not of the texture, so the
-    // sweep ends exactly at the last letter.
-    const float cut_px = 2.0f + cached.text_w * reveal;  // 2 = cairo's left margin
-    const float w  = cut_px * px_to_units;
-    const float u1 = cut_px / (float)cached.w;
+    // sweep ends exactly at the last letter. Either end open (0 or 1) keeps
+    // the texture's margin on that side, so an uncut edge is drawn whole.
+    const float lo_px = from <= 0.0f ? 0.0f : 2.0f + cached.text_w * from;     // 2 = cairo's left margin
+    const float hi_px = reveal >= 1.0f ? (float)cached.w : 2.0f + cached.text_w * reveal;
+    const float x0 = tx + lo_px * px_to_units, x1 = tx + hi_px * px_to_units;
+    const float u0 = lo_px / (float)cached.w, u1 = hi_px / (float)cached.w;
 
     // Same vertex/uniform setup as draw_icon, just a narrower quad and a
     // matching narrower U range instead of the full 0..1 texture.
     float verts[] = {
-        tx,     y,       0,  0.0f, 1,
-        tx + w, y,       0,  u1,   1,
-        tx,     y+scale, 0,  0.0f, 0,
-        tx + w, y+scale, 0,  u1,   0
+        x0, y,       0,  u0, 1,
+        x1, y,       0,  u1, 1,
+        x0, y+scale, 0,  u0, 0,
+        x1, y+scale, 0,  u1, 0
     };
 
     glActiveTexture(GL_TEXTURE0);

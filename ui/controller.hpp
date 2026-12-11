@@ -41,6 +41,13 @@ private:
     void arena_panels(HudData& data, uint64_t now) const;
     LinkWarning warning_;
     uint64_t recording_since_ = 0, armed_since_ = 0;
+    // The arm wipe (ui/canopy.hpp, as hud/hud_canopy.cpp runs it): the arm
+    // state it last saw (-2 none yet: the first settles, no wipe), when it
+    // changed, and the left blade's state word at rest and when it changed.
+    int wipe_arm_ = -2;
+    uint64_t wipe_since_ = 0;
+    std::string state_shown_, state_old_;
+    std::string left_state(uint64_t now) const;   // DISARMED, ARMED or the flight timer, "" unknown
     std::string recording_id_;
     bool was_recording_ = false, was_armed_ = false;
     int arm_seen_ = -1;          // the last arm state known (not -1)

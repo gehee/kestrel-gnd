@@ -426,6 +426,10 @@ class OSD : public display::VideoListener {
         // "nothing seen yet", which starts settled rather than animating.
         int      canopy_arm_prev_   = -2;
         uint64_t canopy_arm_change_ = 0;
+        // The left blade's state word as last drawn at rest, and as it was when
+        // the arm state last changed: the word the wipe takes over.
+        char     canopy_tag_shown_[24] = {0};
+        char     canopy_tag_old_[24] = {0};
         // The SAG track's 10 s average of the cell (ui/hud_battery.hpp).
         kestrel_ui::CellSag canopy_sag_;
         // Link-acquired sweep. Zero until the radio has linked at least once,

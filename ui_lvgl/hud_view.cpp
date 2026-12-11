@@ -2,6 +2,7 @@
 #include "canopy_wedge.hpp"
 #include "ui/hud_theme.hpp"
 #include "ui/status_icons.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -207,6 +208,23 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     const float bar_w = rec_on ? icons_w + rec_w : std::max(0.0f, icons_w - canopy::kStatusSp);
     const float rec_b = p.state.empty() ? state_x - 8 + bar_w + 18 : state_x - 8 - 6;
     const float rec_a = std::max(0.0f, rec_b - bar_w - 18), bar_x = rec_a + 8, rec_x = bar_x + icons_w;
+    // The arm wipe on the left word (ui/canopy.hpp, as hud/hud_canopy.cpp): the
+    // new word where the front has passed, the old one ahead of it, each in a
+    // gap of its own. Not under a battery warning, which holds the slot.
+    const bool word_wipe = left && !p.state.empty() && !p.state_old.empty() && !p.state_alert;
+    const float old_width = word_wipe ? text_.design_advance(p.state_old, canopy::kTextState) : 0.0f;
+    const canopy::StateWipe sw = word_wipe ? canopy::state_wipe(p.armed, p.arm_front, state_x, state_width, old_width)
+                                           : canopy::StateWipe{0.0f, 1.0f, 1.0f, 1.0f};
+    std::vector<std::array<float, 2>> word_gaps;
+    if (!p.state.empty()) {
+        auto add = [&](float w, float a, float b) { if (b > a) word_gaps.push_back({state_x + w * a - 8, state_x + w * b + 10}); };
+        add(state_width, sw.new_from, sw.new_to);
+        if (word_wipe) add(old_width, sw.old_from, sw.old_to);
+        std::sort(word_gaps.begin(), word_gaps.end());
+        if (word_gaps.size() == 2 && word_gaps[1][0] <= word_gaps[0][1]) {
+            word_gaps[0][1] = std::max(word_gaps[0][1], word_gaps[1][1]); word_gaps.pop_back();
+        }
+    }
     constexpr float rest[] = {0.663f, 0.706f, 0.741f};
     for (float y : {456.0f, 596.0f}) {
         const float reach = p.picked ? 252 : 252 * p.rule;
@@ -214,23 +232,31 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             const float x0 = -canopy::kBleed + (252 + canopy::kBleed) * i / 32;
             const float x1 = std::min(reach, -canopy::kBleed + (252 + canopy::kBleed) * (i + 1) / 32);
             if (x1 <= x0) continue;
-            // Broken around the state label and REC's gap, on the ARM line.
-            std::array<std::array<float, 2>, 3> spans{{{x0, x1}, {0, 0}, {0, 0}}};
+            // Broken around the state label and REC's gap, on the ARM line,
+            // and split where the arm wipe's front is: the accent before it.
+            std::vector<std::array<float, 2>> spans{{x0, x1}};
             if (y == 456 && (!p.state.empty() || bar_on)) {
                 std::vector<std::array<float, 2>> gaps;
                 if (bar_on) gaps.push_back({rec_a, rec_b});
-                if (!p.state.empty()) gaps.push_back({state_x - 8, state_x + state_width + 10});
-                float from = x0; size_t n = 0;
-                for (const auto& g : gaps) { spans[n++] = {from, std::min(x1, g[0])}; from = std::max(from, g[1]); }
-                spans[n] = {std::max(x0, from), x1};
+                gaps.insert(gaps.end(), word_gaps.begin(), word_gaps.end());
+                spans.clear();
+                float from = x0;
+                for (const auto& g : gaps) { spans.push_back({from, std::min(x1, g[0])}); from = std::max(from, g[1]); }
+                spans.push_back({std::max(x0, from), x1});
             }
+            std::vector<std::pair<std::array<float, 2>, bool>> pieces;   // and whether it is the accent
             for (auto span : spans) {
                 if (span[1] <= span[0]) continue;
+                const float cut = std::clamp(p.arm_front, span[0], span[1]);
+                if (cut > span[0]) pieces.push_back({{span[0], cut}, true});
+                if (span[1] > cut) pieces.push_back({{cut, span[1]}, false});
+            }
+            for (const auto& [span, accent] : pieces) {
                 const auto a = canopy::project(width_, height_, left, span[0], y, scale_), b = canopy::project(width_, height_, left, span[1], y, scale_);
                 lv_draw_line_dsc_t line; lv_draw_line_dsc_init(&line);
                 line.p1 = {int32_t(std::lround(a.x)), int32_t(std::lround(a.y))}; line.p2 = {int32_t(std::lround(b.x)), int32_t(std::lround(b.y))};
                 line.width = p.picked ? std::max(2, int(std::lround(height_ / 270.0f * scale_))) : std::max(1, int(std::lround(height_ / 360.0f * scale_)));
-                line.color = color(p.picked || p.armed ? th.accent : rest);
+                line.color = color(p.picked || accent ? th.accent : rest);
                 const float taper = std::clamp((span[0] - 126) / 126, 0.0f, 1.0f);
                 line.opa = opacity((1 - taper * taper) * (p.picked ? 1.0f : 0.8f * p.rail_dim)); lv_draw_line(layer, &line);
             }
@@ -246,10 +272,33 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     text_.panel(layer, p.lower_label, left, 14, 537, canopy::kTextLabel, !left, th.accent, content);
     track(layer, left, start, 271, 525, 9, 20, p.upper_level, upper_track_rgb, upper_alpha, p.block);
     track(layer, left, start, 271, 534, 4, left ? 20 : 7, p.lower_level, alert_color(p.lower_alert, th.accent), content, p.block);
-    if (!p.state.empty()) text_.panel(layer, p.state, left, state_x, 456 + canopy::kTextState * scale_ / frame.U / 2,
-        canopy::kTextState, !left,
-        p.state_alert ? theme_alert_color(p.state_alert, th.accent) : (left && p.armed ? th.accent : th.quiet),
-        p.state_alert && p.primary_blink_dim ? content * 0.30f : (left ? content * p.state_opacity : p.state_opacity));
+    if (!p.state.empty()) {
+        const float state_y = 456 + canopy::kTextState * scale_ / frame.U / 2;
+        const float state_alpha = p.state_alert && p.primary_blink_dim ? content * 0.30f : (left ? content * p.state_opacity : p.state_opacity);
+        // The glyphs of a word from..to (fractions of its advance), cropped on
+        // screen where the front cuts it.
+        auto word = [&](const std::string& text, float w, float from, float to, const float* rgb) {
+            if (to <= from) return;
+            if (from <= 0 && to >= 1) {
+                text_.panel(layer, text, left, state_x, state_y, canopy::kTextState, !left, rgb, state_alpha);
+                return;
+            }
+            const lv_area_t saved = layer->_clip_area;
+            lv_area_t clip = saved;
+            const float xa = canopy::project(width_, height_, left, state_x + w * from, 456, scale_).x;
+            const float xb = canopy::project(width_, height_, left, state_x + w * to, 456, scale_).x;
+            if (from > 0) clip.x1 = std::max(clip.x1, int32_t(std::lround(std::min(xa, xb))));
+            if (to < 1) clip.x2 = std::min(clip.x2, int32_t(std::lround(std::max(xa, xb))) - 1);
+            if (clip.x1 <= clip.x2) {
+                layer->_clip_area = clip;
+                text_.panel(layer, text, left, state_x, state_y, canopy::kTextState, !left, rgb, state_alpha);
+                layer->_clip_area = saved;
+            }
+        };
+        const float* new_rgb = p.state_alert ? theme_alert_color(p.state_alert, th.accent) : (left && p.armed ? th.accent : th.quiet);
+        word(p.state, state_width, sw.new_from, sw.new_to, new_rgb);
+        if (word_wipe) word(p.state_old, old_width, sw.old_from, sw.old_to, p.armed ? th.quiet : th.accent);
+    }
     {
         // The icons' strokes, projected point by point onto the blade, each
         // icon centred on the rail.
@@ -298,7 +347,27 @@ void HudView::panel(lv_layer_t* layer, bool left) {
             lv_draw_rect(layer, &dot, &box);
         }
         const float wx = rec_x + rec_dot + rec_sp, ty = 456 + canopy::kTextRow * scale_ / frame.U / 2;
-        text_.panel(layer, rec_word, true, wx, ty, canopy::kTextRow, false, p.recording ? th.text : canopy::kAlertAmber, p.dim * p.block);
+        if (!p.recording) {
+            text_.panel(layer, rec_word, true, wx, ty, canopy::kTextRow, false, canopy::kAlertAmber, p.dim * p.block);
+        } else {
+            // The accent up to the arm wipe's front, as the rule beside it
+            // (ui/canopy.hpp, rec_accent): green while armed, white not.
+            const float ww = text_.design_advance(rec_word, canopy::kTextRow);
+            const float f = canopy::rec_accent(p.arm_front, wx, ww);
+            const lv_area_t saved = layer->_clip_area;
+            const int32_t cut = int32_t(std::lround(canopy::project(width_, height_, true, wx + ww * f, 456, scale_).x));
+            auto part = [&](const float* rgb, bool before) {
+                lv_area_t clip = saved;
+                if (before) clip.x2 = std::min(clip.x2, cut - 1); else clip.x1 = std::max(clip.x1, cut);
+                if (clip.x1 > clip.x2) return;
+                layer->_clip_area = clip;
+                text_.panel(layer, rec_word, true, wx, ty, canopy::kTextRow, false, rgb, p.dim * p.block);
+                layer->_clip_area = saved;
+            };
+            if (f >= 1) text_.panel(layer, rec_word, true, wx, ty, canopy::kTextRow, false, th.accent, p.dim * p.block);
+            else if (f <= 0) text_.panel(layer, rec_word, true, wx, ty, canopy::kTextRow, false, th.text, p.dim * p.block);
+            else { part(th.accent, true); part(th.text, false); }
+        }
     }
     if (!data_.details) return;
     // The two rows are the link's distance and this unit's own readings: the

@@ -132,6 +132,37 @@ int main(int argc, char** argv) {
             armed.backend.flight.arm = 1; d = ac.hud_data(4000000, false);
             check(!d.panels[0].armed && !d.panels[1].armed, "Arm state gone stale: neither canopy armed");
         }
+        {
+            // The arm wipe (ui/canopy.hpp): the accent runs in along both rules
+            // and ARMED takes DISARMED over letter by letter; back on disarm.
+            Model m; Controller c(m);
+            auto& fl = m.backend.flight;
+            uint64_t t = 1000000;
+            fl.stamp_us = t; fl.arm = 0; c.tick(t);
+            auto d = c.hud_data(t, false);
+            check(d.panels[0].state == "DISARMED" && d.panels[0].state_old.empty() && d.panels[0].arm_front <= -canopy::kBleed,
+                  "The first reading settles: no wipe, the rules at rest");
+            t += 100000; fl.stamp_us = t; c.tick(t); fl.arm = 1; t += 50000; fl.stamp_us = t; c.tick(t);
+            d = c.hud_data(t + 450000, false);
+            check(d.panels[0].state == "ARMED" && d.panels[0].state_old == "DISARMED", "Arming: ARMED over DISARMED");
+            check(d.panels[0].arm_front > 0 && d.panels[0].arm_front < canopy::kFrameEnd &&
+                  d.panels[1].arm_front == d.panels[0].arm_front, "Half way: the front mid-frame, the same on both blades");
+            d = c.hud_data(t + 950000, false);
+            check(d.panels[0].state_old.empty() && d.panels[0].arm_front >= canopy::kFrameEnd, "Done: the accent the whole way");
+            fl.have_timer = true; fl.timer_s = 75;
+            for (int i = 1; i <= 25; ++i) { t += 100000; fl.stamp_us = t; c.tick(t); }
+            check(c.hud_data(t, false).panels[0].state == "1'15\"", "Then the flight timer");
+            fl.arm = 0; t += 100000; fl.stamp_us = t; c.tick(t);
+            d = c.hud_data(t + 450000, false);
+            check(d.panels[0].state == "DISARMED" && d.panels[0].state_old == "1'15\"" && d.panels[0].arm_front < canopy::kFrameEnd,
+                  "Disarming: DISARMED back over the timer, from the tip");
+            const auto sw = canopy::state_wipe(true, 50, 40, 100, 120);
+            check(sw.new_from == 0 && std::fabs(sw.new_to - 0.1f) < 1e-5f && std::fabs(sw.old_from - 10.0f / 120) < 1e-5f && sw.old_to == 1,
+                  "Arming: the new word up to the front, the old one from it");
+            const auto sd = canopy::state_wipe(false, 50, 40, 100, 120);
+            check(std::fabs(sd.new_from - 0.1f) < 1e-5f && sd.new_to == 1 && sd.old_from == 0 && std::fabs(sd.old_to - 10.0f / 120) < 1e-5f,
+                  "Disarming: the new word from the front, the old one up to it");
+        }
 
         Model model;
         Controller controller(model);

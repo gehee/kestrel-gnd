@@ -75,6 +75,17 @@ void Controller::arena_panels(HudData& data, uint64_t now) const {
         }
     data.arena_panels = {std::move(view.left), std::move(view.right)};
 }
+std::string Controller::left_state(uint64_t now) const {
+    const auto& f = model_.backend.flight;
+    const bool fresh = f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000;
+    if (fresh && f.arm == 0) return "DISARMED";
+    if (!fresh || f.arm != 1) return {};
+    // ARMED long enough to be read, then the flight timer (hud/hud_canopy.cpp's kArmedHoldUs).
+    if (f.have_timer && now >= armed_since_ && now - armed_since_ >= 1800000) {
+        char text[24]; std::snprintf(text, sizeof(text), "%d'%02d\"", f.timer_s / 60, f.timer_s % 60); return text;
+    }
+    return "ARMED";
+}
 HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     const auto& m = model_;
     if(!recording_snapshot && m.scene==SceneMode::GalleryPlayback) {
@@ -123,12 +134,16 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
         if (!media.recording && !media.recording_failure.empty() && now >= media.recording_failure_us &&
             now - media.recording_failure_us < 5000000) left.rec_failed = media.recording_failure;
     }
-    if (fresh && f.arm == 0) left.state = "DISARMED";
-    else if (left.armed) {
-        if (f.have_timer && now >= armed_since_ && now - armed_since_ >= 1800000) { char text[24]; std::snprintf(text, sizeof(text), "%d'%02d\"", f.timer_s / 60, f.timer_s % 60); left.state = text; }
-        else left.state = "ARMED";
-    }
+    left.state = left_state(now);
     left.state_opacity = 1;
+    {
+        // The arm wipe (ui/canopy.hpp): both rules take the accent up to the
+        // front; the left word is the new one behind it, the old one ahead.
+        const bool wiping = wipe_since_ && now >= wipe_since_ && now - wipe_since_ < uint64_t(canopy::kArmWipeUs);
+        const float wipe = wiping ? float(now - wipe_since_) / canopy::kArmWipeUs : 1.0f;
+        left.arm_front = right.arm_front = canopy::arm_front(left.armed, wipe);
+        if (wiping) left.state_old = state_old_;
+    }
     if (fresh && f.have_cell_v) {
         left.upper_level = cell_level(f.cell_v);
         left.lower_level = sag_.level(f.cell_v);
@@ -141,7 +156,7 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
         left.primary_blink_dim = pack_blink_dim(batt_alert, now);
         if (f.have_cell_v) left.upper_level = std::max(kWarnedCellLevel, left.upper_level);
         if (const char* warning = pack_warning(batt_alert, !left.state.empty(), now)) {
-            left.state = warning;
+            left.state = warning; left.state_old.clear();   // a warning holds the slot as it is
             left.state_alert = batt_alert;
         }
     }

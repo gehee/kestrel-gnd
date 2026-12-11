@@ -1,4 +1,5 @@
 #include "ui/controller.hpp"
+#include "ui/canopy.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -23,6 +24,12 @@ void Controller::tick(uint64_t now) {
     const bool armed = arm == 1;
     if (armed && !was_armed_) armed_since_ = now;
     was_armed_ = armed;
+    if (arm != wipe_arm_) {
+        wipe_since_ = wipe_arm_ == -2 ? 0 : now;
+        wipe_arm_ = arm;
+        state_old_ = state_shown_;
+    }
+    if (!wipe_since_ || now < wipe_since_ || now - wipe_since_ >= uint64_t(canopy::kArmWipeUs)) state_shown_ = left_state(now);
     // Armed: the menu gets out of the way, wherever it is - a row, a value
     // being changed. Only on the arming itself, so it can still be opened
     // while armed (on the bench).

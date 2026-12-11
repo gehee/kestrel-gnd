@@ -68,7 +68,7 @@ constexpr float kEdge = 14.0f;
 
 // How long the arm/disarm wipe takes, and how long ARMED holds the label slot
 // before the flight timer takes it over.
-constexpr float kWipeUs      = 900000.0f;
+constexpr float kWipeUs      = canopy::kArmWipeUs;
 constexpr float kArmedHoldUs = 1800000.0f;
 // How far inboard the frame line runs, in mockup pixels: exactly where the
 // flat top rail ends and the arrowhead's angled edge begins in the outline
@@ -80,7 +80,7 @@ constexpr float kArmedHoldUs = 1800000.0f;
 // the arrow. The wipe is measured across this, not per rule segment, so the
 // front crosses the gap the state label sits in rather than restarting on
 // the far side of it.
-constexpr float kFrameEnd = 252.0f;
+constexpr float kFrameEnd = canopy::kFrameEnd;
 
 // Segment counts: the coarse "state" track and the fine "stress" one.
 constexpr int kSegsMain = 20;
@@ -303,6 +303,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         // not wipe itself in every time the goggle boots or the link returns.
         canopy_arm_change_ = (canopy_arm_prev_ == -2) ? 0 : now_us;
         canopy_arm_prev_   = in.bf.arm;
+        // The state word's wipe starts from what it said (canopy_tag_shown_).
+        snprintf(canopy_tag_old_, sizeof(canopy_tag_old_), "%s", canopy_tag_shown_);
     }
     float wipe = 1.0f;
     if (canopy_arm_change_) {
@@ -331,8 +333,7 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
     // way, from the tip out. The front travels the frame's whole span, bleed
     // included - stopping it at 0 would leave the off-screen run of every rule
     // painted in the colour of the state we just left.
-    const float front = armed ? -kBleed + (kFrameEnd + kBleed) * wipe
-                              :  kFrameEnd - (kFrameEnd + kBleed) * wipe;
+    const float front = canopy::arm_front(armed, wipe);   // ui/canopy.hpp, the AR9311s' too
     float rr = nc[0], rg = nc[1], rb = nc[2];
 
     // One rule segment, split where the wipe front currently sits. The segment
@@ -558,14 +559,36 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         const float bar_w = rec_on ? icons_w + rec_w : std::max(0.0f, icons_w - canopy::kStatusSp);
         float lx = (state_x - LX) / UX;       // back to design units
         float gap_a = 0.0f, gap_b = 0.0f;     // the state label's gap, if any
+        // Through the arm wipe (ui/canopy.hpp, state_wipe): the new word where
+        // the front has passed, what the old one said ahead of it, each in a
+        // gap of its own - so the rule closes in behind the old letters as the
+        // front takes them, as STANDBY goes on the right blade. Not under a
+        // battery warning, which holds the slot as it is.
+        const char* old_tag = canopy_tag_old_[0] && !warning && wipe < 1.0f ? canopy_tag_old_ : nullptr;
+        canopy::StateWipe sw{0.0f, 1.0f, 1.0f, 1.0f};
+        float new_w = 0.0f, old_w = 0.0f;
+        float gaps[2][2] = {{0, 0}, {0, 0}};
+        int ngaps = 0;
         if (tag) {
             // The label sits in a gap in the rule. Its width is measured, so
             // the second segment starts where the text actually ends.
             // Aligned with the current figure above it rather than tucked
             // against the voltage, which put it far closer to the big number
             // than to anything it belongs with.
-            float tw_px = canvas_->text_width(tag, T_STATE) / UX;
-            gap_a = lx - 8.0f; gap_b = lx + tw_px + 10.0f;
+            new_w = canvas_->text_width(tag, T_STATE) / UX;
+            if (old_tag) {
+                old_w = canvas_->text_width(old_tag, T_STATE) / UX;
+                sw = canopy::state_wipe(armed, front, lx, new_w, old_w);
+            }
+            auto add = [&](float w, float a, float b) {
+                if (b > a) { gaps[ngaps][0] = lx + w * a - 8.0f; gaps[ngaps][1] = lx + w * b + 10.0f; ngaps++; }
+            };
+            add(new_w, sw.new_from, sw.new_to);
+            if (old_tag) add(old_w, sw.old_from, sw.old_to);
+            if (ngaps == 2 && gaps[1][0] < gaps[0][0]) std::swap(gaps[0], gaps[1]);
+            if (ngaps == 2 && gaps[1][0] <= gaps[0][1]) { gaps[0][1] = std::max(gaps[0][1], gaps[1][1]); ngaps = 1; }
+            // REC's group sits before where the word starts, wipe or not.
+            gap_a = lx - 8.0f; gap_b = ngaps ? gaps[ngaps - 1][1] : gap_a;
         }
         // The group's gap ends where the label's begins (or takes its place
         // without one), and never starts off the screen's edge.
@@ -576,19 +599,29 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         {
             float from = -kBleed;
             if (bar_on) { if (rec_a > from) rule(true, from, rec_a, y, 2.2f * U, kRailAlpha); from = rec_b; }
-            if (tag) { if (gap_a > from) rule(true, from, gap_a, y, 2.2f * U, kRailAlpha); from = std::max(from, gap_b); }
+            for (int i = 0; i < ngaps; i++) {
+                if (gaps[i][0] > from) rule(true, from, gaps[i][0], y, 2.2f * U, kRailAlpha);
+                from = std::max(from, gaps[i][1]);
+            }
             if (from < kFrameEnd) rule(true, from, kFrameEnd, y, 2.2f * U, kRailAlpha);
         }
         if (tag) {
-            // The label takes the colour of the state it names, and only once
-            // the wipe has reached it - it is part of the line, not a caption
-            // beside it.
-            const float* lc = warning ? wc : (front >= gap_a) == armed ? nc : oc;
+            // The label takes the colour of the state it names, letter by
+            // letter as the wipe reaches it - it is part of the line, not a
+            // caption beside it.
             // Centred on the rail: half the glyph height sits below the line,
             // half above, so growing the label does not walk it off the rule.
             float half_px = (T_STATE / U) * 0.5f;
-            canvas_->text(tag, LXo(lx), MY(456.0f + half_px), T_STATE, false, lc[0], lc[1], lc[2]);
+            if (warning) {
+                canvas_->text(tag, LXo(lx), MY(456.0f + half_px), T_STATE, false, wc[0], wc[1], wc[2]);
+            } else {
+                canvas_->text_wipe(tag, LXo(lx), MY(456.0f + half_px), T_STATE, false, nc[0], nc[1], nc[2], sw.new_to, sw.new_from);
+                if (old_tag)
+                    canvas_->text_wipe(old_tag, LXo(lx), MY(456.0f + half_px), T_STATE, false, oc[0], oc[1], oc[2], sw.old_to, sw.old_from);
+            }
         }
+        // What the label said, for the next wipe's old word.
+        if (!warning && wipe >= 1.0f) snprintf(canopy_tag_shown_, sizeof(canopy_tag_shown_), "%s", tag ? tag : "");
         {
             // Each icon centred on the rail, rasterized at its drawn size.
             const float h = canopy::kStatusIconH * U;
@@ -618,7 +651,12 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
             }
             const float wx = rec_x + rec_dot + rec_sp;
             if (rec_now) {
-                canvas_->text(rec_word, LXo(wx), MY(456.0f + half_px), T_ROW, false, TH.text[0] * sdim, TH.text[1] * sdim, TH.text[2] * sdim);
+                // The accent up to the arm wipe's front, as the rule beside it
+                // (ui/canopy.hpp, rec_accent): green while armed, white not.
+                const float ww = canvas_->text_width(rec_word, T_ROW) / UX;
+                const float f = canopy::rec_accent(front, wx, ww);
+                if (f > 0.0f) canvas_->text_wipe(rec_word, LXo(wx), MY(456.0f + half_px), T_ROW, false, kLimeR * sdim, kLimeG * sdim, kLimeB * sdim, f, 0.0f);
+                if (f < 1.0f) canvas_->text_wipe(rec_word, LXo(wx), MY(456.0f + half_px), T_ROW, false, TH.text[0] * sdim, TH.text[1] * sdim, TH.text[2] * sdim, 1.0f, f);
             } else {
                 const float* am = canopy::kAlertAmber;
                 canvas_->text(rec_word, LXo(wx), MY(456.0f + half_px), T_ROW, false, am[0] * sdim, am[1] * sdim, am[2] * sdim);

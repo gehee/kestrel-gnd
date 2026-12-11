@@ -12,6 +12,11 @@ struct HudPanelData {
     bool visible = false, picked = false, fresh = false, armed = false;
     float shade = 0, rule = 0, block = 0, dim = 1, rail_dim = 1;
     float upper_level = 0, lower_level = 0, state_opacity = 0;
+    // The arm wipe (ui/canopy.hpp): the rules are the accent where x <
+    // arm_front, in design units; and, while it runs, the left word the
+    // front is taking over (state is the new one).
+    float arm_front = -60.0f;
+    std::string state_old;
     std::string primary = "--", primary_unit, secondary, secondary_unit;
     std::string state, upper_label, lower_label, detail1, detail2;
     // Optional colored final reading, kept separate from the neutral row text.

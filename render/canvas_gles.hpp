@@ -68,7 +68,7 @@ public:
     float text_width(const char *text, float scale) override;
     void text(const char *text, float x, float y, float scale, bool right_align, float r, float g, float b) override;
     void text_wipe(const char *text, float x, float y, float scale, bool right_align,
-                   float r, float g, float b, float reveal) override;
+                   float r, float g, float b, float reveal, float from = 0.0f) override;
     void stacked_bar(float x, float y, float w, float h, float slant, bool reverse,
                      float val1, float r1, float g1, float b1, float val2, float r2, float g2, float b2,
                      float val3, float r3, float g3, float b3, float val4, float r4, float g4, float b4,

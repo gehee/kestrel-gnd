@@ -146,9 +146,11 @@ public:
     virtual float text_width(const char *text, float scale) = 0;
     virtual void text(const char *text, float x, float y, float scale, bool right_align = false,
                       float r = 1.0f, float g = 1.0f, float b = 1.0f) = 0;
-    // The first `reveal` (0..1) of the text, for text being typed out.
+    // The glyphs from `from` to `reveal` (fractions of the text's advance,
+    // 0..1): the first `reveal` of it for text being typed out, or any span
+    // of it (the canopy's arm wipe, hud/hud_canopy.cpp).
     virtual void text_wipe(const char *text, float x, float y, float scale, bool right_align,
-                           float r, float g, float b, float reveal) = 0;
+                           float r, float g, float b, float reveal, float from = 0.0f) = 0;
 
     // Up to six coloured segments end to end in one slanted bar.
     virtual void stacked_bar(float x, float y, float w, float h, float slant, bool reverse,

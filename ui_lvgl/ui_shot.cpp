@@ -78,6 +78,27 @@ int main(int argc, char** argv) {
                 model.backend.media.recording = false; for (int i = 0; i < 4; ++i) { fl.stamp_us = now; frame(); }
                 fl.stamp_us = now; shot("canopy_status_no_rec");
                 model.backend.wifi_ap = false; model.debug = false; model.menu.hud.card_logs = false;
+                // The arm wipe: ARMED takes DISARMED over behind the front, then
+                // back from the tip on disarm (the timer showing by then).
+                // (snap: this frame, not shot's 16 more.)
+                auto snap = [&](const std::string& name) { display.dump(std::string(argv[2]) + "/" + name + ".pam"); };
+                model.backend.media.recording = true; model.backend.media.recording_id = "wipe";
+                model.backend.media.recording_failure.clear();
+                fl.arm = 0; for (int i = 0; i < 30; ++i) { fl.stamp_us = now; frame(); }
+                snap("canopy_wipe_disarmed");
+                fl.arm = 1;
+                for (int i = 1; i <= 17; ++i) {
+                    fl.stamp_us = now; frame();
+                    if (i == 6) snap("canopy_wipe_arm_25");
+                    if (i == 11) snap("canopy_wipe_arm_50");
+                    if (i == 17) snap("canopy_wipe_arm_75");
+                }
+                for (int i = 0; i < 60; ++i) { fl.stamp_us = now; frame(); }
+                snap("canopy_wipe_timer");
+                fl.arm = 0;
+                for (int i = 1; i <= 11; ++i) { fl.stamp_us = now; frame(); if (i == 11) snap("canopy_wipe_disarm_50"); }
+                for (int i = 0; i < 30; ++i) { fl.stamp_us = now; frame(); }
+                model.backend.media.recording = false; model.backend.media.recording_id.clear();
                 model.backend.media.recording_failure.clear(); model.backend.media.recording = true;
                 fl = {}; model.backend.vrx.mcs = 5;
             }

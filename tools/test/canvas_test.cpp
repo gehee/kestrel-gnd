@@ -38,7 +38,7 @@ struct Recorder : render::Canvas {
     void text(const char *, float, float, float, bool right, float r, float g, float b) override {
         last = "text"; flag = right; f[0] = r; f[1] = g; f[2] = b;
     }
-    void text_wipe(const char *, float, float, float, bool, float, float, float, float) override {}
+    void text_wipe(const char *, float, float, float, bool, float, float, float, float, float) override {}
     void stacked_bar(float, float, float, float, float, bool, float, float, float, float,
                      float v2, float, float, float, float, float, float, float, float, float, float, float,
                      float, float, float, float, float v6, float, float, float) override {

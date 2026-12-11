@@ -184,6 +184,38 @@ inline std::array<Point, 4> text_quad(int width, int height, bool left, float x,
             project_world(width, height, left, wx, wy, s)};
 }
 
+// The arm wipe: arming draws the accent along both blades' rules from the
+// screen edge in, disarming takes it back from the tip out, over kArmWipeUs.
+// Positions are design units along the frame (0 the screen edge, the rail
+// ends at kFrameEnd); the rule is the accent where x < arm_front.
+constexpr float kFrameEnd = 252.0f;
+constexpr float kArmWipeUs = 900000.0f;
+inline float arm_front(bool armed, float wipe) {
+    wipe = wipe < 0 ? 0 : wipe > 1 ? 1 : wipe;
+    const float span = kFrameEnd + kBleed;
+    return armed ? -kBleed + span * wipe : kFrameEnd - span * wipe;
+}
+// The left blade's state word through the wipe: where the front has passed,
+// the new state's word (ARMED, or DISARMED) in its colour; ahead of it, what
+// the old one said, still in the old colour - so the accent takes the word
+// over letter by letter, and the rule closes in behind the old letters as
+// they go. Each word's visible part as fractions of its glyphs (from..to),
+// for words of new_w and old_w starting at lx.
+struct StateWipe { float new_from, new_to, old_from, old_to; };
+inline StateWipe state_wipe(bool armed, float front, float lx, float new_w, float old_w) {
+    auto at = [&](float w) { if (w <= 0) return 1.0f; const float f = (front - lx) / w; return f < 0 ? 0.0f : f > 1 ? 1.0f : f; };
+    const float fn = at(new_w), fo = at(old_w);
+    return armed ? StateWipe{0.0f, fn, fo, 1.0f} : StateWipe{fn, 1.0f, 0.0f, fo};
+}
+
+// REC beside it takes the accent the same way: the fraction of a word at x,
+// w wide, that the front has passed (the rest stays white).
+inline float rec_accent(float front, float x, float w) {
+    if (w <= 0) return front > x ? 1.0f : 0.0f;
+    const float f = (front - x) / w;
+    return f < 0 ? 0.0f : f > 1 ? 1.0f : f;
+}
+
 // The readings both HUDs colour or word the same way.
 //
 // Temperatures (the VRX's and the VTX's) go amber, then red, the same on every
