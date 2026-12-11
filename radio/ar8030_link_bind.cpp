@@ -15,13 +15,16 @@ using namespace radio;
 int ar_load_candidate_macs(bb_mac_t *out, int max) {
     FILE *f = fopen("/factory/user_cfg.json", "r");
     if (!f) return 0;
-    char buf[8192];
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    // As much as save_paired_mac() reads: an entry as it writes one is ~95
+    // bytes, and 8 KB held ~85 of the ring's 100 - the newest past that were
+    // neither candidates nor paired to identify_peer().
+    std::vector<char> buf(64 * 1024);
+    size_t n = fread(buf.data(), 1, buf.size() - 1, f);
     buf[n] = 0;
     fclose(f);
 
     int count = 0;
-    char *p = buf;
+    char *p = buf.data();
     while (count < max && (p = strstr(p, "bb_mac_addr_")) != NULL) {
         char *lb = strchr(p, '[');
         if (!lb) break;
