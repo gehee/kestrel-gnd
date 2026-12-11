@@ -95,9 +95,13 @@ void Ar8030Link::replay_stock_rf_setup() {
     bb_dev_handle_t *dev = (bb_dev_handle_t *)bb_dev;
     if (!dev) return;
 
-    int ok = 0, fail = 0;
+    int ok = 0, fail = 0, skipped = 0;
     for (size_t i = 0; i < sizeof(kStockRfSetup) / sizeof(kStockRfSetup[0]); i++) {
         const StockSet &s = kStockRfSetup[i];
+        // Open8030 takes its MCS table from its own config (open8030.json), the
+        // one every fpvOS receiver runs. Stock's SET 36 rows would replace its
+        // thresholds and keep times at each link-up, so they go to stock only.
+        if (s.order == 36 && radio_fw == 1) { skipped++; continue; }
         uint8_t buf[16];
         memset(buf, 0, sizeof(buf));
         memcpy(buf, s.data, (size_t)s.len);
@@ -109,7 +113,8 @@ void Ar8030Link::replay_stock_rf_setup() {
         for (int j = 0; j < s.len; j++) printf(" %02X", buf[j]);
         printf(" ]\n");
     }
-    printf("ar8030: stock RF setup replay: %d accepted, %d refused\n", ok, fail);
+    printf("ar8030: stock RF setup replay: %d accepted, %d refused, %d MCS rows left to Open8030's config\n",
+           ok, fail, skipped);
 }
 
 // The radio's TDD frame. SET order 16 = 2 (in the stock setup above) is the
