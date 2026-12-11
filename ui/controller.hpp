@@ -39,7 +39,7 @@ private:
     float link_quality_ = 0;
     // ARENA's panels: what this receiver knows, in their words (hud_data.cpp).
     void arena_panels(HudData& data, uint64_t now) const;
-    LinkWarning warning_;
+    LinkWarning warning_{2000000, 3000000};
     uint64_t recording_since_ = 0, armed_since_ = 0;
     // The arm wipe (ui/canopy.hpp, as hud/hud_canopy.cpp runs it): the arm
     // state it last saw (-2 none yet: the first settles, no wipe), when it

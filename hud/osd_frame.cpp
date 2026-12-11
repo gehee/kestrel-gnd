@@ -580,7 +580,7 @@ void OSD::measure_link(Frame& f) {
         // never disagree): amber at 5-7 of 12, red at 4 or fewer; or no
         // frame for 400 ms on a link that was delivering them - frozen. As
         // every receiver judges it (ui/link_warning.hpp), with no hold here.
-        link_warning_.update(get_time_us(), connected, range.warning(), seen_this_link, last_fpv_frame_us_, false);
+        link_warning_.update(get_time_us(), connected, range.blocks < 0 ? -1 : range.warning(), seen_this_link, last_fpv_frame_us_, false);
         const int warn = link_warning_.level();
         // The canopy reads the same measurements the arena panels draw rather
         // than re-deriving them, so the two layouts can never disagree.
