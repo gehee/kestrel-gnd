@@ -20,6 +20,7 @@
 #include "radio/ar8030_link.hpp"
 #include "radio/native_pairing.hpp"
 #include "radio/ar8030_policy.hpp"
+#include "radio/video_forward.hpp"
 #include "system/air/power.hpp"
 #include "ui_lvgl/display.hpp"
 #include "ui_lvgl/input.hpp"
@@ -318,6 +319,10 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         DvrSink recording_sink(codec,recorder);
         Ar8030Link link(radio_model, o.link, settings, codec, receiver.decoder, &stop);
         link.add_video_sink(&recording_sink);
+        // Goggles that decode the stream themselves (DJI Goggles 2 with HaloOS)
+        // on the USB network or the WiFi: idle until they say hello.
+        radio::VideoForward forward_sink(codec);
+        link.add_video_sink(&forward_sink);
         // Strips (kestrel-air's, the P1's): each decoded by a Wave5 decoder of
         // its own straight into its rows of the whole picture (fpvOS kernel
         // patch 0037), the live decoder letting go of the hardware meanwhile.
