@@ -45,6 +45,10 @@ private:
     BetaflightAtlas bf_atlas_;
     lv_obj_t* bf_object_=nullptr;
     lv_obj_t* fps_object_=nullptr;
+    // A question in the middle of the screen (ui/prompt.hpp), over everything.
+    lv_obj_t* prompt_object_=nullptr;
+    Prompt prompt_shown_;
+    int prompt_theme_=-1;
     std::string fps_text_;
     std::array<uint16_t,1060> bf_grid_{};
     bool bf_visible_=false;
@@ -158,6 +162,7 @@ private:
     void draw_picker(lv_layer_t* layer);
     void draw_channel(lv_layer_t* layer);
     void draw_status(lv_layer_t* layer);
+    void draw_prompt(lv_layer_t* layer);
     float ui_scale_ = 1;
     int applied_scale_ = 0;
     // Moves and sizes the objects whose extent follows the scale, and

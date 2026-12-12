@@ -103,6 +103,12 @@ void* vrx_button_thread_func(void* arg) {
 			if (tone >= 2) beep(*panel, osd, kestrel_ui::kBeepBatteries, platform::PanelTone::Critical);
 			else if (tone == 1) beep(*panel, osd, kestrel_ui::kBeepBatteries, platform::PanelTone::Warning);
 		}
+		// Calibrate Screen's beeps: always, whatever ALERTS says - they are
+		// how a screen gone black is answered.
+		if (osd) {
+			const int t = osd->take_cal_tone();
+			if (t >= 0) panel->beep((platform::PanelTone)t);
+		}
 		for (const platform::PanelEvent& e : panel->take()) {
 			if (e.key == platform::PanelKey::Rec) {
 				if (!e.repeat) toggle_recording(*panel, "panel", osd);

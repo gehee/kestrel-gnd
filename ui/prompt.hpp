@@ -1,0 +1,179 @@
+#pragma once
+// A question or a notice in a panel in the middle of the screen, over the
+// picture and over the menu, that takes the keys while it shows: a screen
+// mode on trial, Calibrate Screen's steps. Laid out here once (prompt_layout)
+// as plain fills and strings, so the VRX Pro's GLES (hud/osd_prompt.cpp) and
+// the AR9311's LVGL (ui_lvgl/view.cpp) draw the same panel.
+#include "ui/hud_theme.hpp"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace kestrel_ui {
+
+struct PromptKey {
+    std::string key, does;   // "ENTER", "Keep"
+    bool operator==(const PromptKey& o) const { return key == o.key && does == o.does; }
+};
+
+// A line of a list on the panel: a step and how it went ("PASS").
+struct PromptItem {
+    enum Tone { Waiting, Now, Good, Bad, Quiet };
+    std::string label, mark;
+    Tone tone = Waiting;
+    bool operator==(const PromptItem& o) const { return label == o.label && mark == o.mark && tone == o.tone; }
+};
+
+struct Prompt {
+    std::string title;               // the heading, small, in the accent; empty: no prompt
+    std::string subject;             // what it is about, large (a mode); may be empty
+    std::vector<std::string> lines;  // what to do, wrapped to the panel
+    std::vector<PromptKey> keys;     // the keys it takes, along its foot
+    std::string countdown;           // the seconds left ("21 s"), large, in amber
+    std::string footer;              // what happens then, small and quiet
+    std::vector<PromptItem> items;   // a list, under the countdown (the steps of a sequence)
+    // At least this many lines, and room for a countdown, keys and a footer
+    // even where there is none: the panel keeps its size through a sequence
+    // of them (Calibrate Screen's), one panel whose words change. The room
+    // not used is left at the bottom, not between the words.
+    int min_lines = 0;
+    bool empty() const { return title.empty(); }
+    bool operator==(const Prompt& o) const {
+        return title == o.title && subject == o.subject && lines == o.lines && keys == o.keys && countdown == o.countdown && footer == o.footer && items == o.items &&
+               min_lines == o.min_lines;
+    }
+    bool operator!=(const Prompt& o) const { return !(*this == o); }
+};
+
+// One thing to draw: a fill (x, y, w, h, from the top left) or a string
+// (its left, centre or right at x by align 0/1/2, its baseline at y, size
+// pixels high).
+struct PromptOp {
+    bool text = false;
+    float x = 0, y = 0, w = 0, h = 0, size = 0;
+    int align = 0;
+    std::string s;
+    const float* rgb = nullptr;
+    float alpha = 1;
+};
+
+// The panel centred on (cx, cy), u pixels to a 1080p pixel, no wider than
+// max_w and no taller than max_h (smaller all over where it would be);
+// measure(s, size) is the engine's width of a string.
+template <class Measure>
+std::vector<PromptOp> prompt_layout(const Prompt& p, float cx, float cy, float u, float max_w, float max_h,
+                                    const HudTheme& T, Measure measure) {
+    std::vector<PromptOp> ops;
+    if (p.empty()) return ops;
+    // Laid out again smaller where it would be taller than max_h.
+    for (int pass = 0; pass < 3; pass++) {
+        ops.clear();
+        const float w = std::min(1000.0f * u, max_w), pad = 44 * u, inner = w - 2 * pad;
+        const float f_title = 24 * u, f_subject = 44 * u, f_line = 26 * u, f_key = 26 * u, f_foot = 21 * u;
+        const float f_item = 23 * u, item_h = 34 * u;
+        const float line_h = 38 * u;
+
+        // The lines wrapped at spaces to the panel.
+        std::vector<std::string> wrapped;
+        for (const std::string& line : p.lines) {
+            std::string cur;
+            size_t i = 0;
+            while (i <= line.size()) {
+                size_t sp = line.find(' ', i);
+                if (sp == std::string::npos) sp = line.size();
+                const std::string word = line.substr(i, sp - i);
+                const std::string trial = cur.empty() ? word : cur + " " + word;
+                if (!cur.empty() && measure(trial, f_line) > inner) {
+                    wrapped.push_back(cur);
+                    cur = word;
+                } else cur = trial;
+                i = sp + 1;
+            }
+            wrapped.push_back(cur);
+        }
+
+        const bool fixed = p.min_lines > 0;
+        const size_t nlines = wrapped.size();
+        const size_t spare = (size_t)std::max(0, p.min_lines - (int)nlines);
+        float h = pad + f_title;
+        if (!p.subject.empty()) h += 26 * u + f_subject;
+        if (nlines) h += 22 * u + nlines * line_h - (line_h - f_line);
+        else if (spare) h += 22 * u + f_line - line_h;
+        h += spare * line_h;
+        if (fixed || !p.countdown.empty()) h += 26 * u + f_subject;
+        if (!p.items.empty()) h += 24 * u + p.items.size() * item_h;
+        if (fixed || !p.keys.empty()) h += 40 * u + f_key;
+        if (fixed || !p.footer.empty()) h += 22 * u + f_foot;
+        h += pad;
+        if (h > max_h && pass < 2) {
+            u *= max_h / h;
+            continue;
+        }
+        const float x = cx - w / 2, y0 = cy - h / 2;
+        auto fill = [&](float fx, float fy, float fw, float fh, const float* c, float a) {
+            PromptOp o; o.x = fx; o.y = fy; o.w = fw; o.h = fh; o.rgb = c; o.alpha = a; ops.push_back(o);
+        };
+        auto say = [&](const std::string& s, float sx, float sy, float size, int align, const float* c, float a) {
+            PromptOp o; o.text = true; o.s = s; o.x = sx; o.y = sy; o.size = size; o.align = align; o.rgb = c; o.alpha = a;
+            ops.push_back(o);
+        };
+        fill(x, y0, w, h, T.ground, 0.96f);
+        fill(x, y0, w, 4 * u, T.accent, 1);
+        float y = y0 + pad + f_title;
+        say(p.title, cx, y, f_title, 1, T.accent, 1);
+        if (!p.subject.empty()) {
+            y += 26 * u + f_subject;
+            say(p.subject, cx, y, f_subject, 1, T.text, 1);
+        }
+        if (nlines) {
+            y += 22 * u + f_line;
+            for (size_t i = 0; i < nlines; i++) {
+                if (i) y += line_h;
+                say(wrapped[i], cx, y, f_line, 1, T.text, 0.92f);
+            }
+        }
+        if (fixed || !p.countdown.empty()) {
+            y += 26 * u + f_subject;
+            say(p.countdown, cx, y, f_subject, 1, T.warn, 1);
+        }
+        if (!p.items.empty()) {
+            y += 24 * u;
+            const float lx = x + pad + 16 * u, rx = x + w - pad - 16 * u;
+            for (const PromptItem& it : p.items) {
+                const float base = y + item_h * 0.5f + f_item * 0.36f;
+                const float* lc = it.tone == PromptItem::Waiting || it.tone == PromptItem::Quiet ? T.quiet : T.text;
+                const float* mc = it.tone == PromptItem::Good ? T.accent : it.tone == PromptItem::Bad ? T.crit
+                                : it.tone == PromptItem::Now ? T.warn : T.quiet;
+                if (it.tone == PromptItem::Now) fill(x + pad, y, inner, item_h, T.accent, 0.16f);
+                say(it.label, lx, base, f_item, 0, lc, 1);
+                if (!it.mark.empty()) say(it.mark, rx, base, f_item, 2, mc, 1);
+                y += item_h;
+            }
+        }
+        if (fixed || !p.keys.empty()) {
+            y += 40 * u;
+            fill(x + pad, y - 18 * u, inner, std::max(1.0f, 1.5f * u), T.quiet, 0.35f);
+            y += f_key;
+            const float gap = 56 * u, sp = 12 * u;
+            float total = 0;
+            for (size_t i = 0; i < p.keys.size(); i++)
+                total += (i ? gap : 0) + measure(p.keys[i].key, f_key) + sp + measure(p.keys[i].does, f_key);
+            float kx = cx - total / 2;
+            for (const PromptKey& k : p.keys) {
+                say(k.key, kx, y, f_key, 0, T.accent, 1);
+                kx += measure(k.key, f_key) + sp;
+                say(k.does, kx, y, f_key, 0, T.text, 1);
+                kx += measure(k.does, f_key) + gap;
+            }
+        }
+        if (fixed || !p.footer.empty()) {
+            y += 22 * u + f_foot;
+            say(p.footer, cx, y, f_foot, 1, T.quiet, 1);
+        }
+        return ops;
+    }
+    return ops;
+}
+
+}  // namespace kestrel_ui

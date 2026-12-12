@@ -1,4 +1,5 @@
 #include "display/kms/drm.h"
+#include "display/kms/std_modes.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -702,8 +703,14 @@ static int modeset_settle_mode(int fd, drmModeConnector *conn, struct modeset_ou
 	return -1;
 }
 
-struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeConnector *conn, uint16_t mode_width, uint16_t mode_height, uint32_t mode_vrefresh)
+
+struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeConnector *conn, const struct kms_mode_key *mode)
 {
+	const uint16_t mode_width = mode ? mode->w : 0, mode_height = mode ? mode->h : 0;
+	const uint32_t mode_vrefresh = mode && mode->w && mode->h ? mode->hz : 0;
+	const int want_std = mode_vrefresh && mode->kind == 1;    /* "!": the standard timing, listed or not */
+	const int want_fast = mode_vrefresh && mode->kind == 2;   /* "F": FAST (std_modes.h) */
+	const unsigned fast_base = want_fast ? mode->fast_base : 0;
 	int ret;
 	struct modeset_output *out;
 
@@ -754,7 +761,13 @@ struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeCon
 	}
 
 	int fc = 0;
-	if (mode_width>0 && mode_height>0 && mode_vrefresh>0) {
+	// FAST, picked by the user: the fastest listed mode's lines at this rate.
+	if (want_fast && kms_fast_mode_from(conn, mode_width, mode_height, mode_vrefresh, fast_base, &out->mode)) {
+		out->mode_unlisted = 1;
+		printf("Screen Mode: %dx%d@%d FAST - %u kHz, %u lines (the picture drawn in %.2f ms)\n", mode_width,
+		       mode_height, mode_vrefresh, out->mode.clock, out->mode.vtotal,
+		       out->mode.vdisplay * (double)out->mode.htotal / out->mode.clock);
+	} else if (mode_width>0 && mode_height>0 && mode_vrefresh>0) {
 		fc = -1;
 		printf( "Available modes:\n");
 		for (int i = 0; i < conn->count_modes; i++ ) {
@@ -774,7 +787,17 @@ struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeCon
 		if (fc >= 0)
 			printf("Screen Mode: %dx%d@%d (%.3f Hz)\n", conn->modes[fc].hdisplay, conn->modes[fc].vdisplay,
 			       conn->modes[fc].vrefresh, modeset_mode_hz(&conn->modes[fc]));
-		if (fc < 0) {
+		// Not listed, but a standard timing the user picked as one
+		// (Screen Mode's "not listed" choices): driven as Caddx's stock
+		// app drives it. On trial like any pick, so a screen that cannot
+		// show it comes back by itself.
+		// (Also where a mode at that rate is listed a little off it: the
+		// user picked the exact one, 120.000 Hz beside a listed 120.192.)
+		if (want_std && kms_std_mode(mode_width, mode_height, mode_vrefresh, &out->mode)) {
+			out->mode_unlisted = 1;
+			printf("Screen Mode: %dx%d@%d - its standard timing (%u kHz, %ux%u total), not as the screen lists it\n",
+			       mode_width, mode_height, mode_vrefresh, out->mode.clock, out->mode.htotal, out->mode.vtotal);
+		} else if (fc < 0) {
             // The requested mode is not on offer, so take the nearest thing the
             // sink says it can do.
             //
@@ -819,9 +842,8 @@ struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeCon
                conn->modes[fc].hdisplay, conn->modes[fc].vdisplay, conn->modes[fc].vrefresh,
                modeset_mode_hz(&conn->modes[fc]));
     }
-	// Always a mode the sink advertised, so this is the only path now - the
-	// label that let the fabricated-timing branch skip this copy is gone with it.
-	memcpy(&out->mode, &conn->modes[fc], sizeof(out->mode));
+	// A mode the sink advertised, or a standard timing the user picked.
+	if (!out->mode_unlisted) memcpy(&out->mode, &conn->modes[fc], sizeof(out->mode));
 
 	if (drmModeCreatePropertyBlob(fd, &out->mode, sizeof(out->mode), &out->mode_blob_id) != 0) {
 
@@ -908,7 +930,7 @@ out_error:
 }
 
 
-int modeset_prepare(int fd, struct modeset_output *output_list, uint16_t mode_width, uint16_t mode_height, uint32_t mode_vrefresh)
+int modeset_prepare(int fd, struct modeset_output *output_list, const struct kms_mode_key *mode)
 {
 	drmModeRes *res;
 	drmModeConnector *conn;
@@ -931,7 +953,7 @@ int modeset_prepare(int fd, struct modeset_output *output_list, uint16_t mode_wi
 			continue;
 		}
 
-		out = modeset_output_create(fd, res, conn, mode_width, mode_height, mode_vrefresh);
+		out = modeset_output_create(fd, res, conn, mode);
 		drmModeFreeConnector(conn);
 		if (!out)
 			continue;

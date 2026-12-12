@@ -20,6 +20,9 @@ extern "C" {
     #include "display/kms/drm.h"
 }
 
+namespace display { struct ScreenProfile; }
+#include "display/mode_key.h"
+
 struct FlipStats {
     uint64_t recv_ts;
     uint64_t dec_start_ts;
@@ -129,6 +132,15 @@ private:
     std::atomic<bool> refollow_{false};
     void check_follow_camera();
     bool set_crtc_mode(const drmModeModeInfo& m);
+    // Calibrate Screen's mode (calibrate_show / calibrate_end), handed to the
+    // event thread, which sets it as it sets Auto's.
+    std::mutex cal_m_;
+    bool cal_on_ = false, cal_show_ = false, cal_end_ = false;
+    std::string cal_key_, cal_refused_;
+    bool calibration_step();             // on the event thread: true while calibrating
+    bool show_key(const std::string& key);
+    // A Screen Mode key as a timing on this connector: listed, standard, FAST.
+    static bool resolve_key(const drmModeConnector* conn, const kms_mode_key& k, drmModeModeInfo* m);
 
     // Render-cadence tracking (guarded by stats_mutex, written in the flip handler)
     static const int CADENCE_RING = 256;
@@ -153,7 +165,9 @@ private:
 
 public:
     explicit DrmDevice(Settings& settings) : settings_(settings) {}
-    void init(uint16_t mode_width, uint16_t mode_height, uint32_t mode_vrefresh, int video_zpos, int osd_zpos, bool enable_vrr = true);
+    // mode: Screen Mode's (display/mode_key.h) - listed, its standard timing
+    // or FAST; w 0 for Auto.
+    void init(const kms_mode_key& mode, int video_zpos, int osd_zpos, bool enable_vrr = true);
     void set_frame_size(uint32_t width, uint32_t height);
     void set_picture_scale(int pct) override;   // whole picture, both planes, 60..100 (100 = full screen)
     int picture_scale() const override { return picture_scale_pct; }
@@ -250,9 +264,16 @@ public:
         return display::Mode{m.hdisplay, m.vdisplay, (int)m.vrefresh};
     }
     std::vector<display::Mode> modes() const override;
+    std::vector<display::Mode> unlisted_modes() const override;
+    // Screen Mode Auto, following the camera: a mode calibration confirmed for
+    // this screen, in step with it (check_follow_camera).
+    bool pick_confirmed(const display::ScreenProfile& prof, const drmModeConnector* conn, uint32_t fps, uint16_t w,
+                        uint16_t h, drmModeModeInfo* m);
+    bool mode_unlisted() const override { return output_list && output_list->mode_unlisted; }
     // Refresh Sync: the display lock's own state (display_lock.hpp).
     display::RefreshSync refresh_sync() const override;
     void set_sync_mode(int mode) override;
+    void simulate_pictures(int mhz) override;
     void set_sync_slice(int slice) override;
     void set_sync_margin_us(int us) override;
     // An OSD fb's DMA-BUF (owned here) and pitch in bytes.
@@ -342,6 +363,11 @@ public:
     void set_frame_period(double us) { frame_period_now_us_.store(us, std::memory_order_relaxed); }
     // Refresh Sync changed (FOLLOW wants the fastest mode): Auto chooses again.
     void refollow() override { refollow_.store(true); }
+    std::vector<display::CalMode> calibration_modes(int camera_fps) const override;
+    std::string fastest_listed_key() const override;
+    void calibrate_show(const std::string& key) override;
+    void calibrate_end(const std::string& key) override;
+    std::string take_calibrate_refused() override;
     // Held while the CRTC's mode changes (Auto following the camera, a hotplug
     // modeset), and by the display lock (display_lock.hpp) around its register
     // writes: never one over the other's.

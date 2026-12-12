@@ -187,7 +187,7 @@ kestrel_module(display FOLDERS display DEPS hal
 kestrel_module(platform FOLDERS platform DEPS hal bsp render display system
     SOURCES platform/caps.cpp platform/kms_gles.cpp platform/gles_hud_layer.cpp platform/supply.cpp platform/temperature.cpp platform/pwm_beeper.cpp platform/box_beeper.cpp ${KESTREL_PLATFORM_SRC}
             ${KESTREL_PANEL_SRC}
-    LIBS ${GFX_LIBRARIES} ${DRM_LIBRARIES})
+    LIBS ${GFX_LIBRARIES} ${DRM_LIBRARIES} ${CAIRO_LIBRARIES})
 kestrel_module(dvr FOLDERS dvr DEPS platform system
     SOURCES dvr/camera_track.cpp dvr/h264_cfr.cpp dvr/hevc_repair.cpp dvr/dvr.cpp dvr/dvr_sink.cpp dvr/writer.cpp dvr/mp4.cpp
             dvr/dvr_library.cpp dvr/dvr_recover.cpp)
@@ -201,9 +201,12 @@ include(ui/sources.cmake)
 kestrel_module(ui FOLDERS ui DEPS system region motion
     SOURCES ${KESTREL_UI_SRC})
 target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
-kestrel_module(hud FOLDERS hud icons DEPS ui bsp render msp display platform dvr region system
+# What every receiver's screen menus say alike (Refresh Sync, Calibrate
+# Screen), made from what its display reports: headers only.
+kestrel_module(screen FOLDERS screen DEPS display ui)
+kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platform dvr region system
     SOURCES hud/gallery.cpp hud/gallery_stats.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
-            hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_keys.cpp hud/osd_ui.cpp
+            hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
             hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp
@@ -315,6 +318,12 @@ if(KESTREL_TESTS)
     kestrel_test(battery_alarm_test)
     kestrel_test(air_clock_test radio)
     kestrel_test(display_lock_test)
+    kestrel_test(lead_lock_test)      # display/lead_lock.hpp, lock_target.hpp: header only
+    kestrel_test(std_modes_test)      # display/kms/std_modes.h: header only
+    kestrel_test(edid_caps_test)      # display/kms/edid_caps.h: header only
+    kestrel_test(sync_verified_test)  # display/sync_verified.hpp: header only
+    kestrel_test(calibration_test)  # display/calibration.hpp: header only
+    kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only
     kestrel_test(gallery_stats_test hud)
     kestrel_test(link_view_test hud)
     kestrel_test(power_test)   # system/air/power.hpp: header only

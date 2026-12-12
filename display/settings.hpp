@@ -19,9 +19,38 @@ inline MadeSetting<std::string> screen_mode(const std::string& screen_id) {
     return {screen_id.empty() ? std::string("screen_mode") : "screen_mode_" + screen_id, ""};
 }
 inline constexpr Setting<std::string> screen_mode_try{"screen_mode_try", ""};
-// DISPLAY > Refresh Sync, the screen's own too: 0 OFF, 1 NUDGE (was ON), 2 FOLLOW (was FREE).
+// DISPLAY > Calibrate Screen's answers, per screen (display/screen_profile.hpp,
+// which alone reads and writes them): the modes seen ("1920x1080@100F,...")
+// and not seen.
+inline MadeSetting<std::string> screen_cal_ok(const std::string& screen_id) {
+    return {"screen_cal_ok_" + (screen_id.empty() ? std::string("-") : screen_id), ""};
+}
+// Refresh Sync went on with nothing in step on this screen and calibrating it
+// was offered (once a screen).
+inline MadeSetting<int> screen_cal_offered(const std::string& screen_id) {
+    return {"screen_cal_offered_" + (screen_id.empty() ? std::string("-") : screen_id), 0};
+}
+inline MadeSetting<std::string> screen_cal_no(const std::string& screen_id) {
+    return {"screen_cal_no_" + (screen_id.empty() ? std::string("-") : screen_id), ""};
+}
+// The modes calibration saw shown but not natively - the screen converted
+// them to its own refresh (a frame shown twice now and then: the motion test
+// juddered). Listed in Screen Mode, never counted in step for LEAD.
+inline MadeSetting<std::string> screen_cal_conv(const std::string& screen_id) {
+    return {"screen_cal_conv_" + (screen_id.empty() ? std::string("-") : screen_id), ""};
+}
+// Which of Refresh Sync's timing changes calibration tried on the screen and
+// it kept its picture through (display/sync_verified.hpp's bits).
+inline MadeSetting<int> screen_cal_sync(const std::string& screen_id) {
+    return {"screen_cal_sync_" + (screen_id.empty() ? std::string("-") : screen_id), 0};
+}
+// DISPLAY > Refresh Sync, the screen's own too: 0 OFF, 1 NUDGE (removed: read
+// as AUTO), 2 FOLLOW (was FREE), 3 LEAD (the screen left alone, the air unit's
+// camera held to it), 4 AUTO - FOLLOW where calibration saw it, else LEAD
+// (display/sync_verified.hpp). AUTO by default: LEAD never touches the
+// screen's timing, and holds only where a mode is in step.
 inline MadeSetting<int> display_lock(const std::string& screen_id) {
-    return {screen_id.empty() ? std::string("display_lock") : "display_lock_" + screen_id, 0};
+    return {screen_id.empty() ? std::string("display_lock") : "display_lock_" + screen_id, 4};
 }
 // DISPLAY > Sync To: 1 the first slice, 2 the last. Sync Margin, ms.
 inline constexpr Setting<int> display_lock_slice{"display_lock_slice", 1};

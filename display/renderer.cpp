@@ -451,7 +451,7 @@ void Renderer::queue_frame(std::shared_ptr<DecodedUnit> du) {
             for (int i = 0; i < n; i++) last_in = std::max(last_in, du->slices->s[i].in_us.load(std::memory_order_relaxed));
         }
         l->note_unit(du->pts, du->early, get_time_us(), last_in, halves_live_.load(std::memory_order_relaxed),
-                     du->slices ? du->slices->frame_cap_us : 0);
+                     du->slices ? du->slices->frame_cap_us : 0, du->slices ? du->slices->air_cap_us : 0);
     }
     decoded_unit_queue->put(DataMsg<std::shared_ptr<DecodedUnit>>(id, du));
 }
@@ -1459,7 +1459,7 @@ void Renderer::update_stats(DecodedUnit *du, uint64_t display_start_ts) {
     // pieces as one, the display figure that of the last flip.
     // Also without flips that report vblanks (FrontBuffer, Disable): there the
     // slices' rows are never marked up, so the picture is timed whole.
-    if (du && (!du->slices || render_mode != Atomic) && (int64_t)du->pts != last_whole_sample_pts_) {
+    if (du && (!du->slices || !du->slices->timed() || render_mode != Atomic) && (int64_t)du->pts != last_whole_sample_pts_) {
         last_whole_sample_pts_ = (int64_t)du->pts;
         samples_whole_++;
         uint64_t dec_lat = du->dec_end_ts > du->recv_ts ? du->dec_end_ts - du->recv_ts : 0;
@@ -1498,6 +1498,7 @@ void Renderer::update_stats(DecodedUnit *du, uint64_t display_start_ts) {
     std::vector<SliceFlip> fresh;
     dev->take_slice_flips(fresh);
     for (auto& f : fresh) {
+        if (!f.slices->timed()) continue;   // only the air unit's stamp: timed whole, above
         bool known = false;
         for (auto& w : slice_wait_) if (w.slices == f.slices) known = true;
         // Up again after its sample was taken (a re-flip keeping it on screen).

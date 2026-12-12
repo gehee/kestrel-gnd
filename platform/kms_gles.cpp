@@ -22,7 +22,7 @@ std::shared_ptr<display::Display> make_display(Settings& settings, const Display
     dev->set_sync_mode(s.sync_mode);
     dev->set_sync_slice(s.sync_slice);
     dev->set_sync_margin_us(s.sync_margin_us);
-    dev->init(s.width, s.height, s.refresh, s.video_zpos, s.osd_zpos, s.vrr);
+    dev->init(s.mode, s.video_zpos, s.osd_zpos, s.vrr);
     return dev;
 }
 

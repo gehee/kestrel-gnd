@@ -1,6 +1,8 @@
 #ifndef OSD_H
 #define OSD_H
 
+#include "display/screen_profile.hpp"
+#include "display/calibration.hpp"
 #include <atomic>
 #include <climits>
 #include <deque>
@@ -21,6 +23,8 @@
 #include "system/air/power.hpp"
 #include "utils/math_utils.hpp"
 #include "ui/idle_screen.hpp"
+#include "ui/prompt.hpp"
+#include "screen/refresh_sync_menu.hpp"
 #include "ui/battery_alarm.hpp"
 #include "ui/frame_rate.hpp"
 #include "ui/record_on_arm.hpp"
@@ -400,7 +404,14 @@ class OSD : public display::VideoListener {
         int         sync_confirm_prev_ = 0;          // the kept value
         uint64_t    sync_confirm_deadline_ms_ = 0;
         int         sync_confirm_left_s();
-        struct ScreenModeOpt { int w, h, hz; };
+        // unlisted: a standard timing the screen does not list (Display::unlisted_modes).
+        // fast: drawn at the screen's fastest listed speed (Display::unlisted_modes).
+        struct ScreenModeOpt {
+            int w, h, hz; bool unlisted = false; bool fast = false; float scan_ms = 0;
+            unsigned fast_base = 0;   // FAST from that listed rate (0: the fastest)
+            // As Screen Mode saves it (display/mode_key.h).
+            std::string key() const;
+        };
         // Made only on the HUD's thread under osd_mutex (refill_screen_modes),
         // read there unlocked while drawing and under the lock by the keys.
         std::vector<ScreenModeOpt> screen_modes_;
@@ -409,6 +420,57 @@ class OSD : public display::VideoListener {
         void refill_screen_modes();
         int  screen_mode_saved();              // screen_mode's menu index
         std::string screen_mode_label(int idx);
+        // DISPLAY > Calibrate Screen, run over the picture (hud/osd_calibrate.cpp).
+        void request_calibration();
+        std::unique_ptr<display::CalibrationRun> cal_run_;
+        uint64_t cal_step_ms_ = 0;             // the step began, steady ms
+        int cal_left_said_ = -1;               // the countdown last drawn
+        int cal_camera_fps_ = 0;
+        std::string cal_size_;                 // "1920x1080": the size it was started at, the one it picks at
+        bool cal_follow_sim_ = false;          // FOLLOW tried to made-up pictures (none coming)
+        bool cal_follow_on_ = false;           // FOLLOW on (its mode held first)
+        void calibration_follow_on();
+        int cal_sync_was_ = 0;                 // Refresh Sync before it (stopped: back to it)
+        std::string cal_summary_;              // what it found, on its row
+        std::atomic<int> cal_tone_{-1};        // a beep for the front panel's thread (take_cal_tone)
+        static constexpr int kCalToneCue = 0, kCalToneStop = 1, kCalToneNo = 2, kCalToneDone = 4;   // PanelTone's
+        void calibration_begin_step();
+        void calibration_answer(bool yes, const char* how);
+        bool calibration_key(int key);
+        void calibration_tick();
+        kestrel_ui::Prompt calibration_prompt();
+        void end_calibration(bool save);
+        // Before it runs, what it does, in the middle of the screen with the
+        // menu shut (cal_intro_): from the row, from Refresh Sync with no mode
+        // in step with the camera (once a screen), or by itself on a new
+        // screen (startup_cal_offer, gone after kCalOfferMs). Enter runs it.
+        bool        cal_intro_ = false;
+        std::string cal_intro_reason_;          // why it is offered (may be empty)
+        uint64_t    cal_intro_deadline_ms_ = 0; // gone by itself then (0: never)
+        bool        cal_menu_was_open_ = false; // the menu back as it was after
+        uint64_t    cal_intro_ms_ = 0;          // opened, steady ms
+        static constexpr uint64_t kCalIntroGuardMs = 1000;   // Enter taken after
+        void open_cal_intro(const std::string& reason, uint64_t deadline_ms);
+        std::unique_ptr<display::CalibrationRun> cal_plan_;   // the steps the intro lists, run on its Enter
+        // What it found, or that it stopped: a panel until a key or 30 s.
+        kestrel_ui::Prompt cal_result_;
+        uint64_t           cal_result_until_ms_ = 0;
+        void close_cal_panel();
+        // The panel in the middle of the screen (hud/osd_prompt.cpp): the one
+        // asking now, its keys (true: taken), and drawn over everything.
+        kestrel_ui::Prompt prompt_now();
+        bool prompt_key(int key);
+        void draw_prompt(int W, int H);
+        uint64_t cal_offer_video_ms_ = 0;      // pictures since, steady ms (0: none)
+        int      cal_offer_fps_checked_ = 0;   // looked at this run (the rate then): once a run
+        static constexpr uint64_t kCalOfferMs = 20000;
+        display::ScreenProfile profile();      // this screen's calibration (display/screen_profile.hpp)
+        bool cal_offered(int fps);
+        void cal_mark_offered(int fps);
+        void startup_cal_offer(int arm);
+        // The menu is open on the row `id` (ui/menu_rows.hpp), not changing it.
+        bool ui_row_selected(const char* id);
+        screen::SyncFacts sync_facts();        // DISPLAY > Refresh Sync's row (screen/refresh_sync_menu.hpp)
         // This board's SoC temperature as the top status row last read it
         // (platform/temperature.hpp), so the canopy panel does not read it
         // again: in degrees (the last good reading), and in millidegrees
@@ -927,6 +989,8 @@ class OSD : public display::VideoListener {
         // ALERTS: the box has a beeper (the front panel's thread says so,
         // app/input.cpp), and whether a sound of `kind` (ui/beeps.hpp) is on.
         void set_has_beeper(bool on) { has_beeper_.store(on, std::memory_order_relaxed); }
+        // Calibrate Screen's beep to play now (platform::PanelTone's value), -1 none.
+        int take_cal_tone();
         bool beep_on(int kind);
         // DVR > Record on Arm's ask of the recorder, taken by the front
         // panel's thread (app/input.cpp), which records and beeps as REC does:
@@ -978,7 +1042,6 @@ class OSD : public display::VideoListener {
         // is left for whoever holds osd_mutex to do once it is let go.
         void ui_own_controls(kestrel_ui::BackendState& b);
         bool ui_own_apply(const std::string& id, int value);
-        std::string refresh_sync_help(int mode);
         // The id of the row under the cursor ("" none).
         std::string ui_selected_id();
         bool ui_player_start_ = false, ui_player_stop_ = false;

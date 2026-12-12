@@ -406,8 +406,18 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                     au_times_ = std::make_shared<SliceTimes>();
                     au_times_->height = pt.height;
                     au_times_->frame_cap_us = pt.frame_cap_us;
+                    au_times_->air_cap_us = pt.cap_us;
                     au_times_->readout_us = pt.readout_us;
                     au_times_->exposure_us = pt.exposure_us;
+                    au_times_->key = keyframe_nal(codec_, nal_type);
+                    au_times_->pts = pic >= 0 ? pic : (int64_t)frame_pts_;
+                } else if (pt.cap_us) {
+                    // Not timed here (no frame clock: an AR9311's SDIO radio,
+                    // or its count not checked yet), but the air unit's own
+                    // stamp came: that alone, for Refresh Sync LEAD. Height
+                    // 0: no slice is timed on it (note_slice).
+                    au_times_ = std::make_shared<SliceTimes>();
+                    au_times_->air_cap_us = pt.cap_us;
                     au_times_->key = keyframe_nal(codec_, nal_type);
                     au_times_->pts = pic >= 0 ? pic : (int64_t)frame_pts_;
                 }
@@ -565,6 +575,15 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                 if (bits > 0 && ctb) {
                     ctb_size_ = ctb;
                     ctbs_per_row_ = (w + ctb - 1) / ctb;
+                }
+                // One it cannot read leaves the slices untimed (and Refresh
+                // Sync LEAD without the pictures' capture stamps): say so, once,
+                // with its bytes.
+                if ((bits <= 0 || !ctb) && !sps_unread_said_) {
+                    sps_unread_said_ = true;
+                    char hex[3 * 48 + 1] = "";
+                    for (size_t i = 0; i < len && i < 48; i++) snprintf(hex + 3 * i, 4, "%02x ", nal[i]);
+                    printf("%s: an SPS this cannot read (%zu bytes): %s\n", tag_, len, hex);
                 }
                 if (bits != ctb_addr_bits_) {
                     printf("%s: slice addresses are %d bits in this picture size\n", tag_, bits);

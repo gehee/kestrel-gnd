@@ -140,9 +140,7 @@ static inline bool analog_installed() {
     return on;
 }
 // DISPLAY > Refresh Sync's values (display::RefreshSync::mode).
-static inline const char *refresh_sync_label(int v) {
-    return v == 2 ? "FOLLOW" : v == 1 ? "NUDGE" : "OFF";
-}
+using screen::refresh_sync_label;   // screen/refresh_sync_menu.hpp
 
 // The camera's menu choices (EV, scene, 3D DNR, white balance, rotation,
 // saturation/sharpness/contrast): system/air/camera.hpp, which the native

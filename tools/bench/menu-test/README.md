@@ -14,7 +14,7 @@ goggle, and `menu_test.py` sends it keys over ssh and reads kestrel-gnd's log
 |---|---|
 | Every setting row of HUD, DISPLAY, DVR, SYSTEM, VIDEO, RADIO | each value applied in turn with Enter; the row's log line seen; kestrel-gnd still running (same pid); video still flowing (a 5 s decoder count of 100+ pictures); then the row's first value put back |
 | Rows with their own log lines | Frame Mode, Sync Margin, TX Power / TX Power Mode: that line too |
-| Refresh Sync | OFF, NUDGE, FOLLOW: each trial seen and kept, back to the first value |
+| Refresh Sync | OFF, NUDGE, FOLLOW, LEAD: each staged and applied with Enter, each trial seen and kept (LEAD kept at once), back to the first value |
 | Screen Mode | each other mode on trial (kestrel-gnd restarts into it), video seen, turned down (restart back) |
 | VRX Radio Firmware | switched (radio and kestrel-gnd restart), switched back from the unlinked RADIO tab, link and video back |
 | RADIO > Channel | the page opened, the link moved one channel away and back, video after each |
@@ -22,7 +22,7 @@ goggle, and `menu_test.py` sends it keys over ssh and reads kestrel-gnd's log
 | Settings | the settings file at the end compared with the one at the start (measured values left out) |
 
 Not exercised, on purpose: **Bind** (it pairs; `KEY_VOLUMEUP` binds even with
-the menu closed and is never sent), **Format DVR** (erases the card), the
+the menu closed and is never sent), **Format DVR** (erases the card), **Calibrate Screen** (restarts into a run that waits for a person), the
 gallery's delete (Esc on the live screen is never sent), Tab.
 
 ## Running it

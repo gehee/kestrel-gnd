@@ -2,6 +2,7 @@
 // What kestrel-gnd starts with: its settings, then its command line, which
 // overrides some of them for this run and saves some (--help lists it).
 
+#include "display/mode_key.h"
 #include <climits>
 #include <cstdint>
 #include <string>
@@ -17,8 +18,7 @@ struct StartOptions {
     int ar8030_slot = 0, ar8030_port = 3;
     // The screen: its EDID ID ("": none), its mode (0s: Auto), a mode on trial.
     std::string screen_id;
-    uint16_t mode_width = 0, mode_height = 0;
-    uint32_t mode_vrefresh = 0;
+    kms_mode_key screen_mode = {};   // Screen Mode's ("WxH@Hz", "!" or "F<base>": display/mode_key.h); w 0: Auto
     std::string screen_mode_trial;
     // DISPLAY > Refresh Sync (the screen's), Sync To, Sync Margin.
     int sync_mode = 0, sync_slice = 1, sync_margin_us = 0;

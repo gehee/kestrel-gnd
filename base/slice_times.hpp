@@ -12,10 +12,17 @@
 // decoder (when each slice's rows are decoded) and the flip that shows it
 // (the vblank, see DrmDevice::take_slice_flips). All on CLOCK_MONOTONIC, us;
 // 0 = not (yet) known.
+//
+// A picture the radio could not time on our clock (no frame clock: the
+// AR9311s' SDIO radio, or before its count is checked) has one with only the
+// air unit's own capture stamp - height 0, no slices - for Refresh Sync LEAD
+// (display/lead_runner.hpp), which needs nothing else. timed() tells them
+// apart.
 struct SliceTimes {
     static constexpr int kMax = 8;
-    uint32_t height = 0;                       // picture rows
+    uint32_t height = 0;                       // picture rows (0: only air_cap_us, nothing timed)
     uint64_t frame_cap_us = 0;                 // the capture stamp: row 0
+    uint64_t air_cap_us = 0;                   // ... as the air unit stamped it: its clock, not ours (0: none)
     uint32_t readout_us = 0;                   // the sensor's readout of all its rows (air unit's; 0: not known)
     uint32_t exposure_us = 0;                  // each row's exposure, ending at its capture (air unit's; 0: not known)
     bool key = false;                          // a keyframe
@@ -44,6 +51,8 @@ struct SliceTimes {
     static constexpr int kShows = 6;
     Shown shows[kShows];
     std::atomic<int> nshows{0};
+    // Its slices timed on our clock (else only the air unit's stamp).
+    bool timed() const { return height != 0; }
     // When the scan-out first had row's picture to show: 0 if never.
     uint64_t lit_vblank(uint32_t row) const {
         const int k = nshows.load(std::memory_order_acquire);

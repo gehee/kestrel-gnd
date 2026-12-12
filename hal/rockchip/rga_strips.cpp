@@ -318,6 +318,10 @@ std::shared_ptr<DecodedUnit> RgaStripJoiner::finish() {
         auto st = std::make_shared<SliceTimes>();
         st->height = h_;
         st->frame_cap_us = top->frame_cap_us;
+        // The air unit's own stamp too: Refresh Sync LEAD holds its camera
+        // by it (display_lock.cpp), and without it a picture in strips is
+        // no sample for the lock.
+        st->air_cap_us = top->air_cap_us;
         st->readout_us = top->readout_us;
         st->exposure_us = top->exposure_us;
         st->key = cur_.key;
@@ -338,6 +342,14 @@ std::shared_ptr<DecodedUnit> RgaStripJoiner::finish() {
             y += shown(k);
         }
         st->n.store(cur_.n);
+        st->complete.store(true);
+        du->slices = st;
+    } else if (top && top->air_cap_us) {
+        // Not timed here: the air unit's stamp alone (base/slice_times.hpp).
+        auto st = std::make_shared<SliceTimes>();
+        st->air_cap_us = top->air_cap_us;
+        st->key = cur_.key;
+        st->pts = cur_.pic;
         st->complete.store(true);
         du->slices = st;
     }

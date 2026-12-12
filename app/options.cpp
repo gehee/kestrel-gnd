@@ -14,6 +14,9 @@
 #include "bsp/bsp.hpp"
 #include "display/screen_id.h"
 #include "display/settings.hpp"
+#include "display/mode_key.h"
+#include "display/screen_profile.hpp"
+#include "display/sync_verified.hpp"
 #include "dvr/settings.hpp"
 #include "platform/platform.hpp"
 #include "hud/osd.hpp"
@@ -99,9 +102,6 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 	// What the AR8030 link will run with: the settings' values and the command
 	// line's, given to it when it is made (run_radio).
 	Ar8030Config& ar_cfg = o.ar;
-	uint16_t& mode_width = o.mode_width;
-	uint16_t& mode_height = o.mode_height;
-	uint32_t& mode_vrefresh = o.mode_vrefresh;
 	std::string& screen_id_str = o.screen_id;
 	std::string& screen_mode_trial = o.screen_mode_trial;
 	int& video_zpos = o.video_zpos;
@@ -146,9 +146,7 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 		setenv("KESTREL_SPLIT", "0", 1);
 
 
-	mode_width = 0;
-	mode_height = 0;
-	mode_vrefresh = 0;
+	o.screen_mode = {};
 	// The display mode belongs to the screen: screen_mode_<ID>, by the ID in
 	// its EDID (display/screen_id.h), and unset means Auto - the fastest 1080p
 	// above 60 Hz, else 720p above 60 Hz, else 1080p60 (display/kms/
@@ -161,14 +159,19 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 	const bool have_screen_id = screen_id(screen_id_buf, sizeof(screen_id_buf));
 	screen_id_str = have_screen_id ? screen_id_buf : "";
 	std::string screen_mode_str = settings.get(display::setting::screen_mode(screen_id_str));
-	// DISPLAY > Refresh Sync is the screen's too, and off unless tried and
-	// kept on it: some screens blank on the one-line timing changes it makes.
-	// A screen with no EDID ID cannot be told from another, so it starts off
-	// every time (the menu still turns it on for the run).
+	// DISPLAY > Refresh Sync is the screen's too, AUTO unless set: FOLLOW
+	// only where calibration saw the screen take it, else LEAD, which never
+	// touches the screen's timing. A screen with no EDID ID cannot be told
+	// from another, so it starts OFF every time (the menu still turns it on
+	// for the run).
 	{
 		const int v = have_screen_id
 			? settings.get(display::setting::display_lock(screen_id_buf)) : 0;
-		o.sync_mode = v >= 0 && v <= 2 ? v : 0;   // OFF, NUDGE, FOLLOW
+		// OFF, FOLLOW, LEAD, AUTO - FOLLOW only where calibration saw the
+		// screen keep its picture through it; AUTO (and a NUDGE saved
+		// before it was removed) FOLLOW there, else LEAD (sync_verified.hpp).
+		o.sync_mode = display::sync_verified::start_mode(v, display::ScreenProfile::load(settings, screen_id_str).sync);
+		printf("display: Refresh Sync %d saved - running %d\n", v, o.sync_mode);
 	}
 	o.sync_slice = settings.get(display::setting::display_lock_slice) == 2 ? 2 : 1;
 	{
@@ -192,21 +195,22 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 			}
 		}
 	}
+	// Only a mode this screen was seen to show (sync_verified.hpp): a saved
+	// one it was not - set before calibration, or seen black - is Auto.
+	if (!screen_mode_str.empty()) {
+		if (!display::ScreenProfile::load(settings, screen_id_str).usable(screen_mode_str)) {
+			printf("display: Screen Mode %s not seen on this screen in calibration - Auto\n", screen_mode_str.c_str());
+			screen_mode_str.clear();
+			screen_mode_trial.clear();
+		}
+	}
 	printf("display: screen %s, mode %s%s\n", have_screen_id ? screen_id_buf : "(no EDID ID)",
 	       screen_mode_str.empty() ? "auto" : screen_mode_str.c_str(),
 	       screen_mode_trial.empty() ? "" : " (on trial)");
-	if (!screen_mode_str.empty()) {
-		// Parsing: 1920x1080@60
-		try {
-			size_t x_pos = screen_mode_str.find('x');
-			size_t at_pos = screen_mode_str.find('@');
-			if (x_pos != std::string::npos && at_pos != std::string::npos) {
-				mode_width = std::stoi(screen_mode_str.substr(0, x_pos));
-				mode_height = std::stoi(screen_mode_str.substr(x_pos + 1, at_pos - x_pos - 1));
-				mode_vrefresh = std::stoi(screen_mode_str.substr(at_pos + 1));
-			}
-		} catch(...) {}
-	}
+	// "1920x1080@100" listed, "@100!" its standard timing whether listed or
+	// not, "@100F" FAST from the fastest listed mode, "@100F120" from the
+	// listed 120 Hz one (display/mode_key.h, std_modes.h).
+	if (!screen_mode_str.empty() && !kms_parse_mode_key(screen_mode_str.c_str(), &o.screen_mode)) o.screen_mode = {};
 	
 	video_zpos = settings.get(display::setting::video_zpos);
 	enable_osd = settings.get(hud::setting::enable_osd);
@@ -365,15 +369,7 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 	}
 	
 	__OnArgument("--screen-mode") {
-		char* mode = const_cast<char*>(__ArgValue);
-		char* pt = strtok(mode, "x");
-		if (pt) mode_width = atoi(pt);
-		
-		pt = strtok(NULL, "@");
-		if (pt) mode_height = atoi(pt);
-		
-		pt = strtok(NULL, "@");
-		if (pt) mode_vrefresh = atoi(pt);
+		if (!kms_parse_mode_key(__ArgValue, &o.screen_mode)) o.screen_mode = {};
 		continue;
 	}
 

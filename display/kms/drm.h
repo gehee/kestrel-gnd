@@ -56,6 +56,7 @@ struct modeset_output {
 	drmModeCrtc *saved_crtc;
 
 	drmModeModeInfo mode;
+	int mode_unlisted;   /* a standard timing the screen does not list (std_modes.h), picked by the user */
 	uint32_t mode_blob_id;
 	uint32_t crtc_index;
 	int video_crtc_width;
@@ -133,9 +134,12 @@ void modeset_output_destroy(int fd, struct modeset_output *out);
 /* With no mode asked for (Auto), the mode is modeset_pick_auto()'s
  * (mode_follow.h); one the kernel refuses in a test commit gives way to the
  * next in Auto's order. */
-struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeConnector *conn, uint16_t mode_width, uint16_t mode_height, uint32_t mode_vrefresh);
+struct kms_mode_key;
+/* mode: Screen Mode's (display/mode_key.h) - listed, its standard timing
+ * ("!") or FAST ("F"); NULL or w 0 for Auto. */
+struct modeset_output *modeset_output_create(int fd, drmModeRes *res, drmModeConnector *conn, const struct kms_mode_key *mode);
 
-int modeset_prepare(int fd, struct modeset_output *output_list, uint16_t mode_width, uint16_t mode_height, uint32_t mode_vrefresh);
+int modeset_prepare(int fd, struct modeset_output *output_list, const struct kms_mode_key *mode);
 
 
 int modeset_perform_modeset(int fd, struct modeset_output *out, drmModeAtomicReq * req, plane_info* video_info, plane_info* osd_info);

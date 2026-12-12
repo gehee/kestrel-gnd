@@ -188,6 +188,9 @@ int main() {
         check(single >= 0 && !find(system_rows(single, SystemCaps{}), "timezone"), "A country of one zone: no Timezone");
         SystemCaps web; web.web_region = true;
         check(find(system_rows(-1, web), "area")->help.find("web page") != std::string::npos, "The VRX Pro's web page in Area's help");
+        DisplayCaps cal; cal.calibrate_screen = true;
+        check(names(display_rows(p, cal)).find("ADVANCED, Calibrate Screen, Screen Mode") != std::string::npos,
+              "The VRX Pro: Calibrate Screen under ADVANCED, above Screen Mode");
         // The region's steps, as the VRX Pro's menu took them.
         const auto at = region_choices(-1, false);
         check(!at.at("country").enabled && at.at("area").choices.front().label == "NOT SET", "No area: Country waits for one");

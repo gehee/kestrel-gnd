@@ -6,6 +6,7 @@
 // KESTREL_BOARD names compiled in, as bsp/ is; the rest of kestrel-gnd gets
 // what it makes as interfaces (display::Display, display::HudLayer,
 // display::Presenter, Vdec, hal::ScreenEncoder...) and never names a backend.
+#include "display/mode_key.h"
 #include <cstdint>
 #include <functional>
 #include <atomic>
@@ -44,8 +45,7 @@ const Caps& caps();                  // the first call works them out: early in 
 // plugged in later restarts kestrel-gnd), and Auto following the camera with
 // the rate and lines last seen.
 struct DisplaySetup {
-    uint16_t width = 0, height = 0;
-    uint32_t refresh = 0;
+    kms_mode_key mode = {};   // Screen Mode's (display/mode_key.h): listed, "!" or FAST; w 0 for Auto
     int video_zpos = 0, osd_zpos = 0;
     bool vrr = true;
     std::string screen_id;

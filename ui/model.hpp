@@ -8,6 +8,7 @@
 #include "ui/idle_screen.hpp"
 #include "ui/video_reveal.hpp"
 #include "ui/menu_caps.hpp"
+#include "ui/prompt.hpp"
 #include "system/gnd/link_range.hpp"
 #include <string>
 #include <vector>
@@ -144,6 +145,12 @@ public:
     uint64_t menu_version = 0, key_count = 0, rejected_inputs = 0;
     std::string last_key = "--", input_sources = "stdin", control_path;
     std::string feedback;
+    // A question in the middle of the screen (ui/prompt.hpp), set by the
+    // receiver: while it shows, Enter and Back answer it (prompt_answer,
+    // taken by the receiver) and every other key does nothing.
+    Prompt prompt;
+    bool prompt_answered = false;
+    Key prompt_answer = Key::Enter;
     // Binding progress for the over-video bind overlay (gnd::BindState; 0 = idle).
     // The idle screen giving way to the picture (ui/video_reveal.hpp): fed
     // the pictures and ticked by the receiver's loop.

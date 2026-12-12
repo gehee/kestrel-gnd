@@ -279,6 +279,11 @@ std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& cap
     if (caps.no_signal) rows.push_back(external("no_signal", "No Signal", "What the screen shows when the video stops."));
     MenuRow advanced; advanced.id = advanced.name = "ADVANCED"; advanced.heading = true;
     rows.push_back(advanced);
+    // Runs over the picture (hud/osd_calibrate.cpp); Screen Mode Auto and Refresh
+    // Sync then use what it confirmed.
+    if (caps.calibrate_screen)
+        rows.push_back(external("calibrate_screen", "Calibrate Screen",
+            "Finds the refresh rates this screen shows, so the video can be in step with the camera."));
     rows.push_back(external("screen_mode", "Screen Mode", "The screen's resolution and refresh rate."));
     if (caps.refresh_sync) rows.push_back(external("refresh_sync", "Refresh Sync", "The screen's refresh timed to the camera's pictures."));
     if (caps.refresh_sync && caps.sync_margin)

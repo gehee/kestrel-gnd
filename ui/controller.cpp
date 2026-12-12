@@ -148,6 +148,11 @@ void Controller::key(Key key, bool repeat) {
     if (repeat && (!m.key_repeat || !arrow)) return;
     ++m.key_count; m.last_key = key_name(key); ++m.menu_version;
     if (key == Key::Quit) { if (m.stage == MenuStage::Edit) cancel_edit(); m.quit = true; return; }
+    if (!m.prompt.empty()) {
+        // Enter and Back answer it; an arrow too (Calibrate Screen: it stops).
+        if (key != Key::Menu && key != Key::Record) { m.prompt_answered = true; m.prompt_answer = key; }
+        return;
+    }
     if(m.backend.export_busy) {
         if(key==Key::Back && !repeat && apply_receiver) {
             try{m.feedback=apply_receiver("export_cancel",0);}catch(const std::exception& e){m.feedback=e.what();}

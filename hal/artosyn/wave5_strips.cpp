@@ -837,6 +837,7 @@ void Wave5Strips::finish(Slot& s) {
         auto st = std::make_shared<SliceTimes>();
         st->height = l.h;
         st->frame_cap_us = t0->frame_cap_us;
+        st->air_cap_us = t0->air_cap_us;   // Refresh Sync LEAD holds the camera by it
         st->readout_us = t0->readout_us;
         st->exposure_us = t0->exposure_us;
         st->key = key;
@@ -856,6 +857,14 @@ void Wave5Strips::finish(Slot& s) {
             sl.done_us.store(s.done_us[k]);
         }
         st->n.store(n_);
+        st->complete.store(true);
+        du->slices = st;
+    } else if (t0 && t0->air_cap_us) {
+        // Not timed here: the air unit's stamp alone (base/slice_times.hpp).
+        auto st = std::make_shared<SliceTimes>();
+        st->air_cap_us = t0->air_cap_us;
+        st->key = key;
+        st->pts = s.pic;
         st->complete.store(true);
         du->slices = st;
     }

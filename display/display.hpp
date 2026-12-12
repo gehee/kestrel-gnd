@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "hal/vdec.hpp"   // hal::Scanout, DecodedUnit
+#include "display/cal_mode.hpp"
+#include "display/refresh_sync.hpp"
 
 class ScreenTap;
 
@@ -34,7 +36,9 @@ enum RenderMode {
 namespace display {
 
 // A mode: its size and refresh, Hz.
-struct Mode { int w = 0, h = 0, hz = 0; };
+// fast: drawn at the screen's fastest listed speed, then held (unlisted_modes).
+// scan_ms: how long the screen takes to draw the picture, top to bottom (0: not said).
+struct Mode { int w = 0, h = 0, hz = 0; bool fast = false; float scan_ms = 0; unsigned fast_base = 0; };
 
 // The gallery shrinks the live picture into a tile on its strip: where the
 // video plane goes instead of the picture rectangle, in screen pixels from
@@ -48,20 +52,6 @@ struct Tile { bool active = false; int x = 0, y = 0, w = 0, h = 0; };
 // A flip's completion time and the gap since the one before.
 struct FlipSample { uint64_t t_us; uint32_t gap_us; };
 
-// Refresh Sync (DISPLAY > Refresh Sync, Sync To, Sync Margin): the screen's
-// refresh held in step with the pictures, where the display can
-// (platform::Caps::phase_lock - elsewhere the values are kept and nothing
-// holds). Its settings, and what it sees as of its last pass: for the menu's
-// help line and a screen recording's rate.
-struct RefreshSync {
-    int mode = 0;               // 0 OFF, 1 NUDGE, 2 FOLLOW
-    int slice = 1;              // what it times the refresh to: 1 a picture's first slice, 2 its last
-    int margin_us = 0;          // the refresh this much later than where the expected wait is least
-    float mode_hz = 0;          // the screen mode's refresh
-    float camera_fps = 0;       // the camera's measured rate (0: not known yet)
-    bool holding = false;       // it holds the screen in step now
-    const char* why = nullptr;  // if not, why (its log line)
-};
 
 // FOLLOW's refresh, for a mode of mode_us and a camera frame of camera_us:
 // one refresh per camera frame - or per half, third... of one, where the mode
@@ -92,6 +82,14 @@ public:
     // composite here), as it lists them; read without probing it (a probe
     // re-reads the EDID).
     virtual std::vector<Mode> modes() const = 0;
+    // Standard HDMI timings the screen does not list but may well show (Caddx's
+    // stock app drives them whatever the EDID says: display/kms/std_modes.h),
+    // at sizes it lists: Screen Mode's "not listed" choices; and FAST ones (fast:
+    // the screen's fastest listed lines, the frame made longer - kms_fast_mode).
+    // None where the display cannot set a timing of its own.
+    virtual std::vector<Mode> unlisted_modes() const { return {}; }
+    // The mode running is one of those.
+    virtual bool mode_unlisted() const { return false; }
     virtual int refresh_hz() const = 0;            // the mode's, rounded
     // One refresh, in microseconds: the frame being scanned out, which Refresh
     // Sync may make longer than the mode's.
@@ -109,11 +107,31 @@ public:
     // chooses again.
     virtual void refollow() = 0;
 
+    // ---- Calibrate Screen (display/calibration.hpp) ---------------------------
+    // The modes to try on this screen at its size now, best first, for a
+    // camera at camera_fps: at its rate, then 100, 120 and 60 Hz, the one it
+    // lists, FAST ones and the standard timing - what the EDID rules out left
+    // out. None where the display cannot set a timing of its own.
+    virtual std::vector<CalMode> calibration_modes(int camera_fps) const { (void)camera_fps; return {}; }
+    // The screen's fastest listed mode at its size now (where FOLLOW is tried).
+    virtual std::string fastest_listed_key() const { return {}; }
+    // The mode of a Screen Mode key on the screen now - Auto's following the
+    // camera held while calibrating; calibrate_end: Auto again (""), or that
+    // mode, kept.
+    virtual void calibrate_show(const std::string& key) { (void)key; }
+    virtual void calibrate_end(const std::string& key) { (void)key; }
+    // The step's mode, if the display would not set it ("" if it did, or
+    // none since last asked).
+    virtual std::string take_calibrate_refused() { return {}; }
+
     // ---- Refresh Sync ------------------------------------------------------------
     virtual RefreshSync refresh_sync() const = 0;
     // Each setting on its own, from any thread; the mode before the display
     // starts too (Screen Mode Auto's first mode depends on it).
     virtual void set_sync_mode(int mode) = 0;
+    // Calibrate Screen with no pictures coming: Refresh Sync held to pictures
+    // made up at this rate, millihertz (0: none), so FOLLOW can be watched.
+    virtual void simulate_pictures(int mhz) { (void)mhz; }
     virtual void set_sync_slice(int slice) = 0;
     virtual void set_sync_margin_us(int us) = 0;
 

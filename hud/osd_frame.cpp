@@ -28,6 +28,7 @@ void OSD::render_frame() {
     draw_tricks(f);
     draw_link_edge(f);
     draw_menu(f);
+    draw_prompt(f.screen_w, f.screen_h);
     if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);   // before the swap
     present_frame();
 }
@@ -170,7 +171,14 @@ void OSD::frame_timers() {
     // arming is a change from disarmed: not the first word after a start (a
     // trial's restart with the craft armed on the bench would keep a mode
     // nobody has seen), nor one after the FC went quiet (-1) while armed.
-    if (arm == 1 && arm_seen_ == 0 && menu_open) {
+    if (arm == 1 && arm_seen_ == 0 && (menu_open || cal_run_ || cal_intro_ || !cal_result_.empty() || screen_confirm_)) {
+        if (cal_run_) {
+            printf("calibrate: stopped - armed\n");
+            end_calibration(false);
+        }
+        cal_intro_ = false;
+        cal_result_ = {};
+        cal_menu_was_open_ = false;
         if (screen_confirm_) {
             screen_confirm_ = false;
             settings_.set(display::setting::screen_mode(screen_id_),
@@ -216,6 +224,16 @@ void OSD::frame_timers() {
             dev->refollow();
         }
         render_requested = true;
+    }
+    calibration_tick();
+    startup_cal_offer(arm);
+    // The trials' countdowns on their panel.
+    if (screen_confirm_ || sync_confirm_) {
+        const int left = screen_confirm_ ? screen_confirm_left_s() : sync_confirm_left_s();
+        if (left != cal_left_said_) {
+            cal_left_said_ = left;
+            render_requested = true;
+        }
     }
     // A screen mode on trial that nobody kept: back to the screen's kept mode.
     if (screen_confirm_ && screen_confirm_left_s() <= 0) {
@@ -324,19 +342,11 @@ void OSD::frame_take(Frame& f) {
         kestrel_ui::trick_score::save(settings_);   // a new best, the tricks' records
     }
     if (menu_open_at_start) {
-        // Straight onto the goggle's blade, unfolded: on DISPLAY > Screen Mode
-        // for its question, else on SYSTEM.
+        // Straight onto the goggle's blade, unfolded, on SYSTEM.
         menu_open = true;
         menu_open_at_start = false;
-        if (screen_confirm_) {
-            menu_tab = 3;
-            const auto rows = kestrel_ui::display_rows(prefs_, disp_caps());
-            menu_index = 0;
-            for (int i = 0; i < (int)rows.size(); i++) if (rows[i].id == "screen_mode") menu_index = i;
-        } else {
-            menu_tab = kTabSystem;
-            menu_index = 0;
-        }
+        menu_tab = kTabSystem;
+        menu_index = 0;
         ui_side_ = 0;
         ui_side_tab_[0] = menu_tab;
         ui_stage_ = 1;

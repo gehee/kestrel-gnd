@@ -91,6 +91,9 @@ enum Cmd : uint8_t {
                                    // strips=N/M in its info
     CMD_KA_ANTIFLICKER    = 0x45,  // u8 Hz, the mains frequency its exposure avoids the flicker of: 50 or 60,
                                    // 0 = off - kestrel-air that says antiflicker=1 in its info
+    CMD_KA_CAM_LOCK       = 0x46,  // u8 on, u32 a frame (us x 256), u32 a capture time on its clock (us, low
+                                   // 32 bits): its camera's frames held on that grid (DISPLAY > Refresh
+                                   // Sync LEAD) - kestrel-air that says camlock=F in its info
 };
 
 // The FPV-channel (ch0) video modes this camera accepts, taken from the mode

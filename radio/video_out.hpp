@@ -150,6 +150,7 @@ private:
     int ctb_addr_bits_ = 0;               // slice address width, from the SPS
     uint8_t pps_dep_slices_[64] = {0};    // dependent_slice_segments_enabled_flag per PPS
     uint32_t ctb_size_ = 0, ctbs_per_row_ = 0;
+    bool sps_unread_said_ = false;        // an SPS hevc_sps_addr_bits refused, logged
 
     // The picture being built.
     bus::PictureRef au_pic_;

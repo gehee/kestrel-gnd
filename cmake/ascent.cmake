@@ -31,7 +31,7 @@ add_library(kg_radio STATIC radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio
     radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp
     radio/strip_video.cpp)
 target_link_libraries(kg_radio PUBLIC kg_hal kg_region "${AR8030_LIB}" dl)
-add_library(kg_display STATIC display/ar9311_screen.cpp)
+add_library(kg_display STATIC display/ar9311_screen.cpp display/screen_id.c)
 target_include_directories(kg_display PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(kg_display PUBLIC kg_hal)
 add_library(kg_platform STATIC ${KESTREL_PLATFORM_SRC} ${KESTREL_PANEL_SRC} platform/status_led.cpp
@@ -104,7 +104,8 @@ if(KESTREL_TESTS)
         "radio: radio | hal region system\ndisplay: display | hal\n"
         "platform: platform | hal bsp render display system\nui: ui | system region motion\nui_lvgl: ui_lvgl | ui system\n"
         "motion: motion | system\nmsp: msp | motion\n"
-        "dvr: dvr | platform hal system\napp: app | platform radio ui ui_lvgl region dvr msp\n")
+        "dvr: dvr | platform hal system\nscreen: screen | display ui\n"
+        "app: app | platform radio ui ui_lvgl region dvr msp screen\n")
     add_executable(battery_alarm_test tools/test/battery_alarm_test.cpp)
     target_include_directories(battery_alarm_test PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME battery_alarm COMMAND battery_alarm_test)
@@ -114,6 +115,11 @@ if(KESTREL_TESTS)
     add_executable(mode_trial_test tools/test/mode_trial_test.cpp)
     target_include_directories(mode_trial_test PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
     add_test(NAME mode_trial COMMAND mode_trial_test)
+    add_executable(ascent_calibration_test tools/test/ascent_calibration_test.cpp)
+    target_link_libraries(ascent_calibration_test PRIVATE kg_base)
+    add_test(NAME ascent_calibration COMMAND ascent_calibration_test)
+    add_executable(refresh_sync_menu_test tools/test/refresh_sync_menu_test.cpp)
+    add_test(NAME refresh_sync_menu COMMAND refresh_sync_menu_test)
     add_executable(ui_damage_test tools/test/damage_test.cpp)
     add_test(NAME ui_damage COMMAND ui_damage_test)
     add_executable(wave5_strips_test tools/test/wave5_strips_test.cpp)

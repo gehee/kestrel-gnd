@@ -586,6 +586,9 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         static constexpr uint16_t kAirSaidSensorTiming = 0x400;
         // Atomic: reset with the info by the link-down event too (ar_libre's thread).
         std::atomic<uint16_t> air_info_feat_{0};   // those bits, from its info (reset with the info)
+        // Its info says camlock=F (DISPLAY > Refresh Sync LEAD, sky 0x46): a
+        // flag of its own, the sixteen feature bits being taken.
+        std::atomic<bool> air_camlock_{false};
         std::atomic<bool> air_info_seen_{false};   // its info has come since the link came up
         uint16_t air_cam_ = air::kCamAll;           // its info's cam= (UnitState::cam_settings)
         // Its info's modes= (UnitState::modes_said, video_modes): whether it
@@ -759,6 +762,12 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         SkyAckWait sky_ack_;
         bool remode_after_angle_ = false;   // the RX thread's: Rotate taken, the mode to send again
         std::deque<std::pair<int,int>> settings_q_;   // parked settings not sent yet, in order
+        // DISPLAY > Refresh Sync LEAD (base/camera_lead.hpp): the display's
+        // request as last queued for the air unit, and whether its camera was
+        // last told to hold (for the log: the grid itself moves all the time).
+        uint32_t lead_seq_ = 0;
+        bool lead_on_said_ = false;
+        void queue_camera_lead();
         void sky_ack_done(int status);
         unsigned rf_caps = 0;
         bool ranging_ok = false;

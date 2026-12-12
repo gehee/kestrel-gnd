@@ -14,7 +14,7 @@ on the goggle), and checks what each key did in kestrel-gnd's log:
 
 Never sent: KEY_VOLUMEUP (binds, menu open or not), Tab, Esc on the live
 screen (it opens the gallery, where Down, Right, Enter deletes a clip).
-Never pressed Enter on: RADIO > Bind, DVR > Format DVR. The channel page is
+Never pressed Enter on: RADIO > Bind, DVR > Format DVR, DISPLAY > Calibrate Screen. The channel page is
 entered only by its own test.
 
   python3 menu_test.py [--host 192.168.3.1] [--only HUD,DISPLAY] [--skip-restarts]
@@ -475,20 +475,21 @@ def screen_mode(t, tab, row, v0, blade, index, pos):
 
 
 def refresh_sync(t, tab, row, v0, blade, index, pos):
-    """OFF / NUDGE / FOLLOW, live: each set (a trial kept with Enter, which the
-    trial takes without leaving the edit), until back on v0; then Back."""
+    """OFF / NUDGE / FOLLOW / LEAD: each staged and applied with Enter (NUDGE
+    and FOLLOW then on trial, kept with a second Enter; OFF and LEAD kept at
+    once), until back on v0; then Back."""
     t.goto_tab(blade, index)
     t.g.keys(*(["DOWN"] * pos))
     p = t.probe_keep()
     if not p or p[1] != row:
         t.note(tab, row, "?", False, "row not found")
         return
-    for _ in range(4):
+    for _ in range(5):
         t.g.set_mark()
-        t.g.keys("DOWN")
-        m = t.g.wait(r"^menu: DISPLAY > Refresh Sync: (\S+) \(live\)$", 4)
+        t.g.keys("DOWN", "ENTER")   # staged, then applied
+        m = t.g.wait(r"^menu: DISPLAY > Refresh Sync: (\S+) \(enter\)$", 4)
         if not m:
-            t.note(tab, row, "?", False, "no (live) line")
+            t.note(tab, row, "?", False, "no (enter) line")
             break
         val = m.group(1)
         trial = t.g.wait(r"refresh sync %s on trial" % re.escape(val), 1.5)
@@ -667,7 +668,9 @@ def main():
         for i, name in enumerate(("HUD", "DISPLAY", "DVR", "SYSTEM")):
             if only and name not in only:
                 continue
-            skip = (3,) if name == "DVR" else ()     # Format DVR: never Enter there
+            # Format DVR (DVR's 4th row) and Calibrate Screen (DISPLAY's 6th,
+            # past the ADVANCED header): never Enter there.
+            skip = {"DVR": (3,), "DISPLAY": (5,)}.get(name, ())
             t.walk_tab("L", i, name, skip_rows=skip, rows_max=8 if name == "DVR" else 24)
         # Right blade: [VIDEO], RADIO, SERIAL, INFO.
         right = (["VIDEO"] if t.video_tab else []) + ["RADIO", "SERIAL", "INFO"]

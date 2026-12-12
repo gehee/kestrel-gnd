@@ -4,6 +4,12 @@
 #include "base/ltrace.hpp"
 #include "base/video_pool.hpp"
 #include "display/mode_trial.hpp"
+#include "display/ascent_calibration.hpp"
+#include "display/screen_id.h"
+#include "screen/refresh_sync_menu.hpp"
+#include "screen/calibration_panel.hpp"
+#include "base/camera_lead.hpp"
+#include "base/frame_mode.hpp"
 #include "dvr/format_card.hpp"
 #include "ui/format_card_flow.hpp"
 #include "ui/receiver_rows.hpp"
@@ -57,9 +63,32 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <cstdarg>
 
 namespace {
 volatile sig_atomic_t interrupted = 0, menu_requested = 0;
+
+// DISPLAY > Calibrate Screen's panel (display/ascent_calibration.hpp), in the
+// VRX Pro's words (hud/osd_calibrate.cpp, hud/osd_prompt.cpp): its intro, each
+// step, the result, the list of modes and how each went throughout.
+kestrel_ui::Prompt cal_prompt(const display::AscentCalibration& cal, uint64_t now) {
+    using Phase = display::AscentCalibration::Phase;
+    const uint64_t t = now > cal.since_us ? now - cal.since_us : 0;
+    if (cal.phase == Phase::Intro) return screen::cal_intro(cal.run.get(), "", -1);
+    if (cal.phase == Phase::Run && cal.run) {
+        const uint64_t window = uint64_t(cal.run->answer_ms()) * 1000;
+        const int left = int((window - std::min(t, window) + 999999) / 1000000);
+        if (cal.in_follow()) return screen::cal_follow(*cal.run, cal.follow_on, 0, cal.follow_on, left, true);
+        return screen::cal_step(*cal.run, left);
+    }
+    if (cal.stopped) return screen::cal_stopped(cal.run.get());
+    const size_t seen = cal.run ? cal.run->seen().size() : 0, all = cal.run ? cal.run->count() : 0;
+    const int run = cal.run ? display::sync_verified::effective(display::sync_verified::kAuto, cal.run->sync())
+                            : display::sync_verified::kLead;
+    return screen::cal_done(cal.run.get(), seen, all,
+        {"Screen Mode: " + cal.back_to.label() + ", as before.",
+         screen::sync_text("Refresh Sync: AUTO, running %s", screen::refresh_sync_label(run))});
+}
 // Copies each UI frame's damage to the overlay plane on the other core while
 // LVGL draws the next frame into its other buffer. The only overlay producer.
 class OverlayCopier {
@@ -229,9 +258,22 @@ Options options(int argc, char **argv) {
     return o;
 }
 
-display::SessionResult run_session(Options o, Settings& settings, display::ModeTrial& mode) {
+display::SessionResult run_session(Options o, Settings& settings, display::ModeTrial& mode, display::AscentCalibration& cal) {
     try {
         platform::StatusLed status_led;
+        // The screen, by the ID in its EDID ("" with none: nothing kept for
+        // it), and what calibration found of it: modes its EDID leaves out
+        // that it showed may be set, as may the one calibration is trying.
+        std::string screen;
+        {
+            char id[64];
+            if (::screen_id(id, sizeof(id))) screen = id;
+        }
+        display::ScreenProfile screen_profile = display::ScreenProfile::load(settings, screen);
+        o.platform.extra_modes.clear();
+        for (const std::string& key : screen_profile.ok)
+            if (auto m = display::ascent_mode_of_key(key)) o.platform.extra_modes.push_back(m->id());
+        o.platform.extra_modes.push_back(mode.current.id());
         o.platform.display_height = mode.current.height;
         o.platform.display_hz = mode.current.hz;
         o.platform.display_width = mode.current.width();
@@ -297,6 +339,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             void request_flush() override {screen->request_flush();decoded_pts=0;}
         };
         auto receiver = platform::make_software_receiver(o.platform, codec, &stop);
+        // DISPLAY > Refresh Sync before the screen's first modeset: FOLLOW (its
+        // clock trimmed) only where calibration saw this screen take it.
+        auto saved_sync=[&]{
+            return screen.empty()?display::sync_verified::kAuto
+                :display::sync_verified::menu_value(settings.get(display::setting::display_lock(screen)));
+        };
+        receiver.screen->set_sync_mode(saved_sync(),screen_profile.follow_ok());
         auto preview_sink=std::make_shared<PreviewSink>(thumbnails,receiver.screen);
         auto source_decoder=std::make_shared<hal::SourceDecoder>([&] {
             return platform::make_software_decoder(o.platform,codec,preview_sink,&stop);
@@ -411,9 +460,33 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         kestrel_ui::ReceiverControls controls(radio_model.camera(),radio_model.encoder(),radio_model.air_radio(),radio_model.air_unit(),radio_model.radio(),
                                               std::move(video_modes));
         std::vector<kestrel_ui::ReceiverChoice> screen_choices;
-        for(const auto candidate:display::ascent_modes) if(receiver.screen->supports_mode(candidate) &&
-            std::filesystem::is_directory(assets_root/(candidate.height==720?"1280x720":"1920x1080")))
+        auto assets_for=[&](display::AscentMode m){
+            return std::filesystem::is_directory(assets_root/(m.height==720?"1280x720":"1920x1080"));
+        };
+        for(const auto candidate:display::ascent_modes) if(receiver.screen->supports_mode(candidate) && assets_for(candidate) &&
+            (candidate==mode.current || screen_profile.usable(display::ascent_cal_key(candidate,receiver.screen->lists_mode(candidate)))))
             screen_choices.push_back({candidate.id(),candidate.label()});
+        // DISPLAY > Refresh Sync, as on the VRX Pro (screen/refresh_sync_menu.hpp):
+        // FOLLOW is the screen's clock trimmed to the camera, offered once
+        // calibration saw the screen take it; LEAD the camera held to the
+        // screen; AUTO FOLLOW where seen (LEAD where the clock cannot reach),
+        // else LEAD. The screen's own, saved by its EDID ID.
+        auto sync_facts=[&]{
+            screen::SyncFacts f;
+            f.bits=screen_profile.sync;
+            f.clock_follow=true;
+            f.calibrated=screen_profile.calibrated();
+            f.has_auto=false;   // Screen Mode here is a mode, never Auto
+            f.lead_capable=g_camera_lead_mfps.load(std::memory_order_relaxed)!=0;
+            f.camera_fps=float(g_camera_fps.load(std::memory_order_relaxed));
+            f.now=receiver.screen->sync_status();
+            for(const auto& c:screen_choices)
+                for(const auto m:display::ascent_modes)
+                    if(m.id()==c.value && m.height==mode.current.height)
+                        f.modes.push_back({c.label,m.hz,receiver.screen->lists_mode(m),true,false});
+            f.shown=saved_sync();
+            return f;
+        };
         std::vector<kestrel_ui::ReceiverChoice> picture_size_choices;
         for(int p=100;p>=60;p-=5)picture_size_choices.push_back({p,std::to_string(p)+"%"});
         // DVR > Format Card: what the firmware would erase, checked again when
@@ -443,7 +516,45 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 model.backend.export_file=id.substr(7);model.backend.export_message="Preparing export";
                 return std::string("Export started");
             }
+            if(id=="calibrate_screen") {
+                if(cal.phase!=display::AscentCalibration::Phase::Off) return std::string();
+                if(recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting)
+                    throw std::runtime_error("Wait for recording or playback to finish first");
+                if(mode.pending)throw std::runtime_error("Keep or revert the new screen mode first");
+                if(controller.armed(kestrel_ui::monotonic_us()))throw std::runtime_error("Disarm before calibrating the screen");
+                // A screen with no EDID ID: nothing would tell it from the
+                // next such screen, so nothing found could be kept for it.
+                if(screen.empty())throw std::runtime_error("This screen sends no EDID ID: nothing found could be kept");
+                std::vector<display::CalMode> modes;
+                for(const auto m:display::ascent_cal_order)
+                    if(receiver.screen->can_drive(m) && assets_for(m))
+                        modes.push_back(display::ascent_cal_mode(m,receiver.screen->lists_mode(m)));
+                if(modes.empty())throw std::runtime_error("No screen mode to try here");
+                // Refresh Sync FOLLOW tried last, in the mode the screen is in,
+                // where this firmware can trim its clock.
+                const std::string follow=receiver.screen->can_follow()
+                    ?display::ascent_cal_key(mode.current,receiver.screen->lists_mode(mode.current)):std::string();
+                printf("menu: screen calibration of %s: %zu modes%s, its intro\n",screen.c_str(),modes.size(),
+                       follow.empty()?"":" and FOLLOW");
+                cal.open(std::make_unique<display::CalibrationRun>(std::move(modes),follow),screen,mode.current,
+                         kestrel_ui::monotonic_us());
+                cal.menu_was_open=model.menu_open;
+                model.menu_open=false;
+                return std::string();
+            }
+            if(id=="refresh_sync") {
+                // None of these changes the screen's timing (the clock is
+                // moved by a fraction of a percent at most), so no trial:
+                // kept at once.
+                if(!screen::sync_takes(value,sync_facts()))
+                    throw std::runtime_error("Not offered on this screen");
+                receiver.screen->set_sync_mode(value,screen_profile.follow_ok());
+                if(!screen.empty()) {settings.set(display::setting::display_lock(screen),value);settings.flush();}
+                printf("menu: refresh sync %s\n",screen::refresh_sync_label(value));
+                return std::string();
+            }
             if(id=="screen_mode") {
+                if(cal.phase!=display::AscentCalibration::Phase::Off)throw std::runtime_error("Calibrate Screen is running");
                 if(mode.pending) {
                     mode.keep();
                     settings.set(display::setting::ascent_screen_height,mode.current.height);
@@ -517,6 +628,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         auto panel = platform::make_native_panel();
         model.input_sources = input.sources() + panel->sources();
         model.menu.beeper = panel->has_buzzer();   // ALERTS' sounds
+        model.menu.display.calibrate_screen = true;
+        model.menu.display.refresh_sync = true;
         // A sound of kind (ui/beeps.hpp), where ALERTS has it on.
         auto beep = [&](int kind, platform::PanelTone tone = platform::PanelTone::Click) {
             if (kestrel_ui::beep_on(model.beeps, kind)) panel->beep(tone);
@@ -538,10 +651,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             controller.open_menu();
         const auto start = kestrel_ui::monotonic_us();
         mode.started(start);
-        if(mode.pending) {
-            controller.open_menu();
-            if(model.focus_row("screen_mode",start)) model.stage=kestrel_ui::MenuStage::Browse;
+        // A calibration step's answer window opens with the session that shows it.
+        if(cal.phase==display::AscentCalibration::Phase::Run) {
+            cal.since_us=start;
+            cal.follow_on=false;
+            if(cal.in_follow()) printf("calibrate: %s, its own mode first\n",cal.run->follow_label().c_str());
+            else if(cal.run) printf("calibrate: %zu of %zu - %s\n",cal.run->index()+1,cal.run->count(),cal.run->mode().label.c_str());
+            if(panel->has_buzzer()) panel->beep(platform::PanelTone::Click);   // for a screen gone black
         }
+        // A mode on trial asks in the middle of the screen (below), menu shut.
         uint64_t drawn = 0, frame_deadline=start;
         bool was_browsing=false,was_gallery=false; int recording_listed=0;
         std::string recording_listed_file;
@@ -585,6 +703,34 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             }
             if(mode.pending && mode.deadline && now>=mode.deadline && controller.armed(now)) mode.deadline=now+1000000;
             if(mode.tick(now)) break;
+            // Calibrate Screen: armed, it stops (the picture is needed); a
+            // step not answered in time is a no; the result goes by itself.
+            // FOLLOW's step: the screen's clock moved once its own mode has
+            // held kFollowSettleMs, with a beep; still otherwise.
+            {
+                const bool follow=cal.in_follow() && cal.follow_ready(now);
+                if(follow!=cal.follow_on) {
+                    cal.follow_on=follow;
+                    receiver.screen->calibrate_follow(follow);
+                    if(follow && panel->has_buzzer()) panel->beep(platform::PanelTone::Click);
+                }
+            }
+            // Done and kept: Refresh Sync as calibration found it, now.
+            if(cal.phase==display::AscentCalibration::Phase::Result && cal.saved) {
+                cal.saved=false;
+                screen_profile=display::ScreenProfile::load(settings,screen);
+                receiver.screen->set_sync_mode(saved_sync(),screen_profile.follow_ok());
+            }
+            if(cal.phase==display::AscentCalibration::Phase::Run) {
+                if(arming || controller.armed(now)) cal.stop(mode,now);
+                else if(now-std::min(now,cal.since_us)>=uint64_t(cal.run->answer_ms())*1000) {
+                    printf("calibrate: no answer\n");
+                    cal.answer(false,mode,settings,now);
+                }
+                if(mode.restart) break;
+            } else if(cal.phase==display::AscentCalibration::Phase::Result && now-cal.since_us>=cal.kResultUs) {
+                cal.close();
+            }
             air::FcChunk chunk;
             while(radio_model.fc().take(chunk)) {
                 if(chunk.screen_reset) {
@@ -689,6 +835,31 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             auto& screen_control=model.backend.controls["screen_mode"];
             screen_control={}; screen_control.known=true; screen_control.enabled=true;
             screen_control.value=mode.current.id();
+            {
+                auto& cal_control=model.backend.controls["calibrate_screen"];
+                cal_control={}; cal_control.known=true; cal_control.action=true;
+                cal_control.enabled=!mode.pending && cal.phase==display::AscentCalibration::Phase::Off;
+                cal_control.text=screen_profile.calibrated()?"DONE":"NOT DONE";
+                cal_control.hint="ENTER: START";
+                if(screen.empty()) cal_control.reason="This screen sends no EDID ID: nothing found could be kept.";
+            }
+            {
+                const screen::SyncRow row=screen::sync_row(sync_facts());
+                auto& sync_control=model.backend.controls["refresh_sync"];
+                sync_control={}; sync_control.known=true; sync_control.enabled=cal.phase==display::AscentCalibration::Phase::Off;
+                sync_control.value=row.value;
+                sync_control.text=screen::refresh_sync_label(row.value);
+                sync_control.choices=row.choices;
+                sync_control.choice_help=row.helps;
+            }
+            if(cal.phase!=display::AscentCalibration::Phase::Off) {
+                model.prompt=cal_prompt(cal,now);
+            } else if(mode.pending) {
+                const int left=int((mode.deadline>now?mode.deadline-now:0)+999999)/1000000;
+                model.prompt={"KEEP THIS SCREEN MODE?",mode.current.label(),
+                    {"Nothing to do if the picture is wrong: it goes back by itself."},
+                    {{"ENTER","Keep"},{"BACK","Go back"}},std::to_string(left)+" s",""};
+            } else model.prompt={};
             if(mode.pending) {
                 screen_control.action=true;
                 screen_control.text="KEEP " + model.screen_mode;
@@ -842,6 +1013,39 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 format_card.control(model.backend,now);
             }
             input.poll(controller, now);
+            // The trial's question answered: Enter keeps the mode, Back goes
+            // back to the kept one now (the session starts again in it).
+            if(model.prompt_answered) {
+                model.prompt_answered=false;
+                using Phase=display::AscentCalibration::Phase;
+                const auto key=model.prompt_answer;
+                const bool enter=key==kestrel_ui::Key::Enter, back=key==kestrel_ui::Key::Back;
+                if(cal.phase==Phase::Intro) {
+                    if(enter && now-cal.since_us>=cal.kIntroGuardUs) {
+                        printf("calibrate: started\n");
+                        cal.start(mode,now);
+                    } else if(back) {
+                        cal.close();
+                        if(cal.menu_was_open) controller.open_menu();
+                    }
+                } else if(cal.phase==Phase::Run) {
+                    // FOLLOW's step: answered once it has run a while.
+                    if(enter || back) {if(!cal.in_follow() || cal.follow_on) cal.answer(enter,mode,settings,now);}
+                    else cal.stop(mode,now);
+                } else if(cal.phase==Phase::Result) {
+                    if(enter || back) {cal.close(); if(cal.menu_was_open) controller.open_menu();}
+                } else if(mode.pending && enter) {
+                    mode.keep();
+                    settings.set(display::setting::ascent_screen_height,mode.current.height);
+                    settings.set(display::setting::ascent_screen_hz,mode.current.hz);
+                    settings.flush();
+                    printf("menu: screen mode %s kept\n",mode.current.label().c_str());
+                } else if(mode.pending && back) {
+                    printf("menu: screen mode %s turned down\n",mode.current.label().c_str());
+                    mode.revert(); model.quit=true;
+                }
+                if(mode.restart) model.quit=true;   // a calibration step in another mode
+            }
             // A notice opens the menu with it - but not over the picture in
             // flight: armed, the last one waits, and shows once disarmed.
             auto notice = [&](const char* text) {
@@ -1104,11 +1308,20 @@ int main(int argc, char **argv) {
             display::AscentMode{settings.get(display::setting::ascent_screen_height),settings.get(display::setting::ascent_screen_hz)};
         if(!selected.valid()) selected={};
         display::ModeTrial mode(selected);
+        display::AscentCalibration cal;
         for(;;) {
             mode.restart=false;
-            const auto result=run_session(o,settings,mode);
+            const auto result=run_session(o,settings,mode,cal);
             const int status=result==display::SessionResult::Stopped?0:1;
             if(interrupted)return status;
+            // Calibrate Screen's mode could not be set: a no, and on.
+            if(cal.phase==display::AscentCalibration::Phase::Run && result==display::SessionResult::DisplayFailed &&
+               mode.current!=cal.back_to) {
+                fprintf(stderr,"calibrate: %s could not be set\n",mode.current.label().c_str());
+                cal.answer(false,mode,settings,kestrel_ui::monotonic_us());
+                mode.restart=true;
+                continue;
+            }
             if(mode.recover(result))
                 fprintf(stderr,"screen: recovering display at %s\n",mode.current.label().c_str());
             if(!mode.restart)return status;

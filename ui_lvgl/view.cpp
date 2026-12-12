@@ -176,6 +176,10 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     fps_object_=lv_obj_create(screen_);lv_obj_remove_style_all(fps_object_);
     lv_obj_remove_flag(fps_object_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(fps_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    prompt_object_=lv_obj_create(screen_);lv_obj_remove_style_all(prompt_object_);
+    lv_obj_set_size(prompt_object_,w,h);lv_obj_remove_flag(prompt_object_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(prompt_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    lv_obj_add_flag(prompt_object_,LV_OBJ_FLAG_HIDDEN);
     capture_screen_=lv_obj_create(nullptr);lv_obj_remove_style_all(capture_screen_);
     menu_capture_=lv_obj_create(capture_screen_);lv_obj_remove_style_all(menu_capture_);
     lv_obj_remove_flag(menu_capture_,LV_OBJ_FLAG_SCROLLABLE);
@@ -381,6 +385,7 @@ void View::draw_event(lv_event_t* e) {
         const float x=(self->width_-self->text_.canvas_advance(self->clock_text_,size))/2;
         self->text_.canvas(layer,self->clock_text_,x,36.0f*u,size,false,hud_theme_at(self->model_.theme).text,.9f);
     }
+    else if (target == self->prompt_object_) self->draw_prompt(layer);
     else if(target==self->bf_object_ && self->bf_visible_) self->bf_atlas_.draw(layer,self->bf_grid_,self->width_,self->height_,color(hud_theme_at(self->model_.theme).text));
     else if(target==self->gallery_) self->draw_gallery(layer);
     else if(target==self->tricks_obj_) self->draw_tricks(layer);
@@ -552,6 +557,17 @@ void View::draw_channel(lv_layer_t* layer) {
     label("LEFT / RIGHT  Select     UP  Quietest     DOWN  Current     OK  Apply     BACK  Close",pad,height_-46*u,20,theme.text);
     label(!scan.fresh?"Scan stale; waiting for radio":model_.feedback,pad,height_-17*u,18,theme.quiet);
 }
+void View::draw_prompt(lv_layer_t* layer) {
+    const float u = unit();
+    auto measure = [&](const std::string& s, float size) { return text_.canvas_advance(s, size); };
+    for (const PromptOp& o : prompt_layout(prompt_shown_, width_ / 2.0f, height_ / 2.0f, u, width_ * 0.92f, height_ * 0.94f,
+                                           hud_theme_at(model_.theme), measure)) {
+        if (!o.text) { rect(layer, int(o.x), int(o.y), std::max(1, int(o.w)), std::max(1, int(o.h)), o.rgb, o.alpha); continue; }
+        if (o.align == 1) text_.canvas(layer, o.s, o.x - text_.canvas_advance(o.s, o.size) / 2, o.y, o.size, false, o.rgb, o.alpha);
+        else text_.canvas(layer, o.s, o.x, o.y, o.size, o.align == 2, o.rgb, o.alpha);
+    }
+}
+
 void View::draw_status(lv_layer_t* layer) {
     // Where the artwork used to bake "Ready": the idle word ("HD Ready"), same
     // font, size and place, or the pairing window's headline and the line
@@ -948,6 +964,13 @@ void View::update(uint64_t now) {
     if(rate!=fps_text_ || old_theme_!=model_.theme) {fps_text_=rate;lv_obj_invalidate(fps_object_);}
     auto clock=replay?(model_.hud_visible() && model_.clock?model_.backend.playback_clock:std::string()):model_.clock_text(std::time(nullptr),now);
     auto hud_data = controller_.hud_data(now);
+    if (model_.prompt != prompt_shown_ || (!prompt_shown_.empty() && prompt_theme_ != model_.theme)) {
+        prompt_shown_ = model_.prompt; prompt_theme_ = model_.theme;
+        hidden(prompt_object_, prompt_shown_.empty());
+        // Over everything, the HUD's objects included (made again as its layout changes).
+        if (!prompt_shown_.empty()) lv_obj_move_foreground(prompt_object_);
+        lv_obj_invalidate(prompt_object_);
+    }
     if(clock!=clock_text_ || old_theme_!=model_.theme) {
         clock_text_=clock; lv_obj_invalidate(clock_);
     }

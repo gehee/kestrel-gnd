@@ -6,6 +6,10 @@
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/channel_controls.hpp"
+#include "display/sync_verified.hpp"
+#include "display/mode_key.h"
+#include "display/screen_profile.hpp"
+#include "base/camera_lead.hpp"
 
 #include <algorithm>
 #include <cstdarg>
@@ -41,18 +45,45 @@ kestrel_ui::RadioCaps OSD::radio_caps() const {
 // thread while drawing, unlocked, as the keys' thread cleared it.
 const std::vector<OSD::ScreenModeOpt>& OSD::screen_modes() { return screen_modes_; }
 
+namespace {
+std::string text(const char* f, ...) __attribute__((format(printf, 1, 2)));
+}  // namespace
+
+std::string OSD::ScreenModeOpt::key() const {
+    char k[40];
+    kms_format_mode_key(k, sizeof(k), (unsigned)w, (unsigned)h, (unsigned)hz, fast ? 2 : unlisted ? 1 : 0, fast_base);
+    return k;
+}
+
 void OSD::refill_screen_modes() {
     if (!dev || !dev->has_output()) return;      // no connector yet: asked again next frame
     screen_modes_stale_ = false;
     screen_modes_.clear();
+    // Only what this screen was seen to show (sync_verified.hpp): a mode it
+    // lists unless calibration saw it black, any other only once calibration
+    // saw it - a screen with no EDID ID keeps no answers, so only its list.
+    const display::ScreenProfile prof = profile();
+    auto verified = [&](const ScreenModeOpt& o) { return prof.usable(o.key()); };
     for (const display::Mode& m : dev->modes()) {
         const ScreenModeOpt o{m.w, m.h, m.hz};
+        if (!verified(o)) continue;
         if (std::none_of(screen_modes_.begin(), screen_modes_.end(), [&](const ScreenModeOpt& x) {
                 return x.w == o.w && x.h == o.h && x.hz == o.hz; }))
             screen_modes_.push_back(o);
     }
+    // And the standard timings it does not list, at its sizes: Caddx's stock
+    // app drives them whatever the EDID says, and many screens show them
+    // (1080p100 on glasses that list only 60 and 120). Listed once Calibrate
+    // Screen saw them, and then picked on trial.
+    for (const display::Mode& m : dev->unlisted_modes()) {
+        const ScreenModeOpt o{m.w, m.h, m.hz, true, m.fast, m.scan_ms, m.fast_base};
+        if (verified(o)) screen_modes_.push_back(o);
+    }
     std::sort(screen_modes_.begin(), screen_modes_.end(), [](const ScreenModeOpt& a, const ScreenModeOpt& b) {
-        return a.w * a.h != b.w * b.h ? a.w * a.h > b.w * b.h : a.hz > b.hz; });
+        if (a.w * a.h != b.w * b.h) return a.w * a.h > b.w * b.h;
+        if (a.hz != b.hz) return a.hz > b.hz;
+        if (a.fast != b.fast) return a.fast < b.fast;   // each rate, then its FAST ones
+        return a.scan_ms < b.scan_ms; });
 }
 
 // screen_mode as a menu index: 0 when unset (Auto). A mode the screen does not
@@ -60,13 +91,21 @@ void OSD::refill_screen_modes() {
 // display was actually given, which is what kestrel fell back to.
 int OSD::screen_mode_saved() {
     const std::vector<ScreenModeOpt>& modes = screen_modes();
-    unsigned w, h, hz;
     const std::string s = screen_confirm_
         ? (screen_confirm_mode_ == "auto" ? std::string() : screen_confirm_mode_)
         : settings_.get(display::setting::screen_mode(screen_id_));
-    if (sscanf(s.c_str(), "%ux%u@%u", &w, &h, &hz) != 3) return 0;
+    struct kms_mode_key mk;
+    if (!kms_parse_mode_key(s.c_str(), &mk)) return 0;
+    const unsigned w = mk.w, h = mk.h, hz = mk.hz;
+    // "@120F" FAST ("@100F120" from the listed 120), "@120!" the standard
+    // timing - beside a listed "@120" where the screen's own 120 Hz is a
+    // little off it.
     for (size_t i = 0; i < modes.size(); i++)
-        if (modes[i].w == (int)w && modes[i].h == (int)h && modes[i].hz == (int)hz) return (int)i + 1;
+        if (modes[i].key() == s) return (int)i + 1;
+    // Saved as unlisted where it is now listed (another screen, a new EDID): the listed one.
+    for (size_t i = 0; i < modes.size(); i++)
+        if (modes[i].w == (int)w && modes[i].h == (int)h && modes[i].hz == (int)hz && !modes[i].unlisted)
+            return (int)i + 1;
     if (dev && dev->has_output())
         for (size_t i = 0; i < modes.size(); i++)
             if (modes[i].w == dev->mode().w && modes[i].h == dev->mode().h &&
@@ -83,7 +122,7 @@ void OSD::begin_screen_mode_confirm(const std::string& mode) {
     // that a black screen is not a long wait.
     screen_confirm_deadline_ms_ = (uint64_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count()) + 15000;
-    menu_open_at_start = true;
+    // It asks in a panel (hud/osd_prompt.cpp), the menu shut.
     render_requested = true;
     hud_wake_.poke();
     pthread_mutex_unlock(&osd_mutex);
@@ -105,7 +144,11 @@ std::string OSD::screen_mode_label(int idx) {
     const std::vector<ScreenModeOpt>& modes = screen_modes();
     if (idx <= 0 || idx > (int)modes.size()) return "Auto";
     char b[32];
-    snprintf(b, sizeof(b), "%dx%d @ %d Hz", modes[idx - 1].w, modes[idx - 1].h, modes[idx - 1].hz);
+    // Not listed (*, the help says so): how long the picture takes to draw, "(3.9 ms)".
+    char scan[16] = "";
+    if (modes[idx - 1].unlisted && modes[idx - 1].scan_ms > 0) snprintf(scan, sizeof(scan), " (%.1f ms)", modes[idx - 1].scan_ms);
+    snprintf(b, sizeof(b), "%dx%d @ %d Hz%s%s", modes[idx - 1].w, modes[idx - 1].h, modes[idx - 1].hz, scan,
+             modes[idx - 1].unlisted ? "*" : "");
     return b;
 }
 
@@ -158,7 +201,8 @@ kestrel_ui::DisplayCaps OSD::disp_caps() const {
     kestrel_ui::DisplayCaps caps;
     caps.no_signal = true;
     caps.refresh_sync = platform::caps().phase_lock;
-    caps.sync_margin = refresh_sync().mode != 0;   // with it OFF the margin does nothing
+    caps.sync_margin = refresh_sync().mode != 0;
+    caps.calibrate_screen = true;   // with it OFF the margin does nothing
     return caps;
 }
 
@@ -210,7 +254,6 @@ void OSD::ui_blade_rect(int side, int W, int H, float fh, float& x, float& y, fl
 
 namespace {
 using Choices = std::vector<kestrel_ui::ReceiverChoice>;
-std::string text(const char* f, ...) __attribute__((format(printf, 1, 2)));
 std::string text(const char* f, ...) {
     char b[256];
     va_list ap;
@@ -221,49 +264,71 @@ std::string text(const char* f, ...) {
 }
 }  // namespace
 
-// DISPLAY > Refresh Sync's help for value `mode`: with the screen's refresh
-// and the camera's rate known (the display lock's, measured), what it does to
-// this screen in this video mode and, the one running, whether it holds now.
-std::string OSD::refresh_sync_help(int mode) {
-    const display::RefreshSync rs = refresh_sync();
-    const float hz = rs.mode_hz, fps = rs.camera_fps;
-    if (hz > 0 && fps > 0) {
-        std::string now;
-        if (mode == rs.mode && mode) {
-            if (rs.holding) now = " Holding now.";
-            else if (rs.why) now = text(" Now: %s.", rs.why);
-        }
-        switch (mode) {
-        case 1: {
-            const float k = std::round(hz / fps);
-            if (k >= 1 && std::fabs(hz - k * fps) <= 0.01f * hz)
-                return text("Holds this screen's %.2f Hz just after each picture, %.0f refresh%s a\n"
-                            "camera frame (%.2f fps). Off if the screen blanks.%s", hz, k, k > 1 ? "es" : "", fps, now.c_str());
-            return text("Cannot hold here: %.2f Hz is not a whole multiple of the camera's\n"
-                        "%.2f fps. Screen Mode Auto picks one that is, or use FOLLOW.", hz, fps);
-        }
-        case 2: {
-            if (fps > hz / 0.995f)
-                return text("Cannot hold this screen: the camera (%.2f fps) is more than 0.5%% faster\n"
-                            "than its %.2f Hz. Pick a faster screen mode.", fps, hz);
-            const float k = std::max(1.0f, std::floor(hz / fps + 1e-6f));
-            const std::string per = k > 1 ? text("%.0f refreshes a camera frame", k) : "a refresh a camera frame";
-            return text("Moves this screen from %.2f Hz to %.2f Hz in this video mode, %s.\n"
-                        "Only for screens that take any frame length.%s", hz, k * fps, per.c_str(), now.c_str());
-        }
-        default:
-            return text("The screen refreshes on its own timing: %.2f Hz, the camera %.2f fps.\n"
-                        "NUDGE or FOLLOW hold it in step with the pictures.", hz, fps);
-        }
+// What DISPLAY > Refresh Sync's row is made from (screen/refresh_sync_menu.hpp,
+// the same on the AR9311s): this screen's modes at its size now, its
+// calibration, the air unit, and what the display lock runs.
+screen::SyncFacts OSD::sync_facts() {
+    screen::SyncFacts f;
+    const display::ScreenProfile prof = profile();
+    f.bits = prof.sync;
+    f.calibrated = prof.calibrated();
+    f.lead_capable = g_camera_lead_mfps.load(std::memory_order_relaxed) != 0;
+    f.camera_fps = (float)g_camera_fps.load(std::memory_order_relaxed);
+    f.now = refresh_sync();
+    const int h = dev && dev->has_output() ? dev->mode().h : 0;
+    const std::vector<ScreenModeOpt>& modes = screen_modes();
+    for (size_t i = 0; i < modes.size(); i++) {
+        const ScreenModeOpt& o = modes[i];
+        if (o.h != h) continue;
+        f.modes.push_back({screen_mode_label((int)i + 1), o.hz, !o.unlisted, prof.native(o.key()), o.fast});
     }
-    switch (mode) {
-    case 1:  return "Nudges the refresh a line at a time to just after each picture: for screens that\n"
-                    "blank when the timing changes. Needs a refresh in step with the camera.";
-    case 2:  return "The screen follows the camera, each frame as long as the camera's: for screens that\n"
-                    "show their refresh change (118, 100 Hz...) without blanking. Lowest latency.";
-    default: return "The screen refreshes on its own timing. NUDGE or FOLLOW hold it in step with\n"
-                    "the pictures - FOLLOW only for a screen that takes any frame length.";
+    const int saved = screen_id_.empty() ? f.now.mode
+                      : display::sync_verified::menu_value(settings_.get(display::setting::display_lock(screen_id_)));
+    f.shown = sync_confirm_ ? f.now.mode : saved;
+    return f;
+}
+
+bool OSD::ui_row_selected(const char* id) {
+    if (!ui_.menu_open || ui_.stage != kestrel_ui::MenuStage::Browse) return false;
+    const std::vector<kestrel_ui::MenuRow> rows = ui_.rows(kestrel_ui::monotonic_us());
+    return ui_.selected >= 0 && ui_.selected < (int)rows.size() && rows[ui_.selected].id == id;
+}
+
+display::ScreenProfile OSD::profile() { return display::ScreenProfile::load(settings_, screen_id_); }
+bool OSD::cal_offered(int fps) { return profile().was_offered(fps); }
+void OSD::cal_mark_offered(int fps) {
+    display::ScreenProfile p = profile();
+    p.offered |= display::ScreenProfile::offered_bit(fps);
+    p.save(settings_);
+}
+
+// The offer to calibrate, made by itself (frame_timers, under osd_mutex): a
+// screen with an EDID ID never calibrated (ScreenProfile::calibrated), the
+// pictures coming for 5 s - required, whatever its listed modes: calibration
+// is what finds the refresh LEAD needs (docs/screen-calibration.md). Its
+// intro in the middle of the screen: Enter runs it, Back or kCalOfferMs
+// leave everything as it was - offered again at the next run, until it is
+// done. Once a run. Not armed, not over the open menu or the gallery.
+void OSD::startup_cal_offer(int arm) {
+    const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int fps = g_camera_fps.load(std::memory_order_relaxed);
+    const bool live = reveal_.state() == VideoState::Live;
+    if (!live || fps <= 0) {
+        cal_offer_video_ms_ = 0;
+        return;
     }
+    if (!cal_offer_video_ms_) cal_offer_video_ms_ = now;
+    if (cal_offer_fps_checked_ || now < cal_offer_video_ms_ + 5000) return;
+    if (arm == 1 || menu_open || gallery_.active() || screen_confirm_ || sync_confirm_ || cal_intro_ || cal_run_ ||
+        !cal_result_.empty())
+        return;
+    cal_offer_fps_checked_ = fps;   // once a run
+    if (screen_id_.empty()) return;
+    if (profile().calibrated()) return;
+    cal_mark_offered(fps);
+    printf("menu: new screen %s - calibration offered\n", screen_id_.c_str());
+    open_cal_intro("New screen", now + kCalOfferMs);
 }
 
 void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
@@ -336,30 +401,45 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         const std::vector<ScreenModeOpt>& modes = screen_modes();
         const std::string showing = dev && dev->has_output()
             ? text("%dx%d @ %d Hz", dev->mode().w, dev->mode().h, (int)dev->mode().hz) : std::string("--");
-        const std::string help = "Showing " + showing + ". Auto: the fastest 1080p above 60 Hz, else 720p above\n"
-                                 "60 Hz, else 1080p60, else 720p60; then in step with the camera. OK tries it: "
-                                 "the app restarts, then asks whether to keep it.";
+        std::string help = "Showing " + showing + ". Auto picks the mode in step with the camera.";
+        // The camera's rate on no listed mode, but on an unlisted one: say so -
+        // the smooth way on screens that take no Refresh Sync (with LEAD on it).
+        const int fps = g_camera_fps.load(std::memory_order_relaxed);
+        if (dev && dev->has_output() && fps > 0 && (int)dev->mode().hz != fps) {
+            bool listed = false;
+            for (const ScreenModeOpt& o : modes)
+                if (!o.unlisted && o.hz == fps && o.h == dev->mode().h) listed = true;
+            for (const ScreenModeOpt& o : modes)
+                if (!listed && o.unlisted && !o.fast && o.hz == fps && o.h == dev->mode().h) {
+                    help = text("Showing %s. The camera runs %d fps: %dx%d @ %d Hz* may show it smoothly.",
+                                showing.c_str(), fps, o.w, o.h, o.hz);
+                    break;
+                }
+        }
         if (modes.empty()) reading("screen_mode", "--", help);
         else {
             Choices c{{0, "Auto"}};
             for (size_t i = 0; i < modes.size(); i++) c.push_back({(int)i + 1, screen_mode_label((int)i + 1)});
             ReceiverControl& sm = setting("screen_mode", screen_mode_saved(), c, false);
             sm.help = help;
-            if (screen_confirm_) {
-                sm.help.clear();
-                sm.warning = text("Keep this mode? Enter keeps it, Back goes back - by itself in %d s.",
-                                  screen_confirm_left_s());
-            }
+            // A timing the screen does not list says so while it is picked.
+            sm.choice_help.assign(c.size(), "");
+            for (size_t i = 0; i < modes.size(); i++)
+                if (modes[i].fast)
+                    sm.choice_help[i + 1] = "*FAST: drawn in that many ms at a faster listed mode's speed. OK tries it.";
+                else if (modes[i].unlisted)
+                    sm.choice_help[i + 1] = "*: a standard timing this screen does not list. OK tries it.";
         }
     }
     {
         const display::RefreshSync rs = refresh_sync();
-        ReceiverControl& sync = setting("refresh_sync", rs.mode,
-            {{0, refresh_sync_label(0)}, {1, refresh_sync_label(1)}, {2, refresh_sync_label(2)}}, true);
-        for (int m = 0; m < 3; m++) sync.choice_help.push_back(refresh_sync_help(m));
-        if (sync_confirm_)
-            sync.warning = text("Keep it? Enter keeps it - back to %s in %d s.",
-                                refresh_sync_label(sync_confirm_prev_), sync_confirm_left_s());
+        // Applied on OK, not as it is stepped: from OFF to LEAD would put the
+        // screen through NUDGE and FOLLOW on the way, and a screen that blanks
+        // on a frame-length change (XR glasses, the AW3225QF) went dark while
+        // the pilot was still stepping. Only what this screen was seen to take
+        // (screen/refresh_sync_menu.hpp).
+        const screen::SyncRow row = screen::sync_row(sync_facts());
+        setting("refresh_sync", row.value, row.choices, false).choice_help = row.helps;
         Choices margins;
         for (int ms = 0; ms <= 4; ms++) margins.push_back({ms, text("%d MS", ms)});
         setting("sync_margin", rs.margin_us / 1000, margins, true).help =
@@ -401,6 +481,13 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         w.help = wifi_ap_describe();
         w.warning = "Warning: Before enabling, plug an external antenna to the wifi uFL connector.";
     } else reading("wifi", "N/A");
+    {
+        ReceiverControl& cal = action("calibrate_screen", "ENTER: START", "");
+        if (!cal_summary_.empty())
+            cal.warning = cal_summary_;
+        else if (screen_id_.empty())
+            cal.warning = "This screen sends no EDID ID, so nothing found could be kept for it.";
+    }
 
     // SERIAL: counted here from the telemetry stream the air unit relays,
     // rated while its tab is open (serial_rate_, serial_bps_).
@@ -467,7 +554,8 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         std::string v = "auto";
         if (value > 0 && value <= (int)screen_modes().size()) {
             const ScreenModeOpt& o = screen_modes()[value - 1];
-            v = text("%dx%d@%d", o.w, o.h, o.hz);
+            // "!": its standard timing, which the screen does not list.
+            v = o.key();
         }
         settings_.set(display::setting::screen_mode_try, (screen_id_.empty() ? std::string("-") : screen_id_) + " " + v);
         printf("menu: screen mode %s on trial - restarting to apply it\n", v.c_str());
@@ -475,19 +563,40 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         return true;
     }
     if (id == "refresh_sync") {
-        // The screen's own, like its mode. NUDGE and FOLLOW go on trial
+        // The screen's own, like its mode. FOLLOW picked by hand goes on trial
         // (sync_confirm_): live at once, kept on Enter, the kept value back
-        // after 10 s without it. OFF, or the kept value itself, is kept at once.
+        // after 10 s without it. OFF, the kept value itself, LEAD - which
+        // changes nothing of the screen's timing, so no screen blanks on it -
+        // or AUTO is kept at once.
         const int was = refresh_sync().mode;
+        // Only what the screen was seen to take (the row lists nothing else).
+        const screen::SyncFacts facts = sync_facts();
+        if (!screen::sync_takes(value, facts)) {
+            printf("menu: refresh sync %s not taken - not seen on this screen\n", refresh_sync_label(value));
+            return true;
+        }
         if (!sync_confirm_) sync_confirm_prev_ = was;
+        // AUTO runs FOLLOW where calibration saw it, else LEAD.
+        const int run = screen::sync_run(value, facts);
         if (dev) {
-            dev->set_sync_mode(value);
+            dev->set_sync_mode(run);
             dev->refollow();
         }
-        if (value == 0 || value == sync_confirm_prev_) {
+        // OFF, LEAD and AUTO (which picks only what this screen was seen to
+        // take) are kept at once; FOLLOW by hand goes on trial.
+        if (value == 0 || value == 3 || value == 4 || value == sync_confirm_prev_) {
             settings_.set(display::setting::display_lock(screen_id_), value);
             sync_confirm_ = false;
             printf("menu: refresh sync %s\n", refresh_sync_label(value));
+            // LEAD (by hand or AUTO's) with nothing in step with the camera:
+            // offer to calibrate the screen, once a screen.
+            const float fps = (float)g_camera_fps.load(std::memory_order_relaxed);
+            if ((run == 3) && !screen_id_.empty() && screen::needs_calibration(facts.modes, fps, facts.calibrated) &&
+                !cal_offered((int)fps)) {
+                cal_mark_offered((int)fps);
+                printf("menu: no screen mode in step with the camera's %.0f fps - calibration offered\n", fps);
+                open_cal_intro(text("Nothing in step with %.0f fps", fps), 0);
+            }
         } else {
             sync_confirm_ = true;
             sync_confirm_deadline_ms_ = (uint64_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -525,5 +634,6 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         return true;
     }
     if (id == "wifi") { wifi_ap_set(value != 0); return true; }   // for this session only
+    if (id == "calibrate_screen") { open_cal_intro("", 0); return true; }
     return false;
 }

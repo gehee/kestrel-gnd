@@ -52,47 +52,17 @@ void OSD::handle_key(kestrel_ui::Key k) {
 
     pthread_mutex_lock(&osd_mutex);
     sync_radio();   // the menu acts on the radio as it is now
+    // Calibrate Screen running: every key is its (hud/osd_calibrate.cpp).
+    if (calibration_key(key)) {
+        pthread_mutex_unlock(&osd_mutex);
+        return;
+    }
 
-    // Refresh Sync on trial: Enter, anywhere in the menu, keeps it. Not in the
-    // gallery: there Enter plays a recording, and the trial runs out as it would.
-    if (sync_confirm_ && !gallery_.active() && (key == 13 || key == '\n')) {
-        sync_confirm_ = false;
-        settings_.set(display::setting::display_lock(screen_id_), refresh_sync().mode);
-        printf("menu: refresh sync %s kept for %s\n", refresh_sync_label(refresh_sync().mode),
-               screen_id_.empty() ? "this screen" : screen_id_.c_str());
+    // A panel in the middle of the screen (hud/osd_prompt.cpp) asking:
+    // every key is its.
+    if (prompt_key(key)) {
         render_requested = true;
         hud_wake_.poke();
-        pthread_mutex_unlock(&osd_mutex);
-        return;
-    }
-    // A screen mode on trial: Enter, anywhere in the menu, keeps it (not in the gallery).
-    if (screen_confirm_ && !gallery_.active() && (key == 13 || key == '\n')) {
-        screen_confirm_ = false;
-        settings_.set(display::setting::screen_mode(screen_id_),
-            screen_confirm_mode_ == "auto" ? std::string() : screen_confirm_mode_);
-        printf("menu: screen mode %s kept for %s\n", screen_confirm_mode_.c_str(),
-               screen_id_.empty() ? "this screen" : screen_id_.c_str());
-        menu_open = false;
-        render_requested = true;
-        hud_wake_.poke();
-        pthread_mutex_unlock(&osd_mutex);
-        return;
-    }
-    // Back turns it down at once: the previous mode, as when the 10 s run out
-    // (osd_frame.cpp).
-    if (screen_confirm_ && menu_open && (key == kKeyBack || key == 27)) {
-        screen_confirm_ = false;
-        printf("menu: screen mode %s turned down - restarting in the previous one\n",
-               screen_confirm_mode_.c_str());
-        kestrel_request_restart();
-        pthread_mutex_unlock(&osd_mutex);
-        return;
-    }
-    // ...and until then the menu stays on its question, DISPLAY > Screen Mode
-    // (osd_frame.cpp opens it there): every other key does nothing - no
-    // closing, no other row, tab or value - so "Keep this mode?" stays on
-    // screen.
-    if (screen_confirm_ && menu_open) {
         pthread_mutex_unlock(&osd_mutex);
         return;
     }

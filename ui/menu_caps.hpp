@@ -31,6 +31,7 @@ struct DisplayCaps {
     bool no_signal = false;      // No Signal: the idle screen or the last picture
     bool refresh_sync = false;   // Refresh Sync: the display controller's frame length can be set
     bool sync_margin = false;    // Sync Margin: with Refresh Sync on
+    bool calibrate_screen = false;   // Calibrate Screen: the HDMI screen's timings, asked over it
 };
 
 // What a receiver's SYSTEM tab says besides the rows every one has.

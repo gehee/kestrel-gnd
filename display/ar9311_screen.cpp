@@ -4,6 +4,9 @@
 #include "display/ar9311_screen.hpp"
 #include "display/ascent_kms_mode.hpp"
 #include "display/clock_lock.hpp"
+#include "display/lead_runner.hpp"
+#include "display/sync_verified.hpp"
+#include "base/frame_mode.hpp"
 #include "base/ltrace.hpp"
 #include "base/scheduling_helper.hpp"
 #include <array>
@@ -263,7 +266,7 @@ class Ar9311Screen final : public PlaneScreen {
     std::array<base::DamageRows, 3> ui_damage_;
     unsigned ui_x_ = 0, ui_y_ = 0, ui_w_ = 0, ui_h_ = 0;   // place_ui(); 0 x 0: the whole screen
     bool first_overlay_ = true;
-    std::vector<AscentMode> supported_modes_;
+    std::vector<AscentMode> supported_modes_, drivable_modes_, listed_modes_;
     Properties connector_, crtc_, primary_, overlay_;
     uint32_t mode_ = 0;
     bool active_ = false;
@@ -317,6 +320,192 @@ class Ar9311Screen final : public PlaneScreen {
                                        : "pictures clear of the deadline - newest first again");
     }
     std::vector<uint64_t> ready_us_;  // under mutex_
+    // DISPLAY > Refresh Sync (display/sync_verified.hpp), as on the VRX Pro:
+    // FOLLOW is the trim below - the screen follows the camera by its clock -
+    // and runs only where calibration saw the screen take it (follow_ok_);
+    // LEAD the camera follows the screen (display/lead_runner.hpp); OFF
+    // neither. Out of FOLLOW the trim is never moved: held where it is (at
+    // start: none, where FOLLOW will not run). AUTO runs FOLLOW where it was
+    // seen, and LEAD where the trim cannot reach the camera's rate (pinned at
+    // its limit: a camera more than ~0.25% off the screen's refresh) and LEAD
+    // can hold; elsewhere LEAD. Decided once a second (sync_decide), LEAD fed
+    // at every vblank.
+    std::atomic<int> sync_mode_{display::sync_verified::kAuto};
+    std::atomic<bool> follow_ok_{false};
+    std::atomic<int> sync_run_{display::sync_verified::kOff};
+    // Calibrate Screen's FOLLOW step: the trim moved as FOLLOW moves it -
+    // at its slew, a ramp over each second - up and down around where it
+    // was, with no camera needed (calibrate_follow).
+    std::atomic<bool> follow_test_{false};
+    bool follow_testing_ = false;
+    double follow_test_center_ = 0, slew_ppm_per_s_ = 4.0;
+    uint64_t follow_test_start_us_ = 0, follow_test_next_us_ = 0;
+    // On the display's thread at each vblank: true while the test runs (the
+    // lock and LEAD left out).
+    bool follow_test_tick(uint64_t now) {
+        const bool on = follow_test_.load(std::memory_order_relaxed);
+        if (!clock_lock_on_) return on;
+        if (on && !follow_testing_) {
+            follow_testing_ = true;
+            follow_test_center_ = ramp_now(now);
+            follow_test_start_us_ = now;
+            follow_test_next_us_ = 0;
+            printf("screen lock: calibration - FOLLOW's moves made up, %.0f ppm/s around %+.1f ppm\n", slew_ppm_per_s_,
+                   follow_test_center_);
+        }
+        if (!on && follow_testing_) {
+            follow_testing_ = false;
+            ramp_trim(follow_test_center_, now);   // back where it was, at the slew
+            printf("screen lock: calibration - FOLLOW's moves over\n");
+        }
+        if (on && now >= follow_test_next_us_) {
+            follow_test_next_us_ = now + 1000000;
+            // A triangle of 5 s up, 10 s down, 5 s up: +-5 s of slew.
+            const double t = std::fmod(double(now - follow_test_start_us_) / 1e6 + 1.0, 20.0);
+            const double tri = t < 5 ? t : t < 15 ? 10 - t : t - 20;
+            ramp_trim(follow_test_center_ + slew_ppm_per_s_ * tri, now);
+        }
+        write_trim(ramp_now(now));
+        return on;
+    }
+    bool auto_lead_ = false;          // AUTO went to LEAD (until the camera or the mode changes)
+    int auto_lead_fps_ = 0;
+    std::atomic<uint64_t> sync_next_us_{0};   // set_sync_mode clears it from the menu's thread
+    display::LeadRunner lead_{double(kLeadUs), "screen lock"};
+    std::vector<display::LeadRunner::Arrival> lead_in_;   // under mutex_
+    std::atomic<bool> sync_holding_{false};
+    std::atomic<const char*> sync_why_{nullptr};
+    std::atomic<float> sync_camera_fps_{0}, sync_mode_hz_{0};
+    std::atomic<bool> trim_in_step_{false};   // FOLLOW: the trim holds the pictures (1:1 or 2:1)
+    std::atomic<const char*> trim_why_{"waiting for the camera's pictures"};
+    // The camera's frame, us: its mode's named rate (LEAD's in-step check
+    // allows 1%; a 100 fps camera running 100.27 is in step with 100 Hz).
+    static double camera_frame_us() {
+        const int fps = g_camera_fps.load(std::memory_order_relaxed);
+        return fps > 0 ? 1e6 / fps : 0;
+    }
+    bool trim_pinned() const {
+        return clock_lock_on_ && clock_lock_.estimated() &&
+               std::fabs(clock_lock_.base_ppm()) >= display::ClockLock::Config{}.max_trim_ppm * 0.98;
+    }
+    void sync_decide(uint64_t now) {
+        if (now < sync_next_us_) return;
+        sync_next_us_ = now + 1000000;
+        namespace sv = display::sync_verified;
+        const int mode = sync_mode_.load(std::memory_order_relaxed);
+        const bool follow_ok = follow_ok_.load(std::memory_order_relaxed);
+        const double Pc = camera_frame_us();
+        const int fps = g_camera_fps.load(std::memory_order_relaxed);
+        const char *lead_why = nullptr;
+        const bool lead_ok = display::LeadRunner::usable(refresh_us_, Pc, &lead_why);
+        if (mode != sv::kAuto || fps != auto_lead_fps_ || !lead_ok || !follow_ok) auto_lead_ = false;
+        if (mode == sv::kAuto && follow_ok && !auto_lead_ && lead_ok && trim_pinned()) {
+            auto_lead_ = true;
+            auto_lead_fps_ = fps;
+            printf("screen lock: AUTO - the camera is beyond the screen clock's reach (%+.0f ppm): LEAD\n",
+                   clock_lock_.base_ppm());
+        }
+        const int run = mode == sv::kLead ? sv::kLead
+                      : mode == sv::kFollow ? (follow_ok ? sv::kFollow : sv::kOff)
+                      : mode == sv::kAuto ? (follow_ok && !auto_lead_ ? sv::kFollow : sv::kLead)
+                      : sv::kOff;
+        const int was = sync_run_.exchange(run, std::memory_order_relaxed);
+        if (was == sv::kLead && run != sv::kLead) {
+            lead_.stop();
+            if (run == sv::kFollow) clock_lock_.reset();   // the camera back at its own rate: the trim finds it again
+            std::lock_guard<std::mutex> lock(mutex_);
+            lead_in_.clear();
+        }
+        if (was != run) printf("screen lock: Refresh Sync %s\n", run == sv::kLead ? "LEAD" : run == sv::kFollow ? "FOLLOW (the screen's clock)" : "OFF");
+        sync_camera_fps_.store(Pc > 0 ? float(1e6 / Pc) : 0.0f, std::memory_order_relaxed);
+        sync_mode_hz_.store(refresh_us_ > 0 ? float(1e6 / refresh_us_) : 0.0f, std::memory_order_relaxed);
+        if (run == sv::kLead && !lead_ok) {
+            if (lead_.running()) lead_.stop();
+            sync_holding_ = false;
+            sync_why_ = lead_why;
+        } else if (run == sv::kFollow) {
+            const bool in = trim_in_step_.load(std::memory_order_relaxed) && clock_lock_on_ && !trim_pinned();
+            sync_holding_ = in;
+            sync_why_ = !clock_lock_on_ ? "this firmware cannot trim the screen's clock"
+                      : trim_pinned() ? "the camera's rate is beyond the screen clock's reach"
+                      : in ? nullptr : trim_why_.load(std::memory_order_relaxed);
+        } else if (run == sv::kOff) {
+            sync_holding_ = false;
+            sync_why_ = mode == sv::kFollow ? "FOLLOW not seen on this screen: Calibrate Screen" : "off";
+        }
+    }
+    // LEAD's refresh: measured over a long span, the trim held meanwhile
+    // (constant), so it is right to a few ppm - refresh_us_ is a running
+    // estimate, a fraction of a us off at any moment and hundreds of ppm off
+    // while it settles, and LeadLock cannot take that as the clocks' rate.
+    // Counted from LEAD's start; 0 until 5 s of it.
+    uint64_t lead_base_vb_ = 0, lead_prev_vb_ = 0, lead_frames_ = 0;
+    double lead_refresh_us() const {
+        return lead_frames_ >= 300 ? double(lead_prev_vb_ - lead_base_vb_) / double(lead_frames_) : 0;
+    }
+    void lead_count(uint64_t vblank_us) {
+        if (!lead_base_vb_) {
+            lead_base_vb_ = lead_prev_vb_ = vblank_us;
+            lead_frames_ = 0;
+            return;
+        }
+        if (vblank_us <= lead_prev_vb_) return;
+        lead_frames_ += uint64_t(std::max(1.0, std::round(double(vblank_us - lead_prev_vb_) / refresh_us_)));
+        lead_prev_vb_ = vblank_us;
+    }
+    // At each vblank under LEAD: the pictures ready before it.
+    void lead_tick(uint64_t vblank_us, uint64_t now) {
+        if (sync_run_.load(std::memory_order_relaxed) != display::sync_verified::kLead || !refresh_us_) {
+            lead_base_vb_ = 0;
+            return;
+        }
+        lead_count(vblank_us);
+        const double P = lead_refresh_us();
+        const double Pc = camera_frame_us();
+        const char *why = nullptr;
+        if (!P) {
+            // Its pictures meanwhile are of no use: dropped.
+            std::lock_guard<std::mutex> lock(mutex_);
+            lead_in_.clear();
+            sync_holding_ = false;
+            sync_why_ = "measuring the screen's refresh";
+            return;
+        }
+        if (!display::LeadRunner::usable(P, Pc, &why)) return;
+        std::vector<display::LeadRunner::Arrival> in;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            size_t n = 0;
+            while (n < lead_in_.size() && lead_in_[n].t_us < vblank_us) ++n;
+            in.assign(lead_in_.begin(), lead_in_.begin() + long(n));
+            lead_in_.erase(lead_in_.begin(), lead_in_.begin() + long(n));
+        }
+        lead_.vblank(vblank_us, in, P, Pc, 0, now);
+        sync_holding_ = lead_.held();
+        sync_why_ = lead_.why();
+    }
+
+  public:
+    void set_sync_mode(int mode, bool follow_ok) override {
+        if (mode < 0 || mode > display::sync_verified::kAuto || mode == display::sync_verified::kNudge)
+            mode = display::sync_verified::kAuto;
+        follow_ok_ = follow_ok;
+        sync_mode_ = mode;
+        sync_next_us_ = 0;
+    }
+    bool can_follow() const override { return access(kTrimParam, W_OK) == 0; }
+    void calibrate_follow(bool on) override { follow_test_ = on; }
+    display::RefreshSync sync_status() const override {
+        display::RefreshSync r;
+        r.mode = sync_run_.load(std::memory_order_relaxed);
+        r.mode_hz = sync_mode_hz_.load(std::memory_order_relaxed);
+        r.camera_fps = sync_camera_fps_.load(std::memory_order_relaxed);
+        r.holding = sync_holding_.load(std::memory_order_relaxed);
+        r.why = sync_why_.load(std::memory_order_relaxed);
+        return r;
+    }
+
+  private:
     display::ClockLock clock_lock_;
     std::atomic<bool> clock_lock_on_{false};
     int lock_ratio_ = 1;
@@ -392,6 +581,15 @@ class Ar9311Screen final : public PlaneScreen {
             }
             std::fclose(pf);
         }
+        // Where FOLLOW will not run (not seen on this screen, or not picked),
+        // the clock as the mode has it: nothing of FOLLOW's on a screen that
+        // may not take it.
+        {
+            namespace sv = display::sync_verified;
+            const int mode = sync_mode_.load(std::memory_order_relaxed);
+            if (!follow_ok_.load(std::memory_order_relaxed) || mode == sv::kOff || mode == sv::kLead) ppm = 0;
+        }
+        slew_ppm_per_s_ = cfg.slew_ppm_per_s;
         clock_lock_ = display::ClockLock(cfg, ppm);
         clock_lock_on_ = true;
         ramp_from_ = ramp_to_ = ppm;
@@ -413,6 +611,9 @@ class Ar9311Screen final : public PlaneScreen {
         }
         prev_vblank_us_ = vblank_us;
         const uint64_t now = clock_us();
+        if (follow_test_tick(now)) return;
+        if (refresh_us_) sync_decide(now);
+        lead_tick(vblank_us, now);
         if (clock_lock_on_) write_trim(ramp_now(now));
         if (!clock_lock_on_ || now < lock_next_us_ || !refresh_us_) return;
         lock_next_us_ = now + 1000000;
@@ -443,13 +644,21 @@ class Ar9311Screen final : public PlaneScreen {
             ready.swap(ready_us_);
         }
         // 1:1 (e.g. 60->60) or 2:1 (e.g. 120->60), with enough pictures to go by.
-        if (ready.size() < 30) { set_in_order(false); return; }
+        if (ready.size() < 30) {
+            set_in_order(false);
+            trim_in_step_ = false;
+            trim_why_ = "waiting for the camera's pictures";
+            return;
+        }
         const double interval = double(ready.back() - ready.front()) / double(ready.size() - 1);
         const int ratio = (interval > 0) ? int(std::lround(refresh_us_ / interval)) : 0;
         if ((ratio != 1 && ratio != 2) || std::fabs(interval * ratio / refresh_us_ - 1) > 0.03) {
             set_in_order(false);
+            trim_in_step_ = false;
+            trim_why_ = "the refresh is not the camera's rate or twice it";
             return;
         }
+        trim_in_step_ = true;
         const double P = refresh_us_, V = double(vblank_us);
         const double period = P / double(ratio);
         if (ratio != lock_ratio_) {
@@ -515,7 +724,9 @@ class Ar9311Screen final : public PlaneScreen {
         } else {
             set_in_order(false);
         }
-        const bool lock_off = (access("/tmp/kestrel-screenlock-off", F_OK) == 0);
+        // Held where it is unless FOLLOW runs (OFF; LEAD moves the camera).
+        const bool lock_off = access("/tmp/kestrel-screenlock-off", F_OK) == 0 ||
+                              sync_run_.load(std::memory_order_relaxed) != display::sync_verified::kFollow;
         // Test hook: another target slack.
         if (FILE *f = std::fopen("/tmp/kestrel-screenlock-target-us", "r")) {
             double us = 0;
@@ -682,7 +893,8 @@ class Ar9311Screen final : public PlaneScreen {
     }
 
   public:
-    Ar9311Screen(const std::string &device, bool force, std::atomic<bool> *stop, int width, int height, int hz) : width_(width), height_(height), ui_damage_{{{width,height},{width,height},{width,height}}}, stop_(stop) {
+    Ar9311Screen(const std::string &device, bool force, std::atomic<bool> *stop, int width, int height, int hz,
+                 const std::vector<int> &extra_modes) : width_(width), height_(height), ui_damage_{{{width,height},{width,height},{width,height}}}, stop_(stop) {
         try {
             if (!AscentMode{height,hz}.valid() || AscentMode{height,hz}.width()!=width)
                 throw std::invalid_argument("Unsupported Ascent screen mode");
@@ -778,13 +990,17 @@ class Ar9311Screen final : public PlaneScreen {
             }
             // EDID alone does not prove that installed firmware can drive a
             // mode. TEST_ONLY also checks the fixed 1080p-to-720p video path.
-            // --force-display permits this probe without a valid EDID.
+            // Every mode is probed (Calibrate Screen tries the ones the EDID
+            // leaves out); one is offered if the EDID lists it, calibration
+            // saw it shown or is trying it (extra_modes), or --force-display.
             for(const auto mode:ascent_modes) {
                 auto candidate=ascent_kms_mode(mode);
                 const bool advertised=std::any_of(modes.begin(),modes.begin()+c.count_modes,[&](const auto& edid) {
                     return same_ascent_timing(edid,candidate);
                 });
-                if(!force && !advertised) continue;
+                const bool allowed=force || advertised ||
+                    std::find(extra_modes.begin(),extra_modes.end(),mode.id())!=extra_modes.end();
+                if(advertised) listed_modes_.push_back(mode);
                 drm_mode_create_blob probe{};
                 probe.data=uintptr_t(&candidate); probe.length=sizeof(candidate);
                 ctl(fd_,DRM_IOCTL_MODE_CREATEPROPBLOB,&probe,"HDMI capability probe");
@@ -794,8 +1010,10 @@ class Ar9311Screen final : public PlaneScreen {
                 test.add(connector_,{{"CRTC_ID",crtc_.id}});
                 test.add(crtc_,{{"MODE_ID",probe.blob_id},{"ACTIVE",1}});
                 if(test.commit(fd_,DRM_MODE_ATOMIC_ALLOW_MODESET|DRM_MODE_ATOMIC_TEST_ONLY)) {
-                    supported_modes_.push_back(mode);
-                    printf("display: supported HDMI mode %s%s\n",mode.name().c_str(),advertised?"":" (forced)");
+                    drivable_modes_.push_back(mode);
+                    if(allowed) supported_modes_.push_back(mode);
+                    printf("display: supported HDMI mode %s%s\n",mode.name().c_str(),
+                           advertised?"":allowed?(force?" (forced)":" (calibrated)"):" (not listed)");
                 } else {
                     fprintf(stderr,"display: firmware rejected %s: %s\n",mode.name().c_str(),strerror(errno));
                 }
@@ -850,9 +1068,14 @@ class Ar9311Screen final : public PlaneScreen {
                 held_.push_back(frame);
                 while (held_.size() > 2) { held_.pop_front(); ++held_dropped_; }
             }
+            const uint64_t air_cap_us = frame->slices ? frame->slices->air_cap_us : 0;
             latest_ = std::move(frame);
             latest_taken_ = false;
-            if (clock_lock_on_ && ready_us_.size() < 1024) ready_us_.push_back(clock_us());
+            const uint64_t ready = clock_us();
+            if (clock_lock_on_ && ready_us_.size() < 1024) ready_us_.push_back(ready);
+            // LEAD: when it was ready, with its capture on the air unit's clock.
+            if (sync_run_.load(std::memory_order_relaxed) == display::sync_verified::kLead && lead_in_.size() < 1024)
+                lead_in_.push_back({ready, air_cap_us});
         }
         wake_.notify_all();
     }
@@ -935,6 +1158,12 @@ class Ar9311Screen final : public PlaneScreen {
     }
     bool supports_mode(AscentMode mode) const override {
         return std::find(supported_modes_.begin(),supported_modes_.end(),mode)!=supported_modes_.end();
+    }
+    bool can_drive(AscentMode mode) const override {
+        return std::find(drivable_modes_.begin(),drivable_modes_.end(),mode)!=drivable_modes_.end();
+    }
+    bool lists_mode(AscentMode mode) const override {
+        return std::find(listed_modes_.begin(),listed_modes_.end(),mode)!=listed_modes_.end();
     }
     VideoStats video_stats() const override {
         std::lock_guard<std::mutex> lock(mutex_); return video_stats_;
@@ -1112,9 +1341,10 @@ class Ar9311Screen final : public PlaneScreen {
     }
 };
 } // namespace
-std::shared_ptr<PlaneScreen> make_ar9311_screen(const std::string &path, bool force, std::atomic<bool> *stop, int width, int height, int hz) {
+std::shared_ptr<PlaneScreen> make_ar9311_screen(const std::string &path, bool force, std::atomic<bool> *stop, int width, int height, int hz,
+                                                 const std::vector<int> &extra_modes) {
     try {
-        return std::make_shared<Ar9311Screen>(path, force, stop, width, height, hz);
+        return std::make_shared<Ar9311Screen>(path, force, stop, width, height, hz, extra_modes);
     } catch (const std::exception& e) {
         throw ScreenError(e.what());
     }

@@ -1,8 +1,10 @@
 #include "display/display_lock.hpp"
 #include "display/lock_step.hpp"
+#include "display/lock_target.hpp"
 #include "display/settings.hpp"
 #include "display/drm.hpp"
 #include "hal/frame_length.hpp"
+#include "base/camera_lead.hpp"
 #include "base/frame_mode.hpp"
 #include "base/settings.hpp"
 #include "base/scheduling_helper.hpp"
@@ -12,11 +14,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 #include <vector>
 
 std::atomic<int> g_display_lock{0};
 std::atomic<int> g_display_lock_slice{1};
 std::atomic<int> g_display_lock_margin_us{0};
+std::atomic<int> g_display_lock_sim_mhz{0};
 std::atomic<float> g_dl_mode_hz{0}, g_dl_camera_fps{0};
 std::atomic<bool> g_dl_holding{false};
 std::atomic<const char*> g_dl_why{nullptr};
@@ -24,25 +28,15 @@ std::atomic<const char*> g_dl_why{nullptr};
 namespace {
 const uint64_t kWindowUs = 2000000;       // arrivals looked at: the last 2 s
 const size_t kMinSamples = 50;
-const double kStayUs = 30;                // a better position by less than this is not worth a move
 const double kFreeShorter = display::kFollowShorter;   // FOLLOW: frames at most this much shorter than the mode's
-// A picture past the deadline is not shown a refresh late: the next one
-// overtakes it and it is dropped, a visible stutter. Weighed as this much
-// wait, a position with 1 fewer of 200 dropped is worth 0.5 ms more wait for
-// the rest (minimizing the wait alone kept ~5% past it, 20 MHz worse).
-const double kDroppedUs = 100000;
+// (What a better position is worth, and a dropped picture: lock_target.hpp.)
 
-double wrap(double x, double P) {         // into [-P/2, P/2)
-    x = std::fmod(x, P);
-    if (x >= P / 2) x -= P;
-    if (x < -P / 2) x += P;
-    return x;
-}
-double mod(double x, double P) { x = std::fmod(x, P); return x < 0 ? x + P : x; }
+double wrap(double x, double P) { return display::lock_wrap(x, P); }   // into [-P/2, P/2)
+double mod(double x, double P) { return display::lock_mod(x, P); }
 }
 
 DisplayLock::DisplayLock(std::shared_ptr<DrmDevice> dev, Settings& settings, double cutoff_us)
-    : dev_(dev), settings_(settings), cutoff_us_(cutoff_us) {}
+    : dev_(dev), settings_(settings), cutoff_us_(cutoff_us), lead_(cutoff_us, "display lock") {}
 
 DisplayLock::~DisplayLock() {
     stop();
@@ -58,7 +52,8 @@ void DisplayLock::stop() {
     if (th_.joinable()) th_.join();
 }
 
-void DisplayLock::note_unit(uint64_t pts, bool early, uint64_t t_us, uint64_t last_in_us, bool halves, uint64_t cap_us) {
+void DisplayLock::note_unit(uint64_t pts, bool early, uint64_t t_us, uint64_t last_in_us, bool halves, uint64_t cap_us,
+                            uint64_t air_cap_us) {
     std::lock_guard<std::mutex> lk(m_);
     if (early) {
         early_pts_ = pts;
@@ -82,7 +77,7 @@ void DisplayLock::note_unit(uint64_t pts, bool early, uint64_t t_us, uint64_t la
     // refresh before).
     const bool by_top = g_display_lock_slice.load(std::memory_order_relaxed) != 2;
     if (pts == early_pts_ && by_top) ready = halves ? early_t_ : last_in_us ? std::min(t_us, std::max(early_t_, last_in_us)) : t_us;
-    if (arrivals_in_.size() < 1000) arrivals_in_.push_back(ready);
+    if (arrivals_in_.size() < 1000) arrivals_in_.push_back({ready, air_cap_us});
 }
 
 // The span of the stamps over the pictures it holds, those counted from the
@@ -117,10 +112,16 @@ bool DisplayLock::map_register() {
 // FOLLOW: the screen's mode no more than 0.5% slower than the camera (frames
 // made shorter than the mode's by at most that, kFreeShorter), and no more
 // than twice as fast.
+// LEAD: an air unit that holds its camera to a grid (its info's camlock=), the
+// refresh a whole multiple of the camera's frame rate as for NUDGE - the
+// camera is moved by a fraction of a percent, not to another rate - and
+// kLeadHeadroom slower than the fastest that camera goes.
 bool DisplayLock::usable(int lock, double Pm, double Pc, const char **why) {
     if (!lock) { *why = "off"; return false; }
     if (dev_->vrr_active()) { *why = "not with VRR"; return false; }
     if (Pc <= 0) { *why = "waiting for the camera's frame rate"; return false; }
+    if (lock == 3) return display::LeadRunner::usable(Pm, Pc, why);
+    if (!fl_) { *why = "this display controller's frame length cannot be set"; return false; }
     if (lock == 2) {
         if (Pc < Pm * (1 - kFreeShorter)) { *why = "the camera is faster than the screen's mode"; return false; }
         return true;
@@ -139,6 +140,7 @@ bool DisplayLock::usable(int lock, double Pm, double Pc, const char **why) {
 // runs the frame to the counter's end (a 33 ms frame once, in a test that
 // wrote at any time).
 bool DisplayLock::write_lines(int d, uint64_t vb_us, double P) {
+    if (!fl_) return false;
     std::lock_guard<std::mutex> lk(dev_->crtc_mode_m);
     const drmModeModeInfo &m = dev_->output_list->mode;
     if (m.vtotal != mode_vtotal_ || m.clock != mode_clock_) return false;
@@ -155,54 +157,26 @@ bool DisplayLock::write_lines(int d, uint64_t vb_us, double P) {
 void DisplayLock::release() {
     std::lock_guard<std::mutex> lk(dev_->crtc_mode_m);
     const drmModeModeInfo &m = dev_->output_list->mode;
-    if (m.vtotal == mode_vtotal_ && m.clock == mode_clock_) fl_->restore();
+    if (fl_ && m.vtotal == mode_vtotal_ && m.clock == mode_clock_) fl_->restore();
     released_ = true;
 }
 
-// Where the vblank should be, as a shift on the same reference as the samples:
-// each picture shows at the first vblank at least cutoff_us after it arrives,
-// and the cost (the expected wait to it, a dropped one as kDroppedUs) is least
-// with the deadline just after one of them (between those points it only
-// grows), so those are the candidates. Of the ones within kStayUs of the
-// best, the nearest to G. Also the expected wait and the share of pictures
-// past the deadline where the vblank is now.
+// LEAD off: the air unit's camera back at its own rate (said once).
+void DisplayLock::lead_off() { lead_.stop(); }
+
+// Where the vblank should be, as a shift on the same reference as the samples
+// (lock_target.hpp): the commit deadline just after the pictures. Also the
+// expected wait and the share of pictures past the deadline where it is now.
 double DisplayLock::target_offset(double P, double G, double *wait_now, double *late_now) {
-    const double C = P - cutoff_us_;
-    auto cost = [&](double g, double *wait, double *late) {
-        double w = 0;
-        int n_late = 0;
-        for (const Sample &s : win_) {
-            const double x = mod(s.u - g, P);
-            if (x <= C + 0.01) w += P - x;
-            else { w += 2 * P - x; n_late++; }
-        }
-        if (wait) *wait = w / win_.size();
-        if (late) *late = (double)n_late / win_.size();
-        return (w + n_late * kDroppedUs) / win_.size();
-    };
-    const double now = cost(G, wait_now, late_now);
-    std::vector<double> gs, ws;
-    double best = 1e18;
-    for (const Sample &s : win_) {
-        const double g = mod(s.u + cutoff_us_, P);
-        const double w = cost(g, nullptr, nullptr);
-        gs.push_back(g);
-        ws.push_back(w);
-        if (w < best) best = w;
-    }
-    if (now <= best + kStayUs) return G;
-    double pick = G, dist = 1e18;
-    for (size_t i = 0; i < gs.size(); i++) {
-        if (ws[i] > best + kStayUs) continue;
-        const double dd = std::fabs(wrap(gs[i] - G, P));
-        if (dd < dist) { dist = dd; pick = gs[i]; }
-    }
-    return pick;
+    std::vector<double> u;
+    u.reserve(win_.size());
+    for (const Sample &s : win_) u.push_back(s.u);
+    return display::lock_target(u, P, cutoff_us_, G, wait_now, late_now);
 }
 
 void DisplayLock::run() {
     SchedulingHelper::configure_thread(SchedulingHelper::ThreadRole::DrmEvent);
-    if (!map_register()) return;
+    map_register();                   // none here: LEAD only, which leaves the screen alone
 
     uint64_t vb_prev = 0;
     uint32_t seq_prev = 0;
@@ -219,7 +193,11 @@ void DisplayLock::run() {
     uint64_t aim_t = 0;
     int pc_mode = -1;                 // (lines << 16) | fps pc_known is of
     int dir_said = 0;                 // NUDGE: the way frames were last said to move (1 longer, -1 shorter)
-    std::vector<uint64_t> in;
+    bool was_lead = false;            // LEAD ran the last pass
+    uint64_t lead_t = 0;              // ... and when (the camera is not at its own rate for a while after)
+    std::vector<Arrival> in;
+    double sim_next = 0;              // made-up pictures: the next one's arrival, us (0: none yet)
+    uint32_t sim_rand = 12345;        // their unevenness
 
     while (run_.load(std::memory_order_relaxed)) {
         uint32_t seq;
@@ -230,6 +208,24 @@ void DisplayLock::run() {
             continue;
         }
         const uint64_t now = get_time_us();
+        // Made-up pictures (g_display_lock_sim_mhz): every period up to now,
+        // each 0-600 us late as the link and the decoder make real ones.
+        const int sim_mhz = g_display_lock_sim_mhz.load(std::memory_order_relaxed);
+        if (sim_mhz > 0) {
+            const double ps = 1e9 / sim_mhz;
+            if (sim_next <= 0 || sim_next + 1e6 < (double)now) {
+                sim_next = (double)now;
+                printf("display lock: made-up pictures at %.3f fps\n", sim_mhz / 1000.0);
+                fflush(stdout);
+            }
+            std::lock_guard<std::mutex> lk(m_);
+            while (sim_next < (double)now) {
+                sim_rand = sim_rand * 1103515245u + 12345u;
+                const uint64_t t = (uint64_t)sim_next + (sim_rand >> 16) % 600;
+                if (arrivals_in_.size() < 1000) arrivals_in_.push_back({t, 0});
+                sim_next += ps;
+            }
+        } else sim_next = 0;
         // One copy, so the period and line time are of the mode compared below.
         const drmModeModeInfo mode = dev_->current_mode();
         const double Pm = DrmDevice::period_of(mode), line = DrmDevice::row_time_of(mode, 1);
@@ -237,8 +233,9 @@ void DisplayLock::run() {
 
         // A new mode (Screen Mode Auto following the camera, a hotplug): the
         // driver set the register for it; start over from that.
-        if (mode.clock != mode_clock_ || mode.vtotal != mode_vtotal_) {
+        if (mode.clock != mode_clock_ || mode.vtotal != seen_vtotal_) {
             mode_clock_ = mode.clock;
+            seen_vtotal_ = mode.vtotal;
             mode_vtotal_ = 0;
             d_ = 0;
             released_ = true;
@@ -253,8 +250,10 @@ void DisplayLock::run() {
         // (display::setting::camera_period), then the capture stamps' - two 10 s readings in
         // a row within 20 ppm, kept for the next time. Until then, the rate
         // its mode is named by.
-        const int fps = g_camera_fps.load(std::memory_order_acquire);
-        const int lines = g_camera_lines.load(std::memory_order_relaxed);
+        // Made-up pictures: their rate, as a mode of its own (lines 0) whose
+        // period is never measured or kept.
+        const int fps = sim_mhz > 0 ? (sim_mhz + 500) / 1000 : g_camera_fps.load(std::memory_order_acquire);
+        const int lines = sim_mhz > 0 ? 0 : g_camera_lines.load(std::memory_order_relaxed);
         const int cmode = (lines << 16) | fps;
         if (cmode != pc_mode) {
             pc_mode = cmode;
@@ -263,6 +262,9 @@ void DisplayLock::run() {
             pc_known = fps > 0 ? settings_.get(display::setting::camera_period(lines, fps)) : 0;
             if (fps <= 0 || pc_known * fps < 0.99e6 || pc_known * fps > 1.01e6) pc_known = 0;
         }
+        // Under LEAD, and for the 10 s of stamps after it, the camera is held
+        // at the screen's rate: not its own period, and not kept as that.
+        const bool led = lead_t && now < lead_t + 12000000;
         if (now >= cam_t + 10000000) {
             cam_t = now;
             const double pc = camera_period_us();
@@ -277,7 +279,7 @@ void DisplayLock::run() {
                 // use: the new one. (Within 20 ppm in a row was too strict for
                 // a 10 s window: a mixed first reading 12 us short was kept for
                 // good, and the lock chased it at 1.5 ms a second.)
-                const bool steady = pc_last > 0 && std::fabs(pc - pc_last) < 100e-6 * pc;
+                const bool steady = !led && pc_last > 0 && std::fabs(pc - pc_last) < 100e-6 * pc;
                 if (steady && std::fabs(pc - pc_known) > 20e-6 * pc) {
                     char v[32];
                     snprintf(v, sizeof(v), "%.3f", pc);
@@ -286,9 +288,9 @@ void DisplayLock::run() {
                     trim = 0;
                 }
             }
-            pc_last = pc;
+            pc_last = led ? 0 : pc;
         }
-        const double Pc = pc_known > 0 ? pc_known : fps > 0 ? 1e6 / fps : 0;
+        const double Pc = sim_mhz > 0 ? 1e9 / sim_mhz : pc_known > 0 ? pc_known : fps > 0 ? 1e6 / fps : 0;
 
         // DISPLAY > Sync Margin: the refresh that much later than the least
         // expected wait (fewer pictures past the deadline, more wait for the
@@ -306,18 +308,60 @@ void DisplayLock::run() {
         const int lock = g_display_lock.load(std::memory_order_relaxed);
         const char *why = nullptr;
         const bool on = usable(lock, Pm, Pc, &why);
-        in_step_.store(on && mode_vtotal_, std::memory_order_relaxed);
+        const bool lead = on && lock == 3;
         g_dl_mode_hz.store(Pm > 0 ? (float)(1e6 / Pm) : 0.0f, std::memory_order_relaxed);
         g_dl_camera_fps.store(Pc > 0 ? (float)(1e6 / Pc) : 0.0f, std::memory_order_relaxed);
-        g_dl_why.store(on ? nullptr : why, std::memory_order_relaxed);
-        g_dl_holding.store(on, std::memory_order_relaxed);
-        if (!on) {
+        if (!lead) {
+            in_step_.store(on && mode_vtotal_, std::memory_order_relaxed);
+            g_dl_why.store(on ? nullptr : why, std::memory_order_relaxed);
+            g_dl_holding.store(on, std::memory_order_relaxed);
+        }
+        // LEAD over (turned off, another value, or not usable any more): the
+        // camera let go, and the screen's own locks start from scratch.
+        if (!lead && was_lead) {
+            was_lead = false;
+            lead_off();
+            why_said = "";            // the value that follows says itself again
+            G = 0;
+            have_target = moving = locked_said = false;
+            win_.clear();
+            vb_prev = 0;
+        }
+        // Off, or LEAD (the screen is left alone): the frame's own length.
+        if (!on || lead) {
             if (d_ != 0) {
                 write_lines(0, vb, Pm);
             } else if (!released_) {
                 release();
             }
             dev_->set_frame_period(0);
+        }
+        if (lead) {
+            lead_t = now;
+            if (!was_lead) {
+                was_lead = true;
+                why_said = nullptr;
+                in_step_.store(false, std::memory_order_relaxed);
+            }
+            // The pictures of the frame that just ended: where each was ready
+            // in the refresh, with its capture on the air unit's clock.
+            in.clear();
+            {
+                std::lock_guard<std::mutex> lk(m_);
+                while (!arrivals_in_.empty() && arrivals_in_.front().t_us < vb) {
+                    in.push_back(arrivals_in_.front());
+                    arrivals_in_.pop_front();
+                }
+            }
+            lead_.vblank(vb, in, Pm, Pc, aim_us, now);
+            vb_prev = vb;
+            seq_prev = seq;
+            in_step_.store(lead_.held(), std::memory_order_relaxed);
+            g_dl_holding.store(lead_.held(), std::memory_order_relaxed);
+            g_dl_why.store(lead_.why(), std::memory_order_relaxed);
+            continue;
+        }
+        if (!on) {
             if (why != why_said) {
                 printf("display lock: %s\n", why);
                 fflush(stdout);
@@ -374,13 +418,14 @@ void DisplayLock::run() {
         in.clear();
         {
             std::lock_guard<std::mutex> lk(m_);
-            while (!arrivals_in_.empty() && arrivals_in_.front() < vb) {
+            while (!arrivals_in_.empty() && arrivals_in_.front().t_us < vb) {
                 in.push_back(arrivals_in_.front());
                 arrivals_in_.pop_front();
             }
         }
         if (vb_prev)
-            for (uint64_t t : in) win_.push_back({ t, mod(mod((double)t - (double)vb_prev, Pt) + G, Pt) });
+            for (const Arrival &a : in)
+                win_.push_back({ a.t_us, mod(mod((double)a.t_us - (double)vb_prev, Pt) + G, Pt) });
         while (!win_.empty() && win_.front().t_us + kWindowUs < vb) win_.pop_front();
 
         // The frames since the last vblank seen had d_ lines more each (a
@@ -469,6 +514,7 @@ void DisplayLock::run() {
         dev_->set_frame_period(d_ ? (mode.vtotal + d_) * line : 0);
     }
     in_step_ = false;
+    lead_off();
     dev_->set_frame_period(0);
     if (fl_ && !released_) {
         uint32_t s;

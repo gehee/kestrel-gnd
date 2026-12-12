@@ -213,6 +213,61 @@ int main(int argc, char** argv) {
                 shot("library_power_loop");
                 model.library_open=false; model.menu_open=false; ++model.menu_version;
             }
+            // The panel in the middle of the screen (ui/prompt.hpp): a mode on
+            // trial, and Calibrate Screen's intro and a step, as the VRX Pro asks.
+            model.show_hud=true; model.prompt={"KEEP THIS SCREEN MODE?","1920x1080 @ 100 Hz",
+                {"Nothing to do if the picture is wrong: it goes back by itself."},{{"ENTER","Keep"},{"BACK","Go back"}},"12 s",""};
+            shot("prompt_mode_trial");
+            using PI=PromptItem;
+            const char* modes[]={"1920x1080 @ 100 Hz, standard","1920x1080 @ 100 Hz, FAST from 120 Hz","1920x1080 @ 120 Hz, listed",
+                                 "1920x1080 @ 120 Hz, standard","1920x1080 @ 60 Hz, listed","1920x1080 @ 60 Hz, FAST from 120 Hz",
+                                 "1920x1080 @ 120 Hz, FOLLOW 100 fps"};
+            auto list=[&](std::vector<std::pair<const char*,PI::Tone>> marks){
+                std::vector<PI> v; for(size_t i=0;i<7;i++) v.push_back({modes[i],i<marks.size()?marks[i].first:"",i<marks.size()?marks[i].second:PI::Waiting});
+                return v; };
+            model.prompt={"CALIBRATE SCREEN  -  NEW SCREEN","",
+                {"Each mode below is tried in turn, with a beep.",
+                 "The screen can go black for a few seconds while it switches.",
+                 "Then: ENTER if the picture is stable, BACK if not, an arrow stops."},{{"ENTER","Start"},{"BACK","Not now"}},"18 s","Then it closes by itself",list({}),3};
+            shot("prompt_calibrate_intro");
+            model.prompt={"CALIBRATE SCREEN  -  TEST 3 OF 6","",{"Is the picture stable?","The screen can take a few seconds to show a new mode."},
+                {{"ENTER","Yes"},{"BACK","No"},{"ARROW","Stop"}},"11 s","No answer counts as no",
+                list({{"FAIL",PI::Bad},{"PASS",PI::Good},{"TESTING",PI::Now}}),3};
+            shot("prompt_calibrate_step");
+            model.prompt={"SCREEN CALIBRATED","",{"4 of 6 modes shown.","Screen Mode: 1920x1080 @ 120 Hz, standard","Refresh Sync: AUTO, running LEAD"},
+                {{"ENTER","Close"}},"","",list({{"FAIL",PI::Bad},{"PASS",PI::Good},{"PASS",PI::Good},{"PASS",PI::Good},{"PASS",PI::Good},{"FAIL",PI::Bad},{"FAIL",PI::Bad}}),3};
+            shot("prompt_calibrate_done");
+            {
+                // The AR9311's FOLLOW step (screen/calibration_panel.hpp, clock).
+                std::vector<PI> v={{"1920x1080 @ 60 Hz, listed","PASS",PI::Good},{"1920x1080 @ 50 Hz, listed","PASS",PI::Good},
+                    {"1280x720 @ 120 Hz, standard","FAIL",PI::Bad},{"1280x720 @ 100 Hz, standard","PASS",PI::Good},
+                    {"1280x720 @ 60 Hz, listed","PASS",PI::Good},{"1280x720 @ 50 Hz, listed","PASS",PI::Good},
+                    {"1920x1080 @ 60 Hz, FOLLOW","TESTING",PI::Now}};
+                model.prompt={"CALIBRATE SCREEN  -  REFRESH SYNC FOLLOW","",
+                    {"FOLLOW now moves the screen's clock, as it does for a camera.",
+                     "Does the picture stay steady, with no blinking and no black frames?"},
+                    {{"ENTER","Steady"},{"BACK","Blinked"},{"ARROW","Stop"}},"12 s","No answer counts as blinked",v,3};
+                shot("prompt_calibrate_follow_clock");
+            }
+            model.prompt={};
+            {
+                // DISPLAY > Refresh Sync as an AR9311 offers it on 720p100 with a
+                // 100 fps camera (screen/refresh_sync_menu.hpp's words).
+                model.menu.display.refresh_sync=true;
+                auto& rs=model.backend.controls["refresh_sync"];
+                rs={}; rs.known=rs.enabled=true; rs.value=4; rs.text="AUTO";
+                rs.choices={{0,"OFF"},{4,"AUTO"},{2,"FOLLOW"},{3,"LEAD"}};
+                rs.choice_help={"The screen keeps its own timing: the pictures land wherever its refresh is.",
+                    "FOLLOW, and LEAD where the screen's clock cannot reach the camera's rate. Running FOLLOW.",
+                    "The screen's clock follows the camera's 100.00 fps, by a fraction of a percent. Holding now.",
+                    "The camera is held to this screen's 100.00 Hz, which is left alone."};
+                controller.open_menu(); model.focus_row("refresh_sync",now); model.stage=MenuStage::Browse;
+                shot("refresh_sync_row");
+                controller.key(Key::Enter); shot("refresh_sync_edit");
+                controller.key(Key::Down); controller.key(Key::Down); shot("refresh_sync_lead");
+                controller.key(Key::Back);
+                model.menu_open=false; ++model.menu_version;
+            }
         }
         lv_deinit(); return 0;
     } catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }

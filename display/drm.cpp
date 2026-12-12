@@ -1,15 +1,21 @@
 #include <ostream>
 #include <cmath>
+#include <cstdlib>
 #include "display/renderer.hpp"   // DecodedUnit, for the screen tap
 #include <iostream>
 #include <algorithm>
+#include <utility>
 #include <cstring>
 #include <poll.h>
 #include <chrono>
 #include <unistd.h>
 
 #include "display/drm.hpp"
+#include "display/kms/std_modes.h"
+#include "display/kms/edid_caps.h"
+#include "display/screen_profile.hpp"
 #include "display/settings.hpp"
+#include "base/camera_lead.hpp"
 #include "hal/plane_rules.hpp"
 #include "base/ltrace.hpp"
 #include "base/restart.hpp"
@@ -23,7 +29,7 @@
 
 
 
-void DrmDevice::init(uint16_t mode_width, uint16_t mode_height, uint32_t mode_vrefresh, int vzpos, int ozpos, bool vrr) {
+void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
     enable_vrr = vrr;
     int ret;
     char card[20]; 
@@ -41,7 +47,7 @@ void DrmDevice::init(uint16_t mode_width, uint16_t mode_height, uint32_t mode_vr
 	assert(drm_fd >= 0);
 	output_list = (struct modeset_output *)malloc(sizeof(struct modeset_output));
     output_list_original = output_list;
-	ret = modeset_prepare(drm_fd, output_list, mode_width, mode_height, mode_vrefresh);
+	ret = modeset_prepare(drm_fd, output_list, &mode);
     // No connected display is not fatal: booting headless (or with a flaky HDMI
     // cable) used to fall through the compiled-out assert below onto an
     // UNINITIALIZED output struct. Wait here and pick the display up when it
@@ -51,7 +57,7 @@ void DrmDevice::init(uint16_t mode_width, uint16_t mode_height, uint32_t mode_vr
         fflush(stdout);
         while (ret != 0) {
             sleep(2);
-            ret = modeset_prepare(drm_fd, output_list, mode_width, mode_height, mode_vrefresh);
+            ret = modeset_prepare(drm_fd, output_list, &mode);
         }
     }
 	assert(!ret);
@@ -139,7 +145,7 @@ void DrmDevice::check_display_hotplug() {
         bool mode_offered = false;
         for (int attempt = 0; attempt < 4; attempt++) {
             if (attempt) usleep(300000);
-            mode_offered = false;
+            mode_offered = output_list->mode_unlisted != 0;   // not listed, picked: same screen, same mode
             if (drmModeConnector *probed = drmModeGetConnector(drm_fd, output_list->connector.id)) {
                 for (int i = 0; i < probed->count_modes; i++) {
                     const drmModeModeInfo &m = probed->modes[i];
@@ -343,6 +349,7 @@ void DrmDevice::handle_events() {
 // One modeset, so one blank, as for any mode change (none when Auto's
 // first mode is already that one).
 void DrmDevice::check_follow_camera() {
+    if (calibration_step()) return;   // Calibrate Screen has the mode
     if (refollow_.exchange(false)) follow_done_fps_ = follow_done_lines_ = 0;
     const int fps = g_camera_fps.load(std::memory_order_acquire);
     const int lines = g_camera_lines.load(std::memory_order_relaxed);
@@ -358,20 +365,266 @@ void DrmDevice::check_follow_camera() {
     // fastest mode: the lock makes its frames as long as the camera's, and
     // its quick scan-out lights the lower rows sooner.
     int in_step = 0;
-    int pick = modeset_pick_rate(conn, g_display_lock.load() == 2 ? 0 : (uint32_t)fps,
-                                 cur.hdisplay, cur.vdisplay, &in_step);
+    const bool follow_lock = g_display_lock.load() == 2;
+    int pick = modeset_pick_rate(conn, follow_lock ? 0 : (uint32_t)fps, cur.hdisplay, cur.vdisplay, &in_step);
     drmModeModeInfo m = {};
     if (pick >= 0) m = conn->modes[pick];
+    // None it lists is in step with the camera: one that calibration showed
+    // this screen takes (SYSTEM... DISPLAY > Calibrate Screen; the wearer saw
+    // it), at the camera's rate or a whole multiple of it, the fastest, its
+    // quick-drawn timing first. Not for FOLLOW, which keeps the fastest mode.
+    bool confirmed = false;
+    const display::ScreenProfile prof = display::ScreenProfile::load(settings_, display_id);
+    const std::string listed_key = std::to_string(m.hdisplay) + "x" + std::to_string(m.vdisplay) + "@" +
+                                   std::to_string(m.vrefresh);
+    // The listed one, if calibration saw it show nothing here, is no pick.
+    if (pick >= 0 && !follow_lock && prof.said_no(listed_key)) {
+        printf("display: camera at %d fps - %dx%d@%d showed nothing at calibration, not used\n", fps, m.hdisplay,
+               m.vdisplay, m.vrefresh);
+        in_step = 0;
+        pick = -1;
+    }
+    // The listed one, shown but converted to another refresh (the motion
+    // test juddered): not in step, whatever its rate - kept if nothing better.
+    if (pick >= 0 && in_step && !follow_lock && prof.converted(listed_key)) {
+        printf("display: camera at %d fps - %dx%d@%d is converted by the screen (calibration), looking further\n", fps,
+               m.hdisplay, m.vdisplay, m.vrefresh);
+        in_step = 0;
+    }
+    const drmModeModeInfo listed = m;
+    if (!in_step && !follow_lock) confirmed = pick_confirmed(prof, conn, (uint32_t)fps, cur.hdisplay, cur.vdisplay, &m);
+    if (!confirmed && pick >= 0) m = listed;
     drmModeFreeConnector(conn);
-    if (pick < 0) return;
+    if (pick < 0 && !confirmed) return;
 
     const bool same = m.clock == cur.clock && m.htotal == cur.htotal && m.vtotal == cur.vtotal &&
                       m.hsync_start == cur.hsync_start && m.vsync_start == cur.vsync_start;
     printf("display: camera at %d fps - %s %dx%d@%d (%.3f Hz)%s\n", fps, same ? "staying at" : "changing to",
            m.hdisplay, m.vdisplay, m.vrefresh, modeset_mode_hz(&m),
-           in_step ? "" : ", the screen has no refresh in step with it at this size");
+           confirmed ? ", one calibration confirmed for this screen"
+           : in_step ? "" : ", the screen has no refresh in step with it at this size");
     fflush(stdout);
-    if (!same) set_crtc_mode(m);
+    if (!same && set_crtc_mode(m)) output_list->mode_unlisted = confirmed && (m.type & DRM_MODE_TYPE_USERDEF);   // std_modes.h's
+}
+
+// A mode screen calibration confirmed for this screen (screen_cal_ok_<ID>:
+// "1920x1080@100F,1920x1080@120,..."), at w x h, its rate the camera's or a
+// whole multiple of it: first one a camera held to it (Refresh Sync LEAD)
+// can keep up with - at most its fastest rate (the air unit's camlock=, else
+// its mode's own) for each refresh it takes, so 120.000 Hz before a listed
+// 120.192 for a 60 fps camera; then the fastest, FAST before standard. Into
+// *m; false if none.
+bool DrmDevice::pick_confirmed(const display::ScreenProfile& prof, const drmModeConnector* conn, uint32_t fps,
+                               uint16_t w, uint16_t h, drmModeModeInfo* m) {
+    bool found = false;
+    uint32_t best_hz = 0;
+    bool best_fast = false, best_keeps = false;
+    const double cam_max = g_camera_lead_mfps.load(std::memory_order_relaxed) > 0
+                               ? g_camera_lead_mfps.load(std::memory_order_relaxed) / 1000.0 * (1 - 300e-6)
+                               : fps * 1.0005;
+    for (const std::string& k : prof.ok) {
+        struct kms_mode_key mk;
+        if (!kms_parse_mode_key(k.c_str(), &mk) || mk.w != w || mk.h != h || !mk.hz || !fps) continue;
+        if (prof.converted(k)) continue;   // shown, not natively: not in step for anything
+        const unsigned kw = mk.w, kh = mk.h, hz = mk.hz;
+        const uint32_t mult = (hz + fps / 2) / fps;
+        if (mult < 1 || std::abs((int)hz - (int)(mult * fps)) > (int)(fps / 100 + 1)) continue;
+        (void)kw; (void)kh;
+        const bool fast = mk.kind == 2;
+        drmModeModeInfo c;
+        if (!resolve_key(conn, mk, &c)) continue;
+        const bool keeps = c.clock * 1000.0 / c.htotal / c.vtotal / mult <= cam_max;
+        if (!found || (keeps && !best_keeps) ||
+            (keeps == best_keeps && (hz > best_hz || (hz == best_hz && fast && !best_fast)))) {
+            *m = c;
+            found = true;
+            best_hz = hz;
+            best_fast = fast;
+            best_keeps = keeps;
+        }
+    }
+    return found;
+}
+
+bool DrmDevice::resolve_key(const drmModeConnector* conn, const kms_mode_key& k, drmModeModeInfo* m) {
+    if (k.kind == 2) return kms_fast_mode_from(conn, k.w, k.h, k.hz, k.fast_base, m);
+    if (k.kind == 1) return kms_std_mode(k.w, k.h, k.hz, m);
+    for (int i = 0; i < conn->count_modes; i++)
+        if (conn->modes[i].hdisplay == k.w && conn->modes[i].vdisplay == k.h && conn->modes[i].vrefresh == k.hz &&
+            !(conn->modes[i].flags & DRM_MODE_FLAG_INTERLACE)) {
+            *m = conn->modes[i];
+            return true;
+        }
+    return false;
+}
+
+// ---- Calibrate Screen --------------------------------------------------------
+
+void DrmDevice::calibrate_show(const std::string& key) {
+    std::lock_guard<std::mutex> lk(cal_m_);
+    cal_on_ = cal_show_ = true;
+    cal_key_ = key;
+}
+
+void DrmDevice::calibrate_end(const std::string& key) {
+    std::lock_guard<std::mutex> lk(cal_m_);
+    cal_on_ = cal_show_ = false;
+    cal_end_ = true;
+    cal_key_ = key;
+}
+
+std::string DrmDevice::take_calibrate_refused() {
+    std::lock_guard<std::mutex> lk(cal_m_);
+    return std::exchange(cal_refused_, std::string());
+}
+
+// On the event thread, before Auto's turn: the mode asked for, set; at the
+// end Auto again (follow_camera, chosen afresh) or the mode kept, fixed.
+bool DrmDevice::calibration_step() {
+    std::string key;
+    bool show = false, end = false, on = false;
+    {
+        std::lock_guard<std::mutex> lk(cal_m_);
+        on = cal_on_;
+        show = cal_show_ || (cal_end_ && !cal_key_.empty());
+        end = cal_end_;
+        key = cal_key_;
+        cal_show_ = cal_end_ = false;
+    }
+    if (show && !show_key(key) && on) {
+        std::lock_guard<std::mutex> lk(cal_m_);
+        cal_refused_ = key;
+    }
+    if (end) {
+        follow_camera = key.empty();
+        follow_done_fps_ = follow_done_lines_ = 0;   // Auto chooses again
+        printf("display: calibration over - Screen Mode %s\n", key.empty() ? "Auto" : key.c_str());
+    }
+    return on;
+}
+
+bool DrmDevice::show_key(const std::string& key) {
+    struct kms_mode_key k;
+    if (!kms_parse_mode_key(key.c_str(), &k)) return false;
+    drmModeConnector *conn = drmModeGetConnectorCurrent(drm_fd, output_list->connector.id);
+    if (!conn) return false;
+    drmModeModeInfo m;
+    const bool have = resolve_key(conn, k, &m);
+    drmModeFreeConnector(conn);
+    if (!have) {
+        printf("display: %s - no such timing on this screen\n", key.c_str());
+        return false;
+    }
+    const bool ok = set_crtc_mode(m);
+    if (ok) output_list->mode_unlisted = k.kind != 0;
+    printf("display: %s %s (%.3f Hz, %u lines)\n", key.c_str(), ok ? "on" : "refused", modeset_mode_hz(&m), m.vtotal);
+    fflush(stdout);
+    return ok;
+}
+
+namespace {
+// The screen's EDID, off its connector's property (empty: none).
+std::vector<uint8_t> connector_edid(int fd, uint32_t conn_id) {
+    std::vector<uint8_t> edid;
+    drmModeObjectProperties *pr = drmModeObjectGetProperties(fd, conn_id, DRM_MODE_OBJECT_CONNECTOR);
+    for (uint32_t i = 0; pr && i < pr->count_props; i++) {
+        drmModePropertyRes *p = drmModeGetProperty(fd, pr->props[i]);
+        if (p && !strcmp(p->name, "EDID") && pr->prop_values[i])
+            if (drmModePropertyBlobRes *b = drmModeGetPropertyBlob(fd, (uint32_t)pr->prop_values[i])) {
+                edid.assign((uint8_t *)b->data, (uint8_t *)b->data + b->length);
+                drmModeFreePropertyBlob(b);
+            }
+        if (p) drmModeFreeProperty(p);
+    }
+    if (pr) drmModeFreeObjectProperties(pr);
+    return edid;
+}
+std::string label_of(uint16_t w, uint16_t h, int hz, const char* how) {
+    return std::to_string(w) + "x" + std::to_string(h) + " @ " + std::to_string(hz) + " Hz" + how;
+}
+}  // namespace
+
+// Best first: the camera's rate, then 100, 120 and 60 Hz; at each the mode
+// the screen lists (a listed mode can be black too: a BOE1080's own 144 Hz),
+// then the standard timing where it is not listed exactly (a CPO1F41 lists
+// 120.192 Hz for 120), and FAST from each faster listed mode, fastest first -
+// FAST before the standard one where the screen's VRR range covers the rate
+// (it takes such a frame by design). What its EDID rules out (over its pixel
+// clock or line rate, outside its range: edid_caps.h), never.
+std::vector<display::CalMode> DrmDevice::calibration_modes(int camera_fps) const {
+    std::vector<display::CalMode> v;
+    if (!output_list || drm_fd < 0) return v;
+    drmModeConnector *conn = drmModeGetConnectorCurrent(drm_fd, output_list->connector.id);
+    if (!conn) return v;
+    const display::Mode cur = mode();
+    // At the screen's size now, then at the other HD one (1280x720 from
+    // 1080p, 1920x1080 from 720p): the air unit has video modes at both.
+    // Only tried and kept - Screen Mode Auto stays at the size it is in.
+    const uint16_t sizes[2][2] = {{(uint16_t)cur.w, (uint16_t)cur.h},
+                                  {(uint16_t)(cur.h == 720 ? 1920 : 1280), (uint16_t)(cur.h == 720 ? 1080 : 720)}};
+    const std::vector<uint8_t> edid = connector_edid(drm_fd, output_list->connector.id);
+    kms_edid_caps caps;
+    kms_edid_parse(edid.data(), edid.size(), &caps);
+    std::vector<int> rates;
+    for (int r : {camera_fps, 100, 120, 60})
+        if (r > 0 && std::find(rates.begin(), rates.end(), r) == rates.end()) rates.push_back(r);
+    for (const auto& size : sizes) {
+        const uint16_t W = size[0], H = size[1];
+        if (&size != &sizes[0] && W == cur.w && H == cur.h) continue;
+        for (int r : rates) {
+            std::vector<std::pair<drmModeModeInfo, display::CalMode>> at, fasts;
+            drmModeModeInfo m;
+            char key[40];
+            for (int i = 0; i < conn->count_modes; i++) {
+                const drmModeModeInfo &l = conn->modes[i];
+                if (l.hdisplay == W && l.vdisplay == H && l.vrefresh == (uint32_t)r && !(l.flags & DRM_MODE_FLAG_INTERLACE)) {
+                    kms_format_mode_key(key, sizeof(key), W, H, r, 0, 0);
+                    at.push_back({l, {key, label_of(W, H, r, ", listed"), r, false}});
+                    break;
+                }
+            }
+            if (kms_std_mode(W, H, (uint32_t)r, &m) && !kms_std_listed_exactly(conn, &m)) {
+                kms_format_mode_key(key, sizeof(key), W, H, r, 1, 0);
+                at.push_back({m, {key, label_of(W, H, r, ", standard"), r, false}});
+            }
+            uint32_t bases[8];
+            const int nb = kms_fast_bases(conn, W, H, (uint32_t)r, bases, 8);
+            for (int b = 0; b < nb; b++)
+                if (kms_fast_mode_from(conn, W, H, (uint32_t)r, bases[b], &m)) {
+                    kms_format_mode_key(key, sizeof(key), W, H, r, 2, b == 0 ? 0 : bases[b]);
+                    fasts.push_back({m, {key, label_of(W, H, r, (", FAST from " + std::to_string(bases[b]) + " Hz").c_str()), r, true}});
+                }
+            const size_t fast_at = kms_edid_vrr_covers(&caps, (uint32_t)r) && !at.empty() ? 1 : at.size();
+            at.insert(at.begin() + (long)fast_at, fasts.begin(), fasts.end());
+            for (const auto &c : at) {
+                if (!kms_edid_allows(&caps, c.first.clock, c.first.htotal, c.first.vtotal)) {
+                    printf("calibrate: %s ruled out by the EDID\n", c.second.label.c_str());
+                    continue;
+                }
+                v.push_back(c.second);
+            }
+        }
+    }
+    drmModeFreeConnector(conn);
+    return v;
+}
+
+std::string DrmDevice::fastest_listed_key() const {
+    if (!output_list || drm_fd < 0) return {};
+    drmModeConnector *conn = drmModeGetConnectorCurrent(drm_fd, output_list->connector.id);
+    if (!conn) return {};
+    const display::Mode cur = mode();
+    int best = 0;
+    for (int i = 0; i < conn->count_modes; i++) {
+        const drmModeModeInfo &l = conn->modes[i];
+        if (l.hdisplay == cur.w && l.vdisplay == cur.h && !(l.flags & DRM_MODE_FLAG_INTERLACE) && (int)l.vrefresh > best)
+            best = (int)l.vrefresh;
+    }
+    drmModeFreeConnector(conn);
+    if (!best) return {};
+    char key[40];
+    kms_format_mode_key(key, sizeof(key), (unsigned)cur.w, (unsigned)cur.h, (unsigned)best, 0, 0);
+    return key;
 }
 
 // The CRTC's mode, and nothing else: the planes keep their buffers and
@@ -568,6 +821,7 @@ display::RefreshSync DrmDevice::refresh_sync() const {
 }
 
 void DrmDevice::set_sync_mode(int mode) { g_display_lock = mode; }
+void DrmDevice::simulate_pictures(int mhz) { g_display_lock_sim_mhz = mhz; }
 void DrmDevice::set_sync_slice(int slice) { g_display_lock_slice = slice; }
 void DrmDevice::set_sync_margin_us(int us) { g_display_lock_margin_us = us; }
 
@@ -583,6 +837,38 @@ std::vector<display::Mode> DrmDevice::modes() const {
         if (m.flags & DRM_MODE_FLAG_INTERLACE) continue;
         v.push_back(display::Mode{m.hdisplay, m.vdisplay, (int)m.vrefresh});
     }
+    drmModeFreeConnector(c);
+    return v;
+}
+
+std::vector<display::Mode> DrmDevice::unlisted_modes() const {
+    std::vector<display::Mode> v;
+    if (!output_list || drm_fd < 0) return v;
+    drmModeConnector* c = drmModeGetConnectorCurrent(drm_fd, output_list->connector.id);
+    if (!c) return v;
+    // Only on HDMI (the timings are HDMI's), and at a size the screen lists.
+    if (c->connector_type == DRM_MODE_CONNECTOR_HDMIA || c->connector_type == DRM_MODE_CONNECTOR_HDMIB)
+        for (int i = 0; i < KMS_STD_MODE_COUNT; i++) {
+            const struct kms_std_mode& s = kms_std_modes[i];
+            bool size = false;
+            for (int k = 0; k < c->count_modes; k++)
+                if (c->modes[k].hdisplay == s.hd && c->modes[k].vdisplay == s.vd) size = true;
+            // Not listed, or listed only at a rate a little off the standard
+            // (120.192 for 120): the standard timing, exact.
+            drmModeModeInfo sm;
+            if (size && kms_std_mode(s.hd, s.vd, s.hz, &sm) && !kms_std_listed_exactly(c, &sm))
+                v.push_back(display::Mode{s.hd, s.vd, (int)s.hz, false, (float)(s.vd * (double)s.ht / s.clock)});
+            // FAST from each faster listed rate: the fastest's as "F", the
+            // others' as "F<rate>" (std_modes.h).
+            uint32_t bases[8];
+            const int nb = kms_fast_bases(c, s.hd, s.vd, s.hz, bases, 8);
+            for (int k = 0; k < nb; k++) {
+                drmModeModeInfo f;
+                if (kms_fast_mode_from(c, s.hd, s.vd, s.hz, bases[k], &f))
+                    v.push_back(display::Mode{s.hd, s.vd, (int)s.hz, true, (float)(f.vdisplay * (double)f.htotal / f.clock),
+                                              k == 0 ? 0u : bases[k]});
+            }
+        }
     drmModeFreeConnector(c);
     return v;
 }
