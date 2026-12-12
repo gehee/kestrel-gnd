@@ -130,5 +130,57 @@ int main() {
             check(button.key == K::Link, "SteadyDigital PAIR is LINK");
     }
     check(tap_hold == 1, "SteadyDigital has exactly one tap/hold key");
+    // PanelReplay: an evdev keypad read once per main loop iteration.
+    using C = PanelReplay::Change;
+    const unsigned back = PanelReplay::bit(K::Back), left = PanelReplay::bit(K::Left);
+    {
+        // The usual pace (an iteration of 16 ms): a 100 ms tap is one Back.
+        PanelReplay r;
+        std::vector<PanelEvent> got;
+        uint64_t t = 10000;
+        for (; t < 10100; t += 16) r.take({}, true, 0, true, t);
+        for (; t < 10200; t += 16) for (auto &e : r.take({}, true, back, true, t)) got.push_back(e);
+        for (; t < 10300; t += 16) for (auto &e : r.take({}, true, 0, true, t)) got.push_back(e);
+        check(got.size() == 1 && got[0].key == K::Back, "a tap at the usual pace is one Back");
+    }
+    {
+        // An iteration of 1.5 s (HUD > Stats with a live link once): an 80 ms
+        // tap inside it is still one Back, played back from its event times.
+        PanelReplay r;
+        r.take({}, true, 0, true, 10000);
+        auto got = r.take({C{10700, K::Back, true}, C{10780, K::Back, false}}, true, 0, true, 11500);
+        check(got.size() == 1 && got[0].key == K::Back && got[0].stamp_ms > 10700 && got[0].stamp_ms < 10800,
+              "a tap inside a 1.5 s iteration is one Back");
+        got = r.take({}, true, 0, true, 13000);
+        check(got.empty(), "the tap acts once");
+        // Unknown event times (or SYN_DROPPED): only the bitmap, as before - the tap is lost.
+        PanelReplay u;
+        u.take({}, true, 0, true, 10000);
+        check(u.take({C{10700, K::Back, true}, C{10780, K::Back, false}}, false, 0, true, 11500).empty(),
+              "untimed changes are not played back");
+    }
+    {
+        // A key held through slow iterations, its press read in the first.
+        PanelReplay r;
+        r.take({}, true, 0, true, 10000);
+        auto got = r.take({C{10300, K::Back, true}}, true, back, true, 11500);
+        check(got.size() == 1 && got[0].key == K::Back, "a press held through a slow iteration acts");
+        got = r.take({}, true, back, true, 13000);
+        check(got.empty(), "Back does not repeat while held");
+        // A held arrow's repeats over a gap come out as one.
+        r.take({C{13100, K::Back, false}}, true, 0, true, 14000);
+        got = r.take({C{14100, K::Left, true}}, true, left, true, 15500);
+        check(got.size() == 2 && got[0].key == K::Left && !got[0].repeat && got[1].repeat, "piled up repeats are one");
+    }
+    {
+        // Two keys at once are none; a tap older than the 2 s played back is lost.
+        PanelReplay r;
+        r.take({}, true, 0, true, 10000);
+        auto got = r.take({C{10100, K::Back, true}, C{10110, K::Left, true}, C{10300, K::Back, false},
+                           C{10300, K::Left, false}}, true, 0, true, 11000);
+        check(got.empty(), "two keys at once are no key");
+        got = r.take({C{11500, K::Back, true}, C{11600, K::Back, false}}, true, 0, true, 15000);
+        check(got.empty(), "a tap more than 2 s back is not played back");
+    }
     puts("panel debounce, recovery, repeats, LINK, OkBack and per-board key map tests passed");
 }

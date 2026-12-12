@@ -36,7 +36,7 @@ const FontAtlas* PerspectiveText::native_font(float pixels) const {
     const int n=int(std::lround(pixels));
     if(bank_.empty() || n<8 || n>48)return nullptr;
     auto& font=native_fonts_[n];
-    font.frame=frames_; font.used=++font_calls_;
+    font.frame=frames_; font.used=++font_calls_; drawn_=frames_;
     if(font.atlas)return font.atlas.get();
     font.atlas=shared_atlas(bank_+"/font-"+std::to_string(n)+".kuf");
     // A text that begin_frame rarely runs for still holds no more than the
@@ -73,9 +73,16 @@ void PerspectiveText::begin_frame() {
         remove(victim);
     }
     // Cached text keeps its own pixels: no image refers to an atlas.
+    // The sizes of the last frame that drew any text all stay, however many:
+    // a page drawing more than the most (HUD > Stats) redraws them
+    // all in its next refresh, and letting one go here read it again from
+    // the card in every refresh - seconds a frame with a live link, and the
+    // keypad unread meanwhile. Since the oldest asked for size goes first,
+    // when it was drawn in that frame, so was every other.
     ++frames_;
     while (native_fonts_.size() > kNativeFontsKept) {
         auto oldest = std::min_element(native_fonts_.begin(), native_fonts_.end(), [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
+        if (oldest->second.frame == drawn_) break;
         if (native_fonts_.size() <= kNativeFontsMost && frames_ - oldest->second.frame < kNativeFontIdleFrames) break;
         native_fonts_.erase(oldest);
     }

@@ -121,6 +121,15 @@ int main(int argc, char** argv) {
                 for (int px = 10; px < 22; ++px) text.canvas_advance("ARM 12.6V", float(px));
             if (kestrel_ui::PerspectiveText::loaded_fonts() != 12)
                 throw std::runtime_error("a size drawn in this frame was let go in the middle of it");
+            // Frame after frame of those same sizes (HUD > Stats with a live
+            // link) reads none of them again: begin_frame keeps the sizes of
+            // the last frame that drew.
+            for (int frame = 0; frame < 5; ++frame) {
+                text.begin_frame();
+                if (kestrel_ui::PerspectiveText::loaded_fonts() != 12)
+                    throw std::runtime_error("a size the last frame drew was let go before the next drew it again");
+                for (int px = 10; px < 22; ++px) text.canvas_advance("ARM 12.6V", float(px));
+            }
             for (int frame = 0; frame < 40; ++frame) {
                 text.begin_frame();
                 for (int px = 10; px < 14; ++px) text.canvas_advance("ARM 12.6V", float(px));

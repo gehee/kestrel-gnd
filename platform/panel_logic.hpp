@@ -1,6 +1,8 @@
 #pragma once
 #include "bsp/ascent_panel.hpp"
+#include <algorithm>
 #include <optional>
+#include <vector>
 
 namespace platform {
 using PanelKey = bsp::ascent_panel::Key;
@@ -82,5 +84,69 @@ class PanelDebouncer {
     PanelKey pending_ = PanelKey::None, held_ = PanelKey::None;
     bool have_ = false, armed_ = false;
     uint64_t since_ = 0, pressed_ = 0, next_ = 0, last_sample_ = 0;
+};
+// For a keypad whose driver timestamps its key events (evdev), read once per
+// main loop iteration. The debouncer wants a sample every 20 ms and lets go of
+// a key it has seen no sample of for 100 ms, so an iteration longer than that
+// (a heavy software redraw: HUD > Stats with a live link once took seconds)
+// lost every press, even a held one. Here the key changes read since the last
+// call are played back to it in 20 ms steps over the gap (the last 2 s of it
+// at most), as if it had been sampled all along; what the driver says is down
+// now stays the truth for the sample at `now`. A gap of under 20 ms - the
+// usual iteration - is one sample at `now`, as before.
+class PanelReplay {
+  public:
+    struct Change {
+        uint64_t ms;
+        PanelKey key;
+        bool down;
+    };
+    static constexpr unsigned bit(PanelKey key) { return 1u << unsigned(key); }
+    // changes: in the order read, their times on the clock of `now`; timed:
+    // false when they cannot be trusted (unknown clock, events dropped).
+    // held: the keys down now, as bit()s.
+    std::vector<PanelEvent> take(const std::vector<Change>& changes, bool timed, unsigned held, bool valid,
+                                 uint64_t now) {
+        std::vector<PanelEvent> out;
+        auto feed = [&](unsigned keys, bool ok, uint64_t at) {
+            PanelKey key = PanelKey::None;
+            if (keys) {
+                // Two keys at once are none, and need a release.
+                if (keys & (keys - 1)) {
+                    debounce_.reset();
+                    return;
+                }
+                key = PanelKey(__builtin_ctz(keys));
+            }
+            auto e = debounce_.sample(key, ok, at);
+            if (!e)
+                return;
+            // A held arrow's repeats piled up over the gap come out as one.
+            if (e->repeat && !out.empty() && out.back().repeat && out.back().key == e->key)
+                out.back() = *e;
+            else
+                out.push_back(*e);
+        };
+        if (timed && sampled_ && now > sampled_) {
+            size_t next = 0;
+            const uint64_t from = std::max(sampled_, now > replay_ms ? now - replay_ms : 0);
+            for (uint64_t at = from + step_ms; at < now; at += step_ms) {
+                for (; next < changes.size() && changes[next].ms <= at; ++next)
+                    replayed_ = changes[next].down ? replayed_ | bit(changes[next].key)
+                                                   : replayed_ & ~bit(changes[next].key);
+                feed(replayed_, true, at);
+            }
+        }
+        feed(held, valid, now);
+        replayed_ = valid ? held : 0;
+        sampled_ = now;
+        return out;
+    }
+
+  private:
+    static constexpr uint64_t step_ms = 20, replay_ms = 2000;
+    PanelDebouncer debounce_;
+    unsigned replayed_ = 0;
+    uint64_t sampled_ = 0;
 };
 } // namespace platform

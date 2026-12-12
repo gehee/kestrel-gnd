@@ -3,6 +3,7 @@
 #include "bsp/bsp.hpp"
 #include <cerrno>
 #include <chrono>
+#include <ctime>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -30,7 +31,8 @@ PanelKey mapped(unsigned code) {
 }
 class P1Panel final : public NativePanel {
     int fd_ = -1;
-    PanelDebouncer debounce_;
+    bool timed_ = false;  // the events carry CLOCK_MONOTONIC times (steady_clock's)
+    PanelReplay replay_;
     std::string path_;
     std::unique_ptr<BoxBeeper> beeper_;
   public:
@@ -47,6 +49,8 @@ class P1Panel final : public NativePanel {
             if (fd_ >= 0 && flock(fd_, LOCK_EX | LOCK_NB) != 0) {
                 close(fd_); fd_ = -1;
             }
+            int clock = CLOCK_MONOTONIC;
+            timed_ = fd_ >= 0 && ioctl(fd_, EVIOCSCLOCKID, &clock) == 0;
             break;
         }
         printf("panel: P1 evdev=%s\n", fd_ >= 0 ? path_.c_str() : "unavailable");
@@ -65,24 +69,31 @@ class P1Panel final : public NativePanel {
     ~P1Panel() override { if (fd_ >= 0) close(fd_); }
     std::vector<PanelEvent> take() override {
         if (fd_ < 0) return {};
-        // Drain events, then query the current bitmap. This also recovers from
-        // SYN_DROPPED and prevents queued repeats firing after a UI stall.
+        // Drain the events, keeping the key changes and their times, then
+        // query the current bitmap: the truth for now, which also recovers
+        // from SYN_DROPPED. The changes are played back over a long main loop
+        // iteration (platform/panel_logic.hpp, PanelReplay); the driver's own
+        // repeats are never used.
+        std::vector<PanelReplay::Change> changes;
+        bool dropped = false;
         input_event event{};
-        while (read(fd_, &event, sizeof(event)) == sizeof(event)) {}
+        while (read(fd_, &event, sizeof(event)) == sizeof(event)) {
+            if (event.type == EV_SYN && event.code == SYN_DROPPED) dropped = true;
+            if (event.type != EV_KEY || event.value > 1) continue;
+            const auto key = mapped(event.code);
+            if (key == PanelKey::None) continue;
+            changes.push_back({uint64_t(event.input_event_sec) * 1000 + uint64_t(event.input_event_usec) / 1000,
+                               key, event.value == 1});
+        }
         unsigned char keys[(KEY_MAX + 8) / 8]{};
         const bool valid = ioctl(fd_, EVIOCGKEY(sizeof(keys)), keys) >= 0;
-        PanelKey key = PanelKey::None;
-        for (unsigned code = 0; code <= KEY_MAX; ++code) {
-            if (!(keys[code / 8] & (1u << (code % 8)))) continue;
-            const auto next = mapped(code);
-            if (next == PanelKey::None) continue;
-            if (key != PanelKey::None) { debounce_.reset(); return {}; }
-            key = next;
-        }
+        unsigned held = 0;
+        for (unsigned code = 0; code <= KEY_MAX; ++code)
+            if (keys[code / 8] & (1u << (code % 8)))
+                if (const auto key = mapped(code); key != PanelKey::None) held |= PanelReplay::bit(key);
         const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (auto e = debounce_.sample(key, valid, now)) return {*e};
-        return {};
+        return replay_.take(changes, timed_ && !dropped, held, valid, uint64_t(now));
     }
     void beep(PanelTone tone) override { if (beeper_) beeper_->play(beeper_tone(tone)); }
     void follow_bind(int state) override { if (beeper_) beeper_->follow_bind(state); }

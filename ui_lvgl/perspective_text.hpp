@@ -50,6 +50,7 @@ private:
     std::string bank_;
     mutable std::map<int,NativeFont> native_fonts_;
     mutable uint64_t font_calls_ = 0;
+    mutable uint64_t drawn_ = 0;  // the begin_frame count text was last drawn in
     uint64_t frames_ = 0;
     FontAtlas font_;
     int width_, height_;
