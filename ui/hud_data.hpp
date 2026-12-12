@@ -21,6 +21,9 @@ struct HudPanelData {
     std::string state, upper_label, lower_label, detail1, detail2;
     // Optional colored final reading, kept separate from the neutral row text.
     std::string detail1_tail, detail2_tail;
+    // Between detail2 and its tail, uncoloured: the VRX's own TX power. It
+    // was a part of the tail, and a low supply turned it red with the volts.
+    std::string detail2_power;
     // REC on the ARM line, before the state (the left panel): shown while
     // recording, its dot lit half of each second (rec_dot); or why a
     // recording went off, for 5 s.

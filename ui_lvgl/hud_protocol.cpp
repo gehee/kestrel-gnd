@@ -102,7 +102,7 @@ std::vector<uint8_t> encode(const HudData& data) {
     }
     w.u(data.text_scale,1);
     for (const auto& p : data.panels) {
-        for (const auto* text : {&p.detail1_tail, &p.detail2_tail, &p.rec_failed, &p.state_old}) w.text(*text);
+        for (const auto* text : {&p.detail1_tail, &p.detail2_tail, &p.detail2_power, &p.rec_failed, &p.state_old}) w.text(*text);
         w.flag(p.recording); w.flag(p.rec_dot); w.flag(p.wifi); w.flag(p.debug);
         // The arm wipe's front, over the frame (-kBleed..kFrameEnd, ui/canopy.hpp).
         w.fraction(std::clamp((p.arm_front + canopy::kBleed) / (canopy::kFrameEnd + canopy::kBleed), 0.0f, 1.0f));
@@ -155,7 +155,7 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
     data.text_scale=int(r.u(1));
     if(data.text_scale<5 || data.text_scale>20) throw std::runtime_error("Invalid HUD text scale");
     for (auto& p : data.panels) {
-        for (auto* text : {&p.detail1_tail, &p.detail2_tail, &p.rec_failed, &p.state_old}) *text = r.text();
+        for (auto* text : {&p.detail1_tail, &p.detail2_tail, &p.detail2_power, &p.rec_failed, &p.state_old}) *text = r.text();
         p.recording = r.flag(); p.rec_dot = r.flag(); p.wifi = r.flag(); p.debug = r.flag();
         p.arm_front = r.fraction() * (canopy::kFrameEnd + canopy::kBleed) - canopy::kBleed;
         for (auto* alert : {&p.detail1_alert, &p.detail2_alert, &p.lower_alert, &p.supply_alert, &p.primary_alert, &p.upper_alert, &p.state_alert}) {

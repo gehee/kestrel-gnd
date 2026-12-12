@@ -181,7 +181,7 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     // temperature, as on the VRX Pro (hud_canopy.cpp), on the VRX's stock scale.
     if (const int dbm = link.gnd_live_dbm; dbm > 0) {
         const int mw = ar_pwr_mw_from_dbm(dbm);
-        left.detail2_tail = (mw >= 1000 ? number(mw / 1000.0f, " \xe2\x80\xa2 %.1fW") : " \xe2\x80\xa2 " + std::to_string(mw) + "mW") + left.detail2_tail;
+        left.detail2_power = mw >= 1000 ? number(mw / 1000.0f, " \xe2\x80\xa2 %.1fW") : " \xe2\x80\xa2 " + std::to_string(mw) + "mW";
     }
     // The pack the user set (Battery Type, Battery Cells), else the cells
     // inferred; ALERTS > GROUND UNIT > Battery's SCREEN.

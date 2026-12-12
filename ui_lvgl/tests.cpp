@@ -96,9 +96,11 @@ int main(int argc, char** argv) {
             check(lc.hud_data(7000000, false).panels[0].detail2.find("--C") != std::string::npos,
                   "VRX temperature stale 5 s after its last reading");
             // Its own TX power after it, as on the VRX Pro; nothing until the radio says it.
-            check(lc.hud_data(2000000, false).panels[0].detail2_tail.find("mW") == std::string::npos, "VRX power before it is known");
+            check(lc.hud_data(2000000, false).panels[0].detail2_power.find("mW") == std::string::npos, "VRX power before it is known");
             local.backend.link.gnd_live_dbm = 11;
-            check(lc.hud_data(2000000, false).panels[0].detail2_tail.find("25mW") != std::string::npos, "VRX TX power shown");
+            check(lc.hud_data(2000000, false).panels[0].detail2_power.find("25mW") != std::string::npos, "VRX TX power shown");
+            // Apart from the supply's volts, which a low supply colours: the power never takes that colour.
+            check(lc.hud_data(2000000, false).panels[0].detail2_tail.find("mW") == std::string::npos, "VRX TX power not in the coloured tail");
         }
         {
             // The receiver's supply warning, by its pack: Battery Type and Battery Cells.

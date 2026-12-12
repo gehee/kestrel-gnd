@@ -377,17 +377,19 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     // right panel's brightness, not a stale flight controller's 0.75
     // (hud_canopy.cpp likewise).
     const float row_content = p.dim * p.block;
-    auto row = [&](const std::string& body, const std::string& tail, float y, const float* body_color, const float* tail_color) {
-        if (left) {
-            text_.panel(layer, body, true, 14, y, canopy::kTextRow, false, body_color, row_content);
-            text_.panel(layer, tail, true, 14 + text_.design_advance(body, canopy::kTextRow), y, canopy::kTextRow, false, tail_color, row_content);
-        } else {
-            text_.panel(layer, tail, false, 14, y, canopy::kTextRow, true, tail_color, row_content);
-            text_.panel(layer, body, false, 14 + text_.design_advance(tail, canopy::kTextRow), y, canopy::kTextRow, true, body_color, row_content);
+    // body, then mid (uncoloured), then tail, from the panel's outer edge in.
+    auto row = [&](const std::string& body, const std::string& mid, const std::string& tail, float y,
+                   const float* body_color, const float* tail_color) {
+        const std::pair<const std::string*, const float*> parts[3] = {{&body, body_color}, {&mid, th.text}, {&tail, tail_color}};
+        float x = 14;
+        for (int i = 0; i < 3; ++i) {
+            const auto& part = parts[left ? i : 2 - i];
+            text_.panel(layer, *part.first, left, x, y, canopy::kTextRow, !left, part.second, row_content);
+            x += text_.design_advance(*part.first, canopy::kTextRow);
         }
     };
-    row(p.detail1, p.detail1_tail, 560, th.text, alert_color(p.detail1_alert, th.text));
-    row(p.detail2, p.detail2_tail, 584, alert_color(p.detail2_alert, th.text), alert_color(p.supply_alert, th.text));
+    row(p.detail1, {}, p.detail1_tail, 560, th.text, alert_color(p.detail1_alert, th.text));
+    row(p.detail2, p.detail2_power, p.detail2_tail, 584, alert_color(p.detail2_alert, th.text), alert_color(p.supply_alert, th.text));
 }
 void HudView::status(lv_layer_t* layer) {
     if (!data_.show_status) return;
