@@ -374,6 +374,9 @@ void VdecV4l2::decode() {
                 if (stamps.size() > 128)
                     stamps.clear();
                 const auto submit = now_us();
+                // Whole pictures: every slice of it goes in now (the stats'
+                // Dec wait is the slice waiting for the rest of its picture).
+                slices_to_decoder(p.timing.slices.get(), submit);
                 // Input again after a gap (the link's outage): the decoder had
                 // nothing to make progress with meanwhile, so its stall counts
                 // from now - not a restart at the first picture after it.
@@ -546,6 +549,7 @@ void VdecV4l2::decode() {
                     frame->tx_processing_delay_us = st.tx_processing_delay_us;
                     frame->is_keyframe = st.is_keyframe;
                     frame->slices = st.slices;
+                    slices_decoded(st.slices.get(), frame->dec_end_ts);
                     stamps.erase(at);
                 }
                 if (ltrace::on()) ltrace::rec(ltrace::kDecOut, frame->dec_end_ts, uint32_t(frame->pts), 0);

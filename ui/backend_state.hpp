@@ -9,6 +9,8 @@
 #include <limits>
 #include <array>
 
+struct StatsView;   // ui/gallery_stats.hpp: the stats screen's numbers
+
 namespace kestrel_ui {
 enum Capability : uint32_t {
     TelemetryFeed = 1u << 0, CatalogRead = 1u << 1, RecordingControl = 1u << 2,
@@ -201,6 +203,11 @@ struct BackendState : ReceiverState {
     std::vector<TrickLibraryStat> trick_library_stats;
     std::map<std::string, ReceiverControl> controls;
     std::map<std::string, std::string> air_info;
+    // HUD > Stats (app/ascent_stats, view_stats.cpp): the window's numbers,
+    // made again a few times a second while the page is open (revision counts
+    // them).
+    std::shared_ptr<const StatsView> stats;
+    uint64_t stats_revision = 0;
     // Transport/session metadata belongs to the service, not the platform.
     ServiceState service;
 };

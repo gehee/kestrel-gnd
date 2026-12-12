@@ -409,6 +409,8 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                     au_times_->air_cap_us = pt.cap_us;
                     au_times_->readout_us = pt.readout_us;
                     au_times_->exposure_us = pt.exposure_us;
+                    au_times_->air_enc_us = pt.air_enc_us;
+                    au_times_->pic_rows = pt.height;
                     au_times_->key = keyframe_nal(codec_, nal_type);
                     au_times_->pts = pic >= 0 ? pic : (int64_t)frame_pts_;
                 } else if (pt.cap_us) {
@@ -418,6 +420,10 @@ bool VideoOut::nal(const uint8_t* nal, size_t len, uint64_t recv_us, SliceHeader
                     // 0: no slice is timed on it (note_slice).
                     au_times_ = std::make_shared<SliceTimes>();
                     au_times_->air_cap_us = pt.cap_us;
+                    au_times_->readout_us = pt.readout_us;
+                    au_times_->exposure_us = pt.exposure_us;
+                    au_times_->air_enc_us = pt.air_enc_us;
+                    au_times_->pic_rows = pt.height;
                     au_times_->key = keyframe_nal(codec_, nal_type);
                     au_times_->pts = pic >= 0 ? pic : (int64_t)frame_pts_;
                 }
@@ -744,6 +750,15 @@ void VideoOut::note_slice(int addr, bool first_slice, uint64_t recv_us, SliceHea
     if (first_slice) ps_since_pic_ = false;
     SliceTimes *st = au_times_.get();
     if (!st || addr < 0 || (!first_slice && addr == 0)) return;
+    if (!st->timed()) {
+        // Untimed (an AR9311's): only where its first slice ends, from the
+        // second's address, for the stats screen's sensor readout (Read).
+        if (!first_slice && !st->split_row.load() && ctbs_per_row_ && ctb_size_) {
+            const uint32_t r = (uint32_t)(addr / (int)ctbs_per_row_) * ctb_size_;
+            if (r > 0 && r < st->pic_rows) st->split_row.store(r);
+        }
+        return;
+    }
     const int i = st->n.load();
     if (i >= SliceTimes::kMax) return;
     const uint32_t row = (uint32_t)(addr / (int)ctbs_per_row_) * ctb_size_;

@@ -43,6 +43,38 @@ class PlaneScreen : public hal::FrameSink {
         int rejected_width = 0, rejected_height = 0;
     };
     virtual VideoStats video_stats() const { return {}; }
+    // Each picture as it first went up, for the stats screen (app/ascent_stats):
+    // its way from capture to the screen, ms, as the VRX Pro's renderer splits
+    // it - encode (capture to encoder out, the air unit's), RF (encoder out to
+    // here), decode (here to decoded) and display (decoded to its vblank, of
+    // which disp_wait_ms waiting for its turn before the commit).
+    struct ShownPicture {
+        uint64_t vblank_us = 0;      // the vblank it went up at (CLOCK_MONOTONIC)
+        uint64_t cap_us = 0;         // its capture on our clock (0: not known)
+        float enc_ms = 0, rf_ms = 0, dec_ms = 0, dec_wait_ms = 0, disp_ms = 0, disp_wait_ms = 0;
+        float exp_ms = 0, read_ms = 0;   // the exposure before its capture, the sensor reading its first slice (0: not known)
+        // Each slice on its own (base/slice_times.hpp picture_slices): how
+        // many (0: not timed so), their totals and stages, ms.
+        uint8_t nslices = 0;
+        PackedSlices slices;
+        bool air = false;            // the air part known (the radio clock checked)
+        bool key = false;
+        uint16_t skipped = 0;        // pictures before it never shown (overtaken)
+    };
+    // Those since the last call, oldest first, appended to out; a screen that
+    // keeps none adds nothing.
+    virtual void take_shown(std::vector<ShownPicture>&) {}
+    // A screen that follows the camera by its clock (display/clock_lock.hpp):
+    // where it stands, as of its last 5 s report.
+    struct ScreenLock {
+        bool on = false;             // following a camera now
+        float trim_ppm = 0, camera_ppm = 0;
+        float slack_p05_ms = 0, slack_p50_ms = 0, target_ms = 0;   // pictures ready before the deadline
+        float refresh_us = 0;        // the refresh as it runs (0: not known)
+        unsigned late = 0, late_flips = 0, replaced = 0;   // in that report's 5 s
+        uint64_t stamp_us = 0;       // when (0: never)
+    };
+    virtual ScreenLock screen_lock() const { return {}; }
     virtual bool supports_mode(AscentMode mode) const { return mode == AscentMode{}; }
     // The firmware can put the screen in it (whether or not it is offered).
     virtual bool can_drive(AscentMode mode) const { return supports_mode(mode); }

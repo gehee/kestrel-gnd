@@ -317,9 +317,6 @@ void Ar8030Link::start_stats() {
     link_state_.store(-1);
     frame_clock_.set_linked(false);
     stats_thread = std::thread(&Ar8030Link::stats_run, this);
-    // Native SDIO does not yet expose a validated frame-clock calibration.
-    // Avoid the USB register-sampling loop on this transport.
-    if (native_sdio_) return;
     // Open8030 on our radio: its frame info (the air radio's clock from the
     // frame stamps). A radio that does not answer is asked again only every
     // 30 s, so the frame clock's steps keep their pace.
@@ -431,7 +428,7 @@ void Ar8030Link::stats_run() {
         send_caps();                     // when due: after a link-up or a menu change
         // Once a second. It was on the video thread, which then waited for the
         // radio's answer - a lost one held the next picture for a second.
-        if (!native_sdio_) poll_ap_time();
+        poll_ap_time();
         poll_resends();
         lk.lock();
         stats_cv.wait_for(lk, std::chrono::milliseconds(35), [this] { return stats_stop; });
@@ -528,8 +525,9 @@ uint32_t Ar8030Link::air_delay_for(uint64_t recv_us) {
 
 // One slice's header (hdr[0] = the 0x80 byte), from a kestrel-air that sent
 // feature bit 1: bytes 35..41 are the air side's own times, 10 us units, LE.
-void Ar8030Link::note_air_latency(const uint8_t *hdr) {
+void Ar8030Link::note_air_latency(const uint8_t *hdr, bool new_pic) {
     auto u16 = [&](int o) { return (uint32_t)(hdr[o] | (hdr[o + 1] << 8)) * 10u; };
+    if (new_pic) pic_hdr_enc_us_ = u16(35);
     lat_enc_.push_back(u16(35));
     lat_queue_.push_back(u16(37));
     lat_write_.push_back(u16(39));

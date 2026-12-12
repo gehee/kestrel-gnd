@@ -205,7 +205,7 @@ target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 # Screen), made from what its display reports: headers only.
 kestrel_module(screen FOLDERS screen DEPS display ui)
 kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platform dvr region system
-    SOURCES hud/gallery.cpp hud/gallery_stats.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
+    SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
             hud/osd_channel.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
@@ -324,7 +324,7 @@ if(KESTREL_TESTS)
     kestrel_test(sync_verified_test)  # display/sync_verified.hpp: header only
     kestrel_test(calibration_test)  # display/calibration.hpp: header only
     kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only
-    kestrel_test(gallery_stats_test hud)
+    kestrel_test(gallery_stats_test ui)
     kestrel_test(link_view_test hud)
     kestrel_test(power_test)   # system/air/power.hpp: header only
     kestrel_test(uplink_power_test)   # system/gnd/uplink_power.hpp: header only

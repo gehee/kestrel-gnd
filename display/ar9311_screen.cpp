@@ -216,6 +216,7 @@ class Ar9311Screen final : public PlaneScreen {
     }
     enum class Slot { Free, Writing, Ready, Pending, Active };
     int width_, height_;
+    int kms_vtotal_ = 0, kms_hz_ = 0;   // the mode's lines and rate, for when a row is lit
     int fd_ = -1;
     // Match the last decoded source during flush/idle, so changing decoders
     // does not reconfigure the scaler or interrupt the HDMI signal.
@@ -520,7 +521,77 @@ class Ar9311Screen final : public PlaneScreen {
     unsigned lock_missed_vblanks_ = 0;
     std::atomic<unsigned> lock_replaced_{0};
     bool latest_taken_ = true;  // under mutex_: latest_ was picked up by the loop
+    // The stats screen's (PlaneScreen::take_shown, screen_lock), under mutex_:
+    // each picture as it first went up, the pictures overtaken since the last
+    // one shown, and the lock's last 5 s report.
+    std::vector<ShownPicture> shown_;
+    unsigned skipped_since_shown_ = 0;
+    ScreenLock lock_view_;
 
+    // Under mutex_, just after the flip that put it up: the picture's way
+    // from its capture to the vblank (PlaneScreen::ShownPicture). Kept for
+    // the stats screen to take; a screen nobody reads keeps the newest 4096.
+    void record_shown(const DecodedUnit &f, uint64_t commit_us) {
+        ShownPicture p;
+        const uint64_t vb = last_vblank_us_;
+        p.vblank_us = vb;
+        p.cap_us = f.slices ? f.slices->frame_cap_us : 0;
+        p.key = f.is_keyframe;
+        p.skipped = uint16_t(std::min(skipped_since_shown_, 65535u));
+        skipped_since_shown_ = 0;
+        auto ms = [](uint64_t a, uint64_t b) { return b > a && b - a < 1000000 ? float(b - a) / 1000 : 0.0f; };
+        p.air = f.tx_processing_delay_us != kAirUnknown;
+        if (p.air) {
+            if (f.tx_encode_delay_us < 1000000) p.enc_ms = float(f.tx_encode_delay_us) / 1000;
+            if (f.tx_processing_delay_us < 1000000) p.rf_ms = float(f.tx_processing_delay_us) / 1000;
+        }
+        // Without the radio's clock the air part is one figure (RF): the air
+        // unit's own encoder time from its slice header takes Enc out of it,
+        // and its sensor's readout and exposure give Read and Exp.
+        if (const SliceTimes *st = f.slices.get()) {
+            if (p.air && p.enc_ms <= 0.0f && st->air_enc_us && st->air_enc_us < 1000000) {
+                p.enc_ms = std::min(float(st->air_enc_us) / 1000, p.rf_ms);
+                p.rf_ms -= p.enc_ms;
+            }
+            if (st->exposure_us && st->exposure_us < 1000000) p.exp_ms = float(st->exposure_us) / 1000;
+            // Where its first slice ends: the second's first row where the
+            // slices are timed (any count of them), else as the source learned it.
+            const uint32_t rows = st->timed() ? st->height : st->pic_rows;
+            const uint32_t end = st->timed() && st->n.load() >= 2 ? st->s[1].row : st->split_row.load();
+            if (p.enc_ms > 0.0f && st->readout_us && rows && end && end < rows)
+                p.read_ms = std::min(p.enc_ms, float(uint64_t(st->readout_us) * end / rows) / 1000);
+        }
+        p.dec_ms = ms(f.recv_ts, f.dec_end_ts);
+        p.dec_wait_ms = ms(f.recv_ts, f.dec_start_ts);
+        p.disp_ms = ms(f.dec_end_ts, vb);
+        p.disp_wait_ms = std::min(p.disp_ms, ms(f.dec_end_ts, commit_us));
+        // Timed slice by slice (the radio's clock): each slice from its own
+        // capture to its rows lit, as the VRX Pro's (base/slice_times.hpp) -
+        // the whole picture went up at this vblank. The stages then are the
+        // slowest slice's.
+        if (SliceTimes *st = f.slices.get(); st && st->timed() && vb) {
+            st->shown(vb, 0, st->height);
+            const double period = refresh_us_ > 0 ? refresh_us_ : kms_hz_ > 0 ? 1e6 / kms_hz_ : 0;
+            const int vtotal = kms_vtotal_;
+            auto row_us = [period, vtotal](int r) { return vtotal > 0 ? period * r / vtotal : 0.0; };
+            SliceLatency l;
+            if (period > 0 && slowest_slice(*st, period, height_, row_us, l)) {
+                p.enc_ms = l.enc / 1000.0f; p.rf_ms = l.rf / 1000.0f;
+                p.dec_ms = l.dec / 1000.0f; p.dec_wait_ms = l.dec_wait / 1000.0f;
+                p.disp_ms = l.disp / 1000.0f; p.disp_wait_ms = l.disp_wait / 1000.0f;
+                p.read_ms = l.enc_read / 1000.0f;
+                if (l.exposure) p.exp_ms = l.exposure / 1000.0f;
+                p.air = true;
+                float slice_ms[kLatSlices] = {0, 0, 0, 0};
+                SliceStages sl[kLatSlices];
+                p.nslices = uint8_t(picture_slices(*st, period, height_, row_us, slice_ms, sl,
+                                                   [](int, const SliceLatency&) {}));
+                for (int k = 0; k < p.nslices; k++) p.slices.set(k, slice_ms[k], sl[k]);
+            }
+        }
+        if (shown_.size() >= 4096) shown_.erase(shown_.begin(), shown_.begin() + 1024);
+        shown_.push_back(p);
+    }
     static bool write_text(const char *path, const std::string &text) {
         FILE *f = std::fopen(path, "w");
         if (!f) return false;
@@ -746,7 +817,21 @@ class Ar9311Screen final : public PlaneScreen {
                    ratio, lock_off ? " OFF" : "",
                    lock_slacks_.front(), at(0.01), at(0.05), at(0.5), at(0.95), clock_lock_.target_us(), ppm,
                    clock_lock_.base_ppm(), clock_lock_.estimated() ? "" : " (not yet)", P, lock_late_,
-                   lock_missed_vblanks_, lock_replaced_.exchange(0), in_order_s_, held_dropped_.exchange(0));
+                   lock_missed_vblanks_, lock_replaced_.load(), in_order_s_, held_dropped_.load());
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                lock_view_.on = true;
+                lock_view_.trim_ppm = float(ppm);
+                lock_view_.camera_ppm = float(clock_lock_.base_ppm());
+                lock_view_.slack_p05_ms = float(at(0.05) / 1000);
+                lock_view_.slack_p50_ms = float(at(0.5) / 1000);
+                lock_view_.target_ms = float(clock_lock_.target_us() / 1000);
+                lock_view_.refresh_us = float(P);
+                lock_view_.late = lock_late_;
+                lock_view_.late_flips = lock_missed_vblanks_;
+                lock_view_.replaced = lock_replaced_.exchange(0) + held_dropped_.exchange(0);
+                lock_view_.stamp_us = now;
+            }
             lock_missed_vblanks_ = 0;
             in_order_s_ = 0;
             lock_slacks_.clear();
@@ -971,6 +1056,7 @@ class Ar9311Screen final : public PlaneScreen {
             if (!primary_.id || !overlay_.id)
                 throw std::runtime_error("fpvOS needs YUV primary and ARGB hardware overlay planes");
             auto m=ascent_kms_mode({height,hz});
+            kms_vtotal_ = m.vtotal; kms_hz_ = hz;
             drm_mode_create_blob blob{};
             blob.data = uintptr_t(&m);
             blob.length = sizeof(m);
@@ -1063,10 +1149,10 @@ class Ar9311Screen final : public PlaneScreen {
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (latest_ && !latest_taken_ && !in_order_) ++lock_replaced_;
+            if (latest_ && !latest_taken_ && !in_order_) { ++lock_replaced_; ++skipped_since_shown_; }
             if (in_order_) {
                 held_.push_back(frame);
-                while (held_.size() > 2) { held_.pop_front(); ++held_dropped_; }
+                while (held_.size() > 2) { held_.pop_front(); ++held_dropped_; ++skipped_since_shown_; }
             }
             const uint64_t air_cap_us = frame->slices ? frame->slices->air_cap_us : 0;
             latest_ = std::move(frame);
@@ -1078,6 +1164,18 @@ class Ar9311Screen final : public PlaneScreen {
                 lead_in_.push_back({ready, air_cap_us});
         }
         wake_.notify_all();
+    }
+    void take_shown(std::vector<ShownPicture> &out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        out.insert(out.end(), shown_.begin(), shown_.end());
+        shown_.clear();
+    }
+    ScreenLock screen_lock() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ScreenLock l = lock_view_;
+        l.on = l.on && clock_lock_on_ && access("/tmp/kestrel-screenlock-off", F_OK) != 0;
+        if (!l.refresh_us) l.refresh_us = float(refresh_us_);
+        return l;
     }
     void set_source(const std::string &id) override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1262,6 +1360,7 @@ class Ar9311Screen final : public PlaneScreen {
                 // wait_flip did anyway.
                 const uint32_t flags = DRM_MODE_PAGE_FLIP_EVENT |
                     (geometry_changed ? DRM_MODE_ATOMIC_ALLOW_MODESET : 0);
+                const uint64_t commit_us = clock_us();
                 a.commit(fd_, flags, ++cookie);
                 wait_flip(cookie, video_fb);
                 clock_lock_tick(last_vblank_us_);
@@ -1283,6 +1382,7 @@ class Ar9311Screen final : public PlaneScreen {
                         slots_[active_ui] = Slot::Active;
                     video_active_ = bool(showing.frame);
                     if (video_changed && frame) {
+                        record_shown(*frame, commit_us);
                         const uint64_t stamp = clock_us();
                         if (!stats_start_) stats_start_ = stamp;
                         ++stats_frames_;

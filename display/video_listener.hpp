@@ -8,18 +8,7 @@
 
 #include "base/prof.hpp"
 
-// Each slice's own latency is kept for at most this many slices; a picture
-// with more keeps this many, spread from the first to the last.
-static constexpr int kLatSlices = 4;
-
-// One slice's way through, for the life-of-a-slice chart (ms): off is its first
-// row's capture after the picture's (row 0), then its stages, each with the
-// share of it spent waiting (within it), and Enc's share that is the sensor
-// reading the slice's rows (enc_read, within it; 0: not known), and the
-// exposure that ends at its first row's capture (exp, before it; 0: not known).
-struct SliceStages {
-    float off = 0, enc = 0, rf = 0, dec = 0, dec_wait = 0, disp = 0, disp_wait = 0, enc_read = 0, exp = 0;
-};
+#include "base/slice_stages.hpp"   // kLatSlices, SliceStages
 
 typedef struct {
 	float min;

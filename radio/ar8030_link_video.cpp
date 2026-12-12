@@ -75,6 +75,7 @@ void Ar8030Link::picture_start(uint64_t recv_us, radio::VideoOut::PictureTiming&
     t.height = hdr_height_;
     t.readout_us = air_readout_us_.load();
     t.exposure_us = air_exposure_us_.load();
+    t.air_enc_us = pic_hdr_enc_us_;
     t.cap_us = cap_valid ? cap_us64 : 0;
     pic_cap_us_ = 0;   // one picture, one capture
     pic_air_unknown_ = false;
@@ -177,8 +178,9 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
                     air_stock_hdrs_ = 0;
                     note_air_announce(false, 0, 0);
                 }
+                if (new_pic) pic_hdr_enc_us_ = 0;
                 if (air_kestrel_ && (air_feat_ & kAirFeatLatInfo) && len >= 42)
-                    note_air_latency(nal);
+                    note_air_latency(nal, new_pic);
                 note_ap_delay(nal, len, new_pic);
                 // The capture stamp, unwrapped: 32 bits of microseconds last
                 // 71.6 minutes. A wrap is a step back whose way forward across

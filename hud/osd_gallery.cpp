@@ -14,7 +14,9 @@
 #include "dvr/dvr.hpp"
 #include "dvr/dvr_library.hpp"
 #include "ui/hud_theme.hpp"
-#include "hud/gallery_stats.hpp"
+#include "ui/gallery_stats.hpp"
+#include "hud/osd_detail.hpp"
+#include "platform/platform.hpp"
 #include "system/gnd/radio.hpp"
 #include "hal/picture.hpp"
 #include "base/time_util.h"
@@ -232,7 +234,7 @@ void OSD::stats_history_update(uint64_t now) {
         sf.lost = f.lost; sf.snr = f.snr; sf.mcs = f.mcs; sf.bw = f.bw_idx; sf.air_dbm = f.air_dbm; sf.freq_mhz = f.freq_mhz; sf.dist_m = f.dist_m; sf.air = f.air; sf.key = f.key; sf.skipped = f.skipped;
         sf.shown_us = f.shown_us; sf.cap_us = f.cap_us;
         sf.nslices = f.nslices;
-        for (int s = 0; s < kLatSlices; s++) { sf.slice_ms[s] = f.slice_ms[s]; sf.sl[s] = f.sl[s]; }
+        for (int s = 0; s < kLatSlices; s++) sf.slices.set(s, f.slice_ms[s], f.sl[s]);
         fresh.push_back(sf);
     }
     // The air radio's resends since the newest held: the HUD keeps them as
@@ -324,6 +326,13 @@ void OSD::stats_refresh(int window_idx, uint64_t now) {
         stats_view_.screen_h = md.h;
         stats_view_.screen_mode_hz = (float)dev->mode_refresh_hz();
         stats_view_.screen_hz = hz > 0 ? hz : period > 0 ? (float)(1e6 / period) : 0.0f;
+    }
+    if (platform::caps().phase_lock) {
+        const display::RefreshSync rs = refresh_sync();
+        stats_view_.sync_mode = rs.mode;
+        stats_view_.sync_name = refresh_sync_label(rs.mode);
+        stats_view_.sync_holding = rs.holding;
+        stats_view_.sync_why = rs.why;
     }
     stats_view_window_ = ws;
     stats_view_us_ = now;
@@ -691,7 +700,7 @@ bool OSD::render_gallery(int W, int H) {
     const float kx0 = 42, kx1 = 418, kchY = 84, kchH = 128, kbase = kchY + kchH;   // latency chart
     const float klb = 300, klh = 46;                                              // link lane, under the chart
     const float krow = klb + 6, krh = 11, krp = 13;                               // link settings rows under it (MCS, channel, bandwidth, power)
-    const float khx = 464, khy = 156, khw = 208, khh = 56;                        // histogram
+    const float khx = 464, khy = 166, khw = 208, khh = 46;                        // histogram (under the screen's two lines)
 
     // ---- the layer that changes twice a second ----
     auto stats_layer_static = [&](float ox, float oy, float m, float A) {
@@ -811,9 +820,10 @@ bool OSD::render_gallery(int W, int H) {
                 auto pct = [&](uint32_t c) { return 100.0f * (float)c / n; };
                 snprintf(b, sizeof(b), "on target %.1f%%", sh.on_target_pct);
                 put(b, ink);
-                snprintf(b, sizeof(b), "early %.1f%%   late %.1f%%   a frame late %.1f%%   later %.1f%%   at %.0f fps",
+                // (nominal: the camera's rate, its captures not timed on our clock)
+                snprintf(b, sizeof(b), "early %.1f%%   late %.1f%%   a frame late %.1f%%   later %.1f%%   at %.0f fps%s",
                          pct(sh.sp[0] + sh.sp[1]), pct(sh.sp[3] + sh.sp[4]), pct(sh.sp[5]), pct(sh.sp[6] + sh.sp[7]),
-                         1000.0f / sh.sp_src_ms);
+                         1000.0f / sh.sp_src_ms, sh.sp_src_nominal ? " (nominal)" : "");
                 put(b, quiet);
             } else {
                 put("n/a (needs vsync)", quiet);
@@ -907,9 +917,10 @@ bool OSD::render_gallery(int W, int H) {
         // right column, under the live picture: the latency's distribution
         // (its p50 and p99 are under the slices' table, per slice)
         // The screen, under the live picture: its mode as it is named
-        // (1080p@120), then the refresh it runs at now.
+        // (1080p@120), then the refresh it runs at now; under them, Refresh
+        // Sync - its mode, and in step or why not (cut to the column).
         if (sh.screen_w > 0) {
-            const float sf = 10 * fs, y = Yd(140.5f);
+            const float sf = 10 * fs, y = Yd(138.0f);
             if (sh.screen_mode_hz > 0) snprintf(b, sizeof(b), "%dp@%ld", sh.screen_h, std::lround(sh.screen_mode_hz));
             else snprintf(b, sizeof(b), "%dp", sh.screen_h);
             float x = X(khx);
@@ -921,6 +932,21 @@ bool OSD::render_gallery(int W, int H) {
                 snprintf(b, sizeof(b), "%.1f Hz", sh.screen_hz);
                 text("CURRENT", x, y, sf, 0, quiet, A);
                 text(b, x + text_width("CURRENT", sf) + 3 * m, y, sf, 0, ink, A);
+            }
+        }
+        if (sh.sync_mode >= 0) {
+            const float sf = 10 * fs, y = Yd(149.5f);
+            float x = X(khx);
+            text("REFRESH SYNC", x, y, sf, 0, quiet, A);
+            x += text_width("REFRESH SYNC", sf) + 3 * m;
+            const char* mode = sh.sync_name ? sh.sync_name : "";
+            text(mode, x, y, sf, 0, ink, A);
+            x += text_width(mode, sf) + 10 * m;
+            if (sh.sync_mode > 0) {
+                std::string st = sh.sync_holding ? "in step" : sh.sync_why ? sh.sync_why : "not in step";
+                const float room = X(khx + khw) - x;
+                while (st.size() > 4 && text_width(st.c_str(), sf) > room) { st.resize(st.size() - 4); st += "..."; }
+                text(st.c_str(), x, y, sf, 0, sh.sync_holding ? lime : amber, A);
             }
         }
         text("latency distribution", X(khx), Yd(khy - 4), 11 * fs, 0, quiet, A);
@@ -1052,7 +1078,8 @@ bool OSD::render_gallery(int W, int H) {
                 for (int c = 0; c < nq; c++) text(hs[c], X(cx[c]), Yd(306), tf, 2, ink, A);
                 // The exposure before it (blue-grey, as on the bars), then Enc in
                 // two rows: the sensor reading the slice's rows (pale, as on the
-                // bars) and the rest of it. -- for what the air unit does not say.
+                // bars) and the rest of it. -- for what the air unit does not say
+                // (Enc too: not timed without the radio's clock, it is in RF).
                 static const char* const kRow[6] = { "Exp", "Read", "Enc", "RF", "Dec", "Disp" };
                 for (int r = 0; r < 6; r++) {
                     const int i = r >= 2 ? r - 2 : 0;        // the stage the row is of
@@ -1065,7 +1092,7 @@ bool OSD::render_gallery(int W, int H) {
                     for (int c = 0; c < nq; c++) {
                         const float rd = std::min(q[c].enc_read, q[c].enc);
                         const float v[6] = { q[c].exp, rd, q[c].enc - rd, q[c].rf, q[c].dec, q[c].disp };
-                        if (r <= 1 && v[r] <= 0.0f) snprintf(b, sizeof(b), "--");
+                        if (r <= 2 && v[r] <= 0.0f) snprintf(b, sizeof(b), "--");
                         else snprintf(b, sizeof(b), "%.1f", v[r]);
                         text(b, X(cx[c]), Yd(y), tf, 2, ink, A);
                     }
@@ -1141,6 +1168,7 @@ bool OSD::render_gallery(int W, int H) {
                     one.dec_wait = wt[2]; one.disp_wait = wt[3];
                     one.exp = ex; one.enc_read = one_slice ? wt[0] : 0.0f;
                     table(&one, 1, "slowest slice", "", &sh.p50, &sh.p99);
+                    if (st[0] <= 0.0f) text("air unit's part in RF", X(bx1), Yd(328), tf, 2, quiet, A);
                 }
             }
         }

@@ -1,4 +1,4 @@
-#include "hud/gallery_stats.hpp"
+#include "ui/gallery_stats.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +38,7 @@ float total_of(const StatsFrame& f) {
 // the one still filling.
 void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* flips, size_t n_flips,
                  uint64_t now_us, int window_s, bool pacing_valid, StatsView& out, double period_us,
-                 const StatsResend* resends, size_t n_resends) {
+                 const StatsResend* resends, size_t n_resends, float src_ms_nominal) {
     (void)flips; (void)n_flips;
     out = StatsView();
     out.window_s = window_s;
@@ -98,6 +98,10 @@ void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* fli
     std::memset(stage_hist, 0, sizeof(stage_hist));
     std::memset(wait_hist, 0, sizeof(wait_hist));
     std::memset(active_hist, 0, sizeof(active_hist));
+    static thread_local uint32_t exp_hist[kStageBins], read_hist[kStageBins];
+    std::memset(exp_hist, 0, sizeof(exp_hist));
+    std::memset(read_hist, 0, sizeof(read_hist));
+    uint32_t n_exp = 0, n_read = 0;
     uint64_t n_pics = 0, n_recent = 0, skipped_recent = 0;
     uint64_t stage_nonzero[S] = {0, 0, 0, 0};
     uint32_t prev_lost = 0;
@@ -156,9 +160,9 @@ void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* fli
         tot_hist[std::min(kTotBins - 1, (int)(tot * 10.0f))]++;
         if (ns >= 1 && f.nslices == ns) {
             for (int s = 0; s < ns; s++) {
-                slice_hist[s][std::min(kTotBins - 1, (int)(f.slice_ms[s] * 10.0f))]++;                const float v[kSlF] = { f.sl[s].off, f.sl[s].enc, f.sl[s].rf, f.sl[s].dec,
-                                        f.sl[s].dec_wait, f.sl[s].disp, f.sl[s].disp_wait, f.sl[s].enc_read,
-                                        f.sl[s].exp };
+                slice_hist[s][std::min(kTotBins - 1, (int)(f.slices.total(s) * 10.0f))]++;
+                const SliceStages q = f.slices.get(s);
+                const float v[kSlF] = { q.off, q.enc, q.rf, q.dec, q.dec_wait, q.disp, q.disp_wait, q.enc_read, q.exp };
                 for (int q = 0; q < kSlF; q++)
                     sl_hist[s][q][std::max(0, std::min(kStageBins - 1, (int)(v[q] * 10.0f)))]++;
             }
@@ -171,6 +175,8 @@ void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* fli
             active_hist[k][std::min(kStageBins - 1, (int)((f.stage[k] - w) * 10.0f))]++;
             if (f.stage[k] > 0.0f) stage_nonzero[k]++;
         }
+        if (f.exp_ms > 0.0f) { exp_hist[std::min(kStageBins - 1, (int)(f.exp_ms * 10.0f))]++; n_exp++; }
+        if (f.read_ms > 0.0f) { read_hist[std::min(kStageBins - 1, (int)(f.read_ms * 10.0f))]++; n_read++; }
         if (tot > out.worst_ms) out.worst_ms = tot;
         v_all += f.video_mbps;
         if (f.link_mbps > 0) { l_all += f.link_mbps; l_n++; }
@@ -220,10 +226,10 @@ void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* fli
                 const StatsFrame& f = frames[fi];
                 if (col_of(f.t_us) < 0 || total_of(f) <= 0.0f || f.nslices != ns) continue;
                 for (int s = 0; s < ns; s++) {
-                    if (f.slice_ms[s] < lo[s] || f.slice_ms[s] > hi[s]) continue;
-                    const float v[kSlF] = { f.sl[s].off, f.sl[s].enc, f.sl[s].rf, f.sl[s].dec,
-                                            f.sl[s].dec_wait, f.sl[s].disp, f.sl[s].disp_wait, f.sl[s].enc_read,
-                                            f.sl[s].exp };
+                    const float t = f.slices.total(s);
+                    if (t < lo[s] || t > hi[s]) continue;
+                    const SliceStages q = f.slices.get(s);
+                    const float v[kSlF] = { q.off, q.enc, q.rf, q.dec, q.dec_wait, q.disp, q.disp_wait, q.enc_read, q.exp };
                     for (int q = 0; q < kSlF; q++) sum[s][q] += v[q];
                     cnt[s]++;
                 }
@@ -244,6 +250,8 @@ void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* fli
             out.wait_p50[k] = stage_nonzero[k] ? hist_pct(wait_hist[k], kStageBins, 0.1f, n_pics, 0.5) : 0.0f;
             out.active_p50[k] = stage_nonzero[k] ? hist_pct(active_hist[k], kStageBins, 0.1f, n_pics, 0.5) : 0.0f;
         }
+        out.exp_p50 = n_exp ? hist_pct(exp_hist, kStageBins, 0.1f, n_exp, 0.5) : 0.0f;
+        out.read_p50 = n_read ? hist_pct(read_hist, kStageBins, 0.1f, n_read, 0.5) : 0.0f;
         // The 2 ms bins of the screen's histogram are 20 of the fine ones.
         for (int b = 0; b < kTotBins; b++)
             if (tot_hist[b]) out.hist[std::min((b / 20), StatsView::kBins - 1)] += tot_hist[b];
@@ -279,8 +287,10 @@ void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* fli
         }
         prev_cap = f.cap_us;
     }
-    if (n_cap < 10) { out.pacing = false; return; }
-    const float src = hist_pct(cap_hist, kCapBins, 10.0f, n_cap, 0.5) / 1000.0f;   // S, ms
+    float src;   // S, ms
+    if (n_cap >= 10) src = hist_pct(cap_hist, kCapBins, 10.0f, n_cap, 0.5) / 1000.0f;
+    else if (src_ms_nominal > 0) { src = src_ms_nominal; out.sp_src_nominal = true; }
+    else { out.pacing = false; return; }
     out.sp_src_ms = src;
     uint64_t prev_shown = 0;
     for (size_t fi = 0; fi < n_frames; fi++) {

@@ -1,8 +1,8 @@
-// Host test of the stats screen's builder (hud/gallery_stats): the air
+// Host test of the stats screen's builder (ui/gallery_stats): the air
 // radio's resends (Open8030's resend map) binned by the column of the frame
 // they happened in.
-//   g++ -std=c++17 -I. -o gallery_stats_test tools/test/gallery_stats_test.cpp hud/gallery_stats.cpp && ./gallery_stats_test
-#include "hud/gallery_stats.hpp"
+//   g++ -std=c++17 -I. -o gallery_stats_test tools/test/gallery_stats_test.cpp ui/gallery_stats.cpp && ./gallery_stats_test
+#include "ui/gallery_stats.hpp"
 #include <cstdio>
 #include <vector>
 
@@ -35,7 +35,17 @@ int main() {
     StatsView w;
     build_stats(frames, flips, now, 10, false, w);
     CHECK(w.resent_blocks == 0 && w.stall_frames == 0);
+    // Exposure and readout (the AR9311s', not slice by slice): medians of the
+    // pictures that say them; none said, none shown.
+    CHECK(w.exp_p50 == 0.0f && w.read_p50 == 0.0f);
+    for (size_t i = 0; i < frames.size(); i++) {
+        frames[i].exp_ms = 4.0f;
+        frames[i].read_ms = i % 2 ? 6.0f : 0.0f;       // half of them say their readout
+    }
+    StatsView e;
+    build_stats(frames, flips, now, 10, false, e);
+    CHECK(e.exp_p50 > 3.9f && e.exp_p50 < 4.2f && e.read_p50 > 5.9f && e.read_p50 < 6.2f);
     if (fails) { std::printf("gallery_stats_test: %d failed\n", fails); return 1; }
-    std::puts("gallery stats: resends binned by column, window edges, stalled frames");
+    std::puts("gallery stats: resends binned by column, window edges, stalled frames, exposure and readout medians");
     return 0;
 }

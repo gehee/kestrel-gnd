@@ -31,7 +31,7 @@
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
 #include "hud/gallery.hpp"
-#include "hud/gallery_stats.hpp"
+#include "ui/gallery_stats.hpp"
 #include "hud/link_view.hpp"
 #include "hud/parts.hpp"
 #include "render/canvas.hpp"

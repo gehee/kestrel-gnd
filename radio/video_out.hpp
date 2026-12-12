@@ -40,6 +40,7 @@ public:
         // (our clock; 0: not timed), the picture's height and the sensor's.
         uint64_t frame_cap_us = 0;
         uint32_t height = 0, readout_us = 0, exposure_us = 0;
+        uint32_t air_enc_us = 0;   // the air unit's own capture -> first slice out (its header's; 0: not said)
     };
     // A picture handed to the decoder, for the radio's latency figures.
     struct PictureDone {

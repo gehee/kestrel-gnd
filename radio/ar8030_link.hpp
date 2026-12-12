@@ -551,7 +551,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         std::vector<uint32_t> lat_enc_, lat_queue_, lat_write_;
         unsigned lat_depth_max_ = 0;
         uint64_t lat_log_ms_ = 0;
-        void note_air_latency(const uint8_t *hdr);
+        void note_air_latency(const uint8_t *hdr, bool new_pic);
         // The radio's AP clock (BB_GET_AP_TIME, ms), which the air unit also
         // stamps into bytes 26..29 of each header: our now_us() minus the AP
         // clock, in us, refreshed once a second. With it each picture's
@@ -620,6 +620,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         uint64_t air_known_ms_ = 0;          // the last picture with an air figure
         bool     fc_verified_ = false;       // the frame clock's count checked by the slices since it was made
         uint32_t pic_enc_us_ = 0;        // and capture -> its first slice out of the encoder
+        uint32_t pic_hdr_enc_us_ = 0;    // ... as its first slice's header says it (kestrel-air's; 0: not said)
         uint32_t hdr_height_ = 0, hdr_fps_ = 0;     // the picture size and rate the header says
         // The sensor's readout as the air unit says it (its info, "readout",
         // us; kestrel-air from 2026-10-12): used instead of the learned one,

@@ -52,6 +52,7 @@
 #include "dvr/export_job.hpp"
 #include "hal/v4l2/find_encoder.hpp"
 #include "ui_lvgl/view.hpp"
+#include "app/ascent_stats.hpp"
 #include "ui/frame_cadence.hpp"
 #include <condition_variable>
 #include <csignal>
@@ -453,6 +454,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         kestrel_ui::Controller controller(model);
         kestrel_ui::RegionControls region_menu(radio_model.radio());
         kestrel_ui::ChannelControls channel_menu(radio_model.radio());
+        ascent::Stats stats;
+        stats.screen_mode(screen_w, screen_h, float(mode.current.hz));
         dvr::StreamPlayer::State playback;
         uint64_t playback_checked=0;
         std::vector<kestrel_ui::ReceiverControls::VideoMode> video_modes;
@@ -798,6 +801,22 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if (const auto timing = radio_model.timing().state(); timing.air_delay_valid)
                 model.backend.video.air_ms = timing.air_delay_ms;
             const auto state = radio_model.radio().state();
+            // HUD > Stats: the pictures shown, always (the page opens on the
+            // last three minutes); its view only while it is open.
+            stats.take(*receiver.screen, state, radio_model.air_radio(), now);
+            if (model.stats_open) {
+                const auto &t = model.backend.vrx;
+                const float vrx_c = t.cpu_temperature_x100 != kestrel_ui::Telemetry::unavailable ? t.cpu_temperature_x100 / 100.0f : -1;
+                const float vtx_c = model.backend.link.vtx_temperature_valid ? model.backend.link.vtx_temperature_c : -1;
+                if (auto view = stats.view(model.stats_window, now, *receiver.screen, state,
+                                           radio_model.air_radio().state().resend_known, vtx_c, vrx_c)) {
+                    model.backend.stats = std::move(view);
+                    ++model.backend.stats_revision;
+                }
+            } else if (model.backend.stats) {
+                model.backend.stats.reset();
+                stats.closed();
+            }
             auto &telemetry = model.backend.vrx;
             // Video buffers a stall or a relink filled go back to the kernel
             // once free again; steady video cycles through the first few.
@@ -888,6 +907,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             export_control.enabled=!exporting.busy && export_available;
             if(exporting.revision!=export_revision){export_revision=exporting.revision;model.feedback=exporting.message;}
             region_menu.update(model.backend);
+            {
+                // HUD > Stats: its row (the page: app/ascent_stats, view_stats.cpp).
+                auto& sc=model.backend.controls["stats"];
+                sc={};sc.known=sc.enabled=sc.action=true;sc.text="ENTER: OPEN";
+            }
             {
                 // HUD > Trick Library: its row, the tricks, and each one's record.
                 kestrel_ui::trick_score::controls(model.backend);

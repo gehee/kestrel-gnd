@@ -191,6 +191,10 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
             else if (row.id == "trick_mode") result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "trick_library" && backend.trick_library) result.push_back(unavailable(row.id, row.name, row.help));
         }
+        // HUD > Stats (ui_lvgl/view_stats.cpp): only where this receiver offers it;
+        // the VRX Pro opens its stats from the gallery's STATS tile instead.
+        if (backend.controls.count("stats"))
+            result.push_back(unavailable("stats", "Stats", "Latency from capture to screen, how evenly the pictures reach it, and the link: the last 2 s to 3 min. Up and down change the window."));
         return result;
     }
     if (tab == 3) {

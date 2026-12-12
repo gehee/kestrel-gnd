@@ -2,6 +2,7 @@
 #include "display.hpp"
 #include "view.hpp"
 #include "ui/hud_theme.hpp"
+#include "ui/gallery_stats.hpp"
 #include <cmath>
 #include <filesystem>
 #include <cstdio>
@@ -212,6 +213,59 @@ int main(int argc, char** argv) {
                 model.library_selected=5; model.library_since_us=now; ++model.menu_version;
                 shot("library_power_loop");
                 model.library_open=false; model.menu_open=false; ++model.menu_version;
+            }
+            {
+                // HUD > Stats: ten seconds of made-up pictures at 60 fps (a picture
+                // overtaken now and then, a keyframe a second, one slow one).
+                std::vector<StatsFrame> frames;
+                const uint64_t t0 = now - 10000000;
+                uint32_t seed = 7;
+                auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f; };
+                for (int i = 0; i < 600; i++) {
+                    StatsFrame f;
+                    const bool skip = i % 97 == 50;
+                    if (skip) continue;
+                    f.cap_us = t0 + uint64_t(i) * 16667;
+                    f.stage[0] = 13 + rnd(); f.stage[1] = 8 + 2 * rnd() + (i == 333 ? 40 : 0); f.stage[2] = 4 + rnd();
+                    f.stage[3] = 6 + 3 * rnd(); f.wait[3] = f.stage[3] - 1;
+                    const float total = f.stage[0] + f.stage[1] + f.stage[2] + f.stage[3];
+                    // up at the first vblank 2 ms after it is decoded (a 60 Hz grid)
+                    const uint64_t ready = f.cap_us + uint64_t((total - f.stage[3] + 2) * 1000);
+                    f.shown_us = t0 + ((ready - t0) / 16667 + 1) * 16667;
+                    f.stage[3] = float(f.shown_us - f.cap_us) / 1000 - (total - f.stage[3]);
+                    f.t_us = f.shown_us;
+                    f.video_mbps = 11 + 2 * rnd(); f.link_mbps = 23.7f; f.snr = 18; f.mcs = 10; f.bw = 4; f.freq_mhz = 5839; f.air_dbm = 14; f.dist_m = int16_t(30 + i / 20); f.exp_ms = 4.0f; f.read_ms = 6.5f + rnd();
+                    f.key = i % 60 == 0; f.skipped = (i % 97 == 51) ? 1 : 0;
+                    frames.push_back(f);
+                }
+                auto v = std::make_shared<StatsView>();
+                build_stats(frames.data(), frames.size(), nullptr, 0, now, 10, true, *v, 16666.7);
+                v->freq_mhz = 5839; v->bw_idx = 4; v->vtx_temp_c = 54; v->vrx_temp_c = 49; v->screen_hz = 59.991f;
+                v->screen_w = 1920; v->screen_h = 1080; v->screen_mode_hz = 60;
+                v->sync_mode = 2; v->sync_name = "FOLLOW"; v->sync_holding = true;
+                model.backend.stats = v; ++model.backend.stats_revision;
+                model.stats_open = true; ++model.menu_version;
+                shot("stats");
+                // ...and timed slice by slice (the radio's clock): four slices, the
+                // whole picture lit at one vblank, so each later one is shorter.
+                for (auto& f : frames) {
+                    f.nslices = 4;
+                    for (int k = 0; k < 4; k++) {
+                        SliceStages q;
+                        q.off = 2.1f * k; q.exp = f.exp_ms; q.enc = 5.0f; q.enc_read = 2.1f; q.rf = 6.5f;
+                        q.dec = f.stage[2] + 2.1f * (3 - k); q.dec_wait = 2.1f * (3 - k);
+                        q.disp = f.stage[3] + 0.5f * k; q.disp_wait = f.wait[3];
+                        f.slices.set(k, q.enc + q.rf + q.dec + q.disp, q);
+                    }
+                }
+                v = std::make_shared<StatsView>();
+                build_stats(frames.data(), frames.size(), nullptr, 0, now, 10, true, *v, 16666.7);
+                v->freq_mhz = 5839; v->bw_idx = 4; v->vtx_temp_c = 54; v->vrx_temp_c = 49; v->screen_hz = 59.991f;
+                v->screen_w = 1920; v->screen_h = 1080; v->screen_mode_hz = 60;
+                v->sync_mode = 3; v->sync_name = "LEAD"; v->sync_holding = false; v->sync_why = "measuring the screen's refresh";
+                model.backend.stats = v; ++model.backend.stats_revision;
+                shot("stats_slices");
+                model.stats_open = false; model.backend.stats.reset(); ++model.menu_version;
             }
             // The panel in the middle of the screen (ui/prompt.hpp): a mode on
             // trial, and Calibrate Screen's intro and a step, as the VRX Pro asks.

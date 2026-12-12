@@ -51,7 +51,7 @@
 #include <vector>
 
 #include "base/bus.hpp"
-#include "hud/gallery_stats.hpp"
+#include "ui/gallery_stats.hpp"
 #include "hud/latency_ring.hpp"
 
 static uint64_t now_ns() {

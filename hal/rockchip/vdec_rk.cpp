@@ -325,12 +325,7 @@ void VdecRK::run_frame()
                         du_stat->is_keyframe = t_stats.is_keyframe;
                         // Its slices' rows are all decoded now - those not
                         // already marked (a streamed picture's top half).
-                        if (t_stats.slices) {
-                            SliceTimes &st = *t_stats.slices;
-                            const int n = std::min(st.n.load(), SliceTimes::kMax);
-                            for (int i = 0; i < n; i++)
-                                if (!st.s[i].done_us.load()) st.s[i].done_us.store(now_us);
-                        }
+                        slices_decoded(t_stats.slices.get(), now_us);
                         du_stat->slices = t_stats.slices;
                         
                         du_stat->has_prime_fd = true;

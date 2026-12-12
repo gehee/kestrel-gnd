@@ -114,6 +114,10 @@ public:
     bool library_open = false;
     int library_selected = 0;
     uint64_t library_since_us = 0;
+    // HUD > Stats (view_stats.cpp): open, and its window (0..4: 2 s, 5 s, 10 s,
+    // 1 min, 3 min - the VRX Pro's), 10 s at first.
+    bool stats_open = false;
+    int stats_window = 2;
     // The channel page's cursor: a channel's MHz, or kChannelAuto.
     static constexpr int kChannelAuto = 0;
     int channel_mhz = 0;

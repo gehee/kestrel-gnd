@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <memory>
 
+#include "base/slice_stages.hpp"
+
 // One picture's slices, each timed on its own from the moment its first row
 // was captured to the moment that row is lit on the screen - no slice waits
 // for another, so nothing here is "the picture's". Shared by the stages that
@@ -25,6 +27,11 @@ struct SliceTimes {
     uint64_t air_cap_us = 0;                   // ... as the air unit stamped it: its clock, not ours (0: none)
     uint32_t readout_us = 0;                   // the sensor's readout of all its rows (air unit's; 0: not known)
     uint32_t exposure_us = 0;                  // each row's exposure, ending at its capture (air unit's; 0: not known)
+    // Kept on an untimed picture too, for the AR9311s' stats screen: the air
+    // unit's own capture -> its first slice out of the encoder (its slice
+    // header's; 0: not said), and the picture's rows (height is 0 there).
+    uint32_t air_enc_us = 0;
+    uint32_t pic_rows = 0;
     bool key = false;                          // a keyframe
     int64_t pts = -1;                          // the decoder's picture number
     std::atomic<bool> counted{false};          // its latency sample is taken (once per picture)
@@ -151,6 +158,45 @@ bool slice_latency(const SliceTimes& st, int i, double period_us,
     const double frame_start = lit - row_us(srow);
     if (frame_start > (double)done) out.disp_wait = (uint32_t)(frame_start - (double)done);
     return true;
+}
+
+// A picture's slices for the stats (the HUD and the stats screen, both
+// receivers'): kLatSlices of them at most, spread from the first to the last
+// when there are more, each one's total (ms) and stages; each(i, e) for each
+// one measured. How many, or 0 when not all of them could be.
+template <typename RowTime, typename Each>
+int picture_slices(const SliceTimes& st, double period_us, int screen_rows, RowTime row_us,
+                   float slice_ms[kLatSlices], SliceStages sl[kLatSlices], Each each) {
+    const int n = st.n.load() < SliceTimes::kMax ? st.n.load() : SliceTimes::kMax;
+    if (n < 1) return 0;
+    const int m = n < kLatSlices ? n : kLatSlices;
+    bool all = true;
+    for (int k = 0; k < m; k++) {
+        const int i = m == n ? k : (int)((double)k * (n - 1) / (m - 1) + 0.5);
+        SliceLatency e;
+        if (!slice_latency(st, i, period_us, screen_rows, row_us, e)) { all = false; continue; }
+        slice_ms[k] = e.total() / 1000.0f;
+        sl[k].off = st.s[i].cap_us > st.frame_cap_us ? (st.s[i].cap_us - st.frame_cap_us) / 1000.0f : 0.0f;
+        sl[k].enc = e.enc / 1000.0f;
+        sl[k].rf = e.rf / 1000.0f;
+        sl[k].dec = e.dec / 1000.0f;
+        sl[k].dec_wait = e.dec_wait / 1000.0f;
+        sl[k].disp = e.disp / 1000.0f;
+        sl[k].disp_wait = e.disp_wait / 1000.0f;
+        sl[k].enc_read = e.enc_read / 1000.0f;
+        sl[k].exp = e.exposure / 1000.0f;
+        each(i, e);
+    }
+    return all ? m : 0;
+}
+
+// A decoder that takes whole pictures: all of this one's slices went in at
+// now_us (slices_to_decoder), or came out decoded.
+inline void slices_decoded(SliceTimes* st, uint64_t now_us) {
+    if (!st) return;
+    const int n = st->n.load() < SliceTimes::kMax ? st->n.load() : SliceTimes::kMax;
+    for (int i = 0; i < n; i++)
+        if (!st->s[i].done_us.load()) st->s[i].done_us.store(now_us);
 }
 
 // The slowest of a picture's slices (see slice_latency); *which is its index.

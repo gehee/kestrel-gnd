@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "display/video_listener.hpp"   // kLatSlices, SliceStages
+#include "base/slice_stages.hpp"   // kLatSlices, SliceStages
 #include "system/air/radio.hpp"
 
 // What the stats screen draws, worked out from raw samples. Pure data in, pure
@@ -33,8 +33,11 @@ struct StatsFrame {
     uint16_t skipped = 0;                     // pictures before it never shown
     uint64_t shown_us = 0, cap_us = 0;        // its top first up (the vblank), its capture (0: not known)
     uint8_t  nslices = 0;                     // slices timed on their own (0: none), top to bottom
-    float    slice_ms[kLatSlices] = {0, 0, 0, 0};
-    SliceStages sl[kLatSlices];               // each timed slice's stages (nslices of them)
+    PackedSlices slices;                      // each timed slice's total and stages (nslices of them)
+    // Not timed slice by slice (the AR9311s'): the exposure that ends at its
+    // capture, and the sensor reading its first slice's rows (within stage 0,
+    // Enc), as the air unit says them, ms (0: not known).
+    float    exp_ms = 0, read_ms = 0;
 };
 
 // One display flip: when it completed, and the time since the one before.
@@ -92,6 +95,7 @@ struct StatsView {
     float slice_p50[kLatSlices] = {0, 0, 0, 0};
     float slice_p99[kLatSlices] = {0, 0, 0, 0};   // and its p99
     SliceStages sl_p50[kLatSlices];           // each slice's stages, medians (nslices of them)
+    float exp_p50 = 0, read_p50 = 0;          // StatsFrame's exp_ms, read_ms: medians of those known (0: none)
     float fps_now = 0;                        // pictures shown a second over the last two seconds, whatever the window
     float fps_dec_now = 0;                    // and decoded: those shown and those never shown (overtaken)
     int   worst_col = -1;
@@ -109,6 +113,13 @@ struct StatsView {
     int   screen_w = 0, screen_h = 0;         // the screen's mode (0: no screen)
     float screen_mode_hz = 0;                 // the mode's own refresh, exact, Hz (0: not known)
     float screen_hz = 0;                      // its refresh as it runs, measured (else the frame period's), Hz
+    // DISPLAY > Refresh Sync (display::RefreshSync): its mode (0 OFF, 1 NUDGE,
+    // 2 FOLLOW, 3 LEAD; -1: none on this display), whether it holds the screen
+    // in step now, and if not why (the lock's own words; null: none).
+    int   sync_mode = -1;
+    const char* sync_name = nullptr;          // its mode's name (screen::refresh_sync_label)
+    bool  sync_holding = false;
+    const char* sync_why = nullptr;
     uint32_t lost_total = 0;
     uint32_t resent_blocks = 0, resent_frames = 0, stall_frames = 0;   // in the window
     bool     resend_known = false;            // the radio gives its resend map (Open8030 at both ends)
@@ -117,6 +128,7 @@ struct StatsView {
     uint32_t sp[kSpBins] = {0, 0, 0, 0, 0, 0, 0, 0};
     uint32_t sp_n = 0;
     float sp_src_ms = 0, on_target_pct = 0;
+    bool  sp_src_nominal = false;             // S is the camera's nominal rate (src_ms_nominal), no captures timed
     uint32_t skipped = 0;                     // pictures never shown in the window
     float refresh_ms = 0;                     // the screen's refresh (0: not known), for the slice timelines' vblanks
 };
@@ -126,9 +138,12 @@ struct StatsView {
 // the OSD thread while the video is playing.
 // period_us: the screen's refresh, for the pacing (0: taken as 1/60 s).
 // resends: oldest first too (may be none).
+// src_ms_nominal: the source's spacing when its pictures' captures are not
+// timed on our clock (a receiver whose radio does not give its clock, so the
+// frame spacing goes by the camera's nominal rate); 0: no spacing without them.
 void build_stats(const StatsFrame* frames, size_t n_frames, const StatsFlip* flips, size_t n_flips,
                  uint64_t now_us, int window_s, bool pacing_valid, StatsView& out, double period_us = 0,
-                 const StatsResend* resends = nullptr, size_t n_resends = 0);
+                 const StatsResend* resends = nullptr, size_t n_resends = 0, float src_ms_nominal = 0);
 inline void build_stats(const std::vector<StatsFrame>& frames, const std::vector<StatsFlip>& flips,
                         uint64_t now_us, int window_s, bool pacing_valid, StatsView& out, double period_us = 0) {
     build_stats(frames.data(), frames.size(), flips.data(), flips.size(), now_us, window_s, pacing_valid, out, period_us);

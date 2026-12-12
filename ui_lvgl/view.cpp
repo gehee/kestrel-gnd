@@ -168,6 +168,11 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_remove_flag(library_obj_,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(library_obj_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_add_flag(library_obj_,LV_OBJ_FLAG_HIDDEN);
+    stats_obj_=lv_obj_create(screen_);lv_obj_remove_style_all(stats_obj_);
+    lv_obj_set_size(stats_obj_,w,h);lv_obj_remove_flag(stats_obj_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(stats_obj_,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(stats_obj_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    lv_obj_add_flag(stats_obj_,LV_OBJ_FLAG_HIDDEN);
     gallery_=lv_obj_create(screen_);lv_obj_remove_style_all(gallery_);
     lv_obj_set_size(gallery_,w,h);lv_obj_remove_flag(gallery_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(gallery_,draw_event,LV_EVENT_DRAW_MAIN,this);
@@ -390,6 +395,7 @@ void View::draw_event(lv_event_t* e) {
     else if(target==self->gallery_) self->draw_gallery(layer);
     else if(target==self->tricks_obj_) self->draw_tricks(layer);
     else if(target==self->library_obj_) self->draw_library(layer);
+    else if(target==self->stats_obj_) self->draw_stats(layer);
     else if(target==self->fps_object_) self->text_.canvas(layer,self->fps_text_,self->width_-18*self->unit(),32.0f*self->unit(),
         self->fit(self->fps_text_,20.0f*self->unit(),lv_obj_get_width(self->fps_object_)-18*self->unit()),true,hud_theme_at(self->model_.theme).text,1);
     else for (size_t i = 0; i < self->hud_objects_.size(); ++i) if (target == self->hud_objects_[i]) { self->draw_hud(layer, i); break; }
@@ -1060,9 +1066,9 @@ void View::update(uint64_t now) {
     const int menu_w = lv_obj_get_width(menu_);
     const int mx = right_side ? width_ - menu_w : 0;
     if (moving || old_tab_ != model_.tab || model_.menu_version != menu_version_) lv_obj_set_pos(menu_, mx, 0);
-    hidden(menu_, next <= 0 || model_.channel_open || model_.library_open);
+    hidden(menu_, next <= 0 || model_.channel_open || model_.library_open || model_.stats_open);
     // The picker fades back in as the blade folds into the canopy.
-    hidden(picker_, model_.channel_open || model_.library_open || menu_progress_ == 1 ||
+    hidden(picker_, model_.channel_open || model_.library_open || model_.stats_open || menu_progress_ == 1 ||
                     (!model_.menu_open && menu_progress_ == 0 && wake_ == 0));
     hidden(channel_,!model_.channel_open);
     if(model_.channel_open && (old_channel_!=model_.channel_open || channel_revision_!=model_.backend.channels.revision ||
@@ -1165,6 +1171,7 @@ void View::update(uint64_t now) {
     hud_revision_ = hud_->revision();
     update_tricks(now);
     update_library(now);
+    update_stats(now);
     plan_solid_ground();
 }
 } // namespace kestrel_ui

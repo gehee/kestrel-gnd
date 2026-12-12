@@ -77,6 +77,15 @@ private:
     lv_area_t library_stage_{}, library_sticks_{};
     void update_library(uint64_t now);
     void draw_library(lv_layer_t* layer);
+    // HUD > Stats (view_stats.cpp): a page over everything but the gallery; its
+    // figures repainted twice a second, its charts at each new view.
+    lv_obj_t* stats_obj_=nullptr;
+    bool stats_shown_=false;
+    uint64_t stats_revision_=0, stats_full_us_=0;
+    int stats_theme_=-1;
+    std::shared_ptr<const StatsView> stats_view_, stats_figures_;
+    void update_stats(uint64_t now);
+    void draw_stats(lv_layer_t* layer);
     lv_obj_t* gallery_=nullptr;
     std::string gallery_signature_;
     std::array<lv_image_dsc_t,6> thumbnail_images_{};

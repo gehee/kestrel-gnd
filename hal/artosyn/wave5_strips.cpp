@@ -840,6 +840,8 @@ void Wave5Strips::finish(Slot& s) {
         st->air_cap_us = t0->air_cap_us;   // Refresh Sync LEAD holds the camera by it
         st->readout_us = t0->readout_us;
         st->exposure_us = t0->exposure_us;
+        st->air_enc_us = t0->air_enc_us;
+        st->pic_rows = l.h;
         st->key = key;
         st->pts = s.pic;
         st->expected = n_;
@@ -863,6 +865,13 @@ void Wave5Strips::finish(Slot& s) {
         // Not timed here: the air unit's stamp alone (base/slice_times.hpp).
         auto st = std::make_shared<SliceTimes>();
         st->air_cap_us = t0->air_cap_us;
+        // For the stats screen (Exp, Read, Enc): the sensor's figures, the
+        // air unit's encoder time for the top strip, and where that strip ends.
+        st->readout_us = t0->readout_us;
+        st->exposure_us = t0->exposure_us;
+        st->air_enc_us = t0->air_enc_us;
+        st->pic_rows = l.h;
+        if (n_ > 1) st->split_row.store(l.origin[1] + (uint32_t)ov_);
         st->key = key;
         st->pts = s.pic;
         st->complete.store(true);
