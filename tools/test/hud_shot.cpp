@@ -102,6 +102,7 @@ struct FakeCamera : Fake<air::Camera> {
     Ticket set_mode(int i) override { return ask(i); }
 };
 struct FakeEncoder : Fake<air::Encoder> {
+    Ticket request_keyframe() override { return ask(0); }
     Ticket set_max_bitrate(int kbps) override { return ask(kbps); }
     Ticket set_max_exposure(int us) override { return ask(us); }
     Ticket set_strips(int n) override { return ask(n); }

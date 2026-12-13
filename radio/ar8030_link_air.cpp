@@ -1251,9 +1251,14 @@ void Ar8030Link::send_caps() {
 }
 
 // The stock "enable I-frames" message, which the handshake also carries.
-void Ar8030Link::request_air_idr() {
-    if (ctrl_sockfd < 0) return;
+bool Ar8030Link::request_air_idr() {
+    if (spectator_.mode || ctrl_sockfd < 0) return false;
     std::vector<uint8_t> f = sky_proto.build_u8(sky::CMD_ENABLE_IDR, 1);
+    // Back off failed writes too: a full control socket must not cause a
+    // retry for every incoming picture.
+    idr_asked_ms_ = now_ms();
     int w = bb_socket_write(ctrl_sockfd, f.data(), (uint32_t)f.size(), 200);
     printf("ar8030: asked the air unit for a keyframe (seq=0x%02X) -> %d\n", f[3], w);
+    if (w != int(f.size())) return false;
+    return true;
 }
