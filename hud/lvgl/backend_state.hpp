@@ -98,6 +98,11 @@ struct ReceiverControl {
     bool known = false, enabled = false, action = false;
     std::string reason, text;
     std::vector<ReceiverChoice> choices;
+    // Large immutable tables are shared across HUD snapshots and updates.
+    std::shared_ptr<const std::vector<ReceiverChoice>> fixed_choices;
+    const std::vector<ReceiverChoice>& option_list() const {
+        return fixed_choices ? *fixed_choices : choices;
+    }
 };
 struct BackendState : ReceiverState {
     struct Recording {std::string name;uint64_t bytes=0;std::shared_ptr<const media::Thumbnail> thumbnail;};

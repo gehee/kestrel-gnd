@@ -80,7 +80,6 @@ class UnitPart final : public detail::Held<air::Unit> {
 public:
     using Held::Held;
     Ticket set_standby(bool on) override;
-    Ticket set_spectators(bool on) override;
     Ticket set_logs(bool on) override;
 };
 

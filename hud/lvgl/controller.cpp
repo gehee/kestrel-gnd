@@ -236,7 +236,7 @@ void Controller::key(Key key, bool repeat) {
             try {
                 if (m.backend.controls.count(m.edit_id_)) {
                     if (!apply_receiver) throw std::runtime_error("Receiver controls are not connected");
-                    const auto& choices=m.backend.controls.at(m.edit_id_).choices;
+                    const auto& choices=m.backend.controls.at(m.edit_id_).option_list();
                     const int index=m.setting(m.edit_id_);
                     if (index<0 || index>=int(choices.size())) throw std::runtime_error("Control choices changed");
                     m.feedback=apply_receiver(m.edit_id_,choices[index].value);

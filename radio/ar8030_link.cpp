@@ -71,11 +71,17 @@ void Ar8030Link::apply(const radio::Command& c) {
         if (native_sdio_ && on_ar_libre() && gnd::valid(a->config)) {
             spectator_dirty_ |= spectator_ != a->config;
             spectator_ = a->config;
+            if (!spectator_.mode && !spectator_active_) apply_pilot_commands();
         }
         return;
     }
-    // No air-unit controls, scan, pairing or uplink requests in spectator mode.
-    if (spectator_.mode) return;
+    // A mode change can share a command batch with settings. Until listener
+    // teardown completes, retain saved settings but never send pilot actions.
+    if (spectator_.mode || spectator_active_) {
+        if (!pilot_commands_.defer(c))
+            printf("ar8030: pilot action unavailable while listening\n");
+        return;
+    }
     if (std::holds_alternative<cmd::RequestKeyframe>(c)) {
         ask_keyframe("manual spectator recovery request");
     } else if (const auto* a = std::get_if<cmd::AirLogs>(&c)) {
@@ -155,6 +161,11 @@ void Ar8030Link::apply(const radio::Command& c) {
     } else if (const auto* a = std::get_if<cmd::ScanScreen>(&c)) {
         scan_active = a->open;   // the stats thread polls the scan fast while it is open
     }
+}
+
+void Ar8030Link::apply_pilot_commands() {
+    for (const auto& c : pilot_commands_.take()) apply(c);
+    region_changed(); // Re-evaluate the current country/time zone before pilot channel selection.
 }
 
 radio::State Ar8030Link::held() const {

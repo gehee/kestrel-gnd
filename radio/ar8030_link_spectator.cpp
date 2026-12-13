@@ -4,6 +4,7 @@
 // A separate receive-only lifecycle: no normal initialization, association,
 // stats thread, control/MSP sockets, keyframe requests or air handshake.
 void Ar8030Link::run_spectator() {
+    spectator_active_ = true;
     auto status = [&](int value) {
         model_.update_ground([&](gnd::RadioState& s) { s.spectator_status = value; });
     };
@@ -12,7 +13,6 @@ void Ar8030Link::run_spectator() {
         model_.take_commands(*this);
         if (!spectator_.mode) break;
         spectator_dirty_ = false;
-        spectator_announced_ms_ = 0;
         if (!native_sdio_ || !arlink_request || !arlink_socket_read_now || !arlink_socket_poll_fd || !gnd::valid(spectator_)) {
             status(3);
             usleep(100000);
@@ -117,4 +117,6 @@ void Ar8030Link::run_spectator() {
             }
         }
     }
+    spectator_active_ = false;
+    if (!*should_stop && !spectator_.mode) apply_pilot_commands();
 }

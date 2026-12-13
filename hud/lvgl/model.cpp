@@ -116,13 +116,14 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         if (found != backend.controls.end()) {
             const auto& c = found->second;
             auto row = reading(id, name, c.known ? c.text : "--", help);
-            for (const auto& option : c.choices) row.options.push_back(option.label);
-            if (c.known && !c.choices.empty()) {
+            const auto& choices = c.option_list();
+            for (const auto& option : choices) row.options.push_back(option.label);
+            if (c.known && !choices.empty()) {
                 int index = setting(id);
-                row.value = index >= 0 && index < int(c.choices.size()) ? c.choices[index].label : std::to_string(c.value);
+                row.value = index >= 0 && index < int(choices.size()) ? choices[index].label : std::to_string(c.value);
             }
             row.action = c.action && c.enabled;
-            row.editable = c.enabled && !c.action && c.choices.size() > 1;
+            row.editable = c.enabled && !c.action && choices.size() > 1;
             row.disabled = !c.enabled;
             if (!c.reason.empty()) row.help += " " + c.reason;
             return row;
@@ -287,7 +288,8 @@ int Model::setting(const std::string& id) const {
     if (const auto c = backend.controls.find(id); c != backend.controls.end()) {
         const auto preview = receiver_preview_.find(id);
         const int value = preview == receiver_preview_.end() ? c->second.value : preview->second;
-        for (size_t i=0;i<c->second.choices.size();++i) if (c->second.choices[i].value==value) return int(i);
+        const auto& choices=c->second.option_list();
+        for (size_t i=0;i<choices.size();++i) if (choices[i].value==value) return int(i);
         return -1;
     }
     if (id == "hud") return show_hud ? 1 : 0;
@@ -307,7 +309,8 @@ int Model::setting(const std::string& id) const {
 }
 void Model::set_setting(const std::string& id, int value) {
     if (const auto c = backend.controls.find(id); c != backend.controls.end()) {
-        if (value >= 0 && value < int(c->second.choices.size())) receiver_preview_[id]=c->second.choices[value].value;
+        const auto& choices=c->second.option_list();
+        if (value >= 0 && value < int(choices.size())) receiver_preview_[id]=choices[value].value;
         else receiver_preview_.erase(id);
         return;
     }

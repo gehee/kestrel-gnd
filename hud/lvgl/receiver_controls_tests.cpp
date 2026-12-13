@@ -63,8 +63,19 @@ int main() {
         ground.value.spectator_supported=true;
         controls.update(state,monotonic_us());
         check(state.controls.at("receiver_mode").enabled,"Mode can be selected while disconnected");
+        const auto frequencies=state.controls.at("spectator_frequency").fixed_choices;
+        const auto ids=state.controls.at("spectator_stream_id").fixed_choices;
+        check(frequencies && frequencies->size()==1486 && frequencies->front().value==4915 &&
+              frequencies->back().value==6400 && ids && ids->size()==256 && ids->back().label=="FF",
+              "Spectator choice tables contain the complete wire-value ranges");
         ground.value.link.tx_freq=5545; ground.value.link.rx_freq=2100; ++ground.revision;
         controls.update(state,monotonic_us());
+        check(state.controls.at("spectator_frequency").fixed_choices==frequencies &&
+              state.controls.at("spectator_stream_id").fixed_choices==ids,
+              "New telemetry reuses the same immutable spectator tables");
+        const auto snapshot=state;
+        check(snapshot.controls.at("spectator_frequency").fixed_choices==frequencies,
+              "Backend snapshots share choices without copying the large table");
         check(state.controls.at("stream_frequency").text=="5545 MHz", "Pilot info ignores parked RX bank");
 
         model.tab=1; model.menu_open=true; model.stage=MenuStage::Browse; model.selected=1;
@@ -102,6 +113,12 @@ int main() {
         bool no_spectator_request=false;
         try {controls.apply("request_keyframe",0,monotonic_us());} catch(const std::runtime_error&) {no_spectator_request=true;}
         check(no_spectator_request && encoder.keyframes==1,"Direct spectator keyframe request is rejected");
+        model.menu_open=true;model.stage=MenuStage::Browse;model.tab=1;model.selected=1;
+        const auto before_frequency=ground.value.spectator.frequency_mhz;
+        controller.key(Key::Enter);controller.key(Key::Down);controller.key(Key::Enter);
+        check(ground.value.spectator.frequency_mhz==before_frequency+1,
+              "Keypress editing uses shared choice wire values");
+        model.menu_open=false;
         bool invalid_id=false;
         try {controls.apply("spectator_stream_id",256,monotonic_us());} catch(const std::invalid_argument&) {invalid_id=true;}
         check(invalid_id,"Malformed stream ID invalid_id");

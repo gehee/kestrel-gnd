@@ -23,6 +23,7 @@
 #include "radio/ar8030_config.hpp"
 #include "radio/native_pairing.hpp"
 #include "radio/model.hpp"
+#include "radio/pilot_commands.hpp"
 #include "radio/streams.hpp"
 #include "radio/video_out.hpp"
 #include "radio/strip_video.hpp"
@@ -82,7 +83,9 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
     private:
         gnd::Spectator spectator_;
         bool spectator_dirty_ = false;
-        uint64_t spectator_announced_ms_ = 0;
+        bool spectator_active_ = false; // Listener resources are still held during a mode-change batch.
+        radio::DeferredPilotCommands pilot_commands_;
+        void apply_pilot_commands();
         void run_spectator();
         bool native_sdio_;
         std::string pairing_file_;
@@ -629,7 +632,6 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         void note_ap_delay(const uint8_t *hdr, size_t len, bool new_pic);
         // An intra refresh stream has no keyframes to join on: ask for one.
         uint64_t idr_asked_ms_ = 0;
-        uint64_t idr_seen_ms_ = 0;
         bool request_air_idr();
         uint16_t last_hseq = 0;          // header frame counter, for loss
         bool     hseq_valid = false;

@@ -1,7 +1,6 @@
 // The AR8030 link's video: the stream from the baseband (or a replay) split
 // into slices for VideoOut, the pictures' timing and keyframes.
 #include "radio/ar8030_link_detail.hpp"
-#include "radio/spectator_announcement.hpp"
 #include "radio/link_recovery.hpp"
 
 using namespace radio;
@@ -95,8 +94,7 @@ void Ar8030Link::vhdr_strip_seen(bool strip) {
 }
 
 bool Ar8030Link::ask_keyframe(const char* why) {
-    if (spectator_.mode) return false; // Only the pilot may request an IDR.
-    if (now_ms() - idr_asked_ms_ < 1500) return false;
+    if (!keyframe_request_due(now_ms(), idr_asked_ms_, spectator_.mode)) return false;
     if (why) printf("ar8030: %s\n", why);
     return request_air_idr();
 }
@@ -260,18 +258,6 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
     // The air unit's IMU samples (kestrel-air --imu) ride in SEI after each picture's last
     // slice: read out and published (radio/air_imu). Taken whatever the state of the
     // picture; the decoder drops the SEI itself below.
-    if (spectator_.mode && codec == VideoCodec::H265 && nal_type == 40) {
-        radio::spectator::Announcement a;
-        if (radio::spectator::announcement(nal, len, a)) {
-            const unsigned id=a.mac[0]^a.mac[1]^a.mac[2]^a.mac[3];
-            if (id == unsigned(spectator_.stream_id)) {
-                if (!spectator_announced_ms_ || now_ms()-spectator_announced_ms_>1000)
-                    printf("spectator: advertised stream %02X, %ux%u at %u fps, recovery %u ms\n",
-                           id,a.width,a.height,a.fps,a.recovery_ms);
-                spectator_announced_ms_=now_ms();
-            }
-        }
-    }
     if (codec == VideoCodec::H265 && (nal_type == 39 || nal_type == 40) && imu_out_.watched())
         imu_out_.sei(nal, len);
 
@@ -279,7 +265,6 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
     if (hdr_stale_) return;
 
     bool is_vcl = (codec == VideoCodec::H265) ? (nal_type <= 31) : (nal_type >= 1 && nal_type <= 5);
-    if (is_vcl && keyframe_nal(codec, nal_type)) idr_seen_ms_ = now_ms();
 
     // Resync gate. After a reacquire, everything up to the first keyframe of the
     // new link is dropped - it is either the tail of the old stream or inter
@@ -318,12 +303,6 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
             }
         }
     }
-
-    // Check after identifying this NAL: an arriving keyframe already supplies
-    // recovery. The pilot uses the existing air command; no spectator uplink.
-    if (is_vcl && spectator_recovery_due(now_ms(), std::max(idr_asked_ms_, idr_seen_ms_),
-            spectator_.mode, link_state_.load(), air_kestrel_))
-        ask_keyframe("periodic spectator recovery request");
 
     // Live video: into pictures, to the decoder and the sinks (radio/video_out).
     // When the bytes that completed this NAL came off USB: on ar_libre the

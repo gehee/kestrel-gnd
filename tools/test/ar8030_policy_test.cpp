@@ -1,21 +1,43 @@
 #include "radio/ar8030_policy.hpp"
 #include "radio/link_recovery.hpp"
+#include "radio/pilot_commands.hpp"
 #include <cstdio>
 #include <unistd.h>
 
 int main() {
-    // Recovery never transmits from a spectator, disconnected link or unknown
-    // air app. Recent requests/keyframes postpone it; long stalls do not burst.
-    if (radio::spectator_recovery_due(3000,1000,true,2,true) ||
-        radio::spectator_recovery_due(3000,1000,false,0,true) ||
-        radio::spectator_recovery_due(3000,1000,false,1,true) ||
-        radio::spectator_recovery_due(3000,1000,false,-1,true) ||
-        radio::spectator_recovery_due(3000,1000,false,2,false) ||
-        radio::spectator_recovery_due(2999,1000,false,2,true) ||
-        radio::spectator_recovery_due(999,1000,false,2,true) ||
-        !radio::spectator_recovery_due(3000,1000,false,2,true) ||
-        !radio::spectator_recovery_due(60000,1000,false,2,true) ||
-        radio::spectator_recovery_due(60001,60000,false,2,true)) return 9;
+    // Even a disconnected or failed write reserves the cooldown; spectators
+    // cannot request a keyframe or consume a pilot's next request time.
+    uint64_t asked=0;
+    if (!radio::keyframe_request_due(10000,asked,false) || asked!=10000 ||
+        radio::keyframe_request_due(10001,asked,false) ||
+        radio::keyframe_request_due(11499,asked,false) ||
+        !radio::keyframe_request_due(11500,asked,false) || asked!=11500 ||
+        radio::keyframe_request_due(13000,asked,true) || asked!=11500 ||
+        radio::keyframe_request_due(11000,asked,false) ||
+        !radio::keyframe_request_due(13000,asked,false)) return 9;
+    // Settings are coalesced in last-request order, so a later fixed/auto
+    // channel selection cannot be overwritten by an older one on returning.
+    radio::DeferredPilotCommands pending;
+    if (!pending.defer(radio::cmd::Firmware{0}) ||
+        !pending.defer(radio::cmd::RegionChanged{}) ||
+        !pending.defer(radio::cmd::Firmware{1}) ||
+        !pending.defer(radio::cmd::MaxBandwidth{40}) ||
+        !pending.defer(radio::cmd::MaxBandwidth{20}) ||
+        !pending.defer(radio::cmd::ChannelHop{1}) ||
+        !pending.defer(radio::cmd::RfControl{radio::RF_CHAN,5839000,5839}) ||
+        pending.defer(radio::cmd::RequestKeyframe{}) ||
+        pending.defer(radio::cmd::Bind{}) ||
+        pending.defer(radio::cmd::ScanScreen{true}) ||
+        pending.defer(radio::cmd::CameraSetting{radio::CAM_EV,1}) ||
+        pending.defer(radio::cmd::VideoMode{1}) ||
+        pending.defer(radio::cmd::RfControl{radio::RF_TX_POWER,25,-1})) return 10;
+    auto saved=pending.take();
+    if (saved.size()!=5 || !pending.take().empty() ||
+        !std::holds_alternative<radio::cmd::RegionChanged>(saved[0]) ||
+        std::get<radio::cmd::Firmware>(saved[1]).firmware!=1 ||
+        std::get<radio::cmd::MaxBandwidth>(saved[2]).mhz!=20 ||
+        !std::holds_alternative<radio::cmd::ChannelHop>(saved[3]) ||
+        !std::holds_alternative<radio::cmd::RfControl>(saved[4])) return 11;
     // A retune that stays disconnected must recover without another event;
     // short retunes and a restored link must keep the existing video path.
     if (radio::retune_grace_expired(5000, 0, 0) ||

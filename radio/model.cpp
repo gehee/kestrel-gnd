@@ -51,7 +51,6 @@ Ticket EncoderPart::set_strips(int n) { return ticket(m_.post(cmd::Strips{n}), n
 Ticket AirRadioPart::set_tx_power(int mw) { return ticket(m_.post(cmd::RfControl{RF_TX_POWER, mw, -1}), mw); }
 
 Ticket UnitPart::set_standby(bool on) { return ticket(m_.post(cmd::CameraSetting{CAM_STANDBY, on ? 1 : 0}), on); }
-Ticket UnitPart::set_spectators(bool on) { return ticket(m_.post(cmd::CameraSetting{CAM_ALLOW_SPECTATORS, on ? 1 : 0}), on); }
 Ticket UnitPart::set_logs(bool on) { return ticket(m_.post(cmd::AirLogs{on}), on); }
 
 Ticket GroundRadioPart::set_spectator(const gnd::Spectator& s) {
