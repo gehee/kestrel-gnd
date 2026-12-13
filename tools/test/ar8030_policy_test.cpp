@@ -4,6 +4,18 @@
 #include <unistd.h>
 
 int main() {
+    // Recovery never transmits from a spectator, disconnected link or unknown
+    // air app. Recent requests/keyframes postpone it; long stalls do not burst.
+    if (radio::spectator_recovery_due(3000,1000,true,2,true) ||
+        radio::spectator_recovery_due(3000,1000,false,0,true) ||
+        radio::spectator_recovery_due(3000,1000,false,1,true) ||
+        radio::spectator_recovery_due(3000,1000,false,-1,true) ||
+        radio::spectator_recovery_due(3000,1000,false,2,false) ||
+        radio::spectator_recovery_due(2999,1000,false,2,true) ||
+        radio::spectator_recovery_due(999,1000,false,2,true) ||
+        !radio::spectator_recovery_due(3000,1000,false,2,true) ||
+        !radio::spectator_recovery_due(60000,1000,false,2,true) ||
+        radio::spectator_recovery_due(60001,60000,false,2,true)) return 9;
     // A retune that stays disconnected must recover without another event;
     // short retunes and a restored link must keep the existing video path.
     if (radio::retune_grace_expired(5000, 0, 0) ||

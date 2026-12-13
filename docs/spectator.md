@@ -3,7 +3,9 @@
 Native AR9311 receivers (Ascent VRX and P1 goggles) offer **RADIO > Receiver
 Mode > Pilot / Spectator**. Pilot remains the default. Spectator receives an
 existing pilot/air-unit video stream without associating, acknowledging packets,
-or sending air-unit commands. The pilot retains normal association; periodic late-join recovery requires a supporting air build.
+or sending air-unit commands. The pilot retains normal association and supplies
+periodic late-join recovery through Kestrel Air's existing keyframe command.
+No spectator-specific Kestrel Air changes are required.
 
 ## Setup
 
@@ -14,9 +16,11 @@ or sending air-unit commands. The pilot retains normal association; periodic lat
 3. A pilot running this Kestrel version shows **Spectator Info** under RADIO, with frequency, bandwidth and stream ID.
    Otherwise, Stream ID is the XOR of the four bytes of the air unit's radio MAC. It is an
    eight-bit filter, not authentication; unrelated air units can share an ID.
-4. Wait for the air unit's periodic recovery picture. The spectator never
-   requests one itself. Older air builds without periodic recovery may need
-   a pilot reconnect.
+4. Wait for the next recovery picture, or select **Request Keyframe** on the
+   pilot's **Spectator Info** page. The spectator never requests one itself.
+   Automatic requests require the updated pilot and a recognized Kestrel Air
+   stream. Older pilot software may need a pilot reconnect or air-side
+   periodic recovery.
 5. Select **Pilot** to return to normal pairing. Existing pairing is retained.
 
 Mode and tuning use the normal receiver settings file and survive application
@@ -55,10 +59,19 @@ Register/counter checks do not replace an independent RF emission measurement.
 
 ## Sharing and late joining
 
-The pilot exposes read-only current frequency, bandwidth and stream ID in RADIO → Spectator Info, directly below Receiver Mode. There
-is no pilot spectator toggle. Kestrel Air defaults to periodic recovery pictures
-and small stream announcements, allowing late joining after manual RF tuning.
-The air's existing saved override remains respected.
+The pilot exposes current frequency, bandwidth and stream ID in
+**RADIO → Spectator Info**, directly below Receiver Mode, plus **Request
+Keyframe** for immediate recovery. The action is disabled without a live pilot
+link and never sends from spectator mode.
+
+While receiving a recognized Kestrel Air stream, the pilot requests recovery
+about every two seconds through the existing `0x20` command. Recent keyframe
+requests and received keyframes postpone the next automatic request. Requests
+are driven by live video, share the decoder's request cooldown, and do not
+catch up in a burst after a stall. Intra refresh and GOP settings stay unchanged.
+Keyframes can create bitrate bursts; pilot latency and late joining still need
+hardware validation with this implementation. No new air-side setting, SEI
+announcement or spectator handshake is required for manual tuning.
 
 Use Open8030 spectator capability API revision 2 (LST2). Initial frequency and
 bandwidth are saved settings; current tuning is read back from the radio and

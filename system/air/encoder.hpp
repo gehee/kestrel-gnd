@@ -60,6 +60,7 @@ static inline int ar_strips_index(int n) {
 
 class Encoder : public Part<EncoderState> {
 public:
+    virtual Ticket request_keyframe() = 0;          // One recovery picture; no saved encoder policy change.
     virtual Ticket set_max_bitrate(int kbps) = 0;   // RADIO > Max Bitrate (kestrel-air takes it)
     virtual Ticket set_max_exposure(int us) = 0;    // VIDEO > Max Exposure (a kestrel-air that says maxexp=1)
     virtual Ticket set_strips(int n) = 0;           // VIDEO > Strips (one that says strips=N/M, M > 1)

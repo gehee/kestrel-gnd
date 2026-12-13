@@ -418,6 +418,10 @@ static void threads_test(Rig& b, HudLike& h) {
 
 static void spectator_test() {
     Rig b; FakeLink link;
+    b.model.encoder().request_keyframe();
+    b.model.take_commands(link);
+    CHECK(link.applied.size()==1 && std::holds_alternative<radio::cmd::RequestKeyframe>(link.applied.back()));
+    CHECK(b.settings.get(radio::setting::spectator_mode)==0);
     const gnd::Spectator wanted{1,5839,40,246};
     b.model.radio().set_spectator(wanted);
     b.model.take_commands(link);
@@ -425,9 +429,12 @@ static void spectator_test() {
     CHECK(b.settings.get(radio::setting::spectator_mode)==1);
     CHECK(b.settings.get(radio::setting::spectator_stream_id)==246);
     const auto n=link.applied.size();
-    b.model.radio().set_spectator({1,5839,20,246});
+    b.model.radio().set_spectator({1,5839,30,246});
     b.model.take_commands(link);
     CHECK(link.applied.size()==n && b.settings.get(radio::setting::spectator_bandwidth)==40);
+    b.model.radio().set_spectator({1,5839,20,246});
+    b.model.take_commands(link);
+    CHECK(link.applied.size()==n+1 && b.settings.get(radio::setting::spectator_bandwidth)==20);
     b.model.radio().set_spectator({0,5839,40,246});
     b.model.take_commands(link);
     CHECK(!radio_of(b).spectator.mode);

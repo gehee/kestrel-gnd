@@ -172,7 +172,9 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                     auto id = unavailable("pilot_stream_id", "Stream ID", help);
                     // Readings are informational, not disabled settings.
                     frequency.disabled = bandwidth.disabled = id.disabled = false;
-                    return {heading("Spectator Info"), frequency, bandwidth, id};
+                    auto keyframe = unavailable("request_keyframe", "Request Keyframe",
+                        "Ask the air unit for a fresh picture so spectators can start decoding.");
+                    return {heading("Spectator Info"), frequency, bandwidth, id, keyframe};
                 }
                 auto info = reading("spectator_info", "Spectator Info", "ENTER", "Settings for watching this stream on another receiver.");
                 info.action = true;

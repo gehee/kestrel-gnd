@@ -629,7 +629,8 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         void note_ap_delay(const uint8_t *hdr, size_t len, bool new_pic);
         // An intra refresh stream has no keyframes to join on: ask for one.
         uint64_t idr_asked_ms_ = 0;
-        void request_air_idr();
+        uint64_t idr_seen_ms_ = 0;
+        bool request_air_idr();
         uint16_t last_hseq = 0;          // header frame counter, for loss
         bool     hseq_valid = false;
         unsigned long long frames_lost = 0;

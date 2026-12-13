@@ -66,7 +66,7 @@ Ar8030Link::~Ar8030Link() { disconnect_bb(); }
 // loads with restarts it here.
 void Ar8030Link::apply(const radio::Command& c) {
     using namespace radio;
-    static_assert(std::variant_size_v<Command> == 18, "a new command: carry it out here (and save it in Model::save if it is a setting)");
+    static_assert(std::variant_size_v<Command> == 19, "a new command: carry it out here (and save it in Model::save if it is a setting)");
     if (const auto* a = std::get_if<cmd::Spectator>(&c)) {
         if (native_sdio_ && on_ar_libre() && gnd::valid(a->config)) {
             spectator_dirty_ |= spectator_ != a->config;
@@ -76,7 +76,9 @@ void Ar8030Link::apply(const radio::Command& c) {
     }
     // No air-unit controls, scan, pairing or uplink requests in spectator mode.
     if (spectator_.mode) return;
-    if (const auto* a = std::get_if<cmd::AirLogs>(&c)) {
+    if (std::holds_alternative<cmd::RequestKeyframe>(c)) {
+        ask_keyframe("manual spectator recovery request");
+    } else if (const auto* a = std::get_if<cmd::AirLogs>(&c)) {
         air_logs = a->on;
         request_setting(CAM_AIR_LOGS, a->on);
     } else if (const auto* a = std::get_if<cmd::CameraSetting>(&c)) {

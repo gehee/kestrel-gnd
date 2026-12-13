@@ -20,7 +20,13 @@ struct Camera : Fake<air::Camera,air::CameraState> {
     Ticket set(air::CameraField f,int v) override { field=f; return request(v); }
     Ticket set_mode(int v) override { return request(v); }
 };
-struct Encoder : Fake<air::Encoder,air::EncoderState> { Ticket set_max_bitrate(int v) override { return request(v); } Ticket set_max_exposure(int v) override { return request(v); } Ticket set_strips(int v) override { return request(v); } };
+struct Encoder : Fake<air::Encoder,air::EncoderState> {
+    int keyframes=0;
+    Ticket request_keyframe() override { return {uint32_t(++keyframes),0}; }
+    Ticket set_max_bitrate(int v) override { return request(v); }
+    Ticket set_max_exposure(int v) override { return request(v); }
+    Ticket set_strips(int v) override { return request(v); }
+};
 struct Air : Fake<air::Radio,air::RadioState> { bool take_resend(air::Resend&) override {return false;} uint64_t resends_dropped() const override {return 0;} Ticket set_tx_power(int v) override { return request(v); } };
 struct Unit : Fake<air::Unit,air::UnitState> {
     Ticket set_standby(bool v) override { return request(v); }
@@ -66,9 +72,22 @@ int main() {
         controller.key(Key::Enter);
         check(model.spectator_info_open, "Enter opens spectator info");
         auto info_rows=model.rows(monotonic_us());
-        check(info_rows.size()==4 && info_rows[0].name=="Spectator Info" &&
+        check(info_rows.size()==5 && info_rows[0].name=="Spectator Info" &&
               info_rows[3].name=="Stream ID" && !info_rows[1].editable && !info_rows[1].action,
-              "Spectator info contains only read-only stream details");
+              "Spectator info keeps its read-only stream details");
+        check(info_rows[4].name=="Request Keyframe" && info_rows[4].disabled && !info_rows[4].action,
+              "Keyframe action is disabled without a pilot link");
+        controller.apply_receiver=[&](const std::string& id,int v){return controls.apply(id,v,monotonic_us());};
+        model.selected=4;
+        controller.key(Key::Enter);
+        check(!encoder.keyframes,"Disconnected action sends no keyframe request");
+        ground.value.link.active=true;ground.value.link.state=gnd::kLinkUp;
+        ground.value.link.last_update_ms=monotonic_us()/1000;++ground.revision;
+        controls.update(state,monotonic_us());
+        check(model.rows(monotonic_us())[4].action,"Linked pilot can request recovery from the info page");
+        controller.key(Key::Enter);
+        check(encoder.keyframes==1 && model.feedback=="Keyframe requested" && model.spectator_info_open,
+              "Enter requests one keyframe through the encoder without leaving the page");
         controller.key(Key::Back);
         check(!model.spectator_info_open && model.selected==1, "Back returns to info entry");
         model.menu_open=false;
@@ -79,10 +98,15 @@ int main() {
         check(ground.value.spectator.mode==1 && ground.value.spectator.stream_id==246,"Spectator request reaches model");
         check(!state.controls.at("bind").enabled && !state.controls.at("power").enabled &&
               !state.controls.at("Video Mode").enabled,"Spectator cannot control or bind the air unit");
+        check(!state.controls.at("request_keyframe").enabled,"Spectator never exposes a transmitting keyframe action");
+        bool no_spectator_request=false;
+        try {controls.apply("request_keyframe",0,monotonic_us());} catch(const std::runtime_error&) {no_spectator_request=true;}
+        check(no_spectator_request && encoder.keyframes==1,"Direct spectator keyframe request is rejected");
         bool invalid_id=false;
         try {controls.apply("spectator_stream_id",256,monotonic_us());} catch(const std::invalid_argument&) {invalid_id=true;}
         check(invalid_id,"Malformed stream ID invalid_id");
         controls.apply("receiver_mode",0,monotonic_us());
+        ground.value.link.active=false;++ground.revision;
         ground.value.spectator_supported=false; ++ground.revision;
         const auto now=monotonic_us();
         state.service.connected=true;

@@ -151,6 +151,11 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
     else if(g.bind_state==gnd::BIND_FAILED) bind.reason="No air unit found. Press OK to retry.";
     else if(g.bind_state==gnd::BIND_OK) bind.reason="Binding succeeded.";
     if (g.spectator_supported) {
+        auto& keyframe=controls_["request_keyframe"];
+        keyframe.known=true; keyframe.action=true;
+        keyframe.enabled=linked && state.service.connected;
+        keyframe.text="ENTER: REQUEST";
+        keyframe.reason=linked ? "The pilot asks the air unit for a recovery picture." : "Connect an air unit in Pilot mode.";
         auto local=[&](const char* id,int value,std::vector<ReceiverChoice> choices,const char* reason) {
             auto& c=controls_[id]; c={}; c.known=true; c.enabled=state.service.connected;
             c.value=value; c.choices=std::move(choices); c.reason=reason;
@@ -181,7 +186,7 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
         auto& status=controls_["spectator_status"];status.known=true;
         const char* labels[]={"IDLE","WAITING FOR VIDEO","RECEIVING","UNAVAILABLE"};
         status.text=labels[std::clamp(g.spectator_status,0,3)];
-        status.reason="The air periodically supplies recovery pictures. Missed hop controls may require manual retuning; no uplink requests are sent.";
+        status.reason="The pilot supplies recovery pictures. Missed hop controls may require manual retuning; no uplink requests are sent.";
         if(g.spectator.mode) {
             bind.enabled=false;bind.reason="Binding is disabled in spectator mode.";
             details.video_mbps=g.video_mbps;details.bandwidth_step=g.link.bw_step;
@@ -220,6 +225,7 @@ std::string ReceiverControls::apply(const std::string& id,int value,uint64_t now
         return "Receiver mode/tuning saved; change requested";
     }
     if(id=="bind") {ground_.bind();return "Binding requested";}
+    if(id=="request_keyframe") {encoder_.request_keyframe();return "Keyframe requested";}
     if(id=="Max Bitrate") encoder_.set_max_bitrate(value);
     else if(id=="allow_spectators") unit_.set_spectators(value != 0);
     else if(id=="Strips") encoder_.set_strips(value);

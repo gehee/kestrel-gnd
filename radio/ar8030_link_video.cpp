@@ -2,6 +2,7 @@
 // into slices for VideoOut, the pictures' timing and keyframes.
 #include "radio/ar8030_link_detail.hpp"
 #include "radio/spectator_announcement.hpp"
+#include "radio/link_recovery.hpp"
 
 using namespace radio;
 
@@ -96,10 +97,8 @@ void Ar8030Link::vhdr_strip_seen(bool strip) {
 bool Ar8030Link::ask_keyframe(const char* why) {
     if (spectator_.mode) return false; // Only the pilot may request an IDR.
     if (now_ms() - idr_asked_ms_ < 1500) return false;
-    idr_asked_ms_ = now_ms();
     if (why) printf("ar8030: %s\n", why);
-    request_air_idr();
-    return true;
+    return request_air_idr();
 }
 
 // Emit one NAL (payload without the leading start code) to the decoder.
@@ -280,6 +279,7 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
     if (hdr_stale_) return;
 
     bool is_vcl = (codec == VideoCodec::H265) ? (nal_type <= 31) : (nal_type >= 1 && nal_type <= 5);
+    if (is_vcl && keyframe_nal(codec, nal_type)) idr_seen_ms_ = now_ms();
 
     // Resync gate. After a reacquire, everything up to the first keyframe of the
     // new link is dropped - it is either the tail of the old stream or inter
@@ -312,13 +312,18 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
                 // second to arrive, and each ask meant another one.
                 if (is_vcl && !key && resync_live_ >= kResyncLive && air_kestrel_ &&
                     (air_feat_ & kAirFeatIntraRefresh) && now_ms() - idr_asked_ms_ >= 1500) {
-                    idr_asked_ms_ = now_ms();
-                    request_air_idr();
+                    ask_keyframe(nullptr);
                 }
                 return;                       // still catching up
             }
         }
     }
+
+    // Check after identifying this NAL: an arriving keyframe already supplies
+    // recovery. The pilot uses the existing air command; no spectator uplink.
+    if (is_vcl && spectator_recovery_due(now_ms(), std::max(idr_asked_ms_, idr_seen_ms_),
+            spectator_.mode, link_state_.load(), air_kestrel_))
+        ask_keyframe("periodic spectator recovery request");
 
     // Live video: into pictures, to the decoder and the sinks (radio/video_out).
     // When the bytes that completed this NAL came off USB: on ar_libre the

@@ -40,6 +40,7 @@ Ticket CameraPart::set(air::CameraField f, int value) {
 }
 Ticket CameraPart::set_mode(int index) { return ticket(m_.post(cmd::VideoMode{index}), index); }
 
+Ticket EncoderPart::request_keyframe() { return ticket(m_.post(cmd::RequestKeyframe{}), 0); }
 Ticket EncoderPart::set_max_bitrate(int kbps) {
     const CommandMsg m = m_.post(cmd::MaxBitrate{kbps});
     return ticket(m, std::get<cmd::MaxBitrate>(m.c).kbps);

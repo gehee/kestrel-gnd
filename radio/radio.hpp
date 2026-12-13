@@ -130,6 +130,7 @@ inline bool operator!=(const State& a, const State& b) { return !(a == b); }
 // in order, and saves what is a setting). The radio carries them out on its
 // own thread (radio::Link::apply), in order, so its settings have one writer.
 namespace cmd {
+struct RequestKeyframe {};
 struct Spectator { gnd::Spectator config; };
 struct AirLogs { bool on; };
 struct CameraSetting { int field; int value; };           // CamField
@@ -153,7 +154,7 @@ using Command = std::variant<cmd::AirLogs, cmd::CameraSetting, cmd::RfControl,
                              cmd::MaxBitrate, cmd::MaxBandwidth, cmd::Firmware, cmd::FrameMode,
                              cmd::MaxMcs, cmd::Steady, cmd::ChannelHop, cmd::VideoMode, cmd::Bind,
                              cmd::RegionChanged, cmd::ScanScreen, cmd::MaxExposure, cmd::Strips,
-                             cmd::LinkProfile, cmd::Spectator>;
+                             cmd::LinkProfile, cmd::Spectator, cmd::RequestKeyframe>;
 
 // A command as the radio's queue holds it: numbered in the order it was
 // asked (from 1; 0 is no command).
