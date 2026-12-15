@@ -94,6 +94,11 @@ class Vdec {
         virtual bool failed() const { return false; }
         // Last completed frame (CLOCK_MONOTONIC us), when the backend tracks it.
         virtual uint64_t last_frame_us() const { return 0; }
+        // The size of the newest decoded picture, when the backend tracks it:
+        // false until one has come out. The application checks it against the
+        // screen mode it runs - a persisted mode that disagrees with the
+        // stream shows a broken picture until someone notices.
+        virtual bool frame_size(int&, int&) const { return false; }
         // An intentionally paused file source is not a stalled live decoder.
         virtual void pause_input(bool) {}
 

@@ -31,6 +31,15 @@ public:
         else return false;
         return true;
     }
+    // Lock to a mode without a trial: a persisted setting that disagrees with
+    // the incoming picture is wrong, not a preference, and a trial's revert
+    // would put the wrong mode back.
+    bool lock_to(AscentMode m) {
+        if (!m.valid() || m == confirmed) return false;
+        current = confirmed = m; pending = false; deadline = 0;
+        restart = true;
+        return true;
+    }
     bool tick(uint64_t now) {
         if (!pending || !deadline || now < deadline) return false;
         revert(); return true;

@@ -27,6 +27,13 @@ class VdecV4l2 final : public Vdec {
     uint64_t held() const { return held_.load(); }       // pictures queued by reference
     uint64_t copied() const { return copied_.load(); }   // pictures fed by reference but copied
     bool failed() const override { return failed_.load(); }
+    // The newest negotiated stream picture's size: false until the decoder
+    // has settled on one (the first frame's geometry).
+    bool frame_size(int &w, int &h) const override {
+        const int sw = stream_w_.load(), sh = stream_h_.load();
+        if (!sw || !sh) return false;
+        w = sw; h = sh; return true;
+    }
     // Resuming restamps what waited: a pause is not age (the stale rule).
     void pause_input(bool on) override;
     // Picture Size, % (60..100): the decoder's own scaler (Wave521C, fpvOS
@@ -81,6 +88,7 @@ class VdecV4l2 final : public Vdec {
     std::atomic<unsigned> screen_w_{0}, screen_h_{0};
     static inline std::atomic<int> picture_state_{0};
     std::atomic<uint64_t> frames_{0}, dropped_{0}, last_frame_us_{0};
+    std::atomic<int> stream_w_{0}, stream_h_{0};   // newest negotiated picture
     std::atomic<uint64_t> overflows_{0}, oversized_{0}, capture_errors_{0}, peak_pending_{0}, peak_wait_us_{0};
     std::atomic<uint64_t> held_{0}, copied_{0};
 };

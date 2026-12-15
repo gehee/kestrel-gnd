@@ -34,6 +34,7 @@ public:
     void cleanup() override;
     bool keyframe_in() const override;
     bool failed() const override {return failed_;}
+    bool frame_size(int &w, int &h) const override;
     uint64_t last_frame_us() const override;
 private:
     Factory factory_;std::atomic<bool>* stop_;

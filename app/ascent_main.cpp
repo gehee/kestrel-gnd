@@ -706,6 +706,25 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 exporter->cancel();
                 printf("export: canceled (armed)\n");
             }
+            // The screen runs the mode the sender streams: a persisted setting
+            // that disagrees with the first picture shows a broken one - the
+            // frames do not fit the modeset timing - and a trial's revert would
+            // put the wrong mode back. Re-lock to the stream's own size once,
+            // on the ground: restarting the session in the air is not kind.
+            if(!mode.pending && !controller.armed(now)) {
+                int sw=0,sh=0;
+                if(receiver.decoder->frame_size(sw,sh)) {
+                    auto streamed=display::AscentMode(sh,mode.confirmed.hz);
+                    if(!streamed.valid()) streamed=display::AscentMode(sh,60);
+                    if(mode.lock_to(streamed)) {
+                        settings.set(display::setting::ascent_screen_height,streamed.height);
+                        settings.set(display::setting::ascent_screen_hz,streamed.hz);
+                        settings.flush();
+                        printf("screen: mode %s follows the stream (%dx%d)\n",streamed.label().c_str(),sw,sh);
+                        model.quit=true;
+                    }
+                }
+            }
             if(mode.pending && mode.deadline && now>=mode.deadline && controller.armed(now)) mode.deadline=now+1000000;
             if(mode.tick(now)) break;
             // Calibrate Screen: armed, it stops (the picture is needed); a

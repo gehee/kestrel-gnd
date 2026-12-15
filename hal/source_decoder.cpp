@@ -75,6 +75,9 @@ bool SourceDecoder::playback_wanted() const {
 uint64_t SourceDecoder::last_frame_us() const {
     std::lock_guard<std::mutex> lock(mutex_);return active_?active_->last_frame_us():0;
 }
+bool SourceDecoder::frame_size(int &w, int &h) const {
+    std::lock_guard<std::mutex> lock(mutex_);return active_ && active_->frame_size(w,h);
+}
 void SourceDecoder::cleanup() {
     quit_=true;wake_.notify_all();std::lock_guard<std::mutex> lock(mutex_);if(active_)active_->cleanup();
 }

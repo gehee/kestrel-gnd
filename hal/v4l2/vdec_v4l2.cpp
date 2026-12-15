@@ -431,6 +431,7 @@ void VdecV4l2::decode() {
                     ((stride | coded_height | width | height | left | top) & 1) ||
                     uint64_t(left) + width > stride || uint64_t(top) + height > coded_height)
                     throw std::runtime_error("unsupported I420 geometry");
+                stream_w_ = int(width); stream_h_ = int(height);
                 v4l2_control c{};
                 c.id = V4L2_CID_MIN_BUFFERS_FOR_CAPTURE;
                 checked(dev.fd, VIDIOC_G_CTRL, &c, "capture buffer minimum");
