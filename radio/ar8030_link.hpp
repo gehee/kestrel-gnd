@@ -68,6 +68,21 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // Video goes to sinks (radio/video_out), called on the radio thread
         // with the pictures themselves (a reference, no copy). Before it runs.
         void add_video_sink(bus::VideoSink* s) { video_.add_sink(s); }
+        // Air-unit microphone packets for the DVR audio track: stock
+        // audio packets (8-byte header + G.726 payload), from whichever
+        // entrance the unit uses - port 2 com-msg type 6 or port 3 PS
+        // frames of type 2 - with the port they came in on. Called on
+        // the radio thread; before it runs.
+        void set_audio_sink(std::function<void(const uint8_t*, size_t, int)> sink) {
+            audio_sink_ = std::move(sink);
+        }
+        // Scan the two entrances for audio packets. Off unless an
+        // audio recording is running: with it off neither entrance is
+        // walked for audio at all. Any thread.
+        void set_audio_scan(bool on) { audio_scan_ = on; }
+        // Ask the air unit to start/stop sending audio (sky cmd 43,
+        // through the reliable settings queue). Any thread.
+        void set_audio_send(bool on) { request_setting(radio::CAM_AUDIO_SEND, on ? 1 : 0); }
         // Strips (kestrel-air's KA_SLICE_STRIP, radio/strip_video): what makes
         // a strip's decoder and what joins the strips again. Without them the
         // air unit is never asked for strips. Before it runs.
@@ -776,6 +791,16 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         void on_ctrl_bytes(const uint8_t *buf, int n);  // the air's reports, MSP, an awaited ack
         sky::Frames ctrl_rx_;            // the control socket's bytes, as whole messages
         std::mutex ctrl_rx_mu_;
+        // Audio packets out of the control socket's type-6 messages
+        // (on_ctrl_bytes) and out of the video stream's PS audio frames
+        // (consume_bytes); emit_audio counts and logs them by port so a
+        // first hardware test says which entrance a unit uses, then hands
+        // them to the sink. Only while audio_scan_.
+        void emit_audio(const uint8_t *data, size_t len, int port);
+        std::function<void(const uint8_t*, size_t, int)> audio_sink_;
+        std::atomic<bool> audio_scan_{false};
+        uint64_t audio_pkts_[4] = {};
+        int audio_dumped_ = 0;
         void drain_msp_socket();      // FC MSP passthrough -> OSD DisplayPort
         void apply_bandwidth();       // must run after the link is up (see .cpp)
         void send_prj_rf_config();    // BB_SET_PRJ_DISPATCH cmd 138 (see .cpp)

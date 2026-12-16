@@ -93,7 +93,12 @@ enum CamField { CAM_EV = 1, CAM_SAT, CAM_CONTRAST, CAM_SHARPNESS,
                 // Ours: the AR gates raced (AR panel > AR Gates), sky cmd 0x47 - a
                 // kestrel-air that says ar=1. The value is not the payload: that
                 // is g_ar_gates (base/ar_request.hpp) as it is when sent.
-                CAM_AR };
+                CAM_AR,
+                // Stock's audio-send switch, sky cmd 43 decimal
+                // (SG_MSG_ID_SET_AUDIO_SEND_EN, {0, en}): the DVR's
+                // audio recording asks the air unit for its microphone
+                // stream. Appended last: no menu id derives from it.
+                CAM_AUDIO_SEND };
 
 // RF controls on our own radio: rf_control(field, value).
 enum RfField { RF_TX_POWER = 1, RF_MCS, RF_LNA, RF_BW, RF_CHAN, RF_HOP,
