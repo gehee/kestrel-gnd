@@ -130,13 +130,14 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         if (found != backend.controls.end()) {
             const auto& c = found->second;
             auto row = reading(id, name, c.known ? c.text : "--", help);
-            for (const auto& option : c.choices) row.options.push_back(option.label);
-            if (c.known && !c.choices.empty()) {
+            const auto& choices = c.option_list();
+            for (const auto& option : choices) row.options.push_back(option.label);
+            if (c.known && !choices.empty()) {
                 int index = setting(id);
-                row.value = index >= 0 && index < int(c.choices.size()) ? c.choices[index].label : std::to_string(c.value);
+                row.value = index >= 0 && index < int(choices.size()) ? choices[index].label : std::to_string(c.value);
             }
             row.action = c.action && c.enabled;
-            row.editable = c.enabled && !c.action && c.choices.size() > 1;
+            row.editable = c.enabled && !c.action && choices.size() > 1;
             row.disabled = !c.enabled;
             row.live = c.live;
             row.warning = c.warning;
@@ -177,6 +178,34 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         return result;
     }
     if (tab == 1) {
+        std::vector<MenuRow> result;
+        if (backend.controls.count("receiver_mode")) {
+            result.push_back(unavailable("receiver_mode","Receiver Mode","Pilot pairs normally; spectator receives without transmitting."));
+            if (!backend.controls.at("receiver_mode").value) {
+                if (spectator_info_open) {
+                    const char* help = "On another receiver, select Spectator and enter these settings.";
+                    auto frequency = unavailable("stream_frequency", "Frequency", help);
+                    auto bandwidth = unavailable("stream_bandwidth", "Bandwidth", help);
+                    auto id = unavailable("pilot_stream_id", "Stream ID", help);
+                    // Readings are informational, not disabled settings.
+                    frequency.disabled = bandwidth.disabled = id.disabled = false;
+                    auto keyframe = unavailable("request_keyframe", "Request Keyframe",
+                        "Ask the air unit for a fresh picture so spectators can start decoding.");
+                    return {heading("Spectator Info"), frequency, bandwidth, id, keyframe};
+                }
+                auto info = reading("spectator_info", "Spectator Info", "ENTER", "Settings for watching this stream on another receiver.");
+                info.action = true;
+                result.push_back(info);
+            } else {
+                result.push_back(unavailable("spectator_frequency","Listen Frequency","Initial channel; subsequent announced hops are followed."));
+                result.push_back(unavailable("spectator_bandwidth","Listen Bandwidth","Initial width; subsequent announced changes are followed."));
+                result.push_back(unavailable("spectator_stream_id","Stream ID","The air radio's identity filter."));
+                result.push_back(unavailable("stream_frequency","Current Frequency","The receiver's current downlink frequency."));
+                result.push_back(unavailable("stream_bandwidth","Current Bandwidth","The receiver's current downlink bandwidth."));
+                result.push_back(unavailable("spectator_status","Spectator Status","Waiting for decodable video; pilot controls the stream."));
+                return result;
+            }
+        }
         // The shared RADIO tab: the rows receiver_controls has, linked or not.
         RadioCaps caps = menu.radio;
         if (!menu.own_lists) {
@@ -187,7 +216,6 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         const auto fw = backend.controls.find("radio_firmware");
         caps.open8030 = fw != backend.controls.end() && fw->second.text == "OPEN8030";
         }
-        std::vector<MenuRow> result;
         for (const auto& row : radio_rows(caps)) result.push_back(unavailable(row.id, row.name, row.help));
         return result;
     }
@@ -321,7 +349,8 @@ int Model::setting(const std::string& id) const {
     if (const auto c = backend.controls.find(id); c != backend.controls.end()) {
         const auto preview = receiver_preview_.find(id);
         const int value = preview == receiver_preview_.end() ? c->second.value : preview->second;
-        for (size_t i=0;i<c->second.choices.size();++i) if (c->second.choices[i].value==value) return int(i);
+        const auto& choices=c->second.option_list();
+        for (size_t i=0;i<choices.size();++i) if (choices[i].value==value) return int(i);
         return -1;
     }
     if (const int c = hud_choice(preferences(), id, hud_caps(0)); c >= 0) return c;
@@ -333,7 +362,8 @@ int Model::setting(const std::string& id) const {
 }
 void Model::set_setting(const std::string& id, int value) {
     if (const auto c = backend.controls.find(id); c != backend.controls.end()) {
-        if (value >= 0 && value < int(c->second.choices.size())) receiver_preview_[id]=c->second.choices[value].value;
+        const auto& choices=c->second.option_list();
+        if (value >= 0 && value < int(choices.size())) receiver_preview_[id]=choices[value].value;
         else receiver_preview_.erase(id);
         return;
     }

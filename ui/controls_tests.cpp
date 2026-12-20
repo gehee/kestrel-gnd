@@ -95,6 +95,16 @@ int main() {
       now+=1000; radio.sample.last_update_ms=now/1000; radio.sample.power_dbm[1]=-110; radio.have=true;
       channels.update(model.backend,now,true);
       check(model.backend.channels.readings.back().peak_dbm==-95,"Peak holds for thirty seconds");
+      radio.value.spectator.mode=1;
+      channels.update(model.backend,now,true);
+      check(!model.backend.controls.at("channel").enabled && !model.backend.controls.at("channel_hop").enabled,
+            "Spectator disables channel controls even with fresh pilot telemetry");
+      bool listening=false;
+      try {channels.apply("channel",5820,model.backend);} catch(const std::runtime_error&) {listening=true;}
+      check(listening,"Spectator rejects a direct pilot channel change");
+      radio.value.spectator.mode=0;
+      channels.update(model.backend,now,true);
+      check(model.backend.controls.at("channel").enabled,"Pilot channel controls return after listening");
       channels.update(model.backend,now+7000000,true);
       bool stale=false; try {channels.apply("channel",5800,model.backend);} catch(const std::runtime_error&) {stale=true;}
       check(stale,"Stale scan cannot retune");

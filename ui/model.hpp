@@ -119,6 +119,7 @@ public:
     SceneMode scene = SceneMode::Live;
     bool menu_open = false, quit = false;
     bool channel_open = false;
+    bool spectator_info_open = false;
     // HUD > Trick Library: open, the trick chosen, and when its animation began.
     // A frame asked for over the control socket ("screenshot"): the app dumps its next one.
     bool screenshot_requested = false;

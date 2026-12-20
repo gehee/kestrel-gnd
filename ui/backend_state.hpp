@@ -187,6 +187,11 @@ struct ReceiverControl {
     // text the rest of the time; empty: text always.
     std::string hint;
     std::vector<ReceiverChoice> choices;
+    // Large immutable tables are shared across HUD snapshots and updates.
+    std::shared_ptr<const std::vector<ReceiverChoice>> fixed_choices;
+    const std::vector<ReceiverChoice>& option_list() const {
+        return fixed_choices ? *fixed_choices : choices;
+    }
     // Help for each choice, by its place in choices, in place of help while
     // that choice is the one shown (empty, or none at that place: help).
     std::vector<std::string> choice_help;

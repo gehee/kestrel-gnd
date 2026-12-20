@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "system/air/camera.hpp"
+#include "system/gnd/spectator.hpp"
 #include "system/air/power.hpp"
 
 namespace radio {
@@ -99,6 +100,8 @@ enum RfField { RF_TX_POWER = 1, RF_MCS, RF_LNA, RF_BW, RF_CHAN, RF_HOP,
 // model hands on to the parts they belong to, with the last command carried
 // out.
 struct State {
+    gnd::Spectator spectator;
+    bool spectator_supported = false;
     int radio_fw = 0;              // our radio's firmware: 0 stock, 1 Open8030
     int link_profile = 1;          // its Open8030 config: 0 low latency, 1 balanced, 2 quality
     int tx_power_mw = 0;           // TX Power as held (stock's encoding)
@@ -122,7 +125,8 @@ struct State {
     bool resend_known = false;     // the air radio's resends are known (air::Radio::take_resend)
 };
 inline bool operator==(const State& a, const State& b) {
-    return a.radio_fw == b.radio_fw && a.link_profile == b.link_profile && a.tx_power_mw == b.tx_power_mw &&
+    return a.spectator==b.spectator && a.spectator_supported==b.spectator_supported &&
+           a.radio_fw == b.radio_fw && a.link_profile == b.link_profile && a.tx_power_mw == b.tx_power_mw &&
            a.tx_power_want_mw == b.tx_power_want_mw && a.max_mcs == b.max_mcs &&
            a.frame_mode == b.frame_mode && a.max_kbps == b.max_kbps && a.max_exp_us == b.max_exp_us && a.antiflicker_hz == b.antiflicker_hz && a.strips == b.strips && a.max_bw_mhz == b.max_bw_mhz &&
            a.steady == b.steady && a.chan_auto == b.chan_auto && a.chan_hop == b.chan_hop &&
@@ -136,6 +140,8 @@ inline bool operator!=(const State& a, const State& b) { return !(a == b); }
 // in order, and saves what is a setting). The radio carries them out on its
 // own thread (radio::Link::apply), in order, so its settings have one writer.
 namespace cmd {
+struct RequestKeyframe {};
+struct Spectator { gnd::Spectator config; };
 struct AirLogs { bool on; };
 struct CameraSetting { int field; int value; };           // CamField
 struct RfControl { int field; int value; int fixed_mhz; };   // RfField; fixed_mhz: RF_CHAN's, else -1
@@ -159,7 +165,7 @@ using Command = std::variant<cmd::AirLogs, cmd::CameraSetting, cmd::RfControl,
                              cmd::MaxBitrate, cmd::MaxBandwidth, cmd::Firmware, cmd::FrameMode,
                              cmd::MaxMcs, cmd::Steady, cmd::ChannelHop, cmd::VideoMode, cmd::Bind,
                              cmd::RegionChanged, cmd::ScanScreen, cmd::MaxExposure, cmd::Strips,
-                             cmd::LinkProfile, cmd::AntiFlicker>;
+                             cmd::LinkProfile, cmd::AntiFlicker, cmd::Spectator, cmd::RequestKeyframe>;
 
 // A command as the radio's queue holds it: numbered in the order it was
 // asked (from 1; 0 is no command).
