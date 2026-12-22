@@ -1010,16 +1010,8 @@ bool DvrRecorder::start_recording() {
     }
     // The recordings partition is created and mounted on first boot
     // (S35dvrpart). If it is not there, say so rather than silently writing
-    // into the rootfs and filling it - a directory existing is not enough
-    // proof of that, since S35dvrpart mkdir's the mount point up front
-    // regardless of whether the mount itself succeeded. Compare device IDs
-    // with the parent directory instead: identical means dir is just a
-    // plain directory sitting on whatever filesystem holds its parent, not a
-    // separate mounted partition.
-    struct stat st, parent_st;
-    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
-        stat((dir + "/..").c_str(), &parent_st) != 0 ||
-        parent_st.st_dev == st.st_dev) {
+    // into the rootfs and filling it.
+    if (!dvr_lib::mounted(dir)) {
         printf("DVR: %s is not a mounted recordings partition - not recording\n", dir.c_str());
         return false;
     }

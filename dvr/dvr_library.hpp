@@ -14,6 +14,10 @@ bool ends_with(const std::string& s, const char* suffix);
 
 void set_dir(const std::string& dir);                 // main(): the dvr_dir setting
 std::string dir();                                    // it ("/media/dvr" until set)
+// Whether dir is a mounted partition of its own, not a plain folder of the one above it: the
+// recordings partition's folder is there without it (S35dvrpart makes it first), and writing
+// into that would fill the root file system.
+bool mounted(const std::string& dir);
 std::string thumb_dir();                              // <dir>/.thumbs
 std::string thumb_path(const std::string& name);      // <dir>/.thumbs/<name>.jpg
 // A recording's companions, by every part that makes, reads or deletes them

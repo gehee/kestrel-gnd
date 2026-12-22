@@ -229,6 +229,11 @@ double mp4_duration(const std::string& path) {
 static std::string g_dir = dvr::setting::dvr_dir.def;
 void set_dir(const std::string& d) { g_dir = d; }
 std::string dir() { return g_dir; }
+bool mounted(const std::string& dir) {
+    struct stat st, parent_st;
+    return stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
+           stat((dir + "/..").c_str(), &parent_st) == 0 && parent_st.st_dev != st.st_dev;
+}
 std::string thumb_dir() { return thumb_dir(dir()); }
 std::string thumb_path(const std::string& name) { return thumb_path(dir(), name); }
 

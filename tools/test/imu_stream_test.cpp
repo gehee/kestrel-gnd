@@ -97,6 +97,20 @@ int main() {
     still(10000000, 0, -4096, 0, 40);
     CHECK(!imu.resting_down(down));
 
+    // Where the samples have a long hole: told apart by time, before it and after. Not a short one.
+    {
+        imu.reset();
+        still(12000000, 0, 4096, 0, 20);
+        const int64_t end = imu.status().newest_us;
+        const uint64_t g0 = imu.status().gaps, l0 = imu.losses_at(end);
+        still(end + 300000, 0, 4096, 0, 20);
+        CHECK(imu.status().gaps == g0 + 1);
+        CHECK(imu.losses_at(end) == l0 && imu.losses_at(end + 100000) == l0 && imu.losses_at(end + 300000) == l0 + 1);
+        const int64_t end2 = imu.status().newest_us;
+        still(end2 + 70000, 0, 4096, 0, 20);
+        CHECK(imu.status().gaps == g0 + 2 && imu.losses_at(imu.status().newest_us + 5000) == l0 + 1);
+    }
+
     // A message longer than a batch comes in two, counted once, every sample in.
     {
         imu.reset();

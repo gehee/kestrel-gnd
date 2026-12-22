@@ -309,6 +309,14 @@ int main() {
                   landed.update(2100, 0, true, true, "f.mp4") == A::None && landed.update(9000, 0, true, true, "f.mp4") == A::None,
                   "Disarmed first: no repeat, and no later recording is its");
         }
+        // HUD > AR Gates and AR Courses: on the tab where the caps offer them, not elsewhere.
+        {
+            Model m; m.tab = 2;
+            check(!find(m.rows(monotonic_us()), "ar_gates"), "No AR rows without the caps");
+            m.menu.hud.ar_gates = true;
+            const auto rows = m.rows(monotonic_us());
+            check(find(rows, "ar_gates") && find(rows, "ar_courses"), "AR Gates and AR Courses on the HUD tab");
+        }
         // HUD > Trick Library's page, as both receivers take its keys.
         {
             Model m; Controller c(m);

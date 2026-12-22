@@ -1,0 +1,111 @@
+#pragma once
+// What differs from quad to quad, learned from flying it and kept for it.
+//
+// Four things: the scale of Betaflight's accelerometer (a flight controller's chip), how the
+// camera sits on the airframe, how wide its lens sees, and how often the GPS makes a fix.
+//   - the accelerometer reads 1 g while it sits still;
+//   - the camera turns with the airframe: the turns the two gyros (or, with no gyro in the
+//     camera, the pictures and Betaflight's) make of the same moment differ by the mount;
+//   - with the lens taken too wide or too narrow, the world swims in the picture as it turns;
+//   - a fix is new when what it says has changed.
+// Not learned, because the flights replayed could not say: the GPS's delay, the drag, and how
+// far off the barometer reads in a fast pitched-down pass.
+//
+// No clocks and no HUD here: ar/session feeds it and applies what it finds.
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "ar/fc_gyro.hpp"
+#include "ar/flow.hpp"
+#include "ar/geom.hpp"
+
+namespace ar {
+
+struct Learned {
+    double acc_1g = 0;                              // the accelerometer's counts at 1 g (0: not known)
+    bool mount = false;                             // the camera on the airframe, degrees
+    double tilt_deg = 25, yaw_deg = 0, roll_deg = 0;
+    bool lens = false;                              // the whole sensor's width seen, degrees
+    double hfov_deg = 128;
+    bool gps = false;                               // seconds between fixes (0: more often than it is asked)
+    double gps_period_s = 0.1;
+
+    bool ready() const { return acc_1g > 0 && mount && lens && gps; }
+    Quat body_from_cam() const { return camera_mount(tilt_deg, yaw_deg, roll_deg); }
+    // As a file keeps it: one line. parse: false (and nothing changed) if it is not one, or
+    // says what no quad is.
+    std::string text() const;
+    bool parse(const std::string& line);
+};
+
+// A quad's file. Loading one that is not there, or is spoiled: false, nothing changed. Saving:
+// a new file beside it, on disk, then renamed over it.
+bool load_quad(const std::string& path, Learned* l);
+bool save_quad(const std::string& path, const Learned& l);
+
+class Calibrator {
+public:
+    // From what is known of this quad (a file's, or nothing).
+    void start(const Learned& known);
+    // The picture's lens is given (hfov) and not to be learned.
+    void fix_lens(double hfov_deg);
+
+    void fc_imu(double t, const int16_t acc[3], const int16_t gyro[3]);
+    // The camera's orientation by its own gyro at a picture.
+    void camera(double t, const Quat& q);
+    void camera_lost();                // samples of it lost, or started over
+    // What was seen between two pictures with the lens taken as hfov wide (whole sensor): the
+    // turn (ar/flow's fit_travel) and, with some turn, how each lens swims (ar::swim; else null).
+    void seen(double t1, double t2, const Quat& turn, int used, double hfov_deg, const float* swim);
+    // Each GPS answer, repeats too.
+    void fix(double t, const Vec3& ne, double speed, double course);
+    // Armed: what this flight says is gathered from here. Disarmed: taken, if it says it well.
+    void armed(bool on);
+
+    const Learned& now() const { return now_; }
+    // now() changed since the last call.
+    bool take_change() { const bool c = changed_; changed_ = false; return c; }
+    // How far along the learning is, 0 to 100.
+    int percent() const;
+    std::string debug() const;
+
+private:
+    struct Pair { Vec3 cam, body; double hfov; };   // the same turn, camera's and airframe's axes (rad); hfov: seen in
+                                                    // the picture through a lens taken this wide (0: the camera's gyro)
+    struct Mount { bool ok = false; Quat q; double sd_deg = 99; double tilt = 0, yaw = 0, roll = 0;
+                   double hfov = 0; };   // hfov: about how wide the lens is, found with it from the pictures (0: not)
+    void solve(double t);
+    Mount solve_mount() const;
+    bool solve_lens(double* hfov, double* sd) const;
+    void gather_clear();
+
+    Learned now_;
+    bool changed_ = false, lens_given_ = false, armed_ = false;
+    FcGyro fc_;
+    int still_n_ = 0;
+    double still_g_ = 0;
+    // the mount
+    std::vector<Pair> pairs_;
+    bool cam_ok_ = false, cam_live_ = false;
+    double cam_t_ = 0, cam_seen_t_ = -1e9;
+    Quat cam_q_;
+    struct CamAt { double t; Quat q; };
+    std::vector<CamAt> cams_;                    // waiting for Betaflight's answers to cover them
+    double solved_t_ = -1e9;
+    Mount m_;
+    // the lens
+    struct Look { float s[kSwimN]; };
+    std::vector<Look> looks_;                    // through lenses about look_hfov_ wide
+    double look_hfov_ = 0;
+    double lens_sd_ = 1;
+    // the GPS
+    bool fx_ok_ = false;
+    Vec3 fx_;
+    double fx_speed_ = 0, fx_course_ = 0, fx_t_ = 0, new_t_ = -1;
+    std::vector<double> gaps_;
+    double poll_ = 0;
+    int polls_ = 0;
+};
+
+}  // namespace ar

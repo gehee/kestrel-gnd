@@ -28,7 +28,8 @@ if(NOT DRM_UAPI_INCLUDE_DIR OR NOT AR8030_LIB)
     message(FATAL_ERROR "Native Ascent needs DRM_UAPI_INCLUDE_DIR and AR8030_LIB (ar_libre)")
 endif()
 add_library(kg_base STATIC utils/Queue.cpp utils/Msg.cpp base/settings.cpp base/shell.cpp base/frame_log.cpp base/video_pool.cpp
-    base/scheduling_helper.cpp base/prof.cpp base/sd_log.cpp base/ltrace.cpp base/restart.cpp base/frame_mode.cpp)
+    base/scheduling_helper.cpp base/prof.cpp base/sd_log.cpp base/ltrace.cpp base/restart.cpp base/frame_mode.cpp
+    base/fc_answers.cpp)
 target_link_libraries(kg_base PUBLIC pthread m)
 add_library(kg_bsp STATIC bsp/board.cpp ${KESTREL_BOARD_SRC})
 add_library(kg_hal STATIC hal/v4l2/vdec_v4l2.cpp hal/source_decoder.cpp

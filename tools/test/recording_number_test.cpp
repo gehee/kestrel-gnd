@@ -24,6 +24,7 @@ void touch(const fs::path& p, time_t mtime) {
 int main() try {
     const fs::path dir = fs::temp_directory_path() / ("recording_number_test." + std::to_string(getpid()));
     fs::create_directories(dir);
+    check(!dvr_lib::mounted(dir.string()) && !dvr_lib::mounted((dir / "none").string()), "A plain folder, or none, is no partition");
     check(dvr_lib::clock_unset(0) && dvr_lib::clock_unset(1500000000) && !dvr_lib::clock_unset(1765000000), "Clock unset before 2024");
     check(dvr_lib::number_of("fpvOS_19700101_000312_n000012.mp4") == 12, "Number read");
     check(dvr_lib::number_of("fpvOS_19700101_000312_1_n000013.mp4") == 13, "Number read past a suffix");

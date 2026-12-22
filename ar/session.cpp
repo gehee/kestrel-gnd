@@ -1,0 +1,709 @@
+#include <algorithm>
+#include "ar/session.hpp"
+
+#include <cctype>
+#include <cmath>
+#include <string>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+
+namespace ar {
+
+namespace {
+constexpr double kAheadS = 1.0;    // an answer stamped this far past the newest picture: stamped wrong
+constexpr double kFlashS = 3.0;
+constexpr double kNoticeS = 2.0;   // a command's reply, in the picture
+// How much less than usual a fix is worth. The receiver's own figure (PDOP) up to 3.5 made no
+// difference worth weighing on six flights; past that, or on few satellites from a flight
+// controller that does not pass it on, less.
+double gps_noise(int sats, double pdop) {
+    if (pdop > 0) return pdop / 3.5;   // (under 1: as 1, PoseFilter::set_gps_noise)
+    return 1.0 + 0.25 * std::max(0, 8 - sats);
+}
+}  // namespace
+
+void Session::configure(const SessionConfig& c) {
+    cfg_ = c;
+    pf_.configure(c.pose);
+    library_ = Library(c.library_dir);
+    learned_mode_ = c.learn;
+    known_ = Learned();
+    known_.tilt_deg = c.pose.tilt_deg;
+    known_.gps_period_s = c.pose.gps_period_s;
+    if (c.learn) cal_.start(known_);
+}
+
+void Session::set_learned(double t, const Learned& l) {
+    known_ = l;
+    learned_mode_ = true;
+    quad_changed_ = true;
+    if (l.mount) {
+        cfg_.pose.tilt_deg = l.tilt_deg;
+        cfg_.pose.yaw_deg = l.yaw_deg;
+        cfg_.pose.roll_deg = l.roll_deg;
+    }
+    if (l.gps) cfg_.pose.gps_period_s = l.gps_period_s;
+    pf_.configure(cfg_.pose);
+    if (pic_w_) set_picture(pic_w_, pic_h_, pic_share_);
+    if (rec_ && !playing_) std::fprintf(rec_, "L %.4f %s\n", t, l.text().c_str());
+}
+
+void Session::apply(double t) {
+    if (learns() && cal_.take_change()) set_learned(t, cal_.now());
+}
+
+void Session::set_quad(double t, const Learned& known) {
+    if (!learns()) return;
+    if (!known.mount) cfg_.pose.yaw_deg = cfg_.pose.roll_deg = 0;   // (not the quad's before)
+    if (!known.gps) cfg_.pose.gps_period_s = Learned().gps_period_s;
+    cal_.start(known);
+    was_learning_ = !known.ready();
+    apply(t);
+    quad_changed_ = false;   // as it is kept already
+}
+
+bool Session::take_quad(Learned* l) {
+    if (!quad_changed_ || !known_.ready()) return false;
+    quad_changed_ = false;
+    *l = known_;
+    return true;
+}
+
+void Session::fix_lens(double t, double hfov_deg) {
+    cal_.fix_lens(hfov_deg);
+    apply(t);
+}
+
+void Session::set_picture(int w, int h, double share) {
+    pic_w_ = w;
+    pic_h_ = h;
+    pic_share_ = share > 0.2 && share <= 1 ? share : 1;
+    cfg_.lens = Lens::fisheye_hfov(w, h, hfov());
+}
+
+void Session::set_exact_times(double t, bool on) {
+    if (on == exact_) return;
+    exact_ = on;
+    pf_.set_exact_times(on);
+    if (rec_ && !playing_) std::fprintf(rec_, "E %.4f %d\n", t, on ? 1 : 0);
+}
+
+void Session::set_stand_in(double t, bool on) {
+    if (on == stand_in_) return;
+    stand_in_ = on;
+    pf_.set_stand_in(on);
+    cal_.camera_lost();
+    if (rec_ && !playing_) std::fprintf(rec_, "T %.4f %d\n", t, on ? 1 : 0);
+}
+
+void Session::set_need(double t, Need n, int sats) {
+    sats_ = sats;
+    if (n == need_) return;
+    need_ = n;
+    if (rec_ && !playing_) std::fprintf(rec_, "W %.4f %d\n", t, (int)n);
+}
+
+void Session::seen(double t1, double t2, const Quat& turn, int used, double hfov, const float* sw) {
+    if (!sane(turn) || !clock(t2)) return;
+    if (learns()) cal_.seen(t1, t2, turn, used, hfov / pic_share_, sw);
+    if (!rec_ || playing_) return;
+    std::fprintf(rec_, "V %.4f %.4f %.6f %.6f %.6f %.6f %d %.2f %d", t1, t2, turn.w, turn.x, turn.y, turn.z, used, hfov / pic_share_, sw ? kSwimN : 0);
+    for (int k = 0; sw && k < kSwimN; k++) std::fprintf(rec_, " %.4f", sw[k]);
+    std::fprintf(rec_, "\n");
+}
+
+bool Session::take_best(std::string* id, double* best_s) {
+    if (best_id_.empty()) return false;
+    *id = best_id_;
+    *best_s = best_wait_;
+    best_id_.clear();
+    return true;
+}
+
+void Session::record(FILE* f) {
+    rec_ = f;
+    if (!rec_) return;
+    std::fprintf(rec_, "# kar 1\n");
+    if (learned_mode_) std::fprintf(rec_, "L 0 %s\n", known_.text().c_str());
+    if (exact_) std::fprintf(rec_, "E 0 1\n");
+    if (stand_in_) std::fprintf(rec_, "T 0 1\n");
+    if (need_ != Need::kNone) std::fprintf(rec_, "W 0 %d\n", (int)need_);
+    if (!gates_.empty()) set_gates(gates_, 0);
+}
+
+void Session::set_look(const Palette& pal, bool day, bool line, bool ghost) {
+    scene_.pal = pal;
+    scene_.day = day;
+    scene_.line = line;
+    ghost_on_ = ghost;
+}
+
+void Session::set_tilt(double deg) {
+    if (known_.mount || !std::isfinite(deg) || std::fabs(deg - cfg_.pose.tilt_deg) < 0.5) return;
+    cfg_.pose.tilt_deg = deg;
+    pf_.configure(cfg_.pose);
+}
+
+void Session::set_gates(const std::vector<GateNed>& g, double t) {
+    gates_ = g;
+    race_.set_gates(gates_);
+    scene_.pass_t.assign(gates_.size(), -1e9);
+    scene_.pass_p.assign(gates_.size(), Vec3{});
+    if (rec_ && !playing_) {
+        std::fprintf(rec_, "KC %.4f\n", t);
+        for (const GateNed& x : gates_)
+            std::fprintf(rec_, "K %.2f %.2f %.2f %.1f %.1f\n", x.c.x, x.c.y, -x.c.z, x.heading, x.size);
+    }
+}
+
+void Session::put_away(double t) {
+    pending_.clear();
+    course_best_ = 0;
+    course_id_.clear();
+    course_name_.clear();
+    set_gates({}, t);
+}
+
+bool Session::select(const std::string& id, double t, std::string* reply) {
+    std::vector<Gate> g;
+    CourseInfo info;
+    if (!library_.load(id, &g) || !library_.find(id, &info)) { *reply = "no course " + id; return false; }
+    put_away(t);
+    course_id_ = id;
+    course_name_ = info.name;
+    course_best_ = info.best_s;
+    // Placed now if the first fix is in, else when it comes (gps()).
+    if (geo_.has_origin()) {
+        std::vector<GateNed> n;
+        for (const Gate& x : g) n.push_back(to_ned(geo_, x));
+        set_gates(n, t);
+    } else {
+        pending_ = g;
+    }
+    *reply = info.name + ": " + std::to_string(info.gates) + (info.gates == 1 ? " gate" : " gates");
+    return true;
+}
+
+bool Session::clock(double t) {
+    if (!std::isfinite(t)) return false;
+    // Streams arrive out of order by their delays (GPS 0.15 s): a whole second back is not that.
+    if (last_t_ >= 0 && t < last_t_ - 1.0) {
+        pf_.reset();
+        race_.restart();
+        scene_.pass_t.assign(gates_.size(), -1e9);
+        scene_.pass_p.assign(gates_.size(), Vec3{});
+        flash_until_ = notice_until_ = -1;
+        landed_t_ = -1;
+        last_t_ = t;
+        return true;
+    }
+    last_t_ = std::max(last_t_, t);
+    return true;
+}
+
+void Session::gyro(double t, const Quat& q) {
+    if (!sane(q) || !clock(t)) return;
+    pf_.gyro(t, q);
+    if (learns() && !stand_in_) cal_.camera(t, q);
+    if (rec_ && !playing_) std::fprintf(rec_, "G %.4f %.6f %.6f %.6f %.6f\n", t, q.w, q.x, q.y, q.z);
+}
+
+void Session::accel(double t, const Vec3& u, double samples, double sum_g2) {
+    if (!finite(u) || !clock(t)) return;
+    pf_.accel(t, u);
+    if (rec_ && !playing_) std::fprintf(rec_, "U %.4f %.4f %.4f %.4f %.0f %.4f\n", t, u.x, u.y, u.z, samples, sum_g2);
+}
+
+void Session::travel(double t1, double t2, const Vec3& dir, int used, double parallax90_deg) {
+    if (!finite(dir) || !std::isfinite(t1 + parallax90_deg) || !clock(t2)) return;
+    pf_.travel(t1, t2, dir, used, parallax90_deg);
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "D %.4f %.4f %.5f %.5f %.5f %d %.3f\n", t1, t2, dir.x, dir.y, dir.z, used, parallax90_deg);
+}
+
+void Session::gyro_reset(double t) {
+    clock(t);
+    pf_.gyro_reset();
+    cal_.camera_lost();
+    if (rec_ && !playing_) std::fprintf(rec_, "Z %.4f\n", t);
+}
+
+void Session::gyro_gap(double t) {
+    clock(t);
+    pf_.gyro_gap(t);
+    cal_.camera_lost();
+    if (rec_ && !playing_) std::fprintf(rec_, "J %.4f\n", t);
+}
+
+void Session::fc_attitude(double t, double roll, double pitch, double heading) {
+    if (!(std::fabs(roll) <= 360 && std::fabs(pitch) <= 360 && std::fabs(heading) <= 720) || !clock(t)) return;
+    pf_.fc_attitude(t, roll, pitch, heading);
+    if (rec_ && !playing_) std::fprintf(rec_, "A %.4f %.1f %.1f %.1f\n", t, roll, pitch, heading);
+}
+
+void Session::gps(double t, double lat, double lon, int fix, int sats, double speed, double course, double pdop) {
+    if (!(std::fabs(lat) <= 90 && std::fabs(lon) <= 180) || !clock(t)) return;
+    if (lat == 0 && lon == 0) fix = 0;   // no place yet, whatever its flag says
+    if (!geo_.has_origin()) {
+        if (fix < 2 || sats < kMinSats) return;
+        geo_.set_origin(lat, lon);
+        if (!pending_.empty()) {
+            std::vector<GateNed> g;
+            for (const Gate& x : pending_) g.push_back(to_ned(geo_, x));
+            pending_.clear();
+            set_gates(g, t);
+        }
+    }
+    gps_ned(t, geo_.to_ned(lat, lon, 0), fix, sats, speed, course, pdop);
+}
+
+void Session::gps_alt(double t, double alt_m) {
+    clock(t);
+    if (!geo_.has_origin()) return;
+    if (!alt0_ok_) { alt0_ = alt_m; alt0_ok_ = true; }
+    if (rec_ && !playing_) std::fprintf(rec_, "Q %.4f %.1f\n", t, alt_m - alt0_);
+}
+
+void Session::fc_imu(double t, const int16_t acc[3], const int16_t gyro[3]) {
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "B %.4f %d %d %d %d %d %d\n", t, acc[0], acc[1], acc[2], gyro[0], gyro[1], gyro[2]);
+}
+
+void Session::imu_raw(double t, const float w[3], const float a[3]) {
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "I %.4f %.4f %.4f %.4f %.4f %.4f %.4f\n", t, w[0], w[1], w[2], a[0], a[1], a[2]);
+}
+
+void Session::fc_answer(double t, int cmd, const uint8_t* p, int n) {
+    // (The clock is not moved by these: the pictures' own do that. One stamped seconds past the
+    // newest picture was stamped wrong.)
+    if (!std::isfinite(t) || n < 0 || (last_t_ >= 0 && t > last_t_ + kAheadS)) return;
+    auto i16 = [&](int i) { return (int16_t)(p[i] | p[i + 1] << 8); };
+    auto i32 = [&](int i) { return (int32_t)((uint32_t)p[i] | (uint32_t)p[i + 1] << 8 | (uint32_t)p[i + 2] << 16 | (uint32_t)p[i + 3] << 24); };
+    if (rec_ && !playing_) {
+        char hex[2 * 64 + 1];
+        int k = 0;
+        for (int i = 0; i < n && i < 64; i++)   // (no recording says where it was flown)
+            k += std::snprintf(hex + k, sizeof(hex) - k, "%02x", cmd == 106 && i >= 2 && i < 10 ? 0 : p[i]);
+        hex[k] = 0;
+        std::fprintf(rec_, "S %.4f %d %s\n", t, cmd, n ? hex : "-");
+    }
+    if (cmd == 102 && n >= 6) {   // MSP_RAW_IMU: the accelerometer, then the gyro
+        const int16_t a[3] = { i16(0), i16(2), i16(4) };
+        if (learns() && n >= 12) {
+            const int16_t g[3] = { i16(6), i16(8), i16(10) };
+            cal_.fc_imu(t, a, g);
+            apply(t);
+        }
+        const double one = known_.acc_1g > 0 ? known_.acc_1g : learned_mode_ ? 0 : 2048;   // (not known yet: not used)
+        if (one > 0) pf_.fc_accel(t, Vec3{ a[0] / one, a[1] / one, a[2] / one });
+        return;
+    }
+    // Played back, the A, P and H lines these made follow them.
+    if (!exact_ || playing_) return;
+    if (cmd == 108 && n >= 6) {            // MSP_ATTITUDE (msp/msp_telem.cpp: its pitch is nose down)
+        fc_attitude(t, i16(0) / 10.0, -i16(2) / 10.0, ((i16(4) % 360) + 360) % 360);
+    } else if (cmd == 109 && n >= 6) {     // MSP_ALTITUDE
+        height(t, i32(0) / 100.0, i16(4) / 100.0);
+    } else if (cmd == 106 && n >= 16) {    // MSP_RAW_GPS
+        const bool fix = p[0] != 0;        // a flag: anything but 0 is a fix
+        gps(t, i32(2) / 1e7, i32(6) / 1e7, fix ? 2 : 0, p[1], (uint16_t)i16(12) / 100.0, ((uint16_t)i16(14) % 3600) / 10.0,
+            n >= 18 ? (uint16_t)i16(16) / 100.0 : 0);
+        if (fix && p[1] >= kMinSats) gps_alt(t, (uint16_t)i16(10));
+    }
+}
+
+void Session::set_armed(double t, bool armed) {
+    if (!clock(t)) return;
+    if ((armed ? 1 : 0) == armed_) return;
+    const bool was = armed_ == 1;
+    armed_ = armed ? 1 : 0;
+    pf_.set_armed(armed);
+    if (learns()) {
+        cal_.armed(armed);
+        apply(t);
+    }
+    if (armed) {
+        // A flight begins: its laps from here, against the best so far.
+        flight_laps_.clear();
+        flight_best_before_ = race_.has_best() ? race_.best() : 0;
+        if (course_best_ > 0 && (flight_best_before_ <= 0 || course_best_ < flight_best_before_)) flight_best_before_ = course_best_;
+        landed_t_ = -1;
+    } else if (was) {
+        // Landed: the lap in the air is not finished (the next flight starts at gate 1),
+        // and the flight's race is summed up.
+        race_.restart();
+        if (!flight_laps_.empty()) {
+            RaceText::Summary& m = summary_;
+            m = RaceText::Summary();
+            m.course = course_name_;
+            m.laps = flight_laps_;
+            m.best = *std::min_element(flight_laps_.begin(), flight_laps_.end());
+            for (double l : flight_laps_) m.total += l;
+            m.avg = m.total / flight_laps_.size();
+            m.last = flight_laps_.back();
+            m.before = flight_best_before_;
+            m.new_best = flight_best_before_ <= 0 || m.best < flight_best_before_;
+            landed_t_ = t;
+        }
+    }
+    if (rec_ && !playing_) std::fprintf(rec_, "R %.4f %d\n", t, armed_);
+}
+
+void Session::set_compass(double t, bool compass) {
+    clock(t);
+    if ((compass ? 1 : 0) == compass_flag_) return;
+    compass_flag_ = compass ? 1 : 0;
+    pf_.set_compass(compass);
+    if (rec_ && !playing_) std::fprintf(rec_, "M %.4f %d\n", t, compass_flag_);
+}
+
+void Session::gps_ned(double t, const Vec3& ne, int fix, int sats, double speed, double course, double pdop) {
+    // (150 m/s, 50 km: nothing a quad does, or a receiver at the start of its day)
+    if (!finite(ne) || norm(ne) > 50000 || !(speed >= 0 && speed < 150) || !std::isfinite(course + pdop) || !clock(t)) return;
+    if (learns() && fix >= 2) {
+        cal_.fix(t, ne, speed, course);
+        apply(t);
+    }
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "P %.4f %.2f %.2f %d %d %.2f %.1f %.2f\n", t, ne.x, ne.y, fix, sats, speed, course, pdop);
+    if (fix < 2) return;
+    pf_.set_gps_noise(gps_noise(sats, pdop));
+    pf_.fix(t, ne, speed, course);
+}
+
+void Session::height(double t, double alt_m, double vario) {
+    if (!(std::fabs(alt_m) < 9000 && std::fabs(vario) < 400) || !clock(t)) return;
+    pf_.height(t, alt_m, vario);
+    if (rec_ && !playing_) std::fprintf(rec_, "H %.4f %.2f %.2f\n", t, alt_m, vario);
+}
+
+bool Session::command(double t, const std::string& cmd, std::string* reply) {
+    clock(t);
+    if (rec_ && !playing_) std::fprintf(rec_, "C %.4f %s\n", t, cmd.c_str());
+    const bool ok = run(t, cmd, reply);
+    // Said in the picture for a moment, as it is said to the menu.
+    notice_ = *reply;
+    notice_until_ = t + kNoticeS;
+    return ok;
+}
+
+bool Session::run(double t, const std::string& cmd, std::string* reply) {
+    char word[16] = { 0 }, rest[64] = { 0 };
+    const int n = std::sscanf(cmd.c_str(), "%15s %63s", word, rest);
+    if (n < 1) { *reply = "?"; return false; }
+    const std::string w = word, arg = n >= 2 ? rest : "";
+    const bool on = cmd.find("off") == std::string::npos;
+    // Played back, the gates come from the recorded course lines instead of these, and
+    // the library is not touched.
+    if (w == "select") {
+        if (playing_) { recording_ = false; course_id_ = arg; *reply = "played"; return true; }
+        if (recording_) { *reply = "recording: finish or cancel first"; return false; }
+        return select(arg, t, reply);
+    }
+    if (w == "none") {
+        recording_ = false;
+        if (!playing_) put_away(t);
+        *reply = "no course";
+        return true;
+    }
+    if (w == "delete") {
+        if (playing_) { *reply = "played"; return true; }
+        CourseInfo info;
+        if (!library_.find(arg, &info) || !library_.remove(arg)) { *reply = "no course " + arg; return false; }
+        if (course_id_ == arg) put_away(t);
+        *reply = info.name + " deleted";
+        return true;
+    }
+    if (w == "record") {
+        if (recording_) { *reply = "recording"; return true; }
+        before_id_ = course_id_;
+        recording_ = true;
+        if (!playing_) put_away(t);
+        *reply = "recording: drop the gates";
+        return true;
+    }
+    if (w == "drop") {
+        // Not recording: this drop starts a new course, if it can be dropped at all - a
+        // refused drop leaves things as they were. Not with a course out: a button brushed
+        // in a race would put the race away (AR Courses > RECORD NEW COURSE does that).
+        const bool start = !recording_;
+        if (start && !playing_ && !gates_.empty()) { *reply = "racing: record a new course first"; return false; }
+        if (playing_) {   // the recording's own course lines say what was dropped
+            if (start) run(t, "record", reply);
+            *reply = "played";
+            return true;
+        }
+        GateNed g;
+        const char* why = "";
+        if (!drop_gate(pf_.at(t), arg.empty() ? 0 : std::atof(arg.c_str()), cfg_.gate_size_m, start ? 0 : (int)gates_.size(), &g, &why)) {
+            *reply = std::string("not dropped: ") + why;
+            return false;
+        }
+        if (start) run(t, "record", reply);
+        std::vector<GateNed> all = gates_;
+        all.push_back(g);
+        set_gates(all, t);
+        *reply = "gate " + std::to_string(all.size());
+        return true;
+    }
+    if (w == "undo") {
+        if (!recording_) { *reply = "not recording"; return false; }
+        if (gates_.empty()) { *reply = "no gate to remove"; return false; }
+        if (playing_) { *reply = "played"; return true; }
+        std::vector<GateNed> all = gates_;
+        all.pop_back();
+        set_gates(all, t);
+        *reply = "gate " + std::to_string(all.size() + 1) + " removed";
+        return true;
+    }
+    if (w == "finish") {
+        if (!recording_) { *reply = "not recording"; return false; }
+        recording_ = false;
+        if (playing_) { *reply = "played"; return true; }
+        if (gates_.empty()) {
+            *reply = "nothing recorded";
+            if (!before_id_.empty()) { std::string r; select(before_id_, t, &r); }
+            return false;
+        }
+        std::vector<GateNed> all = gates_;
+        smooth_headings(&all);
+        set_gates(all, t);
+        std::vector<Gate> g;
+        for (const GateNed& x : gates_) g.push_back(to_gate(geo_, x));
+        const std::string id = library_.add(g, (int64_t)std::time(nullptr));
+        CourseInfo info;
+        course_id_ = id;
+        course_name_ = !id.empty() && library_.find(id, &info) ? info.name : "NEW COURSE";
+        *reply = course_name_ + ": " + std::to_string(gates_.size()) + (gates_.size() == 1 ? " gate" : " gates") +
+                 (id.empty() && !library_.dir().empty() ? " (not saved)" : "");
+        return true;
+    }
+    if (w == "cancel") {
+        if (!recording_) { *reply = "not recording"; return false; }
+        recording_ = false;
+        if (playing_) { *reply = "played"; return true; }
+        put_away(t);
+        std::string r;
+        if (!before_id_.empty()) select(before_id_, t, &r);
+        *reply = "recording cancelled";
+        return true;
+    }
+    if (w == "race") {
+        race_.restart();
+        *reply = "to gate 1";
+        return true;
+    }
+    if (w == "ghost") {
+        ghost_on_ = on;
+        *reply = ghost_on_ ? "ghost on" : "ghost off";
+        return true;
+    }
+    *reply = "unknown: " + w;
+    return false;
+}
+
+bool Session::take_course_change(std::string* id) {
+    if (recording_ || course_id_ == kept_id_) return false;
+    kept_id_ = *id = course_id_;
+    return true;
+}
+
+void smooth_headings(std::vector<GateNed>* gates) {
+    std::vector<GateNed>& g = *gates;
+    const int n = (int)g.size();
+    if (n < 2) return;
+    std::vector<double> hd(n);
+    for (int i = 0; i < n; i++) {
+        // The loop's direction at the gate: from the one before to the one after (the
+        // tangent of the Catmull-Rom line through them); two gates: first to second.
+        const Vec3 d = n == 2 ? g[1].c - g[0].c : g[(i + 1) % n].c - g[(i - 1 + n) % n].c;
+        if (std::hypot(d.x, d.y) < 0.5) { hd[i] = g[i].heading; continue; }
+        double h = std::atan2(d.y, d.x) / kDeg;
+        hd[i] = h < 0 ? h + 360 : h;
+    }
+    for (int i = 0; i < n; i++) g[i].heading = hd[i];
+}
+
+void HudLead::drawn(uint64_t gen, double t) {
+    gen_[gen % 16] = gen;
+    t_[gen % 16] = t;
+}
+
+void HudLead::lit(uint64_t gen, double t) {
+    if (gen == last_gen_ && t == last_t_) return;   // the same flip, seen again
+    last_gen_ = gen;
+    last_t_ = t;
+    if (!gen || gen_[gen % 16] != gen) return;
+    const double d = t - t_[gen % 16];
+    if (d < 0 || d > kMaxS) return;
+    got_[at_] = d;
+    at_ = (at_ + 1) % kKeep;
+    if (n_ < kKeep) n_++;
+    if (n_ < 8) return;
+    double s[kKeep];
+    std::copy(got_, got_ + n_, s);
+    std::nth_element(s, s + n_ / 2, s + n_);
+    lead_ = s[n_ / 2];
+}
+
+bool PictureClock::take(double t, double wall, double* use) {
+    if (have_ && (t < newest_ - kStaleS || t > newest_ + (wall - newest_wall_) + kStaleS)) {
+        if (stale_since_ < 0) stale_since_ = wall;
+        if (wall - stale_since_ < kRestartS) { *use = newest_; return false; }
+        newest_ = t;   // wrong all along: the clock started over
+        newest_wall_ = wall;
+    } else if (!have_ || t > newest_) {
+        newest_ = t;
+        newest_wall_ = wall;
+        have_ = true;
+    }
+    stale_since_ = -1;
+    *use = t;
+    return true;
+}
+
+void Session::frame(double t, Scene* out) {
+    clock(t);
+    if (rec_ && !playing_) std::fprintf(rec_, "F %.4f\n", t);
+    events_.clear();
+    Pose p = pf_.at(t);
+    // (without satellites it goes stale by itself; while the quad is learned the gates would be drawn beside where they are)
+    if ((need_ != Need::kNone && need_ != Need::kSats) || learning()) p = Pose();
+    // Learned while flying: the race starts from here, not from a lap half counted.
+    if (was_learning_ && !learning()) {
+        race_.restart();
+        notice_ = gates_.empty() ? "QUAD LEARNED" : "QUAD LEARNED: RACE ON";
+        notice_until_ = t + kFlashS;
+    }
+    was_learning_ = learning();
+    // Only where all of it is known: a place alone could be anywhere the last one drifted to.
+    if (p.pos && p.att && p.north && !recording_ && !learning()) race_.step(t, p.p, &events_);
+    for (const RaceEvent& e : events_) {
+        if (e.gate >= 0 && e.gate < (int)scene_.pass_t.size()) {
+            scene_.pass_t[e.gate] = e.t;
+            scene_.pass_p[e.gate] = p.p;
+        }
+        if (e.kind != RaceEvent::kLap) continue;
+        flight_laps_.push_back(e.lap_s);
+        flash_until_ = t + kFlashS;
+        flash_lap_ = e.lap_s;
+        // BEST LAP: the course's best, as kept, not only this session's.
+        flash_best_ = e.best && (course_best_ <= 0 || e.lap_s < course_best_);
+        if (!course_id_.empty() && (course_best_ <= 0 || e.lap_s < course_best_)) {
+            course_best_ = e.lap_s;
+            if (cfg_.defer_best) { best_id_ = course_id_; best_wait_ = course_best_; }
+            else if (!playing_) library_.set_best(course_id_, course_best_);
+        }
+    }
+    if (!out) return;
+    out->clear();
+    SceneState st = scene_;
+    st.ghost = ghost_on_ && !recording_;
+    st.line = scene_.line && !recording_;
+    build_scene(cfg_.lens, p, gates_, race_, t, st, out);
+    out->race.course = course_name_;
+    out->race.laps = flight_laps_;
+    if (course_best_ > 0 && (out->race.best_s <= 0 || course_best_ < out->race.best_s)) out->race.best_s = course_best_;
+    if (landed_t_ >= 0 && t >= landed_t_ && t < landed_t_ + kSummaryS && armed_ != 1) {
+        out->race.summary = summary_;
+        out->race.summary.show = true;
+        out->race.summary.since = t - landed_t_;
+    }
+    out->race.no_heading = p.att && !p.north;
+    out->race.need = need_text(need_, sats_);
+    out->race.learning = learning() ? learning_percent() : -1;
+    if (recording_) {
+        out->race.show = true;
+        out->race.recording = true;
+        out->race.gates = (int)gates_.size();
+    }
+    if (t < flash_until_) {
+        out->race.flash = (flash_best_ ? "BEST LAP " : "LAP ") + format_time(flash_lap_);
+        out->race.flash_best = flash_best_;
+    } else if (t < notice_until_) {
+        out->race.flash = notice_;
+    }
+}
+
+bool Session::play(const char* line, double* frame_t) {
+    playing_ = true;
+    double t = 0, a = 0, b = 0, c = 0, d = 0, e = 0;
+    int i = 0, j = 0;
+    bool ok = true;
+    if (line[0] == 'G' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf", &t, &a, &b, &c, &d) == 5) {
+        gyro(t, Quat{ a, b, c, d });
+    } else if (line[0] == 'U' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf %lf", &t, &a, &b, &c, &d, &e) == 6) {
+        accel(t, Vec3{ a, b, c }, d, e);
+    } else if (line[0] == 'D' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf %d %lf", &t, &a, &b, &c, &d, &i, &e) == 7) {
+        travel(t, a, Vec3{ b, c, d }, i, e);
+    } else if (line[0] == 'Z' && std::sscanf(line + 1, "%lf", &t) == 1) {
+        gyro_reset(t);
+    } else if (line[0] == 'J' && std::sscanf(line + 1, "%lf", &t) == 1) {
+        gyro_gap(t);
+    } else if (line[0] == 'A' && std::sscanf(line + 1, "%lf %lf %lf %lf", &t, &a, &b, &c) == 4) {
+        fc_attitude(t, a, b, c);
+    } else if (line[0] == 'P' && std::sscanf(line + 1, "%lf %lf %lf %d %d %lf %lf %lf", &t, &a, &b, &i, &j, &c, &d, &e) >= 7) {
+        gps_ned(t, Vec3{ a, b, 0 }, i, j, c, d, e);
+    } else if (line[0] == 'E' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
+        set_exact_times(t, i != 0);
+    } else if (line[0] == 'T' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
+        set_stand_in(t, i != 0);
+    } else if (line[0] == 'W' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
+        set_need(t, (Need)i, 0);
+    } else if (line[0] == 'L' && std::sscanf(line + 1, "%lf %n", &t, &i) >= 1) {
+        Learned l;
+        ok = l.parse(line + 1 + i);
+        if (ok && !learns()) set_learned(t, l);   // (learning again from what was recorded: not what was found then)
+    } else if (line[0] == 'V') {
+        Quat q;
+        double hf = 0;
+        float sw[kSwimN];
+        int at = 0, n = 0;
+        ok = std::sscanf(line + 1, "%lf %lf %lf %lf %lf %lf %d %lf %d%n", &t, &a, &q.w, &q.x, &q.y, &q.z, &i, &hf, &n, &at) >= 9;
+        const char* h = line + 1 + at;
+        for (int k = 0; ok && k < n; k++) {
+            float x = 0;
+            int len = 0;
+            ok = std::sscanf(h, "%f%n", &x, &len) >= 1 && n == kSwimN;
+            if (ok) sw[k] = x;
+            h += len;
+        }
+        if (ok) seen(t, a, q, i, hf * pic_share_, n ? sw : nullptr);
+    } else if (line[0] == 'H' && std::sscanf(line + 1, "%lf %lf %lf", &t, &a, &b) == 3) {
+        height(t, a, b);
+    } else if (line[0] == 'R' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
+        set_armed(t, i != 0);
+    } else if (line[0] == 'M' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
+        set_compass(t, i != 0);
+    } else if (line[0] == 'K' && line[1] == 'C' && std::sscanf(line + 2, "%lf", &t) == 1) {
+        set_gates({}, t);
+    } else if (line[0] == 'K' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf", &a, &b, &c, &d, &e) == 5) {
+        GateNed g;
+        g.c = { a, b, -c };
+        g.heading = d;
+        g.size = e;
+        std::vector<GateNed> all = gates_;
+        all.push_back(g);
+        set_gates(all, t);
+    } else if (line[0] == 'C' && std::sscanf(line + 1, "%lf %n", &t, &i) >= 1) {
+        std::string cmd = line + 1 + i, reply;
+        while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == '\r')) cmd.pop_back();
+        command(t, cmd, &reply);
+    } else if (line[0] == 'S' && std::sscanf(line + 1, "%lf %d %n", &t, &i, &j) >= 2) {
+        uint8_t b[64];
+        int n = 0;
+        for (const char* h = line + 1 + j; n < 64 && std::isxdigit((unsigned char)h[0]) && std::isxdigit((unsigned char)h[1]); h += 2)
+            b[n++] = (uint8_t)std::strtol(std::string(h, 2).c_str(), nullptr, 16);
+        fc_answer(t, i, b, n);
+    } else if (line[0] == 'F' && std::sscanf(line + 1, "%lf", &t) == 1) {
+        if (frame_t) *frame_t = t;
+    } else {
+        ok = false;
+    }
+    playing_ = false;
+    return ok;
+}
+
+}  // namespace ar

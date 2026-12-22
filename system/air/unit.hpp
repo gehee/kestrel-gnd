@@ -133,6 +133,7 @@ struct UnitState {
     // Each list mode's field of view, where its info says it (fov=): the
     // share of its sensor's width the picture shows, percent; 0 not said.
     uint8_t mode_fov[32] = {};
+    bool takes_ar = false;     // polls the flight controller for the AR gates and says when each answer came (ar=1)
     bool stock = false;        // the stock air app
     bool max_bw = false;       // takes the goggle's bandwidth cap
     bool low_power = false;    // drawing standby power (cmd 0x05 bytes 29-30)
