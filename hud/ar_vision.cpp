@@ -37,7 +37,7 @@ bool ArVision::idle() const {
 }
 
 bool ArVision::submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, const ar::Quat& q,
-                      double hfov_deg) {
+                      double hfov_deg, const Ground* ground) {
     {
         std::lock_guard<std::mutex> l(mu_);
         if (off_ || busy_ || have_job_) return false;
@@ -50,6 +50,8 @@ bool ArVision::submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<v
         job_.t = t;
         job_.q = q;
         job_.hfov = hfov_deg;
+        job_.ground = ground != nullptr;
+        if (ground) job_.g = *ground;
         have_job_ = true;
     }
     cv_.notify_one();
@@ -62,15 +64,38 @@ void ArVision::drain(std::vector<Reading>* out) {
     out_.clear();
 }
 
+void ArVision::drain(std::vector<Found>* out) {
+    std::lock_guard<std::mutex> l(mu_);
+    out->swap(found_);
+    found_.clear();
+}
+
+void ArVision::follow_ground(const Job& j, const std::vector<uint8_t>& full, int fw, int fh, const std::vector<uint8_t>& grey, int w, int h) {
+    if (j.g.epoch.all != epoch_.all) ground_.reset();
+    else if (!(j.g.epoch == epoch_)) ground_.lost(j.g.epoch.turn != epoch_.turn, j.g.epoch.height != epoch_.height);
+    epoch_ = j.g.epoch;
+    const ar::Lens lens = ar::Lens::fisheye_hfov(w, h, j.hfov);
+    Found f;
+    std::vector<ar::Known> known;
+    const ar::TagReader::Pic small{ grey.data(), w, h }, big{ full.data(), fw, fh };
+    markers_.look(small, fw >= 2 * w && fh >= 2 * h ? &big : nullptr, lens, j.t, j.g.markers, &f.seen, &known);
+    ground_.known(known, j.g.day_m);
+    ground_.step(grey.data(), nullptr, w, h, lens, j.t, j.g.q, j.g.p, &j.q);
+    f.c = ground_.correction();
+    f.epoch = j.g.epoch;
+    std::lock_guard<std::mutex> l(mu_);
+    if (found_.size() < 64) found_.push_back(std::move(f));
+}
+
 // The picture's luma (NV12's first plane, through its dma-buf), each output pixel the mean
 // of the middle 2x2 of its block: a quarter of the reads of a full mean, and smooth enough
 // to follow.
-bool ArVision::shrink(const Job& j, std::vector<uint8_t>* grey, int* w, int* h) {
+bool ArVision::shrink(const Job& j, int target_w, std::vector<uint8_t>* grey, int* w, int* h) {
     const DecodedUnit& p = *j.pic;
     if (!p.has_prime_fd || p.prime_fd < 0 || !p.pitches[0] || !p.width || !p.height) return false;
     constexpr uint32_t kNv12 = 'N' | 'V' << 8 | '1' << 16 | (uint32_t)'2' << 24;   // DRM_FORMAT_NV12
     if (p.drm_pixel_format && p.drm_pixel_format != kNv12) return false;
-    const int f = std::max(1, (int)p.width / kTargetW);
+    const int f = std::max(1, (int)p.width / target_w);
     *w = (int)p.width / f;
     *h = (int)p.height / f;
     if (*w < 160 || *h < 90) return false;
@@ -145,10 +170,11 @@ void ArVision::run() {
     fc.levels = 3;    // the search starts from the gyro's turn: three levels reach far enough
     fc.iters = 10;
     tracker_.configure(fc);
-    std::vector<uint8_t> grey;
+    std::vector<uint8_t> grey, full;
     std::vector<ar::TrackedPoint> pairs;
     uint64_t log_us = get_time_us(), work_us = 0, read_us = 0;
-    int n_pairs = 0, n_read = 0, sum_used = 0;
+    int n_pairs = 0, n_read = 0, sum_used = 0, n_ground = 0, n_held = 0;
+    uint64_t ground_us = 0;
     for (;;) {
         Job j;
         {
@@ -161,12 +187,36 @@ void ArVision::run() {
             busy_ = true;
         }
         const uint64_t t0 = get_time_us();
-        int w = 0, h = 0;
-        const bool ok = shrink(j, &grey, &w, &h);
+        int w = 0, h = 0, fw = 0, fh = 0;
+        bool ok;
+        const int f = std::max(1, (int)j.pic->width / kTargetW);
+        if (j.ground && f % 2 == 0) {   // twice the size first, for the markers; the small one from it
+            ok = shrink(j, (int)j.pic->width / (f / 2), &full, &fw, &fh);
+            w = fw / 2;
+            h = fh / 2;
+            if (ok) {
+                grey.resize((size_t)w * h);
+                for (int y = 0; y < h; y++) {
+                    const uint8_t* a = &full[(size_t)(2 * y) * fw];
+                    const uint8_t* b = a + fw;
+                    uint8_t* d = &grey[(size_t)y * w];
+                    for (int x = 0; x < w; x++, a += 2, b += 2) d[x] = (uint8_t)((a[0] + a[1] + b[0] + b[1] + 2) >> 2);
+                }
+            }
+        } else {
+            ok = shrink(j, kTargetW, &grey, &w, &h);
+        }
         read_us += get_time_us() - t0;
         j.keep.reset();   // the buffer is free again
         j.pic.reset();
-        if (ok) {
+        if (ok && j.ground) {
+            const uint64_t g0 = get_time_us();
+            follow_ground(j, full, fw, fh, grey, w, h);
+            ground_us += get_time_us() - g0;
+            n_ground++;
+            n_held += ground_.correction().ok && ground_.agreeing() >= 12;
+        }
+        if (ok && !j.ground) {
             const ar::Lens lens = ar::Lens::fisheye_hfov(w, h, j.hfov);
             const bool pair = have_prev_ && j.t > prev_t_ && j.t - prev_t_ < kMaxGapS;
             const ar::Quat turn0 = motion::qmul(motion::qconj(prev_q_), j.q);   // first-from-second camera
@@ -195,6 +245,11 @@ void ArVision::run() {
                 printf("ar vision: %.1f pairs/s, %.1f ms each (%.1f reading the picture), %d of %d read, %d points agreeing\n",
                        n_pairs / ((t1 - log_us) * 1e-6), work_us * 1e-3 / n_pairs, read_us * 1e-3 / n_pairs, n_read, n_pairs,
                        n_read ? sum_used / n_read : 0);
+            if (n_ground)
+                printf("ar ground: %.1f pictures/s, %.1f ms each and %.1f reading it, held in %d of %d, %d of %d corners agreeing, a marker in %d\n",
+                       n_ground / ((t1 - log_us) * 1e-6), ground_us * 1e-3 / n_ground, read_us * 1e-3 / n_ground, n_held, n_ground, ground_.agreeing(), ground_.followed(), ground_.marked());
+            ground_us = 0;
+            n_ground = n_held = 0;
             log_us = t1;
             work_us = read_us = 0;
             n_pairs = n_read = sum_used = 0;

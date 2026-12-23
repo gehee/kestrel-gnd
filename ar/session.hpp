@@ -22,6 +22,9 @@
 //   H t alt vario                    MSP_ALTITUDE, m and m/s up
 //   Q t alt                          the GPS's altitude, m up from the first fix's (whole metres)
 //   B t ax ay az gx gy gz            MSP_RAW_IMU, the flight controller's accelerometer and gyro as sent
+//   X t x y z rx ry rz ok            the correction found in the picture at t (ar/ground): m, NED; degrees
+//   N t id x y z (four times)        a marker seen (ar/marker): its corners' directions, camera axes
+//   KM id size x y up w x y z        a marker's place, m, and how it stands
 //   I t wx wy wz ax ay az            a camera IMU sample: rad/s and g, camera axes (with ar_record_imu)
 //   S t cmd hex                      a flight controller answer as the air unit stamped it (its clock), from the
 //                                    video's SEI: MSP command and payload, a GPS answer's latitude and
@@ -49,6 +52,8 @@
 #include "ar/course.hpp"
 #include "ar/lens.hpp"
 #include "ar/library.hpp"
+#include "ar/ground.hpp"
+#include "ar/marker.hpp"
 #include "ar/pose.hpp"
 #include "ar/race.hpp"
 #include "ar/scene.hpp"
@@ -63,6 +68,7 @@ struct SessionConfig {
     double drop_dist_m = 15.0;       // how far ahead a goggle button's drop puts a gate (the owner's)
     bool learn = false;              // learn the quad (ar/calib); off, the figures here are its
     bool defer_best = false;         // a new best lap is given to take_best(), not written at once
+    double marker_m = 0.67;          // a printed marker's black square, across (ar/marker)
     std::string library_dir;         // where the courses are kept (ar/library); "": in memory only
 };
 
@@ -164,6 +170,23 @@ public:
     // The turn seen between two pictures with the lens taken hfov wide, and how each lens swims
     // (Calibrator::seen).
     void seen(double t1, double t2, const Quat& turn, int used, double hfov, const float* swim);
+    // How far off the pose is, as the picture has it (ar/ground), found for the eye's epoch() then:
+    // added to every pose from here on. One of an epoch gone is not taken.
+    struct Epoch {
+        int all = 0, turn = 0, height = 0;   // each counts up when that much of the pose starts over
+        bool operator==(const Epoch& o) const { return all == o.all && turn == o.turn && height == o.height; }
+    };
+    const Epoch& epoch() const { return epoch_; }
+    void correct(const Correction& c, const Epoch& e);
+    // A marker was seen: one not known yet is placed, a course being out or recorded, once it
+    // has been seen well; kept with the course when that is finished.
+    void sighted(const Sighting& s);
+    const std::vector<Marker>& markers() const { return markers_; }
+    // How far off this flight's GPS may be from the one the markers were placed with, m
+    // (GroundTracker::known): the same session's, or another day's.
+    double markers_day_m() const { return markers_new_ ? 0.4 : 2.0; }
+    // The pose as the filter has it, not corrected: what the eye is given.
+    Pose filter_pose(double t) const { return pf_.at(t); }
     // The quad flown from here on: what is known of it (nothing: Learned()).
     void set_quad(double t, const Learned& known);
     const Learned& quad() const { return known_; }
@@ -219,10 +242,10 @@ public:
     void fix_lens(double t, double hfov_deg);
     // Everything known of where the camera is and points, forgotten: its times are on
     // another clock from now on. The course and the race stay.
-    void reset_pose() { pf_.reset(); }
+    void reset_pose() { pf_.reset(); start_over(); }
     const std::vector<RaceEvent>& events() const { return events_; }
 
-    Pose pose(double t) const { return pf_.at(t); }
+    Pose pose(double t) const;
     PoseFilter& pose_filter() { return pf_; }   // tests and tools
     const std::vector<GateNed>& gates() const { return gates_; }
     const Race& race() const { return race_; }
@@ -259,6 +282,10 @@ private:
     void apply(double t);                          // what the calibrator found since
     void set_learned(double t, const Learned& l);
     bool learns() const { return cfg_.learn; }
+    void start_over(bool turn = true, bool height = true, bool place = true);
+    void show_correction(double t);                // a step of shown_ towards fix_
+    void place_seen(double t);
+    void add_marker(const Marker& m);
 
     SessionConfig cfg_;
     PoseFilter pf_;
@@ -277,6 +304,13 @@ private:
     std::string course_id_, course_name_;   // the course raced ("": none)
     std::string before_id_;                 // the one raced before recording started
     std::string kept_id_;                   // as take_course_change last said
+    std::vector<Marker> markers_;
+    bool markers_new_ = true;               // placed in this session
+    std::vector<MarkerGeo> pending_markers_;
+    std::vector<SeenFrom> seeing_;          // one not placed yet
+    Epoch epoch_;
+    Correction fix_, shown_;                // the newest, and as it is drawn: a jump is glided over
+    double shown_t_ = -1;
     int armed_ = -1, compass_flag_ = -1;    // as last recorded (-1: not yet)
     std::string notice_;
     double notice_until_ = -1;

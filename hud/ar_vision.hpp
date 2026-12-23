@@ -4,6 +4,9 @@
 // a picture now and then (with its capture time and the gyro's orientation then); it
 // shrinks the picture's luma, follows corners from the one before and fits the direction
 // of travel; the HUD collects the readings and gives them to the pose (PoseFilter::travel).
+// Another of them, given pictures more often, follows the ground (ar/ground) and reads
+// printed markers (ar/marker): how far off the pose of that picture was, given back to the
+// session (Session::correct).
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -12,6 +15,7 @@
 #include <vector>
 
 #include "ar/flow.hpp"
+#include "ar/session.hpp"
 
 struct DecodedUnit;
 
@@ -30,10 +34,24 @@ public:
     ~ArVision();
     // A complete picture to look at: taken only when the thread is idle (false: not taken).
     // keep holds the picture's buffer until it has been read.
+    // ground: that is what is done with it, else (null) the direction of travel is read.
+    struct Ground {
+        ar::Quat q;                        // the pose's then, as the filter has it
+        ar::Vec3 p;
+        ar::Session::Epoch epoch;
+        std::vector<ar::Marker> markers;   // those whose place is known
+        double day_m = 1;                  // Session::markers_day_m
+    };
     bool submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, const ar::Quat& q,
-                double hfov_deg);
+                double hfov_deg, const Ground* ground);
     bool idle() const;
     void drain(std::vector<Reading>* out);
+    struct Found {
+        ar::Correction c;
+        ar::Session::Epoch epoch;
+        std::vector<ar::Sighting> seen;
+    };
+    void drain(std::vector<Found>* out);
     void stop();
 
 private:
@@ -43,9 +61,12 @@ private:
         double t = 0;
         ar::Quat q;
         double hfov = 134;
+        bool ground = false;
+        Ground g;
     };
     void run();
-    bool shrink(const Job& j, std::vector<uint8_t>* grey, int* w, int* h);
+    bool shrink(const Job& j, int target_w, std::vector<uint8_t>* grey, int* w, int* h);
+    void follow_ground(const Job& j, const std::vector<uint8_t>& full, int fw, int fh, const std::vector<uint8_t>& grey, int w, int h);
 
     mutable std::mutex mu_;
     std::condition_variable cv_;
@@ -53,8 +74,12 @@ private:
     bool started_ = false, quit_ = false, busy_ = false, have_job_ = false;
     Job job_;
     std::vector<Reading> out_;
+    std::vector<Found> found_;
     // the thread's own
     ar::FlowTracker tracker_;
+    ar::GroundTracker ground_;
+    ar::MarkerEye markers_;
+    ar::Session::Epoch epoch_;
     bool have_prev_ = false;
     double prev_t_ = 0;
     ar::Quat prev_q_;

@@ -38,6 +38,12 @@ inline constexpr Setting<bool> ar_ekf_accel{"ar_ekf_accel", true};
 // two middle processors at low priority, the HUD and the video at their full rates.
 inline constexpr Setting<bool> ar_vision{"ar_vision", true};
 inline constexpr Setting<int> ar_vision_hz{"ar_vision_hz", 10};
+// The gates held to the ground by the picture (ar/ground), and set right by printed markers
+// (ar/marker): how many pictures a second, 0 to leave it off. ar_marker_mm: the side of the
+// markers' black square (670: on an A0 sheet).
+// On the VRX Pro's processor, 30 a second: about 7 ms each, and what reading the picture takes.
+inline constexpr Setting<int> ar_ground_hz{"ar_ground_hz", 30};
+inline constexpr Setting<int> ar_marker_mm{"ar_marker_mm", 670};
 // Every sample of the camera's IMU recorded too (.kar I lines, 1000 a second): for
 // looking into its accelerometer. Betaflight's (B lines) is recorded whenever it comes.
 inline constexpr Setting<bool> ar_record_imu{"ar_record_imu", true};

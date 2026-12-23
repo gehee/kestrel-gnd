@@ -105,12 +105,12 @@ bool Library::find(const std::string& id, CourseInfo* info) const {
     return false;
 }
 
-bool Library::load(const std::string& id, std::vector<Gate>* gates) const {
+bool Library::load(const std::string& id, std::vector<Gate>* gates, std::vector<MarkerGeo>* markers) const {
     if (id.empty() || id.find('/') != std::string::npos) return false;
-    return load_course(path(id), gates) && !gates->empty();
+    return load_course(path(id), gates, markers) && !gates->empty();
 }
 
-std::string Library::add(const std::vector<Gate>& gates, int64_t now_s) {
+std::string Library::add(const std::vector<Gate>& gates, int64_t now_s, const std::vector<MarkerGeo>& markers) {
     if (gates.empty()) return "";
     mkdir(dir_.c_str(), 0755);
     int n = 0;
@@ -118,7 +118,7 @@ std::string Library::add(const std::vector<Gate>& gates, int64_t now_s) {
     const std::string id = kPrefix + std::to_string(n + 1);
     char header[96];
     std::snprintf(header, sizeof(header), "# name COURSE %d\n# recorded %lld\n", n + 1, (long long)now_s);
-    if (!save_course(path(id), gates, header)) return "";
+    if (!save_course(path(id), gates, header, markers)) return "";
     return id;
 }
 
@@ -129,13 +129,14 @@ bool Library::remove(const std::string& id) {
 
 bool Library::set_best(const std::string& id, double best_s) {
     std::vector<Gate> g;
-    if (best_s < Race::kMinLapS || !load(id, &g)) return false;
+    std::vector<MarkerGeo> m;
+    if (best_s < Race::kMinLapS || !load(id, &g, &m)) return false;
     std::string name = id;
     int64_t recorded = 0;
     read_header(path(id), &name, &recorded);
     char header[160];
     std::snprintf(header, sizeof(header), "# name %s\n# recorded %lld\n# best %.3f\n", name.c_str(), (long long)recorded, best_s);
-    return save_course(path(id), g, header);
+    return save_course(path(id), g, header, m);
 }
 
 bool Library::import(const std::string& old_file, int64_t now_s) {

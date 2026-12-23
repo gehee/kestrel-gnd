@@ -20,6 +20,12 @@ struct Gate {                       // as the file keeps it
     double height = 0, heading = 0, size = 6;
 };
 
+struct MarkerGeo {                  // a printed marker by the course (ar/marker), as the file keeps it
+    int id = 0;
+    double size = 0, lat = 0, lon = 0, height = 0;
+    Quat q;                         // world (NED) from marker
+};
+
 struct GateNed {                    // as the scene and the race use it
     Vec3 c;                         // the centre, NED metres
     double heading = 0, size = 6;   // degrees, metres
@@ -36,10 +42,13 @@ constexpr double kGateClearM = 0.5;      // the least room under a gate's bottom
 // The lowest a gate's centre goes: 2 m, or high enough that its bottom clears the ground.
 inline double min_gate_centre(double size_m) { return std::max(kMinGateHeightM, size_m / 2 + kGateClearM); }
 
-bool load_course(const std::string& path, std::vector<Gate>* gates);
+// Its markers are comment lines ("# marker id size lat lon height w x y z"): goggles from before
+// them read the gates alone.
+bool load_course(const std::string& path, std::vector<Gate>* gates, std::vector<MarkerGeo>* markers = nullptr);
 // Written to path.tmp, then renamed over path: a cut-off write leaves the old file.
 // header: comment lines to start it with ("# name ...\n"), as ar/library writes them.
-bool save_course(const std::string& path, const std::vector<Gate>& gates, const std::string& header = "");
+bool save_course(const std::string& path, const std::vector<Gate>& gates, const std::string& header = "",
+                 const std::vector<MarkerGeo>& markers = {});
 
 // A gate kept lower than min_gate_centre (dropped before gates grew) is drawn that high.
 GateNed to_ned(const Geo& geo, const Gate& g);

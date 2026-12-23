@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="841mm" height="1189mm" viewBox="0 0 841 1189">
+<!-- AprilTag 36h11, number 0: the marker for the AR gates (docs/ar-gates.md). A0, at 100 %: the black square is 670 mm across. -->
+<rect width="841" height="1189" fill="#fff"/>
+<path fill="#000" fill-rule="evenodd" d="M85.50 259.50h670v670h-670zM336.75 343.25h83.75v83.75h-83.75zM253.00 427.00h83.75v83.75h-83.75zM336.75 427.00h83.75v83.75h-83.75zM504.25 427.00h83.75v83.75h-83.75zM420.50 510.75h83.75v83.75h-83.75zM588.00 510.75h83.75v83.75h-83.75zM420.50 594.50h83.75v83.75h-83.75zM504.25 594.50h83.75v83.75h-83.75zM169.25 678.25h83.75v83.75h-83.75zM336.75 678.25h83.75v83.75h-83.75zM420.50 678.25h83.75v83.75h-83.75zM504.25 678.25h83.75v83.75h-83.75zM169.25 762.00h83.75v83.75h-83.75zM336.75 762.00h83.75v83.75h-83.75zM504.25 762.00h83.75v83.75h-83.75zM588.00 762.00h83.75v83.75h-83.75z"/>
+<text x="420.5" y="1080" font-family="sans-serif" font-size="22" text-anchor="middle" fill="#888">This text goes at the bottom. Black square 670 mm.</text>
+</svg>

@@ -37,10 +37,10 @@ public:
     // Within radius_m of (lat, lon), nearest first, each with its distance.
     std::vector<CourseInfo> nearby(double lat, double lon, double radius_m) const;
     bool find(const std::string& id, CourseInfo* info) const;
-    bool load(const std::string& id, std::vector<Gate>* gates) const;
+    bool load(const std::string& id, std::vector<Gate>* gates, std::vector<MarkerGeo>* markers = nullptr) const;
     // A new course, named after the last one's number plus one ("COURSE 4"); its id, ""
     // if it could not be written.
-    std::string add(const std::vector<Gate>& gates, int64_t now_s);
+    std::string add(const std::vector<Gate>& gates, int64_t now_s, const std::vector<MarkerGeo>& markers = {});
     bool remove(const std::string& id);
     // Its best lap, kept in its file (written whole to a new file, then renamed over it).
     bool set_best(const std::string& id, double best_s);

@@ -13,6 +13,8 @@ namespace ar {
 namespace {
 constexpr double kAheadS = 1.0;    // an answer stamped this far past the newest picture: stamped wrong
 constexpr double kFlashS = 3.0;
+constexpr double kMarkerFarM = 12.0;   // a marker is placed from this near,
+constexpr double kMarkerGoneS = 0.4;   // once not seen for this long
 constexpr double kNoticeS = 2.0;   // a command's reply, in the picture
 // How much less than usual a fix is worth. The receiver's own figure (PDOP) up to 3.5 made no
 // difference worth weighing on six flights; past that, or on few satellites from a flight
@@ -45,8 +47,95 @@ void Session::set_learned(double t, const Learned& l) {
     }
     if (l.gps) cfg_.pose.gps_period_s = l.gps_period_s;
     pf_.configure(cfg_.pose);
+    start_over();
     if (pic_w_) set_picture(pic_w_, pic_h_, pic_share_);
     if (rec_ && !playing_) std::fprintf(rec_, "L %.4f %s\n", t, l.text().c_str());
+}
+
+// What of the pose starts over: what was found of how far off it is, too.
+void Session::start_over(bool turn, bool height, bool place) {
+    if (place) epoch_.all++;
+    else {
+        epoch_.turn += turn;
+        epoch_.height += height;
+    }
+    for (Correction* c : { &fix_, &shown_ }) {
+        if (place) *c = Correction();
+        if (turn) c->r = Vec3{};
+        if (height) c->p.z = 0;
+    }
+    seeing_.clear();
+}
+
+void Session::correct(const Correction& c, const Epoch& e) {
+    if (!(e == epoch_) || !finite(c.p) || !finite(c.r) || !std::isfinite(c.t)) return;
+    fix_ = c;
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "X %.4f %.3f %.3f %.3f %.4f %.4f %.4f %d\n", c.t, c.p.x, c.p.y, c.p.z, c.r.x / kDeg, c.r.y / kDeg, c.r.z / kDeg, c.ok ? 1 : 0);
+}
+
+// Small steps are taken as they come: they are what holds the gates still. A marker coming
+// into view may say a metre: that is glided over, not jumped.
+void Session::show_correction(double t) {
+    const double dt = shown_t_ < 0 || t < shown_t_ || t - shown_t_ > 0.5 ? 0.5 : t - shown_t_;
+    shown_t_ = t;
+    const Correction want = fix_.ok ? fix_ : Correction();
+    const Vec3 dp = want.p - shown_.p, dr = want.r - shown_.r;
+    const bool far = norm(dp) > 0.3 || norm(dr) > 1.5 * kDeg;
+    const double k = 1 - std::exp(-dt / (far ? 0.3 : 0.05));
+    shown_.p = shown_.p + dp * k;
+    shown_.r = shown_.r + dr * k;
+    shown_.ok = true;
+}
+
+Pose Session::pose(double t) const {
+    Pose p = pf_.at(t);
+    if (!shown_.ok || !p.pos || !p.att || !p.north) return p;   // (not lined up: nothing to correct)
+    p.p = shown_.place(p.p);
+    p.q = shown_.turn(p.q);
+    return p;
+}
+
+void Session::add_marker(const Marker& m) {
+    markers_.push_back(m);
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "KM %d %.4f %.3f %.3f %.3f %.6f %.6f %.6f %.6f\n", m.id, m.size, m.c.x, m.c.y, -m.c.z, m.q.w, m.q.x, m.q.y, m.q.z);
+}
+
+void Session::sighted(const Sighting& s) {
+    for (const Vec3& r : s.ray) if (!finite(r) || std::fabs(norm(r) - 1) > 0.01) return;
+    if (!std::isfinite(s.t)) return;
+    if (rec_ && !playing_) {
+        std::fprintf(rec_, "N %.4f %d", s.t, s.id);
+        for (const Vec3& r : s.ray) std::fprintf(rec_, " %.5f %.5f %.5f", r.x, r.y, r.z);
+        std::fprintf(rec_, "\n");
+    }
+    // (played back, the recording's own KM lines say where they are)
+    if (playing_ || (!recording_ && gates_.empty()) || learning()) return;
+    for (const Marker& m : markers_) if (m.id == s.id) return;
+    // Near enough that a pixel is a few centimetres.
+    if (marker_angle(s) < cfg_.marker_m / kMarkerFarM) return;
+    const Pose p = pose(s.t);
+    if (!p.pos || !p.att || !p.north) return;
+    if (!seeing_.empty() && (seeing_.front().s.id != s.id || s.t < seeing_.back().s.t)) {
+        if (seeing_.front().s.id != s.id && s.t - seeing_.back().s.t < kMarkerGoneS) return;   // one at a time
+        seeing_.clear();
+    }
+    seeing_.push_back({ p.q, p.p, s });
+}
+
+// A marker that has been seen for a while, or has just gone out of the picture: placed.
+void Session::place_seen(double t) {
+    if (seeing_.empty()) return;
+    const bool gone = t - seeing_.back().s.t > kMarkerGoneS;
+    if (!gone && seeing_.size() < 45) return;
+    Marker m;
+    if (seeing_.size() >= 6 && markers_.size() < 16 && place_marker(seeing_, cfg_.marker_m, &m)) {
+        add_marker(m);
+        notice_ = "MARKER " + std::to_string(m.id) + " SET";
+        notice_until_ = t + kNoticeS;
+    }
+    seeing_.clear();
 }
 
 void Session::apply(double t) {
@@ -93,6 +182,7 @@ void Session::set_stand_in(double t, bool on) {
     if (on == stand_in_) return;
     stand_in_ = on;
     pf_.set_stand_in(on);
+    start_over(true, false, false);
     cal_.camera_lost();
     if (rec_ && !playing_) std::fprintf(rec_, "T %.4f %d\n", t, on ? 1 : 0);
 }
@@ -130,6 +220,9 @@ void Session::record(FILE* f) {
     if (stand_in_) std::fprintf(rec_, "T 0 1\n");
     if (need_ != Need::kNone) std::fprintf(rec_, "W 0 %d\n", (int)need_);
     if (!gates_.empty()) set_gates(gates_, 0);
+    const std::vector<Marker> had = markers_;
+    markers_.clear();
+    for (const Marker& m : had) add_marker(m);
 }
 
 void Session::set_look(const Palette& pal, bool day, bool line, bool ghost) {
@@ -159,6 +252,10 @@ void Session::set_gates(const std::vector<GateNed>& g, double t) {
 
 void Session::put_away(double t) {
     pending_.clear();
+    pending_markers_.clear();
+    markers_.clear();
+    markers_new_ = true;
+    start_over();   // (what its markers said is of its places, not of the next one's)
     course_best_ = 0;
     course_id_.clear();
     course_name_.clear();
@@ -167,8 +264,9 @@ void Session::put_away(double t) {
 
 bool Session::select(const std::string& id, double t, std::string* reply) {
     std::vector<Gate> g;
+    std::vector<MarkerGeo> mk;
     CourseInfo info;
-    if (!library_.load(id, &g) || !library_.find(id, &info)) { *reply = "no course " + id; return false; }
+    if (!library_.load(id, &g, &mk) || !library_.find(id, &info)) { *reply = "no course " + id; return false; }
     put_away(t);
     course_id_ = id;
     course_name_ = info.name;
@@ -178,8 +276,11 @@ bool Session::select(const std::string& id, double t, std::string* reply) {
         std::vector<GateNed> n;
         for (const Gate& x : g) n.push_back(to_ned(geo_, x));
         set_gates(n, t);
+        markers_new_ = mk.empty();
+        for (const MarkerGeo& m : mk) add_marker({ m.id, m.size, geo_.to_ned(m.lat, m.lon, m.height), m.q });
     } else {
         pending_ = g;
+        pending_markers_ = mk;
     }
     *reply = info.name + ": " + std::to_string(info.gates) + (info.gates == 1 ? " gate" : " gates");
     return true;
@@ -190,6 +291,7 @@ bool Session::clock(double t) {
     // Streams arrive out of order by their delays (GPS 0.15 s): a whole second back is not that.
     if (last_t_ >= 0 && t < last_t_ - 1.0) {
         pf_.reset();
+        start_over();
         race_.restart();
         scene_.pass_t.assign(gates_.size(), -1e9);
         scene_.pass_p.assign(gates_.size(), Vec3{});
@@ -225,6 +327,7 @@ void Session::travel(double t1, double t2, const Vec3& dir, int used, double par
 void Session::gyro_reset(double t) {
     clock(t);
     pf_.gyro_reset();
+    start_over(true, false, false);
     cal_.camera_lost();
     if (rec_ && !playing_) std::fprintf(rec_, "Z %.4f\n", t);
 }
@@ -232,6 +335,7 @@ void Session::gyro_reset(double t) {
 void Session::gyro_gap(double t) {
     clock(t);
     pf_.gyro_gap(t);
+    start_over(true, false, false);
     cal_.camera_lost();
     if (rec_ && !playing_) std::fprintf(rec_, "J %.4f\n", t);
 }
@@ -253,6 +357,9 @@ void Session::gps(double t, double lat, double lon, int fix, int sats, double sp
             for (const Gate& x : pending_) g.push_back(to_ned(geo_, x));
             pending_.clear();
             set_gates(g, t);
+            markers_new_ = pending_markers_.empty();
+            for (const MarkerGeo& m : pending_markers_) add_marker({ m.id, m.size, geo_.to_ned(m.lat, m.lon, m.height), m.q });
+            pending_markers_.clear();
         }
     }
     gps_ned(t, geo_.to_ned(lat, lon, 0), fix, sats, speed, course, pdop);
@@ -320,6 +427,7 @@ void Session::set_armed(double t, bool armed) {
     const bool was = armed_ == 1;
     armed_ = armed ? 1 : 0;
     pf_.set_armed(armed);
+    start_over(false, true, false);   // (the barometer's zero)
     if (learns()) {
         cal_.armed(armed);
         apply(t);
@@ -437,7 +545,7 @@ bool Session::run(double t, const std::string& cmd, std::string* reply) {
         }
         GateNed g;
         const char* why = "";
-        if (!drop_gate(pf_.at(t), arg.empty() ? 0 : std::atof(arg.c_str()), cfg_.gate_size_m, start ? 0 : (int)gates_.size(), &g, &why)) {
+        if (!drop_gate(pose(t), arg.empty() ? 0 : std::atof(arg.c_str()), cfg_.gate_size_m, start ? 0 : (int)gates_.size(), &g, &why)) {
             *reply = std::string("not dropped: ") + why;
             return false;
         }
@@ -472,7 +580,14 @@ bool Session::run(double t, const std::string& cmd, std::string* reply) {
         set_gates(all, t);
         std::vector<Gate> g;
         for (const GateNed& x : gates_) g.push_back(to_gate(geo_, x));
-        const std::string id = library_.add(g, (int64_t)std::time(nullptr));
+        if (!seeing_.empty()) place_seen(seeing_.back().s.t + 1);
+        std::vector<MarkerGeo> mk;
+        for (const Marker& m : markers_) {
+            MarkerGeo k{ m.id, m.size, 0, 0, -m.c.z, m.q };
+            geo_.to_latlon(m.c, &k.lat, &k.lon);
+            mk.push_back(k);
+        }
+        const std::string id = library_.add(g, (int64_t)std::time(nullptr), mk);
         CourseInfo info;
         course_id_ = id;
         course_name_ = !id.empty() && library_.find(id, &info) ? info.name : "NEW COURSE";
@@ -568,7 +683,9 @@ void Session::frame(double t, Scene* out) {
     clock(t);
     if (rec_ && !playing_) std::fprintf(rec_, "F %.4f\n", t);
     events_.clear();
-    Pose p = pf_.at(t);
+    place_seen(t);
+    show_correction(t);
+    Pose p = pose(t);
     // (without satellites it goes stale by itself; while the quad is learned the gates would be drawn beside where they are)
     if ((need_ != Need::kNone && need_ != Need::kSats) || learning()) p = Pose();
     // Learned while flying: the race starts from here, not from a lap half counted.
@@ -638,6 +755,23 @@ bool Session::play(const char* line, double* frame_t) {
         accel(t, Vec3{ a, b, c }, d, e);
     } else if (line[0] == 'D' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf %d %lf", &t, &a, &b, &c, &d, &i, &e) == 7) {
         travel(t, a, Vec3{ b, c, d }, i, e);
+    } else if (line[0] == 'X') {
+        Correction x;
+        ok = std::sscanf(line + 1, "%lf %lf %lf %lf %lf %lf %lf %d", &x.t, &x.p.x, &x.p.y, &x.p.z, &x.r.x, &x.r.y, &x.r.z, &i) == 8;
+        x.r = x.r * kDeg;
+        x.ok = i != 0;
+        if (ok) correct(x, epoch_);
+    } else if (line[0] == 'N') {
+        Sighting s;
+        Vec3* r = s.ray;
+        ok = std::sscanf(line + 1, "%lf %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &s.t, &s.id, &r[0].x, &r[0].y, &r[0].z,
+                         &r[1].x, &r[1].y, &r[1].z, &r[2].x, &r[2].y, &r[2].z, &r[3].x, &r[3].y, &r[3].z) == 14;
+        if (ok) sighted(s);
+    } else if (line[0] == 'K' && line[1] == 'M') {
+        Marker m;
+        ok = std::sscanf(line + 2, "%d %lf %lf %lf %lf %lf %lf %lf %lf", &m.id, &m.size, &m.c.x, &m.c.y, &m.c.z, &m.q.w, &m.q.x, &m.q.y, &m.q.z) == 9 && sane(m.q);
+        m.c.z = -m.c.z;
+        if (ok) markers_.push_back(m);
     } else if (line[0] == 'Z' && std::sscanf(line + 1, "%lf", &t) == 1) {
         gyro_reset(t);
     } else if (line[0] == 'J' && std::sscanf(line + 1, "%lf", &t) == 1) {

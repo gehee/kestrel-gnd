@@ -80,7 +80,14 @@ struct ArState {
     bool vision_on = true;
     double vision_period = 0.1;
     double vsent_t = -1e9;
+    double ground_period = 0;        // 0: off
+    double gsent_t = -1e9;
     std::vector<ArVision::Reading> vread;
+    std::vector<ArVision::Found> found;
+    ArVision::Ground ground;
+    // The ground is followed by an eye of its own: the direction of travel takes the other's
+    // thread 70 to 100 ms at a time.
+    ArVision ground_eye;
     bool record_imu = false;
     std::vector<MspOsd::FcImuAnswer> fcq;
     std::vector<base::FcAnswer> seiq;
@@ -126,6 +133,12 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     {
         const int hz = settings.get(hud::setting::ar_vision_hz);
         ar->vision_period = 1.0 / (hz >= 1 && hz <= 60 ? hz : 10);
+    }
+    {
+        const int hz = settings.get(hud::setting::ar_ground_hz);
+        ar->ground_period = hz >= 1 ? 1.0 / std::min(hz, 60) : 0;
+        const int mm = settings.get(hud::setting::ar_marker_mm);
+        if (mm >= 50 && mm <= 5000) c.marker_m = mm / 1000.0;
     }
     c.pose.ekf_accel = settings.get(hud::setting::ar_ekf_accel);
     ar->s.configure(c);
@@ -343,10 +356,21 @@ void OSD::draw_ar(Frame& f) {
             // and the eye is free. Its buffer is held only until the eye has read it.
             const bool whole = !pic->early && (!pic->slices || pic->slices->complete.load());
             if (t < a.vsent_t) a.vsent_t = -1e9;   // the air clock started over
-            if (a.vision_on && whole && t - a.vsent_t >= a.vision_period * 0.9) {
-                std::shared_ptr<void> keep = pic->frame_ref ? pic->frame_ref : (pic->hold && pic->buf ? pic->hold(pic->buf) : nullptr);
-                if (a.vision.submit(pic, std::move(keep), t, q, a.s.hfov())) a.vsent_t = t;
+            if (t < a.gsent_t) a.gsent_t = -1e9;
+            const bool travel = a.vision_on && t - a.vsent_t >= a.vision_period * 0.9;
+            bool ground = a.ground_period > 0 && t - a.gsent_t >= a.ground_period * 0.9 && a.ground_eye.idle() && !a.s.learning();
+            if (ground) {
+                const ar::Pose p = a.s.filter_pose(t);
+                ground = p.pos && p.att && p.north;
+                a.ground.q = p.q;
+                a.ground.p = p.p;
+                a.ground.epoch = a.s.epoch();
+                a.ground.markers = a.s.markers();
+                a.ground.day_m = a.s.markers_day_m();
             }
+            auto keep = [&]() -> std::shared_ptr<void> { return pic->frame_ref ? pic->frame_ref : (pic->hold && pic->buf ? pic->hold(pic->buf) : nullptr); };
+            if (whole && travel && a.vision.submit(pic, keep(), t, q, a.s.hfov(), nullptr)) a.vsent_t = t;
+            if (whole && ground && a.ground_eye.submit(pic, keep(), t, q, a.s.hfov(), &a.ground)) a.gsent_t = t;
         }
         if (a.record_imu) {
             imu.take_raw(&a.rawq);
@@ -356,6 +380,11 @@ void OSD::draw_ar(Frame& f) {
         for (const ArVision::Reading& r : a.vread) {
             a.s.travel(r.t1, r.t2, r.dir, r.used, r.parallax90_deg);
             a.s.seen(r.t1, r.t2, r.turn, r.used, r.hfov, r.swims ? r.swim : nullptr);
+        }
+        a.ground_eye.drain(&a.found);
+        for (const ArVision::Found& f : a.found) {
+            for (const ar::Sighting& s : f.seen) a.s.sighted(s);
+            a.s.correct(f.c, f.epoch);
         }
     }
 

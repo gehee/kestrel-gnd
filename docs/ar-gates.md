@@ -132,10 +132,37 @@ Hold each press a moment (about 0.2 s) so it is not missed.
 - **North:** the compass or the course at first; then the lean against the
   velocity's change, and the picture's direction of travel (`ar/flow`, a few
   pictures a second, `ar_vision`).
+- **The ground, followed in the picture** (`ar/ground`, 30 pictures a second,
+  `ar_ground_hz`, 0: off). Up to 96 corners, most of them on the ground near by, and
+  where each stands in 3D, are worked out live with the last few pictures; from them
+  comes how far off the filter's pose is, and every pose drawn is moved by that. With
+  nothing to follow it fades, and the gates are where the filter has them. The way of
+  it, and the marker reader, are from [fr0gOS](https://github.com/fr0gzero/fr0gOS)'s
+  Live AR (MIT).
+- **A printed marker**, if there is one: see below.
 - **At rest** on the ground, place and height hold still, so the gates do not
   wander with the GPS.
 - **The VRX Pro's screen** drops HUD pixels of zero alpha over the video (the
   screen DVR keeps them): glows carry some (`ar_glow_alpha`, 50%).
+
+## A marker by the course (optional)
+
+A printed marker sets the gates right where it stands, and takes out some of what the
+GPS is off by from one day to the next.
+
+1. Print [ar-marker.svg](ar-marker.svg) at 100 % on A0: the black square is 670 mm
+   across. Another size will do, with `ar_marker_mm` set to it; smaller is read from
+   less far. Matt paper, flat on a board, the white edge kept. (Any AprilTag 36h11,
+   number 0 to 99, is read; two by the same course need two numbers.)
+2. Stand it by a gate where the camera sees it flying in: nearer than about 12 m for a
+   second. It may lean or lie flat, but must not move.
+3. Record the course as always (AR Courses > RECORD NEW COURSE) and fly past it:
+   MARKER 0 SET says its place is known. It is kept with the course.
+
+On later laps and days, seen again, it corrects the gates about it. That lasts some
+seconds, not the lap: in the two flights measured the pose was off by a metre
+another way 2 to 4 s later. So stand one where it matters most, or several round the
+course.
 
 ## What it was tested with
 
@@ -150,7 +177,21 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   out the same from either side (17.7 to 17.9 degrees on two flights; 12.1 to 12.2 on
   three later ones, the camera having been moved), the lens at 127 degrees, and the
   laps as with the values known.
-- **Not flown since.** Learning, the messages above and the timing of the answers by
+- Following the ground, replayed live-wise on two of those flights' videos against the
+  same reference (median, and the worst tenth, 1080p pixels):
+
+  | | without | with |
+  |---|---|---|
+  | flight 1, gates 10 m or more away | 55 (122) | 48 (92) |
+  | flight 1, nearer | 200 (398) | 164 (309) |
+  | flight 2, gates 10 m or more away | 45 (99) | 37 (77) |
+  | flight 2, nearer | 153 (462) | 137 (345) |
+
+  Most of it is the height. Sideways the picture did no better than the GPS.
+- The marker, its corners put into the same two flights by calculation, not printed:
+  the same day, flight 1 no better, flight 2 from 37 to 31 px; with the GPS moved by
+  1.8 m as on another day, flight 1 no better (68 to 67 px), flight 2 from 63 to 43.
+- **Not flown since.** Following the ground, the marker, learning, the messages above and the timing of the answers by
   the air unit have been replayed and tested on made-up flights, not flown.
 - Not tried: another quad, another GPS or lens, other Betaflight versions, the Lite+
   and the P1 Air, other goggles.
