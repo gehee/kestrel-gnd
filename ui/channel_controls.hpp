@@ -79,7 +79,7 @@ public:
         const int mode=channel_mode(scan_.auto_mode!=0,auto_n,radio.chan_hop);
         const int link=channel_link_mhz(scan_,radio.link.tx_freq);
         control.text=channel_row_text(link,mode);
-        channel_row_state(control,state.service.connected,state.vrx.link_valid(now),fresh,radio.rf_caps&gnd::RF_CAP_CHAN);
+        channel_row_state(control,state.service.connected && !radio.spectator.mode,state.vrx.link_valid(now),fresh,radio.rf_caps&gnd::RF_CAP_CHAN);
         // Scan bars update at 14 Hz, numeric labels at a bounded rate in View.
         auto& result=state.channels;
         const int bw=std::max(1,int(std::lround(std::atof(gnd::bw_step_label(radio.link.bw_step)))));

@@ -21,6 +21,14 @@ inline constexpr uint64_t kApRenameMs = 1500;
 // signal, ~3 s after the reopen) is still reopened, later.
 inline constexpr uint64_t kLostReopenMs = 12000, kLostReopenNamedMs = 40000;
 inline uint64_t lost_reopen_ms(bool paired_searched) { return paired_searched ? kLostReopenNamedMs : kLostReopenMs; }
+
+// Reserve the cooldown before logging or attempting a write. Disconnection
+// and failed writes must not turn a request into a retry on every slice.
+inline bool keyframe_request_due(uint64_t now, uint64_t& last, bool listening) {
+    if (listening || now < last || now - last < 1500) return false;
+    last = now;
+    return true;
+}
 // A bandwidth retune may briefly drop the link. If it does not return,
 // resume ordinary loss recovery even when no further state event arrives.
 // Only a known state counts: -1 (no reading yet, e.g. right after the socket

@@ -1,6 +1,7 @@
 // The AR8030 link's video: the stream from the baseband (or a replay) split
 // into slices for VideoOut, the pictures' timing and keyframes.
 #include "radio/ar8030_link_detail.hpp"
+#include "radio/link_recovery.hpp"
 
 using namespace radio;
 
@@ -94,11 +95,9 @@ void Ar8030Link::vhdr_strip_seen(bool strip) {
 }
 
 bool Ar8030Link::ask_keyframe(const char* why) {
-    if (now_ms() - idr_asked_ms_ < 1500) return false;
-    idr_asked_ms_ = now_ms();
+    if (!keyframe_request_due(now_ms(), idr_asked_ms_, spectator_.mode || spectator_active_)) return false;
     if (why) printf("ar8030: %s\n", why);
-    request_air_idr();
-    return true;
+    return request_air_idr();
 }
 
 // Emit one NAL (payload without the leading start code) to the decoder.
@@ -300,8 +299,7 @@ void Ar8030Link::emit_nal(const uint8_t* nal, size_t len) {
                 // second to arrive, and each ask meant another one.
                 if (is_vcl && !key && resync_live_ >= kResyncLive && air_kestrel_ &&
                     (air_feat_ & kAirFeatIntraRefresh) && now_ms() - idr_asked_ms_ >= 1500) {
-                    idr_asked_ms_ = now_ms();
-                    request_air_idr();
+                    ask_keyframe(nullptr);
                 }
                 return;                       // still catching up
             }

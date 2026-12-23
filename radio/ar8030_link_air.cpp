@@ -1455,8 +1455,8 @@ void Ar8030Link::send_caps() {
 }
 
 // The stock "enable I-frames" message, which the handshake also carries.
-void Ar8030Link::request_air_idr() {
-    if (ctrl_sockfd < 0) return;
+bool Ar8030Link::request_air_idr() {
+    if (spectator_.mode || spectator_active_ || ctrl_sockfd < 0) return false;
     // During a handshake, only to a unit known to run kestrel-air, which drops
     // just a frame whose sequence number equals the one before. The stock air
     // app drops what does not carry on its count, so a 0x40 between frames
@@ -1466,7 +1466,7 @@ void Ar8030Link::request_air_idr() {
     if (hs_busy_ && !hs_ka_known_ && !air_kestrel_) {
         if (!hs_idr_due_) printf("ar8030: keyframe ask held until the handshake ends (not known kestrel-air)\n");
         hs_idr_due_ = true;
-        return;
+        return false;
     }
     // During a handshake: a sequence number none of its frames has (they run
     // 0x01-0x0A), the handshake's own count left where it was.
@@ -1476,6 +1476,8 @@ void Ar8030Link::request_air_idr() {
     if (hs_busy_) sky_proto.set_seq(keep);
     int w = bb_socket_write(ctrl_sockfd, f.data(), (uint32_t)f.size(), 200);
     printf("ar8030: asked the air unit for a keyframe (seq=0x%02X) -> %d\n", f[3], w);
+    if (w != int(f.size())) return false;
+    return true;
 }
 
 // Strips asked during the handshake: a sequence number none of its frames
