@@ -143,6 +143,8 @@ void Session::apply(double t) {
 }
 
 void Session::set_quad(double t, const Learned& known) {
+    home_dist_t_ = -1e9;
+    home_.clear();   // (another quad's; its own answers say where its is)
     if (!learns()) return;
     if (!known.mount) cfg_.pose.yaw_deg = cfg_.pose.roll_deg = 0;   // (not the quad's before)
     if (!known.gps) cfg_.pose.gps_period_s = Learned().gps_period_s;
@@ -407,6 +409,14 @@ void Session::fc_answer(double t, int cmd, const uint8_t* p, int n) {
         if (one > 0) pf_.fc_accel(t, Vec3{ a[0] / one, a[1] / one, a[2] / one });
         return;
     }
+    if (cmd == 107 && n >= 4) {   // MSP_COMP_GPS
+        home_dist_m_ = (uint16_t)i16(0);
+        home_dist_t_ = t;
+        if (armed_ != 1) return;
+        const Pose p = pose(t);
+        if (p.pos) home_.told(p.p, (uint16_t)i16(0), i16(2));
+        return;
+    }
     // Played back, the A, P and H lines these made follow them.
     if (!exact_ || playing_) return;
     if (cmd == 108 && n >= 6) {            // MSP_ATTITUDE (msp/msp_telem.cpp: its pitch is nose down)
@@ -432,6 +442,17 @@ void Session::set_armed(double t, bool armed) {
         cal_.armed(armed);
         apply(t);
     }
+    signal_t_ = -1;
+    if (armed) {
+        const Pose at = pose(t);
+        if (at.pos) home_.armed(at.p);   // (no place yet: Betaflight's answers will say)
+        else home_.clear();
+        // The pilot stands where the quad takes off, the first time: later ones may be a crash's.
+        if (!map_.cells() && !map_.has_pilot()) {
+            const Pose p = pose(t);
+            if (p.pos) map_.set_pilot(p.p);
+        }
+    } else if (was) map_due_ = true;
     if (armed) {
         // A flight begins: its laps from here, against the best so far.
         flight_laps_.clear();
@@ -485,6 +506,54 @@ void Session::height(double t, double alt_m, double vario) {
     if (!(std::fabs(alt_m) < 9000 && std::fabs(vario) < 400) || !clock(t)) return;
     pf_.height(t, alt_m, vario);
     if (rec_ && !playing_) std::fprintf(rec_, "H %.4f %.2f %.2f\n", t, alt_m, vario);
+}
+
+void Session::signal(double t, double left_db) {
+    if (!(std::fabs(left_db) < 200) || !clock(t)) return;
+    if (signal_t_ >= 0 && t >= signal_t_ && t - signal_t_ < 0.1) return;
+    const Pose p = pose(t);
+    if (armed_ != 1 || !p.pos || (need_ != Need::kNone && need_ != Need::kSats)) return;
+    // (armed before the map was on, or before a fix: the first fix is where the quad was powered)
+    if (!map_.has_pilot()) map_.set_pilot(Vec3());
+    if (rec_ && !playing_) std::fprintf(rec_, "Y %.4f %.1f\n", t, left_db);
+    signal_t_ = t;
+    signal_p_ = p.p;
+    if (p.still) return;             // on the ground, armed: one place, over and over
+    map_.add(p.p, (float)left_db);
+    map_changed_ = true;
+}
+
+void Session::signal_lost(double t) {
+    if (!clock(t) || signal_t_ < 0) return;
+    if (rec_ && !playing_) std::fprintf(rec_, "Y %.4f lost\n", t);
+    signal_t_ = -1;
+    map_.lost(signal_p_);
+    map_changed_ = map_due_ = true;
+}
+
+bool Session::want_signal(double* lat, double* lon) {
+    if (map_asked_ || map_.cells() || armed_ == 1 || !geo_.has_origin() || last_t_ < 0) return false;
+    const Pose p = pose(last_t_);
+    if (!p.pos) return false;
+    map_asked_ = true;
+    geo_.to_latlon(p.p, lat, lon);
+    return true;
+}
+
+void Session::give_signal(const SignalMap::Kept& k) {
+    if (map_.cells() || !geo_.has_origin()) return;
+    Vec3 p = geo_.to_ned(k.lat, k.lon, 0);
+    map_.restore(p, k.cells);
+}
+
+bool Session::take_signal(SignalMap::Kept* k) {
+    if (!map_due_) return false;
+    map_due_ = false;
+    if (!map_changed_ || !map_.cells() || !geo_.has_origin()) return false;
+    map_changed_ = false;
+    geo_.to_latlon(map_.pilot(), &k->lat, &k->lon);
+    k->cells = map_.kept_cells();
+    return true;
 }
 
 bool Session::command(double t, const std::string& cmd, std::string* reply) {
@@ -691,12 +760,12 @@ void Session::frame(double t, Scene* out) {
     // Learned while flying: the race starts from here, not from a lap half counted.
     if (was_learning_ && !learning()) {
         race_.restart();
-        notice_ = gates_.empty() ? "QUAD LEARNED" : "QUAD LEARNED: RACE ON";
+        notice_ = gates_.empty() || !gates_on_ ? "QUAD LEARNED" : "QUAD LEARNED: RACE ON";
         notice_until_ = t + kFlashS;
     }
     was_learning_ = learning();
     // Only where all of it is known: a place alone could be anywhere the last one drifted to.
-    if (p.pos && p.att && p.north && !recording_ && !learning()) race_.step(t, p.p, &events_);
+    if (p.pos && p.att && p.north && !recording_ && !learning() && gates_on_) race_.step(t, p.p, &events_);
     for (const RaceEvent& e : events_) {
         if (e.gate >= 0 && e.gate < (int)scene_.pass_t.size()) {
             scene_.pass_t[e.gate] = e.t;
@@ -719,6 +788,20 @@ void Session::frame(double t, Scene* out) {
     SceneState st = scene_;
     st.ghost = ghost_on_ && !recording_;
     st.line = scene_.line && !recording_;
+    if (signal_on_) map_.draw(cfg_.lens, p, &out->mesh);   // under the gates
+    if (home_on_ && home_.known()) {
+        build_home(cfg_.lens, p, home_.at(), st, out, home_.none_in_fc());
+        // Betaflight's distance, by the GPS. (0 is also what it says with no home - too few
+        // satellites when it was armed - and then it is the pose's.)
+        if (home_dist_m_ > 0 && std::fabs(t - home_dist_t_) < 2) out->home.dist_m = home_dist_m_;
+    }
+    if (!gates_on_) {
+        out->race.no_heading = p.att && !p.north;
+        out->race.need = need_text(need_, sats_);
+        out->race.learning = learning() ? learning_percent() : -1;
+        if (t < notice_until_) out->race.flash = notice_;
+        return;
+    }
     build_scene(cfg_.lens, p, gates_, race_, t, st, out);
     out->race.course = course_name_;
     out->race.laps = flight_laps_;
@@ -805,6 +888,10 @@ bool Session::play(const char* line, double* frame_t) {
             h += len;
         }
         if (ok) seen(t, a, q, i, hf * pic_share_, n ? sw : nullptr);
+    } else if (line[0] == 'Y') {
+        if (std::sscanf(line + 1, "%lf %lf", &t, &a) == 2) signal(t, a);
+        else if (std::strstr(line, "lost") && std::sscanf(line + 1, "%lf", &t) == 1) signal_lost(t);
+        else ok = false;
     } else if (line[0] == 'H' && std::sscanf(line + 1, "%lf %lf %lf", &t, &a, &b) == 3) {
         height(t, a, b);
     } else if (line[0] == 'R' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {

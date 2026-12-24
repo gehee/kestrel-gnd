@@ -90,6 +90,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     bg_video_enabled = settings_.get(hud::setting::bg_video_enabled);
     no_signal_ = settings_.get(base::setting::no_signal);
     ar_gates_ = settings_.get(hud::setting::ar_gates);   // HUD > AR Gates (osd_ar.cpp)
+    ar_signal_ = settings_.get(hud::setting::ar_signal);
+    ar_home_ = settings_.get(hud::setting::ar_home);
     // The HUD's preferences, as every receiver keeps them (ui/settings.hpp,
     // the older keys read as before): the style, Betaflight's OSD, the
     // canopy's voltage, the clock, Dynamic HUD, Debug, the link warning.

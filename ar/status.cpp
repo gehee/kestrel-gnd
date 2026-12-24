@@ -21,8 +21,8 @@ Need need_of(const Facts& f) {
 std::string need_text(Need n, int sats) {
     switch (n) {
         case Need::kNone: return "";
-        case Need::kAirUnit: return "UPDATE THE AIR UNIT FOR AR GATES";
-        case Need::kBetaflight: return "AR GATES NEED BETAFLIGHT";
+        case Need::kAirUnit: return "UPDATE THE AIR UNIT FOR AR";
+        case Need::kBetaflight: return "AR NEEDS BETAFLIGHT";
         case Need::kFc: return "NOTHING FROM THE FLIGHT CONTROLLER";
         case Need::kAcc: return "NO ACCELEROMETER IN BETAFLIGHT";
         case Need::kGps: return "NO GPS IN BETAFLIGHT";

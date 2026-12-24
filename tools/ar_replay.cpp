@@ -8,11 +8,15 @@
 //   --hfov 150      the lens's horizontal field of view (fisheye), degrees
 //   --tilt 25       the camera's uptilt, degrees
 //   --course        north from the GPS course instead of the flight controller's heading
+//   --signal        the signal map's dots, from a made-up link where the recording has none:
+//                   free space, and a clump of trees 45 m from the first fix
+//   --home          the home point, and what it was at each arming and landing
 //   --out dir       where the pictures go (default .)
 //
 // The plates and the race's text are listed, not drawn; the picture is a stand-in sky
 // and grass.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -84,7 +88,7 @@ struct Writer {
 };
 
 int usage() {
-    std::fprintf(stderr, "usage: ar_replay <flight.kar> [--shot t,t...] [--out dir] [--hfov deg] [--tilt deg] [--course]\n"
+    std::fprintf(stderr, "usage: ar_replay <flight.kar> [--shot t,t...] [--out dir] [--hfov deg] [--tilt deg] [--course] [--signal] [--home]\n"
                          "       ar_replay --synth <flight.kar>\n");
     return 2;
 }
@@ -95,7 +99,7 @@ int main(int argc, char** argv) {
     std::string in, out_dir = ".";
     std::vector<double> shots;
     double hfov = 150, tilt = 25;
-    bool course = false;
+    bool course = false, signal = false, home = false;
     std::string synth;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -113,6 +117,8 @@ int main(int argc, char** argv) {
         else if (a == "--hfov") { const char* v = next(); if (!v) return usage(); hfov = std::atof(v); }
         else if (a == "--tilt") { const char* v = next(); if (!v) return usage(); tilt = std::atof(v); }
         else if (a == "--course") course = true;
+        else if (a == "--signal") signal = true;
+        else if (a == "--home") home = true;
         else if (a == "--synth") { const char* v = next(); if (!v) return usage(); synth = v; }
         else if (a[0] == '-') return usage();
         else in = a;
@@ -143,6 +149,10 @@ int main(int argc, char** argv) {
     if (!f) { std::perror(in.c_str()); return 1; }
     Session s;
     s.configure(sc);
+    s.set_layers(true, signal, home);
+    Vec3 home_was;
+    bool home_known = false;
+    double map_ms = 0;
     char line[512];
     size_t shot = 0, frames = 0, bad = 0;
     double next_status = 0, ft;
@@ -155,7 +165,25 @@ int main(int argc, char** argv) {
         frames++;
         const bool want = shot < shots.size() && ft >= shots[shot];
         Scene scene;
-        s.frame(ft, want ? &scene : nullptr);
+        if (signal) {
+            const Pose p = s.pose(ft);
+            const double d = std::max(3.0, norm(p.p));
+            const Vec3 tree{ 32, 32, 0 };
+            const double k = dot(p.p, tree) / (d * d);   // how far along the way to the quad the trees are
+            const double off = k > 0 && k < 1 ? norm(Vec3{ p.p.x * k - tree.x, p.p.y * k - tree.y, 0 }) : 1e9;
+            s.signal(ft, 53 - 20 * std::log10(d) - (off < 9 ? 14 : 0));
+            const auto t0 = std::chrono::steady_clock::now();
+            s.frame(ft, &scene);
+            map_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        } else {
+            s.frame(ft, want ? &scene : nullptr);
+        }
+        if (home && s.home().known() && (!home_known || norm(s.home().at() - home_was) > 0.01)) {
+            home_known = true;
+            home_was = s.home().at();
+            const Pose p = s.pose(ft);
+            std::printf("%8.2f  home %.1f N %.1f E, %.1f m from the quad\n", ft, home_was.x, home_was.y, norm(home_was - Vec3{ p.p.x, p.p.y, 0 }));
+        }
         for (const RaceEvent& e : s.events()) {
             if (e.kind == RaceEvent::kLapStart) std::printf("%8.2f  lap start\n", e.t);
             else if (e.kind == RaceEvent::kPass) std::printf("%8.2f  gate %d\n", e.t, e.gate + 1);
@@ -189,6 +217,7 @@ int main(int argc, char** argv) {
         }
     }
     std::fclose(f);
+    if (signal && frames) std::printf("signal map: %zu cells, %.2f ms a frame\n", s.signal_map().cells(), map_ms / (double)frames);
     std::printf("%zu pictures, %d laps, best %s%s\n", frames, s.race().laps(),
                 s.race().has_best() ? format_time(s.race().best()).c_str() : "-",
                 bad ? (", " + std::to_string(bad) + " lines not read").c_str() : "");

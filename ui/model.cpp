@@ -202,8 +202,8 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
             else if (row.id == "trick_mode") result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "trick_library" && backend.trick_library) result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "analog_hud") result.push_back(unavailable(row.id, row.name, row.help));
-            // AR Gates and AR Courses: the VRX Pro's own (hud/osd_ar.cpp), only where its caps offer them.
-            else if (row.id == "ar_gates" || row.id == "ar_courses") result.push_back(unavailable(row.id, row.name, row.help));
+            // AR Gates, AR Courses, Signal Map and Home Point: the VRX Pro's own (hud/osd_ar.cpp), only where its caps offer them.
+            else if (row.id == "ar_gates" || row.id == "ar_courses" || row.id == "ar_signal" || row.id == "ar_home") result.push_back(unavailable(row.id, row.name, row.help));
         }
         return result;
     }

@@ -14,6 +14,13 @@ inline constexpr Setting<int> hud_analog{"hud_analog", 1};
 // (ar/, hud/osd_ar.cpp). ar_fov_deg: the lens's horizontal field of view, degrees, for the
 // whole width of the sensor; 0: learned from the picture as the quad flies (ar/calib).
 inline constexpr Setting<bool> ar_gates{"ar_gates", false};
+// HUD > Signal Map: the video link's strength over the field, as dots in the air
+// (ar/signal_map). ar_signal_dir: the maps kept, a file for each place a quad was flown
+// from (where the pilot stood is in it); delete one to have it made again.
+inline constexpr Setting<bool> ar_signal{"ar_signal", false};
+inline constexpr Setting<std::string> ar_signal_dir{"ar_signal_dir", "/etc/kestrel/ar_signal"};
+// HUD > Home Point: where Betaflight has home, marked in the picture (ar/home).
+inline constexpr Setting<bool> ar_home{"ar_home", false};
 inline constexpr Setting<int> ar_fov_deg{"ar_fov_deg", 0};
 // What was learned of each quad, a file for each air unit: delete one to have it learned again.
 inline constexpr Setting<std::string> ar_quads_dir{"ar_quads_dir", "/etc/kestrel/ar_quads"};

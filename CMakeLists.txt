@@ -179,7 +179,7 @@ kestrel_module(motion FOLDERS motion DEPS system
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
     SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/ground.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/scene.cpp ar/session.cpp
-            ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp)
+            ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
 kestrel_module(msp FOLDERS msp DEPS motion
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
@@ -410,6 +410,8 @@ if(KESTREL_TESTS)
     kestrel_test(msp_osd_sticks_test msp)
     kestrel_test(ar_test ar)
     kestrel_test(ar_ground_test ar)
+    kestrel_test(ar_signal_test ar)
+    kestrel_test(ar_home_test ar)
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)

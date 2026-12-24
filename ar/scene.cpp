@@ -13,6 +13,9 @@ constexpr int kHoopSteps = 48;        // pieces round a gate's hoop
 constexpr double kStreakS = 0.4;      // a pass's streaks, how long
 constexpr int kStreaks = 48;          // and how many
 constexpr int kPaneRings = 6, kPaneSpokes = 32;   // the pane's grid, centre to hoop
+constexpr double kHomeRingM = 1.5;    // the home point's ring on the ground, its radius
+constexpr double kHomePostM = 12.0;   // the post of light over it
+constexpr double kHomeNearM = 4.0, kHomeFullM = 10.0;   // nearer than the first not drawn, all there from the second
 constexpr double kLineBelowM = 1.25;  // the racing line, under the gates' centres
 constexpr double kLineMaxM = 240.0;   // and no farther along than this: a course selected from another
                                       // field is kilometres away, a point every 0.6 m of them
@@ -139,24 +142,28 @@ void pane(const Lens& lens, const Pose& pose, const GateNed& g, const Rgb& c, fl
         }
 }
 
-// An arrowhead at the picture's edge, towards the camera-axes direction c.
-void arrow(const Lens& lens, const Vec3& c, const Palette& pal, Mesh2D* out) {
+// An arrowhead at the picture's edge, m pixels inside it, towards the camera-axes direction c.
+// Where its tip is, and which way it points, in tip and way (nullptr: not wanted).
+void arrow(const Lens& lens, const Vec3& c, const Rgb& colour, const Rgb& ground, double m, float s, Mesh2D* out,
+           float tip[2] = nullptr, float way[2] = nullptr) {
     double ax = c.x, ay = c.y;
     const double l = std::hypot(ax, ay);
     if (l < 1e-9) { ax = 0; ay = -1; } else { ax /= l; ay /= l; }
-    const double m = 70, hx = lens.w / 2.0 - m, hy = lens.h / 2.0 - m;
+    const double hx = lens.w / 2.0 - m, hy = lens.h / 2.0 - m;
     const double k = std::min(std::fabs(ax) > 1e-9 ? hx / std::fabs(ax) : 1e9, std::fabs(ay) > 1e-9 ? hy / std::fabs(ay) : 1e9);
     const float fx = (float)ax, fy = (float)ay;
     const float tx = (float)(lens.w / 2.0 + ax * k), ty = (float)(lens.h / 2.0 + ay * k);
-    const float s = 40, bx = tx - fx * s, by = ty - fy * s;
+    const float bx = tx - fx * s, by = ty - fy * s;
     const float px = -fy * s * 0.6f, py = fx * s * 0.6f;
     // a dark one under a bright one, a little smaller
-    vtx(out, tx + fx * 6, ty + fy * 6, pal.ground, 0.75f, kOver);
-    vtx(out, bx + px * 1.25f - fx * 5, by + py * 1.25f - fy * 5, pal.ground, 0.75f, kOver);
-    vtx(out, bx - px * 1.25f - fx * 5, by - py * 1.25f - fy * 5, pal.ground, 0.75f, kOver);
-    vtx(out, tx, ty, pal.next, 1.0f, kOver);
-    vtx(out, bx + px, by + py, pal.next, 1.0f, kOver);
-    vtx(out, bx - px, by - py, pal.next, 1.0f, kOver);
+    vtx(out, tx + fx * 6, ty + fy * 6, ground, 0.75f, kOver);
+    vtx(out, bx + px * 1.25f - fx * 5, by + py * 1.25f - fy * 5, ground, 0.75f, kOver);
+    vtx(out, bx - px * 1.25f - fx * 5, by - py * 1.25f - fy * 5, ground, 0.75f, kOver);
+    vtx(out, tx, ty, colour, 1.0f, kOver);
+    vtx(out, bx + px, by + py, colour, 1.0f, kOver);
+    vtx(out, bx - px, by - py, colour, 1.0f, kOver);
+    if (tip) { tip[0] = tx; tip[1] = ty; }
+    if (way) { way[0] = fx; way[1] = fy; }
 }
 
 // Through p0..p3 (Catmull-Rom), from p1 to p2.
@@ -312,7 +319,7 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
     if (n) {
         const Vec3 c = to_camera(pose, gates[next].c);
         double u, v;
-        if (!lens.project(c, &u, &v) || !lens.inside(u, v, 40)) arrow(lens, c, pal, m);
+        if (!lens.project(c, &u, &v) || !lens.inside(u, v, 40)) arrow(lens, c, pal.next, pal.ground, 70, 40, m);
     }
 
     // The ghost: a ring the size of a quad, not when it is on top of the camera.
@@ -330,6 +337,50 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
         line3d(lens, pose, ring, true, 0.45, 3.0f, 30, pal.text, 0.3f, kAdd, m);
         line3d(lens, pose, ring, true, 0.08, 1.2f, 6, pal.text, 0.9f, kAdd, m);
     }
+}
+
+void build_home(const Lens& lens, const Pose& pose, const Vec3& home, const SceneState& st, Scene* out, bool none_in_fc) {
+    if (!pose.att || !pose.pos || !pose.north || !finite(pose.p) || !finite(home)) return;
+    const double d = norm(home - pose.p);
+    if (d < kHomeNearM || d > 50000) return;
+    g_add_alpha = std::min(1.0f, std::max(0.0f, st.add_alpha));
+    const float in = (float)std::min(1.0, (d - kHomeNearM) / (kHomeFullM - kHomeNearM));
+    const Rgb c = none_in_fc ? kWarn : st.pal.text;   // the text's: the gates' colours and the signal's say other things
+    Mesh2D* m = &out->mesh;
+
+    std::vector<Vec3> ring, post;
+    std::vector<float> up;
+    for (int i = 0; i < 32; i++) {
+        const double a = 2 * kPi * i / 32;
+        ring.push_back(home + Vec3{ kHomeRingM * std::cos(a), kHomeRingM * std::sin(a), 0 });
+    }
+    for (int i = 0; i <= 12; i++) {
+        post.push_back(home + Vec3{ 0, 0, -kHomePostM * i / 12 });
+        up.push_back(1.0f - 0.3f * (float)i / 12);
+    }
+    if (st.day) {
+        line3d(lens, pose, ring, true, 0.25, 3.0f, 18, st.pal.ground, 0.6f * in, kOver, m);
+        line3d(lens, pose, post, false, 0.3, 4.5f, 16, st.pal.ground, 0.45f * in, kOver, m, &up);
+    }
+    line3d(lens, pose, ring, true, 0.16, 2.2f, 10, c, 0.95f * in, kOver, m);
+    line3d(lens, pose, post, false, 0.18, 3.0f, 10, c, 1.0f * in, kOver, m, &up);
+
+    out->home.show = true;
+    out->home.none_in_fc = none_in_fc;
+    out->home.dist_m = std::hypot(home.x - pose.p.x, home.y - pose.p.y);
+    // The text over the post; its top out of the picture, over the ring; both out, the arrow.
+    const float k = (float)lens.h / 1080.0f;
+    for (const Vec3& w : { post.back(), home }) {
+        double u, v;
+        if (!lens.project(to_camera(pose, w), &u, &v) || !lens.inside(u, v, 60 * k)) continue;
+        out->home.x = (float)u;
+        out->home.y = (float)v - 34 * k;
+        return;
+    }
+    float tip[2], way[2];
+    arrow(lens, to_camera(pose, home), c, st.pal.ground, 150 * k, 30 * k, m, tip, way);
+    out->home.x = tip[0] - way[0] * 95 * k;
+    out->home.y = tip[1] - way[1] * 65 * k;
 }
 
 }  // namespace ar

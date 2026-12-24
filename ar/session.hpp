@@ -32,6 +32,7 @@
 //   E t 0|1                          the A, P and H lines are stamped as the answers arrived, as the air unit
 //                                    stamped them
 //   T t 0|1                          the G lines are the camera's gyro's, the flight controller's (ar/fc_gyro)
+//   Y t left                         the video link: dB it had left (gnd::link_left_db); "Y t lost": it went
 //   L t quad ...                     what is known of this quad (ar/calib: Learned::text)
 //   V t1 t2 w x y z used hfov n s..  the turn seen between two pictures, the lens taken this wide, and how each of
 //                                    n lenses swims (ar/flow; n 0: not said)
@@ -56,7 +57,9 @@
 #include "ar/marker.hpp"
 #include "ar/pose.hpp"
 #include "ar/race.hpp"
+#include "ar/home.hpp"
 #include "ar/scene.hpp"
+#include "ar/signal_map.hpp"
 #include "ar/status.hpp"
 
 namespace ar {
@@ -223,6 +226,24 @@ public:
     // is shown in the picture for a moment. False: not done.
     bool command(double t, const std::string& cmd, std::string* reply);
 
+    // The video link's strength over the field (ar/signal_map). signal: how much the link had
+    // left at t, dB; taken while armed and the place is known, ten times a second at most.
+    // signal_lost: it went; the last place it was heard from is marked, once.
+    void signal(double t, double left_db);
+    void signal_lost(double t);
+    // What frame() draws: the gates with their race, the signal's dots, the home point. Without the gates
+    // there is no race: no laps are counted.
+    void set_layers(bool gates, bool signal, bool home = false) { gates_on_ = gates; signal_on_ = signal; home_on_ = home; }
+    const Home& home() const { return home_; }
+    const SignalMap& signal_map() const { return map_; }
+    void clear_signal() { map_.clear(); map_asked_ = map_changed_ = false; }
+    // The map to look for in the files: true once, where the quad stands before its first flight.
+    bool want_signal(double* lat, double* lon);
+    // As found there. Not taken if this flight has made its own by now.
+    void give_signal(const SignalMap::Kept& k);
+    // The map, to be kept: true after a landing or a loss, if there is anything new in it.
+    bool take_signal(SignalMap::Kept* k);
+
     // The picture at t: the race run up to t, then its scene (cleared first). The events
     // of this step are in events() until the next.
     void frame(double t, Scene* out);
@@ -333,6 +354,14 @@ private:
     double pic_share_ = 1;
     Need need_ = Need::kNone;
     int sats_ = 0;
+    // The signal map.
+    SignalMap map_;
+    bool gates_on_ = true, signal_on_ = false, home_on_ = false;
+    Home home_;
+    double home_dist_m_ = 0, home_dist_t_ = -1e9;   // Betaflight's own distance to it, and when it said so
+    bool map_asked_ = false, map_changed_ = false, map_due_ = false;
+    double signal_t_ = -1;           // the last reading taken (-1: none since arming)
+    Vec3 signal_p_;                  // and where
     std::string best_id_;            // waiting for take_best()
     double best_wait_ = 0;
 };

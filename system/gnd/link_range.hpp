@@ -62,4 +62,23 @@ inline LinkRange link_range(bool connected, int rx_mcs, int bw_step, int air_pwr
     return r;
 }
 
+// The same in dB and finer, off the SNR now instead of the MCS the radio has settled on:
+// what the signal can still fall before the lowest rung goes, with the width's and the
+// power's levers as above. Codewords in error past the 10 % that is normal (interference,
+// which the SNR does not show) take up to 12 dB off. For a map of the field (ar/signal_map);
+// amber and red there are this header's, 7.5 and 4.5 blocks of a fixed power's 24.1 dB.
+inline float link_left_db(float snr_db, float fec_error, int bw_step, int air_pwr_mw, int air_live_dbm) {
+    float db = snr_db + 0.9f;
+    if (bw_step > 2 && bw_step < 6) db += 3.0f * (bw_step - 2);
+    if (air_pwr_mw > 0) {
+        const ar_pwr_level &lv = kArPwrLevels[ar_pwr_index(air_pwr_mw)];
+        if (lv.automode && air_live_dbm > 0) {
+            int cap_dbm = 0;
+            for (int d = 9; d <= 28; d++) if (ar_air_mw_from_dbm(d) <= lv.mw - 1) cap_dbm = d;
+            if (cap_dbm > air_live_dbm) db += (float)(cap_dbm - air_live_dbm);
+        }
+    }
+    return db - 12.0f * std::max(0.0f, std::min(1.0f, (fec_error - 0.10f) / 0.40f));
+}
+
 }  // namespace gnd

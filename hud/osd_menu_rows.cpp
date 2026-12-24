@@ -484,6 +484,8 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     kestrel_ui::trick_score::controls(b);
     // HUD > AR Gates, and AR Courses with what the last AR command did.
     setting("ar_gates", ar_gates_ ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, true);
+    setting("ar_signal", ar_signal_ ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, true);
+    setting("ar_home", ar_home_ ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, true);
     {
         std::lock_guard<std::mutex> l(ar_mu_);
         action("ar_courses", "ENTER: OPEN", ar_reply_);
@@ -670,6 +672,16 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
     if (id == "ar_gates") {
         ar_gates_ = value != 0;
         settings_.set(hud::setting::ar_gates, ar_gates_);
+        return true;
+    }
+    if (id == "ar_signal") {
+        ar_signal_ = value != 0;
+        settings_.set(hud::setting::ar_signal, ar_signal_);
+        return true;
+    }
+    if (id == "ar_home") {
+        ar_home_ = value != 0;
+        settings_.set(hud::setting::ar_home, ar_home_);
         return true;
     }
     if (id == "ar_courses") { arp_open(); return true; }

@@ -689,6 +689,8 @@ class OSD : public display::VideoListener {
         // HUD > AR Gates (osd_ar.cpp). ar_mu_ guards the session: the keys' thread
         // commands it, the HUD's draws it.
         bool ar_gates_ = false;
+        bool ar_signal_ = false;        // HUD > Signal Map, drawn with or without the gates
+        bool ar_home_ = false;          // HUD > Home Point, likewise
         std::mutex ar_mu_;
         std::shared_ptr<ArState> ar_;   // made on first use
         std::string ar_reply_;          // the last command's reply, upper case

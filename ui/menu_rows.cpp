@@ -147,6 +147,12 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
         rows.push_back(external("ar_courses", "AR Courses",
             "The courses near you to race, and a new one to record: then a button on "
             "Betaflight's USER1 drops a gate where you are, held 2 s it finishes the course."));
+        rows.push_back(external("ar_signal", "Signal Map",
+            "The video link over the whole field, as small dots in the air: green, amber, red. "
+            "Bright where you have flown, dimmer where it is estimated from there. Needs a GPS, as AR Gates."));
+        rows.push_back(external("ar_home", "Home Point",
+            "A post of light where Betaflight has home, with how far it is, and an arrow towards it "
+            "when it is out of the picture. Needs a GPS, as AR Gates."));
     }
     return rows;
 }

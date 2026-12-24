@@ -28,7 +28,7 @@ struct HudCaps {
     // (analog_hud, the receiver's control) and only the clock is beside it -
     // the rest needs the flight controller's telemetry or the HD radio.
     bool analog = false;
-    bool ar_gates = false;           // AR Gates and AR Courses (the VRX Pro's own, hud/osd_ar.cpp)
+    bool ar_gates = false;           // AR Gates, AR Courses, Signal Map and Home Point (the VRX Pro's own, hud/osd_ar.cpp)
 };
 
 // What a receiver's DISPLAY tab offers besides the rows every one has.

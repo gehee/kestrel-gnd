@@ -315,7 +315,7 @@ int main() {
             check(!find(m.rows(monotonic_us()), "ar_gates"), "No AR rows without the caps");
             m.menu.hud.ar_gates = true;
             const auto rows = m.rows(monotonic_us());
-            check(find(rows, "ar_gates") && find(rows, "ar_courses"), "AR Gates and AR Courses on the HUD tab");
+            check(find(rows, "ar_gates") && find(rows, "ar_courses") && find(rows, "ar_signal") && find(rows, "ar_home"), "AR Gates, AR Courses, Signal Map and Home Point on the HUD tab");
         }
         // HUD > Trick Library's page, as both receivers take its keys.
         {

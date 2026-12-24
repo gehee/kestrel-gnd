@@ -21,7 +21,7 @@ HUD (`hud/osd_ar.cpp`, `hud/ar_vision.cpp`).
   info). While AR Gates is on it polls the flight controller's attitude, height,
   GPS and IMU often, and sends every answer in the video's SEI with the time it
   came on the air unit's clock. With AR Gates off it polls as it always has. An air
-  unit that does not say `ar=1` gets no gates: UPDATE THE AIR UNIT FOR AR GATES.
+  unit that does not say `ar=1` gets no gates: UPDATE THE AIR UNIT FOR AR.
 - **With a camera IMU: the Ascent Lite** (ICM-40609-D, kestrel-air `--imu`). The
   camera's gyro, 1000 samples a second on the same clock as each picture's capture
   stamp, holds the gates on the picture.
@@ -72,9 +72,9 @@ Nothing is drawn, rather than gates in the wrong place, and the panel says why:
 
 | | |
 |---|---|
-| UPDATE THE AIR UNIT FOR AR GATES | the air unit's software does not send what they need |
+| UPDATE THE AIR UNIT FOR AR | the air unit's software does not send what they need |
 | NOTHING FROM THE FLIGHT CONTROLLER | no MSP answers: the wiring, or MSP not on for that port |
-| AR GATES NEED BETAFLIGHT | other firmware (INAV) |
+| AR NEEDS BETAFLIGHT | other firmware (INAV) |
 | NO ACCELEROMETER / GPS / BAROMETER IN BETAFLIGHT | not there, or turned off |
 | GPS TOO SLOW: SET IT TO 5 HZ OR MORE | under 4 fixes a second |
 | WAITING FOR GPS: n SATELLITES | no fix yet, or fewer than 6 |
@@ -118,6 +118,51 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   flight's gates onto its DVR. Places in it are in metres from the first fix. Recordings
   made before this version also hold the GPS answers as they came (their `S` lines, command 106),
   **with the latitude and longitude of the flight**: do not pass those on.
+
+## Signal Map
+
+HUD > Signal Map hangs small dots in the air over the whole field: green, amber or red
+for how much the video link has left there. It works with AR Gates on or off, needs all
+that they need (above), and is off by default. It has not been flown yet.
+
+- **The colours** are the VIDEO track's: dB left before the link's lowest rate goes
+  (`gnd::link_left_db`: SNR, channel width, AUTO power still to give, less for errors).
+  Amber under 15 dB, red under 9.
+- **Bright dots** are near where the quad has flown. **Dimmer ones are estimates**: the
+  signal falling with distance from the pilot, and a weak place taken to be weak behind
+  too, seen from the pilot. An obstacle nobody has flown behind is not known.
+- **The first dots** come after a few places flown 15 m or more from the pilot, once the
+  quad is learned. The pilot is taken to stand where the quad first took off.
+- **The link lost** marks the place red until it is flown again.
+- **Kept** after landing, for each quad and place (within 20 m), in `ar_signal_dir`
+  (`/etc/kestrel/ar_signal`, the newest 20). Delete a file to start that one again.
+  **These files hold the pilot's latitude and longitude**: do not pass them on.
+- A place is one figure whatever way the quad was turned, and close to the pilot the SNR
+  stops rising, so far places are guessed too weak rather than too strong at first.
+- In a `.kar` it is the `Y` lines. `ar_replay --signal` draws the dots, from a made-up
+  link where the recording has none.
+
+## Home Point
+
+HUD > Home Point marks where Betaflight has home: a ring on the ground, a post of light
+12 m high over it, and HOME with the distance along the ground. Out of the picture, an
+arrow points to it from inside the edge. It works with AR Gates and Signal Map on or off,
+needs all that they need (above), and is off by default. It has not been flown yet.
+
+- **It is Betaflight's home**, the one GPS Rescue flies to: where the quad was last armed,
+  or first armed with `gps_set_home_point_once`. If Betaflight's distance and direction
+  (MSP_COMP_GPS) go on saying it is elsewhere, for about a second, it is put there.
+- **It is as good as the GPS**: a few metres off at worst with a good fix. The height is
+  the ground where the quad was armed.
+- **The distance is Betaflight's**, by the GPS. The canopy's distance is another: the
+  radio's, from the goggles to the quad.
+- **NO RESCUE HOME**, all in amber: Betaflight has no home (armed with too few satellites:
+  the 12-07 flight f10, 6 to 9), so GPS Rescue has nowhere to go. The post stands where the
+  quad was armed, and the distance is the AR's own. Betaflight does not say it outright: it
+  goes on answering 0 m, which shows about a second after the quad is 10 m away. Before that
+  a white HOME does not mean that there is one.
+- **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
+- `ar_replay --home` draws it from a recording and lists where it was.
 
 ## How the gates are placed
 

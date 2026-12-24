@@ -83,11 +83,21 @@ struct RaceText {
     } summary;
 };
 
+constexpr Rgb kWarn{ 1.0f, 0.72f, 0.15f };   // amber, whatever the theme
+
+struct HomeText {                // "HOME" and how far, by the home point or by its arrow
+    bool show = false;
+    float x = 0, y = 0;          // the text's middle, picture pixels
+    bool none_in_fc = false;     // Betaflight has no home: said, in amber, not to be taken for GPS Rescue's
+    double dist_m = 0;           // along the ground: Betaflight's, or without it the pose's
+};
+
 struct Scene {
     Mesh2D mesh;
     std::vector<Plate> plates;
     RaceText race;
-    void clear() { mesh.clear(); plates.clear(); race = RaceText(); }
+    HomeText home;
+    void clear() { mesh.clear(); plates.clear(); race = RaceText(); home = HomeText(); }
 };
 
 struct SceneState {
@@ -103,6 +113,12 @@ struct SceneState {
 // Adds this moment's AR to out. Nothing without attitude; the gates need a position too.
 void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>& gates,
                  const Race& race, double t, const SceneState& st, Scene* out);
+
+// The home point: a ring on the ground at home (NED), a post of light over it, and where its
+// text goes. Out of the picture: an arrow towards it, inside the next gate's. Very near, as
+// at take-off, it is not drawn. none_in_fc: in amber, a warning (Home::none_in_fc). Nothing without attitude, north and a position.
+void build_home(const Lens& lens, const Pose& pose, const Vec3& home, const SceneState& st, Scene* out,
+                bool none_in_fc = false);
 
 // "1:02.34" or "12.34"
 std::string format_time(double s);
