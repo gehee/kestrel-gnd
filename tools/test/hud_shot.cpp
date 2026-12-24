@@ -308,7 +308,8 @@ void ar_scenes(Rig& r) {
     BfTelem telem;
     telem.arm = true;
     r.osd->test_set_telem(&telem);
-    struct Case { const char* name; Extras x; bool gates; double height; std::function<bool(const Session&, const Scene&, double t)> when; bool lost = false; };
+    struct Case { const char* name; Extras x; bool gates; double height; std::function<bool(const Session&, const Scene&, double t)> when; bool lost = false;
+                  std::vector<std::pair<double, const char*>> does = {}; };
     std::vector<Case> cases;
     auto add = [&](const char* name, std::function<void(Extras&)> set, bool gates, double height, decltype(Case::when) when, bool lost = false) {
         Case c{ name, Extras(), gates, height, std::move(when), lost };
@@ -333,6 +334,17 @@ void ar_scenes(Rig& r) {
     add("ghost", [](Extras& x) { x.ghost = true; x.rabbit = 0.05; }, true, 12, after(75));
     add("all", [&](Extras& x) { x.ghost = x.map = true; x.rabbit = 0.05; limit(x, 30, "SET BY YOU"); }, true, 12, after(75));
     add("all_popup", [&](Extras& x) { x.game = GameId::kPopup; x.map = true; limit(x, 30, "SET BY YOU"); }, false, 0, [](const Session&, const Scene& s, double t) { return t > 40 && s.game.bar < 0.6; });
+    // The play area: flown round at 60 m, a corner now and then; and a game in it.
+    add("area_first", [](Extras&) {}, false, 10, after(6));
+    cases.back().does = { { 2.5, "area new" } };
+    add("area_making", [](Extras&) {}, false, 10, after(50.6));
+    cases.back().does = { { 2.5, "area new" }, { 20, "user1 press" }, { 35, "user1 press" }, { 50, "user1 press" } };
+    add("area_done", [](Extras&) {}, false, 10, after(66));
+    cases.back().does = { { 2.5, "area new" }, { 20, "user1 press" }, { 35, "user1 press" }, { 50, "user1 press" }, { 64, "user1 press" }, { 65, "user1 hold" } };
+    add("area_small", [](Extras& x) { x.game = GameId::kTower; x.map = true; }, false, 0, after(5.5));
+    cases.back().does = { { 2.5, "KA 0 20 20 8 33 20 8 33 33 8 20 33 8" } };
+    add("area_coins", [](Extras& x) { x.game = GameId::kCoins; x.map = true; }, false, 0, after(16));
+    cases.back().does = { { 2.5, "KA 0 -50 -40 8 60 -50 8 70 40 8 0 60 8 -45 30 8" } };
     r.osd->test_ar([](Scene* out) { out->clear(); });
     r.video(3000);   // out of the idle screen
     for (const Case& c : cases) {
@@ -356,6 +368,7 @@ void ar_scenes(Rig& r) {
         Scene scene, shown;
         auto step = [&] { q.feed(s); s.frame(q.t, &scene); };
         for (int i = 0; i < 200; i++) { q.to({}, 1, true); step(); }
+        size_t did = 0;
         bool done = c.when(s, scene, q.t);
         if (!done) s.set_armed(q.t, true);
         while (!done && q.t < 300) {
@@ -366,6 +379,11 @@ void ar_scenes(Rig& r) {
             } else if (c.x.game != GameId::kNone && -q.p.z < 9 && q.t < 8) q.to({ 0, 0, -10 }, 6);
             else if (c.x.game != GameId::kNone) ar_pilot::fly_game(q, s, 11);
             else q.to({ 60 * std::cos(q.t * 0.1), 60 * std::sin(q.t * 0.1), -c.height }, 7);
+            for (; did < c.does.size() && q.t >= c.does[did].first; did++) {
+                const auto& d = c.does[did];
+                std::string reply;
+                if (d.second[0] == 'K') s.play(d.second, nullptr); else s.command(q.t, d.second, &reply);
+            }
             step();
             done = c.when(s, scene, q.t);
         }
@@ -382,7 +400,18 @@ void ar_scenes(Rig& r) {
     for (int i = 0; i < 9; i++) r.key(kDown, 60);
     for (int i = 0; i < 2; i++) { r.key(kDown, 60); r.key(kOk, 100); r.key(kDown, 100); r.key(kOk, 100); }
     r.scene_shot("ar_menu", 600);
-    for (int i = 0; i < 7; i++) r.key(kDown, 60);
+    // Play Area: picked, it closes the menu and one is being made; there again, it can be cancelled.
+    for (int i = 0; i < 2; i++) r.key(kDown, 60);
+    r.scene_shot("ar_menu_area", 600);
+    r.key(kOk, 100);
+    r.scene_shot("ar_area_begun", 600);
+    for (int k : { kOk, kOk }) r.key(k, 400);
+    for (int i = 0; i < 14; i++) r.key(kDown, 60);   // (opened again, at its top)
+    r.scene_shot("ar_menu_area_making", 600);
+    r.key(kOk, 100);
+    r.scene_shot("ar_area_cancelled", 600);
+    for (int k : { kOk, kOk }) r.key(k, 400);
+    for (int i = 0; i < 18; i++) r.key(kDown, 60);
     r.key(kOk, 100); r.key(kDown, 100); r.key(kOk, 100);
     r.key(kDown, 100);
     r.scene_shot("ar_menu_end", 600);

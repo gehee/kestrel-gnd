@@ -39,13 +39,15 @@ void MiniMap::where(const Vec3* home, char* out, int n) const {
 }
 
 void MiniMap::draw(const Pen& pen, float x, float y, float size, const Vec3* home, const Vec3* targets, int n_targets, int next,
-                   bool lost, const SceneState& st, MapText* out) const {
+                   bool lost, const SceneState& st, MapText* out, const Area* area, bool open) const {
     if (!seen_) return;
     const Palette& pal = st.pal;
     const float u = size / 230.0f, cx = x + size / 2, cy = y + size / 2;
     const Vec3 mid = home ? *home : n_ ? Vec3{ way_[0].x, way_[0].y, 0 } : p_;
     // As far as the flight has been, in steps: it does not breathe as the quad comes and goes.
-    const double reach = std::max(std::max(hi_.x - mid.x, mid.x - lo_.x), std::max(hi_.y - mid.y, mid.y - lo_.y));
+    double reach = std::max(std::max(hi_.x - mid.x, mid.x - lo_.x), std::max(hi_.y - mid.y, mid.y - lo_.y));
+    for (int i = 0; area && i < area->n; i++)
+        reach = std::max(reach, std::max(std::fabs(area->c[i].x - mid.x), std::fabs(area->c[i].y - mid.y)));
     double range = 50;
     for (int i = 0; range < reach * 1.05 && i < 16; i++) range *= i % 3 == 1 ? 2.5 : 2;   // 50 100 250 500 1000 2500
     const float px = (float)((size / 2 - 10 * u) / range);
@@ -68,6 +70,19 @@ void MiniMap::draw(const Pen& pen, float x, float y, float size, const Vec3* hom
         ring[i] = { cx + (float)(range / 2 * std::cos(a)) * px, cy + (float)(range / 2 * std::sin(a)) * px, 1.2f * u, 1 };
     }
     pen.strip(ring, 32, true, pal.other, 0.45f, Pen::kOver);
+
+    // the play area
+    if (area && area->n) {
+        float ax[Area::kMax], ay[Area::kMax];
+        for (int i = 0; i < area->n; i++) at(area->c[i].x, area->c[i].y, &ax[i], &ay[i]);
+        for (int i = 0; i < area->n && area->n > 1; i++) {
+            const int j = (i + 1) % area->n;
+            const bool hint = open && !j;   // (not closed yet)
+            if (hint && area->n < 3) break;
+            pen.stroke(ax[i], ay[i], ax[j], ay[j], (hint ? 1.2f : 2.2f) * u, pal.text, hint ? 0.35f : 0.8f);
+        }
+        for (int i = 0; open && i < area->n; i++) pen.disc(ax[i], ay[i], 3.5f * u, i == area->n - 1 ? pal.next : pal.text, 1, 6);
+    }
 
     // the way flown, the newest brightest
     P2 way[kPoints + 1];

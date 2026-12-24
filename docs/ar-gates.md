@@ -44,8 +44,8 @@ HUD (`hud/osd_ar.cpp`, `hud/ar_vision.cpp`).
   FLY FORWARD A FEW SECONDS). A compass that is wrong is worse than none: check
   its alignment and calibration in Betaflight (one test quad's read 180 degrees off
   at take-off).
-- **A button on Betaflight's USER1 mode**, to record courses: see "USER1: the
-  course button" below.
+- **A button on Betaflight's USER1 mode**, to record courses, fly round a play area and
+  have a game's targets put up anew: see "USER1: the course button" below.
 
 ## Learning a quad
 
@@ -83,8 +83,17 @@ Without a course out it is said only on the ground.
 
 ## USER1: the course button
 
-A button on the radio records courses: while AR Courses is recording, each press
-drops a gate where the quad is, and holding it 2 s finishes the course.
+One button on the radio. What it does goes by what is on, the first of these that is:
+
+| | A short press | Held 2 s |
+|---|---|---|
+| A play area being made | a corner where the quad is | the area is done |
+| AR Gates, a course being recorded | a gate where the quad is | the course is finished |
+| AR Gates, racing | nothing | nothing |
+| One of the four games | its targets put up anew, somewhere else | nothing |
+| None of them | nothing | nothing |
+
+A press counts when the button is let go, so that a hold is never also a press.
 
 1. **On the radio:** put a spring-loaded switch (a Radiomaster's SH, say) on a free
    channel in Mixes.
@@ -178,11 +187,17 @@ an open field you know, with a spotter, and leave a target you do not like the l
 - **One at a time.** AR Gates and the four games each want the quad somewhere else, so turning
   one on turns the others off (HUD > AR: ONE AT A TIME). What is under AR: WITH ANY OF THEM
   goes with all of them, and with nothing else on.
-- **Where targets go:** within 120 m of the take-off (`ar_area_m`), no edge lower than 3 m or
+- **Where targets go:** inside the play area if there is one here (see "Play Area" below).
+  Otherwise within 120 m of the take-off (`ar_area_m`). Either way no edge lower than 3 m or
   higher than 60 m over it, and 5 m or more under the height limit when one is known or set,
   the Ceiling on or off. Where the quad has already flown is preferred. All heights are over
   the take-off: on a slope the ground may be nearer than that.
 - **Menu closed, Down** starts the game again.
+- **USER1, a short press,** puts the targets up anew, somewhere else, for when one stands
+  where you do not want it. The run and its score start over; the best stays. In Coin Run the
+  best goes too, as it was the best over those coins, and without a play area it takes a second
+  press within 4 s, as new coins then have to be flown round for. The old coins are only
+  forgotten once one of the new ones is taken.
 
 | | |
 |---|---|
@@ -199,6 +214,48 @@ The coins and the best time are kept for each place (within 20 m) in `ar_coins_d
 (`/etc/kestrel/ar_coins`, the newest 20). **These files hold a latitude and longitude**, as
 the signal maps do: do not pass them on. The other games' bests last until the game is
 turned off.
+
+## Play Area
+
+Fly round the part of the field you want to use, and the four games keep everything they put
+up inside it: every coin, gate and ring, and the whole Dive Tower. Courses you recorded are not
+moved. Not flown yet.
+
+1. **HUD > Play Area**, Enter. The menu closes and the HUD says PLAY AREA: FLY TO ITS FIRST
+   CORNER. It needs what the gates need (above), and a learned quad.
+2. **Fly to each corner and press USER1 briefly.** A post of light stands there, joined to the
+   last one, and the mini-map shows the outline (on while you do this, even if it is turned off).
+   The corner goes where the quad was as the button went down.
+3. **At the last corner hold USER1 for 2 s.** That closes the outline and adds no corner:
+   press for the last corner first, then hold. PLAY AREA SET says how large it is.
+
+Without a USER1 button: menu closed, Up puts a corner and Down takes the last one back; Enter
+on Play Area again finishes. Down does so with a button too.
+
+- **Not taken, and the HUD says why:** a corner within 5 m of another, one whose edge would
+  cross another edge, one over 500 m from the take-off, a 17th; and any press while not armed
+  or without a good position. **Not finished:** fewer than 3 corners, a closing edge that would
+  cross another, or nowhere 10 m wide. The corners stay, to go on from.
+- **Landing halfway** keeps the corners while the goggles stay on. Races and games
+  wait until the area is done.
+- **Cancel** with Delete Play Area while making it. An area there was before is only replaced
+  when the new one is finished.
+- **Any shape** will do, a bend or a narrow part too. Targets keep 2 m or more
+  from the edge, by their widest part. The heights are as without an area; its corners' heights
+  do not count.
+- **Too small** for a game, and it says so, with nothing put up outside instead. Dive Tower
+  needs a place 16 m wide, 30 m or more from the take-off; Sky Runner 24 m of width, and shows
+  as few as three rings where six do not fit.
+- **Coins** are spread over the area at once, with no first round to fly.
+- **Over 30 m outside it**, new targets wait: OUT OF THE PLAY AREA: FLY BACK.
+- **One for each field**, used again when the quad takes off in it or within 100 m of it. Enter
+  twice on Delete Play Area forgets it. The GPS differs by some metres from day to day, and
+  the area with it: **keep the corners well clear of trees and wires.** It fences what is put
+  up, not the quad.
+- Kept in `ar_areas_dir` (`/etc/kestrel/ar_areas`, the newest 20). **These files hold a
+  latitude and longitude**: do not pass them on. In a `.kar` it is the `KA` line, in metres.
+- `ar_replay --area N,E;N,E;...` sets one, in metres from the first fix, and
+  `--do t,command` gives a command at a time (`again`, say).
 
 ## Ghost Quad and Pace Rabbit
 
@@ -254,6 +311,9 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Coin Run alone | 5 us | 874 (1962) |
 | Dive Tower alone | 39 us | 4400 (13674) |
 | All off | 0.1 us | 0 |
+
+A play area changes a game's figure by what is then in view: on the recording measured from 6 us
+less (Pop-up Gates) to 12 us more (Dive Tower) a picture. Without one nothing changed.
 
 No game, nor the ceiling, map or Home Point, allocates memory while drawing. No thread was
 added; the coins are read and written on the file thread the courses use.

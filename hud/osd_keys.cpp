@@ -108,6 +108,12 @@ void OSD::handle_key(kestrel_ui::Key k) {
     }
     // With the AR gates on, Up drops a gate ahead while recording a course, and Down sends you
     // back to gate 1, or starts the AR game anew: nothing else uses them over the live picture.
+    // While a play area is being made, Up puts a corner where the quad is and Down takes the last back.
+    if (!menu_open && ar_area_ == 2 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
+        ar_command(k == kestrel_ui::Key::Up ? "area corner" : "area undo");
+        pthread_mutex_unlock(&osd_mutex);
+        return;
+    }
     if (!menu_open && (ar_gates_ || ar_game_ || ar_ghost_ || ar_rabbit_) && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
         if (k == kestrel_ui::Key::Down) ar_command("race");
         else if (ar_gates_ && ar_recording()) ar_command("drop 15");
@@ -140,6 +146,7 @@ void OSD::handle_key(kestrel_ui::Key k) {
     // and the tick then sends VIDEO back to RADIO under the cursor.
     ui_ctl_.tick(kestrel_ui::monotonic_us());
     ui_to_osd();
+    if (ar_leave_menu_) ar_leave_menu_ = menu_open = false;   // (HUD > Play Area: to fly)
 
     render_requested = true;
     hud_wake_.poke();

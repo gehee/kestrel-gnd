@@ -55,6 +55,7 @@ void Game::step(double t, const Pose& p, const Field& f) {
     s.v = p.v;
     s.height = -p.p.z;
     s.pose = p;
+    bounded_ = f.bounded();
     const bool joined = have_ && t - prev_t_ <= kGapS && norm(p.p - prev_) <= kMaxSpeed * (t - prev_t_) + kSlackM;
     s.a = joined ? prev_ : p.p;
     s.t0 = joined ? prev_t_ : t;
@@ -70,7 +71,45 @@ void Game::step(double t, const Pose& p, const Field& f) {
 
 void Game::other_clock() {
     have_ = flying_ = false;
-    landed_t_ = pass_t_ = flash_until_ = -1e9;
+    landed_t_ = pass_t_ = flash_until_ = look_t_ = -1e9;
+}
+
+void Game::again(double t) {
+    begin(t);
+    no_room_ = false;
+    look_t_ = -1e9;
+    flash(t, true, "PLACED AGAIN");
+}
+
+void Game::moved(double t, const Field& f) {
+    bounded_ = f.bounded();
+    no_room_ = false;
+    look_t_ = -1e9;
+    if (flying_) begin(t);
+}
+
+double Game::worth(const Step& s, const Field& f, const Vec3& c, double near_m, double far_m, const Vec3& last) {
+    const double d = std::hypot(c.x - s.b.x, c.y - s.b.y);
+    double lo, hi;
+    return (f.flown.at(c, &lo, &hi) ? 1 : 0) + (f.play.area().clear(s.b, c) ? 1.5 : 0) + rng_.unit() - std::fabs(wrap(way(s.b, c) - way_of(s)))
+           - std::max(0.0, near_m - d) / 15 - std::max(0.0, d - far_m) / 30
+           - (std::hypot(c.x - last.x, c.y - last.y) < 15 ? 3 : 0);
+}
+
+void Game::say_flown_out(GameText* o) const {
+    std::snprintf(o->sub, sizeof(o->sub), bounded_ ? "OUT OF THE PLAY AREA: FLY BACK" : "TOO FAR OUT: FLY BACK");
+    o->warn = true;
+}
+
+bool Game::say_place(bool far, GameText* o) const {
+    if (far) {
+        say_flown_out(o);
+        return true;
+    }
+    if (!no_room_) return false;
+    std::snprintf(o->sub, sizeof(o->sub), "THE PLAY AREA IS TOO SMALL FOR THIS");
+    o->warn = true;
+    return true;
 }
 
 void Game::landed(double t) {
@@ -137,7 +176,34 @@ void PopupGates::begin(double t) {
 
 void PopupGates::end(double) { up_ = false; }
 
+void PopupGates::raise(const Step& s, const Vec3& at, double facing) {
+    gate_ = standing(at, facing, kRadiusM);
+    dist_ = norm(at - s.b);
+    since_ = s.t;
+    // Time to turn and fly there at 7 m/s; shorter as the streak grows.
+    until_ = s.t + std::min(16.0, std::max(8.0, dist_ / 7 + 4)) * std::max(0.6, 1 - 0.04 * streak_);
+    up_ = true;
+}
+
 bool PopupGates::put(const Step& s, const Field& f) {
+    if (f.bounded()) {
+        Vec3 spot[60], at;
+        const int n = f.play.spots(rng_, kRadiusM + Area::kFenceM, f.home, kHomeM, spot, 60);
+        // (somewhere to go on to from any of them, or it is one gate in one place)
+        bool wide = false;
+        for (int i = 1; i < n; i++) wide = wide || norm(spot[i] - spot[0]) > kLeastM;
+        no_room_ = !wide;
+        double best = -1e9, lo, hi;
+        for (int i = 0; wide && i < n; i++) {
+            if (std::hypot(spot[i].x - s.b.x, spot[i].y - s.b.y) < kLeastM) continue;
+            const double q = worth(s, f, spot[i], kNearM, kFarM, gate_.c);
+            if (q > best) { best = q; at = spot[i]; }
+        }
+        if (best < -1e8) return false;
+        at.z = -f.height(f.flown.at(at, &lo, &hi) ? rng_.in(lo, hi) : s.height + rng_.in(-6, 6), kRadiusM);
+        raise(s, at, way(s.b, at) + rng_.in(-25, 25) * kDeg);
+        return true;
+    }
     const double ahead = way_of(s);
     double best = -1e9;
     Vec3 at;
@@ -147,7 +213,7 @@ bool PopupGates::put(const Step& s, const Field& f) {
         for (int i = 0; i < 40; i++) {
             const double off = rng_.in(-1, 1) * (round ? kPi : 70 * kDeg), d = rng_.in(kNearM, kFarM);
             Vec3 c = s.b + along(ahead + off) * d;
-            if (!f.inside(c, kRadiusM) || f.out(c) < 15) continue;
+            if (!f.inside(c, kRadiusM) || f.out(c) < kHomeM) continue;
             double lo = 0, hi = 0, l2, h2;
             const bool flown = f.flown.at(c, &lo, &hi);
             c.z = -f.height(flown ? rng_.in(lo, hi) : s.height + rng_.in(-6, 6), kRadiusM);
@@ -158,17 +224,12 @@ bool PopupGates::put(const Step& s, const Field& f) {
             facing = ahead + off + rng_.in(-25, 25) * kDeg;
         }
     if (best < -1e8) return false;
-    gate_ = standing(at, facing, kRadiusM);
-    dist_ = norm(at - s.b);
-    since_ = s.t;
-    // Time to turn and fly there at 7 m/s; shorter as the streak grows.
-    until_ = s.t + std::min(16.0, std::max(8.0, dist_ / 7 + 4)) * std::max(0.6, 1 - 0.04 * streak_);
-    up_ = true;
+    raise(s, at, facing);
     return true;
 }
 
 void PopupGates::fly(const Step& s, const Field& f) {
-    far_ = !f.inside(s.b);
+    far_ = f.far(s.b);
     if (up_) {
         double at = 0;
         dist_ = norm(gate_.c - s.b);
@@ -192,7 +253,7 @@ void PopupGates::fly(const Step& s, const Field& f) {
             next_t_ = s.t + 1;
         }
     }
-    if (!up_ && !far_ && s.t >= next_t_ && !put(s, f)) next_t_ = s.t + 0.5;
+    if (!up_ && !far_ && s.t >= next_t_ && !put(s, f)) next_t_ = s.t + (no_room_ ? kLookS : 0.5);
 }
 
 void PopupGates::draw(double t, const Pen& pen, const SceneState& st) const {
@@ -222,10 +283,7 @@ void PopupGates::say(double t, GameText* o) const {
         return;
     }
     std::snprintf(o->title, sizeof(o->title), "SCORE %d", score_);
-    if (far_ && !up_) {
-        std::snprintf(o->sub, sizeof(o->sub), "TOO FAR OUT: FLY BACK");
-        o->warn = true;
-    } else {
+    if (up_ || !say_place(far_, o)) {
         std::snprintf(o->sub, sizeof(o->sub), "%d IN A ROW   GATE %.0f M", streak_, up_ ? dist_ : 0);
     }
     if (up_) o->bar = (float)std::min(1.0, std::max(0.0, left(t) / (until_ - since_)));
@@ -237,33 +295,65 @@ namespace {
 // Whether a turn of radius r to one side (1: right) from p, heading h, stays in the field.
 bool turn_fits(const Vec3& p, double h, int side, const Field& f, double r) {
     const Vec3 c{ p.x - std::sin(h) * r * side, p.y + std::cos(h) * r * side, 0 };
+    if (f.bounded()) return f.play.at_least(c, r + SkyRunner::kEdgeM - 1e-4);
     return f.out(c) + r <= f.radius - 5;
 }
 }  // namespace
 
 // As it bends, m farther - but only as long as there is still room to turn round: else the
-// turn that has the room is taken now. So the line never reaches the edge.
-void SkyRunner::on(const Field& f, double m) {
-    const double r = turn_radius(f.radius);
+// turn that has the room is taken now. So the line never reaches the edge - of a play area of
+// any shape either: a turn that fits goes on fitting all the way round.
+void SkyRunner::on(const Field& f, double r, Way* end, double* bend, double m) {
     for (double s = 0; s < m; s += 1) {
-        auto go = [&](double bend) {
-            const double h = end_.heading + bend;
-            Way w{ end_.p + along(end_.heading + bend / 2), h };
-            return w;
+        auto go = [&](double b) {
+            // (in an area the way along the turn's chord, so as to stay on its circle to a hair)
+            const double l = f.bounded() && b != 0 ? 2 * std::sin(b / 2) / b : 1;
+            return Way{ end->p + along(end->heading + b / 2) * l, end->heading + b };
         };
-        Way w = go(bend_);
+        Way w = go(*bend);
         if (!turn_fits(w.p, w.heading, 1, f, r) && !turn_fits(w.p, w.heading, -1, f, r)) {
-            const bool right = turn_fits(end_.p, end_.heading, 1, f, r), left = turn_fits(end_.p, end_.heading, -1, f, r);
-            if (right || left) bend_ = (right ? 1 : -1) / r;
-            else bend_ = std::max(-1 / r, std::min(1 / r, wrap(way(end_.p, f.home) - end_.heading)));   // no room yet: home first
-            w = go(bend_);
+            const bool right = turn_fits(end->p, end->heading, 1, f, r), left = turn_fits(end->p, end->heading, -1, f, r);
+            if (right || left) *bend = (right && !(left && *bend < 0 && f.bounded()) ? 1 : -1) / r;
+            else *bend = std::max(-1 / r, std::min(1 / r, wrap(way(end->p, f.home) - end->heading)));   // no room yet: home first
+            w = go(*bend);
         }
-        end_ = w;
+        *end = w;
     }
 }
 
-void SkyRunner::grow(const Field& f) {
-    const double gap = std::min(40.0, std::max(18.0, speed_ * 1.6)), r = turn_radius(f.radius);
+double SkyRunner::turn_radius(const Field& f) {
+    return f.bounded() ? std::min(35.0, std::max(kTightM, (f.play.widest() - kEdgeM) * 0.4)) : turn_radius(f.radius);
+}
+
+// In a play area the line is tried a few ways, and the best one taken: not over the pilot, not
+// through a ring that is up already, and rather away from those.
+bool SkyRunner::grow_inside(const Field& f, double gap) {
+    const double r = turn_radius(f);
+    gap = std::min(gap, std::max(12.0, 1.7 * r));
+    double best = -1e9, bend = 0, lo, hi;
+    Way to;
+    for (int i = 0; i < 8; i++) {
+        Way w = end_;
+        double b = bend_ + (rng_.in(-1, 1) / r - bend_) * 0.6;
+        on(f, r, &w, &b, gap);
+        double apart = 1e9;
+        for (int k = 0; k < n_; k++) apart = std::min(apart, std::hypot(w.p.x - ring_[k].c.x, w.p.y - ring_[k].c.y));
+        if (apart < 2.5 * kRadiusM || f.out(w.p) < kHomeM) continue;
+        const double q = (f.flown.at(w.p, &lo, &hi) ? 1 : 0) + std::min(apart, 25.0) / 10 + rng_.unit();
+        if (q > best) { best = q; to = w; bend = b; }
+    }
+    if (best < -1e8) return false;
+    const double z = end_.p.z;
+    end_ = to;
+    end_.p.z = z;
+    bend_ = bend;
+    add_ring(f, gap);
+    return true;
+}
+
+bool SkyRunner::grow(const Field& f) {
+    const double gap = std::min(40.0, std::max(18.0, speed_ * 1.6)), r = turn_radius(f);
+    if (f.bounded()) return grow_inside(f, gap);
     // The way on, of a few, that most leads where it has been flown.
     double best = -1e9, bend = 0, lo, hi;
     for (int i = 0; i < 5; i++) {
@@ -272,17 +362,53 @@ void SkyRunner::grow(const Field& f) {
         if (q > best) { best = q; bend = b; }
     }
     bend_ += (bend - bend_) * 0.6;
+    on(f, r, &end_, &bend_, gap);
+    for (int i = 0; i < 40 && f.out(end_.p) < kHomeM; i++) on(f, r, &end_, &bend_, 1);   // not over the pilot
+    add_ring(f, gap);
+    return true;
+}
+
+// A ring where the line is up to, its height not far from the one before.
+void SkyRunner::add_ring(const Field& f, double gap) {
     const double h0 = -end_.p.z;
-    on(f, gap);
-    for (int i = 0; i < 40 && f.out(end_.p) < 12; i++) on(f, 1);   // not over the pilot
-    double h = h0 + rng_.in(-4, 4);
+    double lo, hi, h = h0 + rng_.in(-4, 4);
     if (f.flown.at(end_.p, &lo, &hi)) h = rng_.in(lo, hi);
     h = std::min(h0 + 0.12 * gap, std::max(h0 - 0.12 * gap, h));
     end_.p.z = -f.height(h, kRadiusM);
     ring_[n_++] = standing(end_.p, end_.heading, kRadiusM);
 }
 
-void SkyRunner::lay(const Step& s, const Field& f) {
+// The string's first ring somewhere in the play area it can be flown on from, whatever way the
+// quad comes to it.
+bool SkyRunner::lay_inside(const Step& s, const Field& f) {
+    const double r = turn_radius(f);
+    Vec3 spot[48];
+    n_ = 0;
+    const int n = f.play.widest() >= kTightM + kEdgeM ? f.play.spots(rng_, kEdgeM, f.home, kHomeM, spot, 48) : 0;
+    for (int tries = 0; n && tries < 6; tries++) {
+        double best = -1e9;
+        for (int i = 0; i < n; i++) {
+            const double h = way(s.b, spot[i]) + rng_.in(-1, 1) * (tries < 3 ? 40 * kDeg : kPi);
+            if (!turn_fits(spot[i], h, 1, f, r) && !turn_fits(spot[i], h, -1, f, r)) continue;
+            const double q = worth(s, f, spot[i], kFirstM - 10, kFirstM + 10, ring_[0].c);
+            if (q > best) { best = q; end_ = { spot[i], h }; }
+        }
+        if (best < -1e8) continue;
+        bend_ = 0;
+        n_ = 0;
+        end_.p.z = -f.height(s.height, kRadiusM);
+        ring_[n_++] = standing(end_.p, end_.heading, kRadiusM);
+        while (n_ < kRings && grow(f)) {}
+        if (n_ >= kLeastRings) break;
+        n_ = 0;
+    }
+    no_room_ = !n_;
+    due_ = s.t + 15;
+    return !no_room_;
+}
+
+bool SkyRunner::lay(const Step& s, const Field& f) {
+    if (f.bounded()) return lay_inside(s, f);
     const double r = turn_radius(f.radius);
     end_ = { s.b, way_of(s) };
     end_.p.z = -f.height(s.height, kRadiusM);
@@ -290,15 +416,16 @@ void SkyRunner::lay(const Step& s, const Field& f) {
     if (!turn_fits(end_.p, end_.heading, 1, f, r) && !turn_fits(end_.p, end_.heading, -1, f, r)) end_.heading = way(s.b, f.home);
     bend_ = 0;
     n_ = 0;
-    on(f, std::max(0.0, kFirstM - std::min(40.0, std::max(18.0, speed_ * 1.6))));
+    on(f, r, &end_, &bend_, std::max(0.0, kFirstM - std::min(40.0, std::max(18.0, speed_ * 1.6))));
     while (n_ < kRings) grow(f);
     due_ = s.t + 15;
+    return true;
 }
 
 void SkyRunner::drop(int n, const Field& f) {
     for (int i = n; i < n_; i++) ring_[i - n] = ring_[i];
     n_ -= n;
-    while (n_ < kRings) grow(f);
+    while (n_ < kRings && grow(f)) {}
 }
 
 bool SkyRunner::missed(double t, int n) {
@@ -328,16 +455,16 @@ void SkyRunner::end(double) {
 }
 
 void SkyRunner::fly(const Step& s, const Field& f) {
-    far_ = !f.inside(s.b);
+    far_ = f.far(s.b);
     speed_ += (std::hypot(s.v.x, s.v.y) - speed_) * std::min(1.0, (s.t - s.t0) / 3);
     if (state_ == kOver && s.t - over_t_ > kAgainS) begin(s.t);
-    if (state_ == kReady && !far_) {
-        lay(s, f);
-        state_ = kRun;
+    if (state_ == kReady && !far_ && s.t >= look_t_) {
+        if (lay(s, f)) state_ = kRun;
+        else look_t_ = s.t + kLookS;
     }
     if (state_ != kRun) return;
     // Through the first, or the one after it: then the first was missed.
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < std::min(2, n_); i++) {
         const Vec3 n = normal(ring_[i]);
         double at = 0;
         if (dot(s.b - s.a, n) <= 0 || !through(ring_[i].c, n, kRadiusM + kMarginM, s.a, s.b, &at)) continue;
@@ -345,8 +472,9 @@ void SkyRunner::fly(const Step& s, const Field& f) {
         passed_++;
         best_ = std::max(best_, passed_);
         if (i && missed(s.t, i)) return;
-        due_ = s.t + std::min(15.0, std::max(8.0, norm(ring_[i + 1].c - s.b) / 4));
+        due_ = s.t + (i + 1 < n_ ? std::min(15.0, std::max(8.0, norm(ring_[i + 1].c - s.b) / 4)) : 12);
         drop(i + 1, f);
+        if (!n_) state_ = kReady;   // (no room for another from here: the string anew)
         return;
     }
     // Past it, by its side; or it was not flown to at all, and then the string starts anew.
@@ -356,10 +484,10 @@ void SkyRunner::fly(const Step& s, const Field& f) {
         if (missed(s.t, 1)) return;
         due_ = s.t + 12;
         drop(1, f);
+        if (!n_) state_ = kReady;
     } else if (s.t > due_) {
         if (missed(s.t, 1)) return;
-        if (far_) state_ = kReady, n_ = 0;
-        else lay(s, f);
+        if (far_ || !lay(s, f)) state_ = kReady, n_ = 0;
     }
 }
 
@@ -395,10 +523,7 @@ void SkyRunner::say(double t, GameText* o) const {
         std::snprintf(o->sub, sizeof(o->sub), "BEST %d", best_);
     } else if (state_ == kOver) {
         std::snprintf(o->sub, sizeof(o->sub), "RUN OVER   BEST %d   NEXT IN %.0f", best_, std::max(0.0, std::ceil(over_t_ + kAgainS - t)));
-    } else if (far_) {
-        std::snprintf(o->sub, sizeof(o->sub), "TOO FAR OUT: FLY BACK");
-        o->warn = true;
-    } else {
+    } else if (!say_place(far_, o)) {
         std::snprintf(o->sub, sizeof(o->sub), "MISSED %d OF %d   BEST %d", misses_, kMisses, best_);
     }
 }
@@ -414,16 +539,80 @@ void CoinRun::begin(double t) {
 
 void CoinRun::restart(double t) {
     if (n_ == kCoins && t >= again_t_ && t - again_t_ < kNewS) {
-        n_ = 0;
-        best_ = last_ = 0;
-        setting_t_ = -1;
+        renew();
         flash(t, true, "NEW COINS");
-        again_t_ = -1e9;
     } else if (n_ == kCoins) {
-        flash(t, false, "DOWN AGAIN: NEW COINS");
+        flash(t, false, "ONCE MORE: NEW COINS");
         again_t_ = t;
     }
     begin(t);
+}
+
+void CoinRun::renew() {
+    n_ = 0;
+    best_ = last_ = 0;
+    setting_t_ = -1;
+    again_t_ = look_t_ = -1e9;
+    no_room_ = fresh_ = false;
+}
+
+// In a play area they are out again at once. Without one it takes a flight round the field, so it
+// is asked for twice, as with Down.
+void CoinRun::again(double t) {
+    if (!bounded_) return restart(t);
+    renew();
+    begin(t);
+    flash(t, true, "NEW COINS");
+}
+
+// The coins there are stay if they are all in the area, else they are spread over it anew.
+void CoinRun::moved(double t, const Field& f) {
+    bounded_ = f.bounded();
+    bool in = bounded_ ? n_ == kCoins : n_ == 0 || n_ == kCoins;
+    for (int i = 0; i < n_ && in && bounded_; i++) in = f.inside(coin_[i], kEdgeM - 0.3);   // (they are kept to 0.1 m)
+    if (!in) {
+        renew();
+        begin(t);
+    }
+}
+
+bool CoinRun::spread(const Step& s, const Field& f) {
+    Vec3 spot[400];
+    const int n = f.play.spots(rng_, kEdgeM + Area::kFenceM, f.home, kHomeM, spot, 400);
+    n_ = 0;
+    no_room_ = true;
+    if (!n) return false;
+    for (int i = 0; i < n; i++) {
+        double lo, hi;
+        const bool flown = f.flown.at(spot[i], &lo, &hi);
+        spot[i].z = -f.height(flown ? rng_.in(lo, hi + 4) : rng_.in(kLowM, kHighM), kEdgeM);
+    }
+    // Each, of a few, the one farthest from those that are out: all over the area, and yet no pattern.
+    for (int k = 0; k < kCoins; k++) {
+        double best = -1, up = 0;
+        Vec3 at;
+        const int tries = k ? 40 : 1;
+        for (int i = 0; i < tries; i++) {
+            const Vec3& c = spot[rng_.next() % n];
+            double flat = 1e9, near = 1e9;
+            for (int j = 0; j < k; j++) {
+                flat = std::min(flat, std::hypot(coin_[j].x - c.x, coin_[j].y - c.y));
+                near = std::min(near, norm(coin_[j] - c));
+            }
+            // (side by side rather than one over the other, as long as there is room for it)
+            const double q = near < kLeastApartM ? near * 0.1 : flat;
+            if (q > best) { best = q; at = c; up = near; }
+        }
+        if (k && up < kLeastApartM) return false;
+        coin_[k] = at;
+    }
+    n_ = kCoins;
+    no_room_ = false;
+    fresh_ = true;
+    begin(s.t);
+    ready_t_ = s.t + kReadyS;
+    flash(s.t, true, "%d COINS OUT: GO", kCoins);
+    return true;
 }
 
 void CoinRun::end(double t) {
@@ -447,6 +636,12 @@ int CoinRun::left() const {
 
 void CoinRun::fly(const Step& s, const Field& f) {
     eye_ = s.b;
+    if (n_ < kCoins && f.bounded()) {   // all of them, over the play area
+        if (s.t < look_t_) return;
+        for (int i = 0; i < 3 && n_ < kCoins; i++) spread(s, f);
+        look_t_ = s.t + kLookS;
+        return;
+    }
     if (n_ < kCoins) {   // one more here, if it is clear of the others
         if (setting_t_ < 0) setting_t_ = s.t;
         const double apart = s.t - setting_t_ > kCloserS ? kCloserM : kApartM;
@@ -469,6 +664,7 @@ void CoinRun::fly(const Step& s, const Field& f) {
         taken_ |= 1u << i;
         pass_t_ = s.t;
         if (!run_) { run_ = true; t0_ = s.t; }
+        if (fresh_) { fresh_ = false; changed_ = true; }   // flown: they are the ones to keep now
     }
     if (!run_ || left()) return;
     run_ = false;
@@ -532,6 +728,11 @@ int CoinRun::targets(Vec3* out, int max) const {
 }
 
 void CoinRun::say(double t, GameText* o) const {
+    if (n_ < kCoins && bounded_) {
+        std::snprintf(o->title, sizeof(o->title), "COIN RUN");
+        if (!say_place(false, o)) std::snprintf(o->sub, sizeof(o->sub), "TAKE OFF: %d COINS IN THE PLAY AREA", kCoins);
+        return;
+    }
     if (n_ < kCoins) {
         std::snprintf(o->title, sizeof(o->title), "COINS OUT %d OF %d", n_, kCoins);
         std::snprintf(o->sub, sizeof(o->sub), "FLY ROUND THE FIELD: THEY ARE LEFT WHERE YOU FLY");
@@ -573,7 +774,17 @@ bool DiveTower::put(const Step& s, const Field& f) {
     const double ahead = way_of(s);
     double best = -1e9, lo, hi;
     Vec3 at;
-    for (int i = 0; i < 60; i++) {
+    if (f.bounded()) {
+        Vec3 spot[60];
+        const int n = f.play.spots(rng_, kFootM + Area::kFenceM, f.home, kHomeM, spot, 60);
+        no_room_ = !n;
+        narrow_ = f.play.widest() < kFootM + Area::kFenceM;
+        for (int i = 0; i < n; i++) {
+            const double q = worth(s, f, spot[i], 40, 60, last_at_);
+            if (q > best) { best = q; at = spot[i]; }
+        }
+    }
+    for (int i = 0; i < 60 && !f.bounded(); i++) {
         const double off = rng_.in(-1, 1) * (i < 30 ? 60 * kDeg : kPi);
         const Vec3 c = s.b + along(ahead + off) * rng_.in(40, 60);
         if (!f.inside(c, 10) || f.out(c) < kHomeM) continue;
@@ -583,6 +794,7 @@ bool DiveTower::put(const Step& s, const Field& f) {
     if (best < -1e8) return false;
     const double h[kRings] = { kTopM * k, kMidM * k, kLowM * k };
     for (int i = 0; i < kRings; i++) ring_[i] = { { at.x, at.y, -h[i] }, { 1, 0, 0 }, { 0, 1, 0 }, kRadiusM };
+    last_at_ = at;
     next_ = 0;
     pulling_ = false;
     up_ = true;
@@ -590,9 +802,9 @@ bool DiveTower::put(const Step& s, const Field& f) {
 }
 
 void DiveTower::fly(const Step& s, const Field& f) {
-    far_ = !f.inside(s.b);
+    far_ = f.far(s.b);
     if (!up_) {
-        if (!far_) put(s, f);
+        if (!far_ && s.t >= look_t_ && !put(s, f) && f.bounded()) look_t_ = s.t + kLookS;
         return;
     }
     const double sink = s.v.z;   // m/s, down
@@ -641,7 +853,7 @@ void DiveTower::draw(double t, const Pen& pen, const SceneState& st) const {
     if (up_) {
         const Vec3 foot{ ring_[0].c.x, ring_[0].c.y, -kFloorM };
         // The floor: amber rings lying at its height. The way down: a thin line.
-        const Hoop floor{ foot, { 1, 0, 0 }, { 0, 1, 0 }, 6 };
+        const Hoop floor{ foot, { 1, 0, 0 }, { 0, 1, 0 }, kFootM };
         const bool now = t - pull_t_ < 0.5;
         for (int i = 1; i <= 3; i++) {
             if (st.day) pen.ring(floor, i / 3.0, 32, 0.2, 2.5f, 14, st.pal.ground, 0.4f, Pen::kOver);
@@ -691,7 +903,10 @@ void DiveTower::say(double t, GameText* o) const {
         std::snprintf(o->title, sizeof(o->title), "DIVE TOWER");
     }
     if (far_) {
-        std::snprintf(o->sub, sizeof(o->sub), "TOO FAR OUT: FLY BACK");
+        say_flown_out(o);
+    } else if (!up_ && no_room_) {
+        if (narrow_) std::snprintf(o->sub, sizeof(o->sub), "THE PLAY AREA IS TOO NARROW: %.0f M NEEDED", 2 * (kFootM + Area::kFenceM));
+        else std::snprintf(o->sub, sizeof(o->sub), "NO ROOM IN THE PLAY AREA %.0f M FROM THE TAKE-OFF", kHomeM);
         o->warn = true;
     } else if (!up_) {
         std::snprintf(o->sub, sizeof(o->sub), "LOOKING FOR ROOM");

@@ -317,8 +317,11 @@ int main() {
             const auto rows = m.rows(monotonic_us());
             bool all = true;
             for (const char* id : {"ar_gates", "ar_courses", "ar_popup", "ar_runner", "ar_coins", "ar_tower", "ar_ghost", "ar_rabbit",
-                                   "ar_signal", "ar_home", "ar_map", "ar_ceiling"}) all = all && find(rows, id);
+                                   "ar_signal", "ar_home", "ar_map", "ar_ceiling", "ar_area"}) all = all && find(rows, id);
             check(all, "Every AR row on the HUD tab");
+            check(!find(rows, "ar_area_delete"), "Delete Play Area only where there is one");
+            m.menu.hud.ar_area = true;
+            check(find(m.rows(monotonic_us()), "ar_area_delete"), "Delete Play Area with it");
             check(!find(rows, "ar_ceiling_m"), "Ceiling Height only with the ceiling on");
             m.menu.hud.ar_ceiling = true;
             check(find(m.rows(monotonic_us()), "ar_ceiling_m"), "Ceiling Height with it");

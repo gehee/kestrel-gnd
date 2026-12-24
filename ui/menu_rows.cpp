@@ -157,11 +157,19 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
             "Rings without end along a gentle curve that stays near you. Three missed end the run. "
             "It cannot see trees, wires or people: look before you follow it.\nTurns the other AR games off."));
         rows.push_back(external("ar_coins", "Coin Run",
-            "20 coins against the clock, in any order. The first time at a place, fly round: they are left where you "
-            "fly, and kept with your best time. Down starts again, twice sets new ones.\nTurns the other AR games off."));
+            "20 coins against the clock, in any order. In a Play Area they are spread over it; without one, fly round: "
+            "they are left where you fly. Kept with your best time. Down starts again, twice sets new ones.\nTurns the other AR games off."));
         rows.push_back(external("ar_tower", "Dive Tower",
             "Three rings one over the other, to dive through from 20 m, and a floor at 3 m to pull out above. "
             "It cannot see trees, wires or people: look before you dive.\nTurns the other AR games off."));
+        rows.push_back(external("ar_area", "Play Area",
+            "Keeps what the games put up inside a field you have flown round. Enter, then fly: each press of Betaflight's "
+            "USER1 puts a corner where you are, held 2 s it is done. Down takes a corner back. Kept for this field.\n"
+            "In a game, USER1 puts the targets up anew."));
+        if (caps.ar_area)
+            rows.push_back(external("ar_area_delete", "Delete Play Area",
+                "The games then put things up round the take-off again, as they do without an area. While one is being "
+                "made: back to how it was before."));
         heading("AR: WITH ANY OF THEM");
         rows.push_back(external("ar_ghost", "Ghost Quad",
             "Your best lap of the course, flown beside you as a small quad, with how far ahead or behind you are. "

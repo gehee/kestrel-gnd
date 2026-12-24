@@ -26,13 +26,15 @@ inline constexpr Setting<bool> ar_home{"ar_home", false};
 inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
 inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
 // HUD > Pop-up Gates, Sky Runner, Coin Run, Dive Tower (ar/games): one of them or AR Gates at a
-// time. ar_area_m: how far from the take-off they put anything. ar_coins_dir: the coins and the
+// time. ar_area_m: how far from the take-off they put anything, where no play area has been flown
+// round (HUD > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
 // best times kept, a file for each place (where the pilot stood is in it).
 inline constexpr Setting<bool> ar_popup{"ar_popup", false};
 inline constexpr Setting<bool> ar_runner{"ar_runner", false};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
+inline constexpr Setting<std::string> ar_areas_dir{"ar_areas_dir", "/etc/kestrel/ar_areas"};
 inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};
 // HUD > Ceiling (ar/ceiling), and its height, m above the take-off: 0 the country's
 // (region/height_limits.cpp).

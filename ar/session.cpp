@@ -24,6 +24,11 @@ double gps_noise(int sats, double pdop) {
     if (pdop > 0) return pdop / 3.5;   // (under 1: as 1, PoseFilter::set_gps_noise)
     return 1.0 + 0.25 * std::max(0, 8 - sats);
 }
+void record_area(FILE* f, double t, const Area& a) {
+    std::fprintf(f, "KA %.4f", t);
+    for (int i = 0; i < a.n; i++) std::fprintf(f, " %.2f %.2f %.1f", a.c[i].x, a.c[i].y, -a.c[i].z);
+    std::fprintf(f, "\n");
+}
 }  // namespace
 
 void Session::configure(const SessionConfig& c) {
@@ -223,6 +228,7 @@ void Session::record(FILE* f) {
     if (stand_in_) std::fprintf(rec_, "T 0 1\n");
     if (need_ != Need::kNone) std::fprintf(rec_, "W 0 %d\n", (int)need_);
     if (!gates_.empty()) set_gates(gates_, 0);
+    if (area_.ok()) record_area(rec_, 0, area_);
     const std::vector<Marker> had = markers_;
     markers_.clear();
     for (const Marker& m : had) add_marker(m);
@@ -298,7 +304,7 @@ bool Session::clock(double t) {
         race_.restart();
         scene_.pass_t.assign(gates_.size(), -1e9);
         scene_.pass_p.assign(gates_.size(), Vec3{});
-        flash_until_ = notice_until_ = -1;
+        flash_until_ = notice_until_ = area_until_ = -1;
         landed_t_ = -1;
         if (games_.game()) games_.game()->other_clock();
         last_t_ = t;
@@ -572,6 +578,10 @@ void Session::set_extras(const Extras& x) {
     if (games_.set(x.game, (uint32_t)(std::fabs(last_t_) * 1000) + 1)) {
         field_.reset(x.game == GameId::kNone ? nullptr : new Field);
         coins_asked_ = coins_here_ = false;
+        if (field_) {
+            field_->play.set(area_);
+            games_.game()->moved(last_t_, *field_);
+        }
     }
     if (field_) {
         field_->radius = std::min(400.0, std::max(60.0, x.area_m));
@@ -605,6 +615,7 @@ void Session::give_coins(const CoinRun::Kept* k) {
     Vec3 at[CoinRun::kCoins];
     for (int i = 0; i < CoinRun::kCoins; i++) at[i] = from + k->coins[i];
     c->give(at, CoinRun::kCoins, k->best_s);
+    c->moved(last_t_, *field_);   // (set before there was this area: not all of them may be in it)
 }
 
 bool Session::take_coins(CoinRun::Kept* k) {
@@ -617,13 +628,166 @@ bool Session::take_coins(CoinRun::Kept* k) {
     return true;
 }
 
+bool Session::want_area(double* lat, double* lon) {
+    if (!geo_.has_origin() || last_t_ < 0 || maker_.on() || area_changed_) return false;
+    Vec3 at;
+    if (armed_ == 1) {
+        if (!home_.known()) return false;
+        at = home_.at();
+    } else {
+        const Pose p = pose(last_t_);
+        if (!p.pos) return false;
+        at = { p.p.x, p.p.y, 0 };
+    }
+    if (area_asked_ && norm(at - area_at_) < 50) return false;
+    area_asked_ = true;
+    area_here_ = false;
+    area_at_ = at;
+    geo_.to_latlon(at, lat, lon);
+    return true;
+}
+
+void Session::give_area(const AreaFiles::Kept* k) {
+    area_here_ = true;
+    if (!geo_.has_origin() || maker_.on() || area_changed_) return;   // (a new one by now)
+    if (!k || !k->a.ok()) {
+        // (one that could not be written is still the one of here)
+        if (!area_.ok() || area_.room(area_at_) >= -AreaFiles::kNearM) return;
+        area_kept_ = AreaFiles::Kept();
+        set_area(Area(), last_t_);
+        return;
+    }
+    if (area_kept_.a.n == k->a.n && area_kept_.lat == k->lat && area_kept_.lon == k->lon) return;   // it is out already
+    area_kept_ = *k;
+    const Vec3 from = geo_.to_ned(k->lat, k->lon, 0);
+    Area a = k->a;
+    for (int i = 0; i < a.n; i++) a.c[i] = from + a.c[i];
+    set_area(a, last_t_);
+}
+
+bool Session::take_area(AreaFiles::Kept* now, AreaFiles::Kept* was) {
+    if (!area_changed_ || !geo_.has_origin()) return false;
+    area_changed_ = false;
+    area_here_ = true;
+    *was = area_kept_;
+    *now = AreaFiles::Kept();
+    if (area_.ok()) {
+        const Vec3 from{ area_.c[0].x, area_.c[0].y, 0 };
+        geo_.to_latlon(from, &now->lat, &now->lon);
+        now->a = area_;
+        for (int i = 0; i < area_.n; i++) now->a.c[i] = area_.c[i] - from;
+    }
+    area_kept_ = *now;
+    return true;
+}
+
+// The area from now on: whatever game is out starts over in it.
+void Session::set_area(const Area& a, double t) {
+    area_ = a;
+    if (field_) {
+        field_->play.set(a);
+        games_.game()->moved(t, *field_);
+    }
+    if (rec_ && !playing_) record_area(rec_, t, a);
+}
+
+// Where the quad is, for a corner: only with a place to be trusted, and in the air.
+bool Session::quad_at(double t, Vec3* p, std::string* why) const {
+    const Pose q = pose(t);
+    if (armed_ != 1) *why = "take off first";
+    else if (need_ != Need::kNone || !q.pos) *why = "no GPS fix";
+    else if (learning()) *why = "learning this quad";
+    else { *p = q.p; return true; }
+    return false;
+}
+
+bool Session::run_area(double t, const std::string& what, std::string* reply) {
+    if (what == "new") {
+        if (recording_) { *reply = "finish or cancel the course first"; return false; }
+        maker_.start();
+        race_.restart();
+        if (Game* g = games_.game()) g->landed(t);   // (its run is over; it goes on in the new area)
+        *reply = "play area: fly to its first corner";
+        return true;
+    }
+    if (what == "delete") {
+        maker_.cancel();
+        if (!area_.ok()) { *reply = "no play area here"; return false; }
+        set_area(Area(), t);
+        area_changed_ = true;
+        area_until_ = -1;
+        *reply = "play area deleted";
+        return true;
+    }
+    if (!maker_.on()) { *reply = "no play area being made"; return false; }
+    if (what == "down") {
+        down_t_ = t;
+        down_why_.clear();
+        down_ok_ = quad_at(t, &down_p_, &down_why_);
+        return true;
+    }
+    if (what == "corner") {
+        Vec3 p = down_p_;
+        std::string why = down_why_;
+        // (without a press before it - a key's - where the quad is now)
+        const bool ok = t >= down_t_ && t - down_t_ < 3 ? down_ok_ : quad_at(t, &p, &why);
+        down_t_ = -1e9;
+        if (!ok) { *reply = "not placed: " + why; return false; }
+        const Vec3 h = home_.at();
+        return maker_.put(p, home_.known() ? &h : nullptr, reply);
+    }
+    if (what == "undo") return maker_.undo(reply);
+    if (what == "cancel") {
+        maker_.cancel();
+        *reply = area_.ok() ? "cancelled: the play area before stays" : "play area cancelled";
+        return true;
+    }
+    if (what == "done") {
+        Area a;
+        if (!maker_.finish(&a, reply)) return false;
+        set_area(a, t);
+        area_changed_ = true;
+        area_until_ = t + kAreaShownS;
+        return true;
+    }
+    *reply = "unknown: area " + what;
+    return false;
+}
+
+std::string Session::user1(const std::string& what) const {
+    if (maker_.on()) return what == "down" ? "area down" : what == "press" ? "area corner" : "area done";
+    if (games_.game()) return what == "press" ? "again" : "";
+    if (gates_on_) return what == "press" ? "drop" : what == "hold" ? "finish" : "";
+    return "";
+}
+
+void Session::area_text(GameText* o) const {
+    *o = GameText();
+    o->show = true;
+    const int n = maker_.area().n;
+    const char* hold = button_ ? "HELD 2 S: DONE" : "MENU: FINISH";
+    const char* press = button_ ? "USER 1: A CORNER HERE" : "KEY UP: A CORNER HERE";
+    if (n) std::snprintf(o->title, sizeof(o->title), "PLAY AREA: %d %s", n, n == 1 ? "CORNER" : "CORNERS");
+    else std::snprintf(o->title, sizeof(o->title), "NEW PLAY AREA");
+    if (maker_.crossed()) {
+        std::snprintf(o->sub, sizeof(o->sub), "%s   CLOSED NOW, ITS EDGES WOULD CROSS", press);
+        o->warn = true;
+    } else if (armed_ != 1 && n < 3) {
+        std::snprintf(o->sub, sizeof(o->sub), "TAKE OFF AND FLY ROUND THE FIELD   %s", press);
+    } else if (n < 3) {
+        std::snprintf(o->sub, sizeof(o->sub), "%s   %d MORE AT LEAST", press, 3 - n);
+    } else {
+        std::snprintf(o->sub, sizeof(o->sub), "%s   %s", press, hold);
+    }
+}
+
 // The game, a step on: with all of the pose, in the air, and the take-off known.
 void Session::play_game(double t, const Pose& p) {
     Game* g = games_.game();
-    if (!g || armed_ != 1 || !p.pos || !p.att || !p.north) return;
+    if (!g || armed_ != 1 || maker_.on() || !p.pos || !p.att || !p.north) return;
     Field& f = *field_;
     f.known = home_.known();
-    if (!f.known || (games_.coins() && x_.coin_files && !coins_here_)) return;
+    if (!f.known || (x_.area_files && !area_here_) || (games_.coins() && x_.coin_files && !coins_here_)) return;
     f.home = home_.at();
     f.flown.add(p.p);
     g->step(t, p, f);
@@ -632,7 +796,9 @@ void Session::play_game(double t, const Pose& p) {
 void Session::draw_map(Scene* out, bool lost) {
     Vec3 at[32];
     int n = 0, next = -1;
-    if (const Game* g = games_.game()) {
+    if (maker_.on()) {
+        // (the area alone)
+    } else if (const Game* g = games_.game()) {
         n = g->targets(at, 32);
         next = n ? 0 : -1;
     } else if (gates_on_ && !gates_.empty()) {
@@ -643,7 +809,8 @@ void Session::draw_map(Scene* out, bool lost) {
     }
     const Pen pen(cfg_.lens, Pose(), scene_.add_alpha, &out->mesh);   // (flat: nothing of it is in the world)
     const Vec3 home = home_.at();
-    mini_.draw(pen, map_x_, map_y_, map_size_, home_.known() ? &home : nullptr, at, n, next, lost, scene_, &out->map);
+    mini_.draw(pen, map_x_, map_y_, map_size_, home_.known() ? &home : nullptr, at, n, next, lost, scene_, &out->map,
+               maker_.on() ? &maker_.area() : area_.ok() ? &area_ : nullptr, maker_.on());
 }
 
 bool Session::lost_scene(Scene* out) {
@@ -655,14 +822,17 @@ bool Session::lost_scene(Scene* out) {
     return true;
 }
 
-bool Session::command(double t, const std::string& cmd, std::string* reply) {
+bool Session::command(double t, const std::string& asked, std::string* reply) {
     clock(t);
+    const std::string cmd = asked.compare(0, 6, "user1 ") == 0 ? user1(asked.substr(6)) : asked;
+    if (cmd.empty()) return false;   // the button, with nothing on that it is for
     if (rec_ && !playing_) std::fprintf(rec_, "C %.4f %s\n", t, cmd.c_str());
     const bool ok = run(t, cmd, reply);
+    if (cmd == "area down") return ok;   // (what the press is, is not known yet)
     // Said in the picture for a moment, as it is said to the menu.
     notice_ = *reply;
     notice_until_ = t + kNoticeS;
-    if (cmd == "race" && games_.game()) notice_.clear();   // (the game says it)
+    if ((cmd == "race" || cmd == "again") && games_.game()) notice_.clear();   // (the game says it)
     return ok;
 }
 
@@ -693,7 +863,16 @@ bool Session::run(double t, const std::string& cmd, std::string* reply) {
         *reply = info.name + " deleted";
         return true;
     }
+    if (w == "area") return run_area(t, arg, reply);
+    if (w == "again") {
+        Game* g = games_.game();
+        if (!g) { *reply = "no game"; return false; }
+        g->again(t);
+        *reply = std::string(game_name(games_.id())) + ": placed again";
+        return true;
+    }
     if (w == "record") {
+        if (maker_.on()) { *reply = "finish or cancel the play area first"; return false; }
         if (recording_) { *reply = "recording"; return true; }
         before_id_ = course_id_;
         recording_ = true;
@@ -869,10 +1048,12 @@ void Session::frame(double t, Scene* out) {
         notice_until_ = t + kFlashS;
     }
     was_learning_ = learning();
-    const bool race_on = gates_on_ || x_.ghost || x_.rabbit > 0;   // (the ghost needs its laps)
+    const bool making = maker_.on(), gates = gates_on_ && !making;   // (an area being made is all there is to do)
+    const bool race_on = !making && (gates_on_ || x_.ghost || x_.rabbit > 0);   // (the ghost needs its laps)
     // Only where all of it is known: a place alone could be anywhere the last one drifted to.
     if (p.pos && p.att && p.north && !recording_ && !learning() && race_on) race_.step(t, p.p, &events_);
-    if (x_.map && p.pos) mini_.add(p);
+    const bool map = x_.map || area_showing();
+    if (map && p.pos) mini_.add(p);
     play_game(t, p);
     for (const RaceEvent& e : events_) {
         if (e.gate >= 0 && e.gate < (int)scene_.pass_t.size()) {
@@ -906,33 +1087,36 @@ void Session::frame(double t, Scene* out) {
         // satellites when it was armed - and then it is the pose's.)
         if (home_dist_m_ > 0 && std::fabs(t - home_dist_t_) < 2) out->home.dist_m = home_dist_m_;
     }
-    if (gates_on_) {
+    if (gates) {
         SceneState st = scene_;
         st.ghost = ghost_on_ && !recording_ && !x_.ghost;
         st.line = scene_.line && !recording_;
         build_scene(cfg_.lens, p, gates_, race_, t, st, out);
     }
-    if (whole && !recording_) {
+    if (whole && making) draw_area(pen, maker_.area(), true, maker_.crossed(), scene_);
+    else if (whole && t < area_until_) draw_area(pen, area_, false, false, scene_);
+    if (whole && !recording_ && !making) {
         if (x_.rabbit > 0) build_mate(pen, race_, t, x_.rabbit, scene_.pal.after, scene_, out);
         if (x_.ghost) build_mate(pen, race_, t, 0, scene_.pal.text, scene_, out);
     }
-    if (const Game* g = games_.game()) {
+    if (making) area_text(&out->game);
+    else if (const Game* g = games_.game()) {
         if (whole) g->draw(t, pen, scene_);
         g->text(t, home_.known() || armed_ != 1, &out->game);
     }
     out->world = !out->mesh.v.empty();
-    if (x_.map && p.pos) draw_map(out, false);
+    if (map && p.pos) draw_map(out, false);
 
     out->race.no_heading = p.att && !p.north;
     out->race.need = need_text(need_, sats_);
     out->race.learning = learning() ? learning_percent() : -1;
-    if (t < flash_until_ && !games_.game()) {   // (a game has its own to say)
+    if (t < flash_until_ && !games_.game() && !making) {   // (a game has its own to say)
         out->race.flash = (flash_best_ ? "BEST LAP " : "LAP ") + format_time(flash_lap_);
         out->race.flash_best = flash_best_;
     } else if (t < notice_until_) {
         out->race.flash = notice_;
     }
-    if (!gates_on_) return;
+    if (!gates) return;
     out->race.course = course_name_;
     out->race.laps = flight_laps_;
     if (course_best_ > 0 && (out->race.best_s <= 0 || course_best_ < out->race.best_s)) out->race.best_s = course_best_;
@@ -1022,6 +1206,13 @@ bool Session::play(const char* line, double* frame_t) {
         set_compass(t, i != 0);
     } else if (line[0] == 'K' && line[1] == 'C' && std::sscanf(line + 2, "%lf", &t) == 1) {
         set_gates({}, t);
+    } else if (line[0] == 'K' && line[1] == 'A') {
+        Area g;
+        const char* h = line + 2;
+        int len = 0;
+        ok = std::sscanf(h, "%lf%n", &t, &len) >= 1;
+        for (h += len; ok && g.n < Area::kMax && std::sscanf(h, "%lf %lf %lf%n", &a, &b, &c, &len) >= 3; h += len) g.c[g.n++] = { a, b, -c };
+        if (ok) set_area(g, t);
     } else if (line[0] == 'K' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf", &a, &b, &c, &d, &e) == 5) {
         GateNed g;
         g.c = { a, b, -c };

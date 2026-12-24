@@ -18,6 +18,8 @@
 // cropped), so a scale and an offset put it on the screen.
 //
 // The pilot's own button, through Betaflight: a switch or button given the USER1 mode
+// (ar/user_button). While a play area is being made (ar/area) a press is a corner of it, held
+// it is done; with a game on, a press puts what the game has up anew. With the gates it
 // records a course. Pressed and let go, a gate where the aircraft is - the first starts a
 // new course (refused while one is raced); held 2 s, the course is finished: its gates
 // turned to face along it, saved, raced (ar::Session::command). Nothing on the flight controller acts on the mode unless
@@ -33,6 +35,7 @@
 #include "ar/fc_gyro.hpp"
 #include "ar/session.hpp"
 #include "ar/status.hpp"
+#include "ar/user_button.hpp"
 #include "base/ar_request.hpp"
 #include "base/time_util.h"
 #include "dvr/dvr_library.hpp"
@@ -75,9 +78,7 @@ struct ArState {
     float glow_alpha = 0.5f;         // ar_glow_alpha
     bool patches = false;            // ar_test_patches
     std::vector<float> buf;
-    // The pilot's USER1 button (Betaflight's mode), as last seen.
-    bool user_known = false, user1 = false, user1_held = false;
-    uint64_t user1_down_us = 0;
+    ar::UserButton user1;            // the pilot's button (Betaflight's USER1 mode)
     bool noticed = false;            // a course nearby was said, once a session
     // The eye (hud/ar_vision), and when a picture was last handed to it.
     ArVision vision;
@@ -106,6 +107,10 @@ struct ArState {
     struct LoadedCoins { std::atomic<bool> done{false}; bool found = false; ar::CoinRun::Kept coins; };
     std::shared_ptr<LoadedCoins> loading_coins;
     std::string coins_dir;
+    // The play area, likewise.
+    struct LoadedArea { std::atomic<bool> done{false}; bool found = false; ar::AreaFiles::Kept area; };
+    std::shared_ptr<LoadedArea> loading_area;
+    std::string areas_dir;
     // The other extras, as they were set last.
     ar::Extras extras;
     uint32_t zone_gen = 0;
@@ -169,6 +174,7 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     ar->quads_dir = settings.get(hud::setting::ar_quads_dir);
     ar->signal_dir = settings.get(hud::setting::ar_signal_dir);
     ar->coins_dir = settings.get(hud::setting::ar_coins_dir);
+    ar->areas_dir = settings.get(hud::setting::ar_areas_dir);
     ar->area_m = settings.get(hud::setting::ar_area_m);
     ar::Library(c.library_dir).import(settings.get(hud::setting::ar_course), (int64_t)std::time(nullptr));
     // Recorded from the start, the course selected below included.
@@ -305,6 +311,34 @@ void follow_coins(ArState& a) {
         });
 }
 
+// The play area as it is now, into the file of this field, or that file gone.
+void keep_area(ArState& a) {
+    ar::AreaFiles::Kept k, was;
+    if (!a.s.take_area(&k, &was)) return;
+    a.files.run([dir = a.areas_dir, k, was] {
+        const ar::AreaFiles files(dir);
+        if (!k.a.ok()) files.remove(was);
+        else if (!files.save(k, was.a.ok() ? &was : nullptr, (int64_t)std::time(nullptr))) printf("ar: play area not written to %s\n", dir.c_str());
+    });
+}
+
+void follow_area(ArState& a) {
+    double lat = 0, lon = 0;
+    if (!a.loading_area && a.s.want_area(&lat, &lon)) {
+        a.loading_area = std::make_shared<ArState::LoadedArea>();
+        a.files.run([to = a.loading_area, dir = a.areas_dir, lat, lon] {
+            to->found = ar::AreaFiles(dir).load(lat, lon, &to->area);
+            to->done.store(true, std::memory_order_release);
+        });
+    }
+    if (a.loading_area && a.loading_area->done.load(std::memory_order_acquire)) {
+        a.s.give_area(a.loading_area->found ? &a.loading_area->area : nullptr);
+        if (a.loading_area->found) printf("ar: the play area of here: %d corners\n", a.loading_area->area.a.n);
+        a.loading_area.reset();
+    }
+    keep_area(a);
+}
+
 ar::Rgb rgb(const float c[3]) { return { c[0], c[1], c[2] }; }
 
 int bit(unsigned g) {
@@ -337,8 +371,13 @@ ar::Ceiling ceiling_of(int set_m) {
 }
 
 // What is missing, or waited for, by the name of what is on.
-const char* name_on(bool gates, int game, bool signal, bool home) {
-    return gates ? "AR GATES" : game ? ar::game_name((ar::GameId)game) : signal ? "SIGNAL MAP" : home ? "HOME POINT" : "AR";
+const char* name_on(bool area, bool gates, int game, bool signal, bool home) {
+    return area ? "PLAY AREA" : gates ? "AR GATES" : game ? ar::game_name((ar::GameId)game) : signal ? "SIGNAL MAP" : home ? "HOME POINT" : "AR";
+}
+
+// For the menu: 0 there is none, 1 there is one here, 2 one is being made, 3 just made and shown.
+int area_state(const ArState& a) {
+    return a.s.area_maker().on() ? 2 : a.s.area_showing() ? 3 : a.s.area().ok() ? 1 : 0;
 }
 
 }  // namespace
@@ -353,6 +392,8 @@ bool OSD::ar_command(const char* cmd) {
         std::string reply;
         ok = ar_->s.command(ar_->last_t, cmd, &reply);
         ar_reply_ = upper(reply);
+        ar_area_ = area_state(*ar_);
+        keep_area(*ar_);   // (deleted with nothing of the AR on: no picture's drawing does it)
         keep_course(*ar_, settings_);
     }
     signal_render(prof::kWakeOther);   // takes no lock
@@ -601,8 +642,9 @@ void OSD::draw_ar(Frame& f) {
     a.extras.ceiling_on = ar_ceiling_;
     a.extras.map = ar_map_;
     a.extras.area_m = a.area_m;
-    a.extras.coin_files = true;
+    a.extras.coin_files = a.extras.area_files = true;
     a.s.set_extras(a.extras);
+    follow_area(a);
     follow_coins(a);
     if (signal_on) follow_signal(a, f.link_copy, air_live_dbm(), link_warning_.level(), t, stale, now);
 
@@ -617,28 +659,20 @@ void OSD::draw_ar(Frame& f) {
     auto run = [&](const char* cmd) {
         std::string reply;
         a.s.command(t, cmd, &reply);
-        ar_reply_ = upper(reply);
+        if (!reply.empty()) ar_reply_ = upper(reply);
         keep_course(a, settings_);
     };
     const uint64_t modes_us = us[bit(MspTelem::G_MODES)];
-    if (!gates_on || !m.have_user || !modes_us || now - modes_us > 2000000) {
-        a.user_known = false;   // seen again, they are taken as they are then: no press
-    } else if (!a.user_known) {
-        a.user_known = true;
-        a.user1 = m.user1;
-        a.user1_held = m.user1;
-    } else {
-        if (m.user1 && !a.user1) {
-            a.user1_down_us = now;
-            a.user1_held = false;
-        }
-        if (m.user1 && !a.user1_held && now - a.user1_down_us >= 2000000) {
-            a.user1_held = true;   // held: the course is finished, once
-            run("finish");
-        }
-        if (!m.user1 && a.user1 && !a.user1_held) run("drop");
-        a.user1 = m.user1;
+    const bool modes = modes_us && now - modes_us <= 2000000;
+    if (modes) a.s.set_button(m.have_user);
+    const bool for_it = gates_on || ar_game_ || a.s.area_maker().on();
+    switch (a.user1.step(for_it && m.have_user && modes, m.user1, now)) {
+    case ar::UserButton::kDown:  run("user1 down"); break;
+    case ar::UserButton::kPress: run("user1 press"); break;
+    case ar::UserButton::kHold:  run("user1 hold"); break;
+    default: break;
     }
+    ar_area_ = area_state(a);
 
     // The scene, in the theme's colours.
     const HudTheme& th = hud_theme_current();
@@ -788,12 +822,12 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
             std::snprintf(sub, sizeof(sub), "%d %s    HOLD TO FINISH", r.gates, r.gates == 1 ? "GATE" : "GATES");
             if (missing) std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
         } else if (missing) {
-            std::snprintf(lap, sizeof(lap), "NO %s", name_on(gates_on, ar_game_, ar_signal_, ar_home_));
+            std::snprintf(lap, sizeof(lap), "NO %s", name_on(ar_area_ == 2, gates_on, ar_game_, ar_signal_, ar_home_));
             std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
         } else if (learning) {
             std::snprintf(lap, sizeof(lap), "LEARNING THIS QUAD  %d%%", r.learning);
-            if (gates_on) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
-            else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(false, ar_game_, ar_signal_, ar_home_));
+            if (gates_on && ar_area_ != 2) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
+            else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(ar_area_ == 2, false, ar_game_, ar_signal_, ar_home_));
         } else {
             if (r.in_lap) std::snprintf(lap, sizeof(lap), "LAP %d   %s", r.lap, ar::format_time(r.lap_s).c_str());
             else std::snprintf(lap, sizeof(lap), "GATE 1 TO START");

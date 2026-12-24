@@ -4,6 +4,7 @@
 // stays, with the place the quad was last seen and how far that is from home.
 #include <cstdint>
 
+#include "ar/area.hpp"
 #include "ar/draw.hpp"
 #include "ar/pose.hpp"
 
@@ -27,9 +28,9 @@ public:
 
     // On the square at (x, y), size pixels a side. home: nullptr, not known (the middle is then
     // where the flight began). targets: the next one first. lost: the quad is where it was seen
-    // last.
+    // last. area: the play area's edges; open: it is being made.
     void draw(const Pen& pen, float x, float y, float size, const Vec3* home, const Vec3* targets, int n_targets, int next,
-              bool lost, const SceneState& st, MapText* out) const;
+              bool lost, const SceneState& st, MapText* out, const Area* area = nullptr, bool open = false) const;
     // "143 M NW OF HOME, 12 M UP"
     void where(const Vec3* home, char* out, int n) const;
 

@@ -16,6 +16,9 @@
 //                   it puts up; tools/test/ar_games_test.cpp's quad does)
 //   --ceiling 120   the ceiling at 120 m (0: none known)
 //   --map           the mini-map; with --lost, the pictures are as after the video went
+//   --area N,E;N,E;...  a play area: its corners, metres north and east of the first fix
+//   --do t,command  a command at t, as the menu or the pilot's button gives it: 60,area new;
+//                   70,user1 press (again for each)
 //   --no-gates      without the gates and their race
 //   --bench         every picture's scene is built and timed (no pictures written): what the
 //                   features asked for cost on this machine
@@ -109,6 +112,7 @@ struct Writer {
 int usage() {
     std::fprintf(stderr, "usage: ar_replay <flight.kar> [--shot t,t...] [--out dir] [--hfov deg] [--tilt deg] [--course] [--signal] [--home]\n"
                          "       [--ghost] [--rabbit percent] [--game popup|runner|coins|tower] [--ceiling m] [--map] [--lost] [--no-gates] [--bench]\n"
+                         "       [--area N,E;N,E;...] [--do t,command]...\n"
                          "       ar_replay --synth <flight.kar>\n");
     return 2;
 }
@@ -122,6 +126,8 @@ int main(int argc, char** argv) {
     bool course = false, signal = false, home = false, gates = true, lost = false, bench = false;
     Extras x;
     std::string synth;
+    Area area;
+    std::vector<std::pair<double, std::string>> todo;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
@@ -157,6 +163,18 @@ int main(int argc, char** argv) {
         else if (a == "--map") x.map = true;
         else if (a == "--lost") lost = true;
         else if (a == "--no-gates") gates = false;
+        else if (a == "--area") {
+            const char* v = next();
+            int len = 0;
+            for (; v && area.n < Area::kMax && std::sscanf(v, "%lf,%lf%n", &area.c[area.n].x, &area.c[area.n].y, &len) >= 2; v += len + (v[len] == ';')) area.c[area.n++].z = -8;
+            if (!area.ok()) return usage();
+        }
+        else if (a == "--do") {
+            const char* v = next();
+            const char* c = v ? std::strchr(v, ',') : nullptr;
+            if (!c) return usage();
+            todo.push_back({ std::atof(v), c + 1 });
+        }
         else if (a == "--bench") bench = true;
         else if (a == "--synth") { const char* v = next(); if (!v) return usage(); synth = v; }
         else if (a[0] == '-') return usage();
@@ -190,6 +208,11 @@ int main(int argc, char** argv) {
     s.configure(sc);
     s.set_layers(gates, signal, home);
     s.set_extras(x);
+    if (area.ok()) {
+        std::string l = "KA 0";
+        for (int i = 0; i < area.n; i++) l += " " + std::to_string(area.c[i].x) + " " + std::to_string(area.c[i].y) + " 8";
+        s.play(l.c_str(), nullptr);
+    }
     std::vector<double> took;
     size_t news = 0, vertices = 0, most = 0;
     Scene again;                     // one scene for all, as the goggles have it
@@ -206,6 +229,13 @@ int main(int argc, char** argv) {
         if (!s.play(line, &ft)) { bad++; continue; }
         if (ft < 0) continue;
         frames++;
+        for (auto& c : todo) {
+            if (c.second.empty() || ft < c.first) continue;
+            std::string reply;
+            s.command(ft, c.second, &reply);
+            std::printf("%8.2f  %s: %s\n", ft, c.second.c_str(), reply.c_str());
+            c.second.clear();
+        }
         const bool want = shot < shots.size() && ft >= shots[shot];
         Scene scene;
         if (signal) {
@@ -278,8 +308,8 @@ int main(int argc, char** argv) {
         double sum = 0;
         for (double v : took) sum += v;
         std::sort(took.begin(), took.end());
-        std::printf("a scene: %.1f us on average, %.1f the middle one, %.1f the 99th percentile; %zu vertices on average, %zu at most; %.2f allocations\n",
-                    sum / took.size(), took[took.size() / 2], took[took.size() * 99 / 100], vertices / took.size(), most, (double)news / took.size());
+        std::printf("a scene: %.1f us on average, %.1f the middle one, %.1f the 99th percentile, %.1f the longest; %zu vertices on average, %zu at most; %.2f allocations\n",
+                    sum / took.size(), took[took.size() / 2], took[took.size() * 99 / 100], took.back(), vertices / took.size(), most, (double)news / took.size());
     }
     std::printf("%zu pictures, %d laps, best %s%s\n", frames, s.race().laps(),
                 s.race().has_best() ? format_time(s.race().best()).c_str() : "-",

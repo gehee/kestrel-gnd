@@ -76,6 +76,20 @@ void OSD::ar_controls(kestrel_ui::BackendState& b) {
 }
 
 bool OSD::ar_apply(const std::string& id, int value) {
+    if (id == "ar_area") {
+        if (ar_area_ != 2) ar_leave_menu_ = ar_command("area new");
+        else ar_leave_menu_ = ar_command("area done");
+        return true;
+    }
+    if (id == "ar_area_delete") {
+        const uint64_t now = get_time_us();
+        if (ar_area_ == 2) ar_leave_menu_ = ar_command("area cancel");
+        else if (ar_area_ask_us_ && now - ar_area_ask_us_ < 4000000) {
+            ar_area_ask_us_ = 0;
+            ar_command("area delete");
+        } else ar_area_ask_us_ = now;
+        return true;
+    }
     const bool on = value != 0;
     auto game = [&](int which) { if (on) ar_play(which); else ar_stop(which); return true; };
     auto flag = [&](bool* now, const Setting<bool>& s) { *now = on; settings_.set(s, on); return true; };

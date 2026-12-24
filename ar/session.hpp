@@ -42,7 +42,8 @@
 //   M t 0|1                          the flight controller has no compass, has one
 //   KC t                             the course changed; its gates follow:
 //   K north east height heading size
-//   C t command                      a command (drop, clear, race, ghost)
+//   C t command                      a command (drop, clear, race, ghost, area ...)
+//   KA t [north east height]...      the play area's corners; none: there is none
 //   F t                              a picture was drawn at t
 // Positions are metres from the first fix, never latitude and longitude: a recording
 // can be shared without saying where it was flown.
@@ -50,6 +51,7 @@
 #include <string>
 #include <vector>
 
+#include "ar/area.hpp"
 #include "ar/calib.hpp"
 #include "ar/ceiling.hpp"
 #include "ar/games.hpp"
@@ -88,8 +90,9 @@ struct Extras {
     bool ceiling_on = false;
     Ceiling ceiling;                 // known or set: the games stay under it, drawn or not
     bool map = false;
-    double area_m = 120;             // the games stay this near to the take-off
+    double area_m = 120;             // the games stay this near to the take-off, with no play area
     bool coin_files = false;         // the coins are kept: want_coins() is answered
+    bool area_files = false;         // the play areas are: want_area() is
 };
 
 // A course's gates turned to face along it: each along the smooth line through all the
@@ -239,7 +242,17 @@ public:
     // it: the gates turned to face along the course (smooth_headings), kept as a course
     // of its own, and raced; "cancel" goes back to the course before. Gates are where the
     // aircraft has been, so none lands in a tree it has not met. No race while recording.
-    // Also "race" (back to gate 1) and "ghost on|off". The reply says what happened, and
+    // Also "race" (back to gate 1) and "ghost on|off".
+    //
+    // The play area (ar/area): "area new" starts one, the one there is staying until it is
+    // finished; "area corner" puts a corner where the quad is, or was when the button went down
+    // ("area down"); "area undo" takes the last back, "area done" closes it, "area cancel" goes
+    // back to the one before, "area delete" removes that. "again": a game puts all it has up
+    // anew, somewhere else.
+    //
+    // The pilot's button is "user1 down", then "user1 press" or "user1 hold" (ar/user_button),
+    // and does what goes with what is on: a corner and done, while an area is being made; again,
+    // with a game (held: nothing); drop and finish, with the gates. The reply says what happened, and
     // is shown in the picture for a moment. False: not done.
     bool command(double t, const std::string& cmd, std::string* reply);
 
@@ -266,6 +279,19 @@ public:
     bool want_coins(double* lat, double* lon);
     void give_coins(const CoinRun::Kept* k);   // nullptr: there are none
     bool take_coins(CoinRun::Kept* k);
+    // The play area of here (AreaFiles), likewise: asked for where the quad stands, and again
+    // where it takes off if that is somewhere else.
+    bool want_area(double* lat, double* lon);
+    void give_area(const AreaFiles::Kept* k);  // nullptr: there is none
+    // The area is another, to be kept: now in the place of was, either of them nothing (no corners).
+    bool take_area(AreaFiles::Kept* now, AreaFiles::Kept* was);
+    const Area& area() const { return area_; }
+    const AreaMaker& area_maker() const { return maker_; }
+    // One is being made, or has just been, and is shown.
+    bool area_showing() const { return maker_.on() || last_t_ < area_until_; }
+    // Betaflight has the pilot's button (its USER1 mode is set up).
+    void set_button(bool there) { button_ = there; }
+    static constexpr double kAreaShownS = 6.0;   // once finished
     const Home& home() const { return home_; }
     const SignalMap& signal_map() const { return map_; }
     void clear_signal() { map_.clear(); map_asked_ = map_changed_ = false; }
@@ -338,6 +364,11 @@ private:
     void start_over(bool turn = true, bool height = true, bool place = true);
     void play_game(double t, const Pose& p);
     void draw_map(Scene* out, bool lost);
+    std::string user1(const std::string& what) const;   // the command that is now
+    bool run_area(double t, const std::string& what, std::string* reply);
+    bool quad_at(double t, Vec3* p, std::string* why) const;
+    void set_area(const Area& a, double t);
+    void area_text(GameText* out) const;
     void show_correction(double t);                // a step of shown_ towards fix_
     void place_seen(double t);
     void add_marker(const Marker& m);
@@ -403,6 +434,17 @@ private:
     std::unique_ptr<Field> field_;   // while a game is out
     bool coins_asked_ = false, coins_here_ = false;   // here: the answer has come
     Vec3 coins_at_;                  // the place asked for (NED)
+    // The play area.
+    Area area_;
+    AreaMaker maker_;
+    AreaFiles::Kept area_kept_;      // as its file has it (no corners: there is no file)
+    bool area_asked_ = false, area_here_ = false, area_changed_ = false, button_ = true;
+    Vec3 area_at_;                   // the place asked for
+    double area_until_ = -1;
+    bool down_ok_ = false;           // where the quad was when the button went down
+    double down_t_ = -1e9;
+    Vec3 down_p_;
+    std::string down_why_;
     MiniMap mini_;
     float map_x_ = 48, map_y_ = 120, map_size_ = 230;
     std::string best_id_;            // waiting for take_best()

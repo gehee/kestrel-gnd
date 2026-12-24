@@ -208,6 +208,7 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     caps.analog = analog_on();
     caps.ar_gates = true;   // the AR rows (osd_ar_menu.cpp)
     caps.ar_ceiling = ar_ceiling_;
+    caps.ar_area = ar_area_ != 0;
     return caps;
 }
 
@@ -488,6 +489,14 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     {
         std::lock_guard<std::mutex> l(ar_mu_);
         action("ar_courses", "ENTER: OPEN", ar_reply_);
+    }
+    {
+        const int area = ar_area_;
+        const bool asked = ar_area_ask_us_ && get_time_us() - ar_area_ask_us_ < 4000000;
+        const char* fly = area == 2 ? "ENTER: FINISH" : area ? "ENTER: NEW ONE" : "ENTER: START";
+        const char* drop = area == 2 ? "ENTER: CANCEL" : asked ? "ENTER AGAIN" : "ENTER TWICE";
+        action("ar_area", fly, "").text = fly;
+        action("ar_area_delete", drop, "").text = drop;
     }
 
     // DISPLAY: the screen's.

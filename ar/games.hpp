@@ -7,6 +7,9 @@
 // Each makes its targets where the quad is flying now, or where it has flown (ar/field), so
 // what the GPS is off by from one day to the next does not matter to it. The coins alone are
 // kept, by place (CoinFiles).
+//
+// With a play area (ar/area) all of it goes inside that, wherever in it there is room, and where
+// there is none for a game it says so and puts nothing up.
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -41,6 +44,11 @@ public:
     void other_clock();
     // From the start again (Down, with the menu closed). Its bests stay.
     virtual void restart(double t) { begin(t); }
+    // Everything put up anew, somewhere else (the pilot's button): the run over, its bests stay
+    // but for the coins', which was those coins'.
+    virtual void again(double t);
+    // The play area is another, or there is none any more.
+    virtual void moved(double t, const Field& f);
     virtual void draw(double t, const Pen& pen, const SceneState& st) const = 0;
     // What it says; no field: where the take-off was is not known yet, and nothing is put up.
     void text(double t, bool field, GameText* out) const;
@@ -59,10 +67,20 @@ protected:
     bool summing(double t) const { return t >= landed_t_ && t < landed_t_ + kSummaryS; }
     // Where the quad is going, along the ground, radians: its way, or slow, where it looks.
     static double way_of(const Step& s);
+    // Of places in the play area, how good one is to fly to next: so far away, ahead rather than
+    // behind, where it has been flown, no edge on the way there, and not where the last one was.
+    double worth(const Step& s, const Field& f, const Vec3& c, double near_m, double far_m, const Vec3& last);
+    // What is wrong with where the quad is, or with the area; false: nothing.
+    bool say_place(bool far, GameText* out) const;
+    void say_flown_out(GameText* out) const;
 
     bool flying_ = false;       // since arming, it has been up
     double landed_t_ = -1e9;    // when it came down, if it flew
     double pass_t_ = -1e9;      // the last target reached
+    bool bounded_ = false;      // there is a play area,
+    bool no_room_ = false;      // and nowhere in it for this: looked for again now and then
+    double look_t_ = -1e9;
+    static constexpr double kLookS = 2.0;
     Rng rng_;
 
 private:
@@ -79,6 +97,8 @@ private:
 class PopupGates : public Game {
 public:
     static constexpr double kNearM = 40, kFarM = 80, kRadiusM = 3.0;
+    static constexpr double kHomeM = 15.0;       // from the take-off
+    static constexpr double kLeastM = 15.0;      // in a play area, from the quad: it may be a small one
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
 
@@ -98,6 +118,7 @@ protected:
 
 private:
     bool put(const Step& s, const Field& f);
+    void raise(const Step& s, const Vec3& at, double facing);
     bool up_ = false, far_ = false;
     Hoop gate_, last_;
     double since_ = 0, until_ = 0, next_t_ = -1e9, dist_ = 0;
@@ -122,6 +143,12 @@ public:
     int best() const { return best_; }
     // The tightest the line turns, m, in a field so wide.
     static double turn_radius(double field_radius) { return std::min(35.0, (field_radius - 10) / 2.5); }
+    static double turn_radius(const Field& f);
+    // In a play area: from an edge to the line, and the tightest turn there may be. So somewhere
+    // it has to be twice the two wide.
+    static constexpr double kEdgeM = kRadiusM + Area::kFenceM, kTightM = 7.0;
+    static constexpr double kHomeM = 12.0;       // from the take-off
+    static constexpr int kLeastRings = 3;        // fewer than kRings ahead where there is no room for them
 
 protected:
     void begin(double t) override;
@@ -131,11 +158,14 @@ protected:
 
 private:
     struct Way { Vec3 p; double heading = 0; };   // along the line, radians
-    void lay(const Step& s, const Field& f);      // the string anew, from the quad
-    void grow(const Field& f);                    // one ring more
+    bool lay(const Step& s, const Field& f);      // the string anew, from the quad
+    bool lay_inside(const Step& s, const Field& f);   // in the play area
+    bool grow(const Field& f);                    // one ring more; false: no room for one now
+    bool grow_inside(const Field& f, double gap);
+    void add_ring(const Field& f, double gap);
     void drop(int n, const Field& f);             // the first n are behind: as many more ahead
     bool missed(double t, int n);                 // true: the run is over
-    void on(const Field& f, double m);            // the line, m farther
+    static void on(const Field& f, double r, Way* end, double* bend, double m);   // the line, m farther
     State state_ = kReady;
     bool far_ = false;
     Hoop ring_[kRings];
@@ -145,8 +175,8 @@ private:
 };
 
 // Twenty coins about the field, taken in any order against the clock. They hang where the quad
-// has flown: the first time at a place, flying round it sets them. Then they are kept, with the
-// best time, for the next time there.
+// has flown: the first time at a place, flying round it sets them. In a play area they are spread
+// over it at once. Then they are kept, with the best time, for the next time there.
 class CoinRun : public Game {
 public:
     static constexpr int kCoins = 20, kBright = 5;
@@ -156,6 +186,9 @@ public:
     static constexpr double kHomeM = 10.0;       // and from the take-off, where the pilot is
     static constexpr double kReadyS = 3.0;       // all set: the clock can start this much later
     static constexpr double kNewS = 4.0;         // Down twice within this: new coins
+    static constexpr double kEdgeM = 1.0;        // half a coin's width, and in a play area
+    static constexpr double kLowM = 4.0, kHighM = 14.0;   // their heights where it has not been flown,
+    static constexpr double kLeastApartM = 6.0;  // and the least from one to another, up and down as well
     struct Kept {                                // as the file has them
         double lat = 0, lon = 0;                 // where they are counted from
         std::vector<Vec3> coins;                 // NED metres from there
@@ -165,6 +198,8 @@ public:
     int targets(Vec3* out, int max) const override;
     // The run from the start; again soon after, the coins set anew.
     void restart(double t) override;
+    void again(double t) override;
+    void moved(double t, const Field& f) override;
 
     int set() const { return n_; }               // how many there are, kCoins when they are all out
     const Vec3& coin(int i) const { return coin_[i]; }
@@ -185,9 +220,12 @@ protected:
 
 private:
     Vec3 coin_[kCoins];
+    bool spread(const Step& s, const Field& f);
+    void renew();
     int n_ = 0;
     uint32_t taken_ = 0;
     bool run_ = false, changed_ = false;
+    bool fresh_ = false;                         // spread, not flown yet: the ones before are still what is kept
     double t0_ = 0, setting_t_ = -1, ready_t_ = -1e9, last_ = 0, best_ = 0, done_t_ = -1e9, again_t_ = -1e9;
     Vec3 eye_;                                   // where the quad was last: the nearest are bright
 };
@@ -200,6 +238,7 @@ public:
     static constexpr double kRadiusM = 3.0;
     static constexpr double kTopM = 20, kMidM = 14, kLowM = 8, kFloorM = 3;
     static constexpr double kHomeM = 30;         // this far from the take-off, where the pilot is
+    static constexpr double kFootM = 6;          // the floor's ring: the widest of it
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
 
@@ -218,7 +257,8 @@ protected:
 
 private:
     bool put(const Step& s, const Field& f);
-    bool up_ = false, low_field_ = false, far_ = false, pulling_ = false;
+    bool up_ = false, low_field_ = false, far_ = false, pulling_ = false, narrow_ = false;
+    Vec3 last_at_{ 1e9, 1e9, 0 };
     Hoop ring_[kRings];
     int next_ = 0, dives_ = 0, best_ = 0, last_ = 0;
     double t0_ = 0, off_ = 0, pull_t_ = -1e9;

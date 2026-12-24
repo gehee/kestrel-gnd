@@ -1,11 +1,13 @@
 #pragma once
 // Where a game may put something for the pilot to fly to: about the take-off, above a floor,
-// under a top, and rather where the quad has flown already. The goggles know nothing of
+// under a top, and rather where the quad has flown already - or, once the pilot has flown
+// round one, inside the play area (ar/area) and nowhere else. The goggles know nothing of
 // trees, wires, buildings or people: where the quad has been is all they know to be open.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
+#include "ar/area.hpp"
 #include "ar/geom.hpp"
 
 namespace ar {
@@ -61,16 +63,25 @@ struct Field {
     static constexpr double kTopM = 60.0;     // nothing higher, whatever the country allows
     static constexpr double kUnderM = 5.0;    // and this far under the country's limit, or the pilot's
     static constexpr double kFlyingM = 3.0;   // higher than this the quad is flying
+    static constexpr double kBeyondM = 30.0;  // this far out of the play area the pilot is told to fly back
 
     bool known = false;                       // where the take-off was
     Vec3 home;
-    double radius = 120;                      // from it, along the ground
+    double radius = 120;                      // from it, along the ground,
+    PlayArea play;                            // but where there is an area, that instead
     double limit = 0;                         // the ceiling set or known, m; 0: none known
     Flown flown;
 
     double top() const { return limit > 0 ? std::min(kTopM, limit - kUnderM) : kTopM; }
     double out(const Vec3& p) const { return std::hypot(p.x - home.x, p.y - home.y); }
-    bool inside(const Vec3& p, double margin = 0) const { return out(p) <= radius - margin; }
+    bool bounded() const { return play.ok(); }
+    // Something margin wide to each side has room at p.
+    bool inside(const Vec3& p, double margin = 0) const {
+        return bounded() ? play.at_least(p, margin + Area::kFenceM) : out(p) <= radius - margin;
+    }
+    // The quad is too far out for anything to be put up. (Out of an area by a little is no matter:
+    // a turn after a gate near its edge.)
+    bool far(const Vec3& p) const { return bounded() ? !play.at_least(p, -kBeyondM) : !inside(p); }
     // A height for the middle of something r high to each side.
     double height(double h, double r) const {
         const double lo = kClearM + r, hi = std::max(lo, top() - r);

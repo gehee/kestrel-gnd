@@ -697,7 +697,10 @@ class OSD : public display::VideoListener {
         int  ar_rabbit_ = 0;            // height (0: the country's), Mini-map: with any of them
         bool ar_ceiling_ = false, ar_map_ = false;
         int  ar_ceiling_m_ = 0;
-        bool ar_on() const { return ar_gates_ || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_ceiling_ || ar_map_; }
+        std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
+        uint64_t ar_area_ask_us_ = 0;   // its deletion was asked for: once more does it
+        bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu
+        bool ar_on() const { return ar_gates_ || ar_area_ >= 2 || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_ceiling_ || ar_map_; }
         void ar_load();                 // from the settings, at start
         void ar_controls(kestrel_ui::BackendState& b); // the AR rows' values
         bool ar_apply(const std::string& id, int value);   // one set in the menu; false: not one of them

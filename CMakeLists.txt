@@ -178,7 +178,7 @@ kestrel_module(motion FOLDERS motion DEPS system
 # The AR gates: race gates anchored to GPS, drawn into the picture (no drawing here: a
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
-    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/ground.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/games.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/session.cpp
+    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/ground.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/session.cpp
             ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
 # Loops over whole pictures, many times a second while flying.
 set_source_files_properties(ar/flow.cpp ar/ground.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
@@ -416,6 +416,7 @@ if(KESTREL_TESTS)
     kestrel_test(ar_signal_test ar)
     kestrel_test(ar_home_test ar)
     kestrel_test(ar_games_test ar)
+    kestrel_test(ar_area_test ar)
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)
