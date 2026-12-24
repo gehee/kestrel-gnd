@@ -122,23 +122,25 @@ Hold each press a moment (about 0.2 s) so it is not missed.
 ## Signal Map
 
 HUD > Signal Map hangs small dots in the air over the whole field: green, amber or red
-for how much the video link has left there. It works with AR Gates on or off, needs all
-that they need (above), and is off by default. It has not been flown yet.
+for how the video link was there, grey where that has not been measured. It
+works with AR Gates on or off, needs all that they need (above), and is off by default.
 
-- **The colours** are the VIDEO track's: dB left before the link's lowest rate goes
-  (`gnd::link_left_db`: SNR, channel width, AUTO power still to give, less for errors).
-  Amber under 15 dB, red under 9.
-- **Bright dots** are near where the quad has flown. **Dimmer ones are estimates**: the
-  signal falling with distance from the pilot, and a weak place taken to be weak behind
-  too, seen from the pilot. An obstacle nobody has flown behind is not known.
+- **The colours are the HUD's link warning** (the screen's edge and the VIDEO track, by
+  `gnd::link_range`), as it was where the quad was: where the edge flashed amber the dots
+  are amber; where it flashed red, or the picture froze, red; no warning, green. A flash
+  counts however short it was. Flown again without one, the place is green again. In the
+  first seconds of a link, when the screen does not warn yet, the map does not either.
+- **Green, amber and red mean measured here**: within about 6 m of where the quad has
+  flown, on this flight or one kept. **Grey dots have no data**: past 9 m, with a short
+  blend between. Grey says nothing of the link there, good or bad.
 - **The first dots** come after a few places flown 15 m or more from the pilot, once the
-  quad is learned. The pilot is taken to stand where the quad first took off.
+  quad is learned, the grey ones with them: before that there are none, as grey alone
+  would only be in the way. The pilot is taken to stand where the quad first took off.
 - **The link lost** marks the place red until it is flown again.
 - **Kept** after landing, for each quad and place (within 20 m), in `ar_signal_dir`
   (`/etc/kestrel/ar_signal`, the newest 20). Delete a file to start that one again.
   **These files hold the pilot's latitude and longitude**: do not pass them on.
-- A place is one figure whatever way the quad was turned, and close to the pilot the SNR
-  stops rising, so far places are guessed too weak rather than too strong at first.
+- A place is one figure whatever way the quad was turned.
 - In a `.kar` it is the `Y` lines. `ar_replay --signal` draws the dots, from a made-up
   link where the recording has none.
 

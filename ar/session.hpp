@@ -32,7 +32,8 @@
 //   E t 0|1                          the A, P and H lines are stamped as the answers arrived, as the air unit
 //                                    stamped them
 //   T t 0|1                          the G lines are the camera's gyro's, the flight controller's (ar/fc_gyro)
-//   Y t left                         the video link: dB it had left (gnd::link_left_db); "Y t lost": it went
+//   Y t left [warn]                  the video link: dB it had left (gnd::link_left_db), the HUD's link warning
+//                                    (0 none, 1 amber, 2 red); "Y t lost": it went, or the picture froze
 //   L t quad ...                     what is known of this quad (ar/calib: Learned::text)
 //   V t1 t2 w x y z used hfov n s..  the turn seen between two pictures, the lens taken this wide, and how each of
 //                                    n lenses swims (ar/flow; n 0: not said)
@@ -245,7 +246,9 @@ public:
     // The video link's strength over the field (ar/signal_map). signal: how much the link had
     // left at t, dB; taken while armed and the place is known, ten times a second at most.
     // signal_lost: it went; the last place it was heard from is marked, once.
-    void signal(double t, double left_db);
+    // warn: the HUD's link warning then (0 none, 1 amber, 2 red; below 0: by left_db). Called at
+    // every frame: the worst of it since the last reading kept counts.
+    void signal(double t, double left_db, int warn = -1);
     void signal_lost(double t);
     // What frame() draws: the gates with their race, the signal's dots, the home point. Without the gates
     // there is no race: no laps are counted.
@@ -391,6 +394,7 @@ private:
     Home home_;
     double home_dist_m_ = 0, home_dist_t_ = -1e9;   // Betaflight's own distance to it, and when it said so
     bool map_asked_ = false, map_changed_ = false, map_due_ = false;
+    int signal_warn_ = -1;           // the worst warning since it
     double signal_t_ = -1;           // the last reading taken (-1: none since arming)
     Vec3 signal_p_;                  // and where
     // The extras.

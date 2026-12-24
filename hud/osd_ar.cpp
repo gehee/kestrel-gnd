@@ -247,13 +247,15 @@ void follow_quad(ArState& a, const char* mac, const std::string& model, double t
     });
 }
 
-// The signal map: the link as it is now, and the map from and to its file.
-void follow_signal(ArState& a, const gnd::LinkStats& link, int air_live_dbm, double t, bool stale, uint64_t now) {
+// The signal map: the link as it is now and the HUD's warning of it (link_warning_, the last frame's), and the map from and to its file.
+void follow_signal(ArState& a, const gnd::LinkStats& link, int air_live_dbm, int warn, double t, bool stale, uint64_t now) {
     if (link.state == 2) {
         a.link_us = now;
         a.link_gone = false;
         if (!stale && link.rx_mcs_val >= 0 && link.snr > 0)
-            a.s.signal(t, gnd::link_left_db(link.snr, link.fec_error, link.bw_step, link.air_pwr_mw, air_live_dbm));
+            a.s.signal(t, gnd::link_left_db(link.snr, link.fec_error, link.bw_step, link.air_pwr_mw, air_live_dbm), warn);
+        else if (stale && warn == 2)
+            a.s.signal_lost(t);   // (the picture froze: red where the quad was last seen)
     } else if (!a.link_gone && a.link_us && now - a.link_us > 600000) {   // (a status missed is not a loss)
         a.link_gone = true;
         a.s.signal_lost(t);
@@ -602,7 +604,7 @@ void OSD::draw_ar(Frame& f) {
     a.extras.coin_files = true;
     a.s.set_extras(a.extras);
     follow_coins(a);
-    if (signal_on) follow_signal(a, f.link_copy, air_live_dbm(), t, stale, now);
+    if (signal_on) follow_signal(a, f.link_copy, air_live_dbm(), link_warning_.level(), t, stale, now);
 
     // Arriving with no course out: one near here, said once.
     if (gates_on && !a.noticed && m.have_gps && m.fix && m.sats >= 6 && a.s.course_id().empty() && !a.s.recording()) {

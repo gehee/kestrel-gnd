@@ -2,6 +2,7 @@
 // places flown and not, its dots, its files, and a flight through ar::Session.
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -70,12 +71,16 @@ static void says() {
     CHECK((int)m.cells() <= SignalMap::kMaxCells && (int)m.cells() > SignalMap::kMaxCells / 2);
 }
 
-struct Tally { int green = 0, amber = 0, red = 0; };
+// Grey: no tint at all. Blend: on its way from grey to a colour.
+struct Tally { int green = 0, amber = 0, red = 0, grey = 0, blend = 0; };
 static Tally tally(const Mesh2D& m) {
     Tally t;
     for (size_t i = 0; i + 18 <= m.v.size(); i += 18) {
         const float *c = &m.v[i + 2], a = c[3];
-        if (c[1] > 0.9f * a) t.green++;
+        const float most = std::max({ c[0], c[1], c[2] }), least = std::min({ c[0], c[1], c[2] });
+        if (most - least < 1e-4f) t.grey++;
+        else if (most < 0.94f * a) t.blend++;
+        else if (c[1] > 0.9f * a) t.green++;
         else if (c[1] > 0.5f * a) t.amber++;
         else t.red++;
     }
@@ -94,8 +99,9 @@ static void dots() {
     for (int i = 0; i < 20; i++) { out.clear(); m.draw(lens, at, &out); }
     CHECK(out.vertices() > 1500 && out.vertices() % 3 == 0);
     const Tally n = tally(out);
-    std::printf("dots: %d green, %d amber, %d red triangles\n", n.green, n.amber, n.red);
-    CHECK(n.green > 50 && n.amber > 50 && n.red > 50);
+    std::printf("dots: %d green, %d amber, %d red, %d grey, %d between, triangles\n", n.green, n.amber, n.red, n.grey, n.blend);
+    CHECK(n.green > 20 && n.red > 20 && n.blend > 20);
+    CHECK(n.grey > n.green + n.amber + n.red);
     bool ok = true;
     for (size_t i = 0; i < out.v.size(); i += 6) {
         const float* v = &out.v[i];
@@ -124,6 +130,66 @@ static void dots() {
     out.clear();
     m.draw(lens, lost, &out);
     CHECK(out.v.empty());
+}
+
+// The colours are the HUD's link warning, whatever the dB left say.
+static void warnings() {
+    const Lens lens = Lens::fisheye_hfov(1920, 1080, 128);
+    SignalMap m;
+    Mesh2D out;
+    m.set_pilot({});
+    // Along a line 30 m out, twice over; the warning said at the 0.4 m from y = 0 only.
+    auto pass = [&](SignalMap& s, int at_middle, float left) {
+        for (int i = -100; i <= 100; i++) { const double y = i * 0.4; s.add({ 30, y, -5 }, left, i == 0 ? at_middle : 0); }
+    };
+    auto count = [&](SignalMap& s, double y) { for (int i = 0; i < 20; i++) { out.clear(); s.draw(lens, looking({ 22, y, -5 }, 0), &out); } return tally(out); };
+    pass(m, 1, 40);                    // plenty left by the dB: amber all the same
+    CHECK(count(m, 0).amber > 0 && count(m, 0).red == 0);
+    pass(m, 2, 40);
+    const Tally red = count(m, 0);
+    CHECK(red.red > 0 && red.amber == 0);
+    // Kept, and as it was.
+    SignalMap k;
+    k.restore({}, m.kept_cells());
+    const Tally same = count(k, 0);
+    CHECK(same.red == red.red && same.green == red.green);
+    pass(m, 0, 3);                     // flown again with none: green, though hardly anything left
+    const Tally fine = count(m, 0);
+    CHECK(fine.red == 0 && fine.amber == 0 && fine.green > red.green);
+    m.lost({ 30, 0, -5 });
+    CHECK(count(m, 0).red > 0);
+    // Through a session at every frame: a flash of one frame between two readings counts, and so
+    // does a frozen picture; what was said on the ground does not.
+    Session s;
+    SessionConfig sc;
+    s.configure(sc);
+    s.play("Y 1.0 30 2", nullptr);
+    CHECK(s.signal_map().cells() == 0);
+}
+
+// Colour is for what was measured, whatever the estimate says elsewhere.
+static void greys() {
+    const Lens lens = Lens::fisheye_hfov(1920, 1080, 128);
+    SignalMap m;
+    Mesh2D out;
+    m.set_pilot({});
+    auto seen = [&](const Pose& p) { for (int i = 0; i < 20; i++) { out.clear(); m.draw(lens, p, &out); } return tally(out); };
+    // Too little known: no grey dots either.
+    m.add({ 20, 0, -5 }, 30);
+    CHECK(!m.ready() && seen(looking({ 20, 0, -4 }, 0)).grey == 0);
+    ring(&m, 60, 5);
+    // Far from the ring, where the estimate is weak, and high over it: all grey, not a tint.
+    float near = 1;
+    CHECK(m.estimate({ 400, 0, -5 }, &near) < SignalMap::kAmberDb && near == 0);
+    for (const Pose& p : { looking({ 400, 0, -5 }, 0), looking({ 0, 60, -60 }, 90) }) {
+        const Tally t = seen(p);
+        CHECK(t.grey > 1000 && t.green + t.amber + t.red + t.blend == 0);
+    }
+    // The link lost out there is data: red about it, grey the rest, and no other colour.
+    m.lost({ 420, 0, -5 });
+    const Tally t = seen(looking({ 400, 0, -5 }, 0));
+    std::printf("lost: %d red, %d grey, %d between, triangles\n", t.red, t.grey, t.blend);
+    CHECK(t.red > 0 && t.green == 0 && t.amber == 0 && t.grey > 1000);
 }
 
 static void files() {
@@ -168,6 +234,7 @@ struct Pilot {
         for (GateNed& x : o) x.c = x.c - from;
         s.set_gates(o, 0);
     }
+    bool flashed = false;
     void gyro(double t, const Quat& q) { s.gyro(t, q); }
     void fc(double t, double r, double p, double h) { s.fc_attitude(t, r, p, h); }
     void fix(double t, const Vec3& ne, double sp, double c) {
@@ -176,7 +243,9 @@ struct Pilot {
     void height(double t, double a, double v) { s.height(t, a, v); }
     void frame(double t) {
         s.set_armed(t, fl.flying(t));
-        s.signal(t, link(fl.truth(t).p));
+        const bool flash = !flashed && t > fl.wait_s + fl.fly_s - 3;   // (not flown again after)
+        flashed |= flash;
+        s.signal(t, link(fl.truth(t).p), flash ? 2 : 0);
         if (n++ % 10) { s.frame(t, nullptr); return; }   // (every tenth picture drawn: enough)
         Scene o;
         s.frame(t, &o);
@@ -209,6 +278,10 @@ static void flights() {
     s.set_armed(end + 0.1, false);
     CHECK(s.take_signal(&k) && k.cells.size() == s.signal_map().cells() && std::fabs(k.lat - 45) < 0.01);
     CHECK(!s.take_signal(&k));         // once
+    // A flash of one frame, between two readings: in the map (Pilot::frame).
+    int reds = 0;
+    for (const SignalMap::Cell& c : k.cells) reds += c.warn == 2;
+    CHECK(reds == 1);
     // On the ground nothing is added.
     const size_t n = s.signal_map().cells();
     s.signal(end + 1, 3);
@@ -274,6 +347,8 @@ static void left() {
 int main() {
     says();
     dots();
+    warnings();
+    greys();
     files();
     flights();
     left();

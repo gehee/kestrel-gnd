@@ -169,8 +169,8 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
         rows.push_back(external("ar_rabbit", "Pace Rabbit",
             "The same lap flown a little faster, to chase."));
         rows.push_back(external("ar_signal", "Signal Map",
-            "The video link over the whole field, as small dots in the air: green, amber, red. "
-            "Bright where you have flown, dimmer where it is estimated from there. Needs a GPS, as AR Gates."));
+            "The video link over the whole field, as small dots in the air: green, amber, red where "
+            "you have flown, grey where it has not been measured. Needs a GPS, as AR Gates."));
         rows.push_back(external("ar_home", "Home Point",
             "A post of light where Betaflight has home, with how far it is, and an arrow towards it "
             "when it is out of the picture. Needs a GPS, as AR Gates."));

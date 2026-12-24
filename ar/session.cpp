@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <cmath>
+#include <utility>
 #include <string>
 #include <cstdlib>
 #include <cstring>
@@ -511,18 +512,24 @@ void Session::height(double t, double alt_m, double vario) {
     if (rec_ && !playing_) std::fprintf(rec_, "H %.4f %.2f %.2f\n", t, alt_m, vario);
 }
 
-void Session::signal(double t, double left_db) {
+void Session::signal(double t, double left_db, int warn) {
     if (!(std::fabs(left_db) < 200) || !clock(t)) return;
+    if (armed_ != 1) { signal_warn_ = -1; return; }
+    signal_warn_ = std::max(signal_warn_, std::min(2, warn));
     if (signal_t_ >= 0 && t >= signal_t_ && t - signal_t_ < 0.1) return;
     const Pose p = pose(t);
     if (armed_ != 1 || !p.pos || (need_ != Need::kNone && need_ != Need::kSats)) return;
     // (armed before the map was on, or before a fix: the first fix is where the quad was powered)
     if (!map_.has_pilot()) map_.set_pilot(Vec3());
-    if (rec_ && !playing_) std::fprintf(rec_, "Y %.4f %.1f\n", t, left_db);
+    warn = std::exchange(signal_warn_, -1);
+    if (rec_ && !playing_) {
+        if (warn < 0) std::fprintf(rec_, "Y %.4f %.1f\n", t, left_db);
+        else std::fprintf(rec_, "Y %.4f %.1f %d\n", t, left_db, warn);
+    }
     signal_t_ = t;
     signal_p_ = p.p;
     if (p.still) return;             // on the ground, armed: one place, over and over
-    map_.add(p.p, (float)left_db);
+    map_.add(p.p, (float)left_db, warn);
     map_changed_ = true;
 }
 
@@ -1003,7 +1010,8 @@ bool Session::play(const char* line, double* frame_t) {
         }
         if (ok) seen(t, a, q, i, hf * pic_share_, n ? sw : nullptr);
     } else if (line[0] == 'Y') {
-        if (std::sscanf(line + 1, "%lf %lf", &t, &a) == 2) signal(t, a);
+        i = -1;
+        if (std::sscanf(line + 1, "%lf %lf %d", &t, &a, &i) >= 2) signal(t, a, i);
         else if (std::strstr(line, "lost") && std::sscanf(line + 1, "%lf", &t) == 1) signal_lost(t);
         else ok = false;
     } else if (line[0] == 'H' && std::sscanf(line + 1, "%lf %lf %lf", &t, &a, &b) == 3) {

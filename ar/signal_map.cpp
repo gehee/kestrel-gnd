@@ -21,7 +21,11 @@ constexpr float kAcrossM = 7.0f;         // a cell's reach across the line from 
 constexpr float kOutM = 45.0f;           // outwards along it,
 constexpr float kInM = 12.0f;            // and back towards the pilot
 constexpr float kAlongMax = 3.0f;        // reaches past this many of those: nothing
-constexpr float kMeasuredM = 7.0f;       // a dot this near a place flown is bright
+constexpr float kMeasuredM = 7.0f;       // nearness to a place flown falls to 1/e at this
+constexpr float kGreyNear = 0.20f;       // a dot less near than this (9 m off) is all grey,
+constexpr float kColourNear = 0.50f;     // one nearer than this (6 m) all colour, between them a blend
+constexpr float kWarnNear = kGreyNear;   // a warning is on every dot this near it: all that are not grey
+constexpr int kVisitReads = 20;          // so many readings (2 s) since the last here: another time through
 constexpr float kPrior = 0.6f;           // the common level's weight against the cells'
 constexpr float kLevelShare = 0.7f;      // the common level: this share of the cells are under it (those
                                          // behind something, or where the SNR no longer rises, are too low)
@@ -49,6 +53,9 @@ void jitter(int x, int y, int z, float j[3]) {
 int wrap(int a, int n) { const int m = a % n; return m < 0 ? m + n : m; }
 
 constexpr float kColour[3][3] = { { 0.49f, 0.95f, 0.30f }, { 1.0f, 0.68f, 0.10f }, { 1.0f, 0.24f, 0.20f } };
+// Not measured. The same in every theme, as the colours are; between a bright sky and dark grass,
+// and covering enough to show over both.
+constexpr float kGrey = 0.50f, kGreyAlpha = 0.70f, kColourAlpha = 0.95f;
 }  // namespace
 
 SignalMap::SignalMap() : dots_((size_t)kNXY * kNXY * kNZ) {}
@@ -99,12 +106,21 @@ void SignalMap::place(Dot* p) const {
     from_pilot(p->x, p->y, p->z, p->u, &p->d);
     p->loss = 20 * std::log10(p->d);
     p->sum = p->sum_level = p->near = 0;
+    p->warn = 0;
     for (const Known& c : cells_) {
         const float w = reach(*p, c) * c.weight;
         p->sum += w;
         p->sum_level += w * c.level;
-        p->near = std::max(p->near, nearness(*p, c));
+        const float n = nearness(*p, c);
+        p->near = std::max(p->near, n);
+        if (n >= kWarnNear) p->warn = std::max(p->warn, (int)c.warn);
     }
+}
+
+void SignalMap::warn(Dot* p) const {
+    p->warn = 0;
+    for (const Known& c : cells_)
+        if (c.warn > p->warn && nearness(*p, c) >= kWarnNear) p->warn = c.warn;
 }
 
 float SignalMap::level_at(const Dot& p) const {
@@ -124,7 +140,7 @@ void SignalMap::put(const Known& c) {
     cells_.push_back(c);
 }
 
-void SignalMap::set(const Vec3& p, float left_db, bool lost) {
+void SignalMap::set(const Vec3& p, float left_db, bool lost, int warned) {
     if (!has_pilot_ || !finite(p) || !std::isfinite(left_db)) return;
     const Vec3 r = p - pilot_;
     if (norm(r) > 30000) return;
@@ -150,6 +166,15 @@ void SignalMap::set(const Vec3& p, float left_db, bool lost) {
     const float w0 = c.weight, l0 = c.level;
     c.weight = lost ? kLostWeight : std::min(kMaxWeight, w0 + 1);
     c.level = lost ? level : c.level + (level - c.level) / c.weight;
+    const int say = warned < 0 ? warn_of(left_db) : std::min(2, warned), was = c.warn;
+    c.warn = (int8_t)(++reads_ - c.last <= kVisitReads ? std::max(was, say) : say);
+    c.last = reads_;
+    if (c.warn != was)
+        for (Dot& q : dots_) {
+            if (q.ix == INT32_MIN || nearness(q, c) < kWarnNear) continue;
+            if (c.warn > was) q.warn = std::max(q.warn, (int)c.warn);
+            else warn(&q);
+        }
     const float dw = c.weight - w0, dl = c.weight * c.level - w0 * l0;
     for (Dot& q : dots_) {
         if (q.ix == INT32_MIN) continue;
@@ -205,6 +230,7 @@ void SignalMap::restore(const Vec3& pilot, const std::vector<Cell>& cells) {
         c.py = (float)(pilot_.y + (k.y + 0.5) * kCellM);
         c.pz = (float)(pilot_.z + (k.z + 0.5) * kCellM);
         from_pilot(c.px, c.py, c.pz, c.u, &c.d);
+        if (c.warn < 0 || c.warn > 2) c.warn = (int8_t)warn_of(c.level - 20 * std::log10(c.d));
         put(c);
         floor_z_ = std::max(floor_z_, (double)c.pz);
     }
@@ -258,9 +284,14 @@ void SignalMap::draw(const Lens& lens, const Pose& pose, Mesh2D* out) {
                 if (!lens.project(c, &du, &dv) || !lens.inside(du, dv, -max_px)) continue;
                 const float fade = std::min({ 1.0f, (kFarM - d) / kFadeM, (d - kFadeInM) / (kFullM - kFadeInM), (kUpM - std::fabs(z)) / kUpFadeM });
                 if (fade <= 0.02f) continue;
-                const float left = level_at(p) - p.loss;
-                const float* col = kColour[left < kRedDb ? 2 : left < kAmberDb ? 1 : 0];
-                const float a = fade * (0.55f + 0.40f * p.near);
+                // Colour says measured here; what is only estimated is grey.
+                const float t = std::min(1.0f, std::max(0.0f, (p.near - kGreyNear) / (kColourNear - kGreyNear)));
+                float col[3] = { kGrey, kGrey, kGrey };
+                if (t > 0) {
+                    const float* full = kColour[p.warn];
+                    for (int q = 0; q < 3; q++) col[q] += (full[q] - kGrey) * t;
+                }
+                const float a = fade * (kGreyAlpha + (kColourAlpha - kGreyAlpha) * t);
                 const float r = std::min(max_px, std::max(min_px, (float)lens.f * kRadiusM / d));
                 const float u = (float)du, v = (float)dv;
                 // Small: a square. Larger: six sides.
@@ -293,17 +324,18 @@ bool read_map(const std::string& path, SignalMap::Kept* k, bool cells) {
     char line[160];
     bool ok = false;
     while (std::fgets(line, sizeof(line), f)) {
-        int x, y, z;
+        int x, y, z, warn = -1;
         float level, w;
         if (std::sscanf(line, "pilot %lf %lf", &k->lat, &k->lon) == 2) {
             ok = std::fabs(k->lat) <= 90 && std::fabs(k->lon) <= 180;
             if (!ok || !cells) break;
-        } else if (ok && std::sscanf(line, "%d %d %d %f %f", &x, &y, &z, &level, &w) == 5) {
+        } else if (ok && std::sscanf(line, "%d %d %d %f %f %d", &x, &y, &z, &level, &w, &warn) >= 5) {
             if (std::max({ std::abs(x), std::abs(y), std::abs(z) }) > 10000 || !(std::fabs(level) < 300)) continue;
             SignalMap::Cell c;
             c.x = (int16_t)x; c.y = (int16_t)y; c.z = (int16_t)z;
             c.level = level;
             c.weight = w;
+            c.warn = (int8_t)(warn >= 0 && warn <= 2 ? warn : -1);   // (none in an older file)
             k->cells.push_back(c);
             if ((int)k->cells.size() >= SignalMap::kMaxCells) break;
         }
@@ -351,9 +383,9 @@ bool SignalFiles::save(const std::string& quad, const SignalMap::Kept& k, int64_
     const std::string tmp = p + ".new";
     FILE* f = std::fopen(tmp.c_str(), "w");
     if (!f) return false;
-    std::fprintf(f, "# the video link over the field (ar/signal_map): cells of 4 m from the pilot, level, weight\n");
+    std::fprintf(f, "# the video link over the field (ar/signal_map): cells of 4 m from the pilot, level, weight, warning\n");
     std::fprintf(f, "pilot %.7f %.7f\n", k.lat, k.lon);
-    for (const SignalMap::Cell& c : k.cells) std::fprintf(f, "%d %d %d %.1f %.1f\n", c.x, c.y, c.z, c.level, c.weight);
+    for (const SignalMap::Cell& c : k.cells) std::fprintf(f, "%d %d %d %.1f %.1f %d\n", c.x, c.y, c.z, c.level, c.weight, c.warn);
     bool ok = !std::ferror(f) && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = std::fclose(f) == 0 && ok;
     if (!ok || std::rename(tmp.c_str(), p.c_str()) != 0) {
