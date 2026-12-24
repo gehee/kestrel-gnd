@@ -57,7 +57,8 @@ private:
 
     FlowConfig cfg_;
     bool have_ = false;
-    Pyramid prev_;
+    Pyramid prev_, cur_;
+    mutable std::vector<float> work_[6];   // corners()' own
     std::vector<uint8_t> prev_mask_;
 };
 

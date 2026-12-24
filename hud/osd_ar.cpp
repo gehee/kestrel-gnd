@@ -40,6 +40,7 @@
 #include "hud/ar_files.hpp"
 #include "hud/ar_vision.hpp"
 #include "ui/hud_theme.hpp"
+#include "region/zones.hpp"
 #include "hud/settings.hpp"
 #include "system/gnd/link_range.hpp"
 #include "motion/imu_stream.hpp"
@@ -61,6 +62,8 @@ struct ArState {
     double share = 0;                // of the sensor's width in the picture
     // The quad: whose file (the air unit's address), and where they are.
     std::string quads_dir, quad_id;
+    bool lens_set = false;           // the lens as set (ar_fov_deg)
+    double lens_known = 0;           // or as the air unit's model has it (0: learned)
     // The flight controller's gyro, for a camera without one.
     ar::CameraFromFc stand;
     ar::Learned stand_mount;         // as given to it
@@ -99,6 +102,18 @@ struct ArState {
     std::string signal_dir;
     uint64_t link_us = 0;
     bool link_gone = false;
+    // The coins of Coin Run, likewise.
+    struct LoadedCoins { std::atomic<bool> done{false}; bool found = false; ar::CoinRun::Kept coins; };
+    std::shared_ptr<LoadedCoins> loading_coins;
+    std::string coins_dir;
+    // The other extras, as they were set last.
+    ar::Extras extras;
+    uint32_t zone_gen = 0;
+    int ceiling_m = -1;              // -1: not worked out yet
+    int area_m = 120;
+    // The newest picture, and since when: none for a while, and the mini-map says where it was.
+    uint64_t pic_cap = 0, pic_us = 0;
+    float map_x = 0, map_y = 0, map_size = 0;   // on the screen, from the top left
     ArFiles files;
     FILE* rec = nullptr;             // this session's recording (ar_record)
     uint64_t rec_flush_us = 0;
@@ -129,6 +144,7 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     if (ar) return;
     ar = std::make_shared<ArState>();
     const int fov = settings.get(hud::setting::ar_fov_deg);
+    ar->lens_set = fov >= 60 && fov <= 200;
     ar->glow_alpha = std::min(100, std::max(0, settings.get(hud::setting::ar_glow_alpha))) / 100.0f;
     ar->patches = settings.get(hud::setting::ar_test_patches);
     ar::SessionConfig c;
@@ -149,9 +165,11 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     }
     c.pose.ekf_accel = settings.get(hud::setting::ar_ekf_accel);
     ar->s.configure(c);
-    if (fov >= 60 && fov <= 200) ar->s.fix_lens(0, fov);
+    if (ar->lens_set) ar->s.fix_lens(0, fov);
     ar->quads_dir = settings.get(hud::setting::ar_quads_dir);
     ar->signal_dir = settings.get(hud::setting::ar_signal_dir);
+    ar->coins_dir = settings.get(hud::setting::ar_coins_dir);
+    ar->area_m = settings.get(hud::setting::ar_area_m);
     ar::Library(c.library_dir).import(settings.get(hud::setting::ar_course), (int64_t)std::time(nullptr));
     // Recorded from the start, the course selected below included.
     // Only on the recordings partition, as the DVR: without it that folder is the root file
@@ -198,18 +216,27 @@ std::string quad_file(const char* mac) {
     return any ? s : std::string();
 }
 
-// The quad linked now: what its file says of it, and the file again when more is learned.
-void follow_quad(ArState& a, const char* mac, double t) {
+// The quad linked now: what its file says of it, the lens of its air unit's model where that is
+// known, and the file again when more is learned.
+void follow_quad(ArState& a, const char* mac, const std::string& model, double t) {
     const std::string id = quad_file(mac);
-    if (!id.empty() && id != a.quad_id) {
-        a.quad_id = id;
+    // The model comes a moment after the link, and could still be the last unit's then: another
+    // quad's lens is not left in what is known of this one.
+    const double lens = model.empty() ? a.lens_known : ar::known_lens(model);
+    const bool other = !id.empty() && id != a.quad_id;
+    if (!a.lens_set && !a.quad_id.empty() && !other && lens != a.lens_known && lens > 0) {
+        a.s.fix_lens(t, a.lens_known = lens);
+        printf("ar: the lens of the %s: %.0f degrees\n", model.c_str(), lens);
+    } else if (other || (!a.lens_set && lens != a.lens_known && !a.quad_id.empty())) {
+        if (other) a.quad_id = id;
+        if (!a.lens_set) a.s.fix_lens(t, a.lens_known = 0);
         a.files.wait();   // (its file could be on its way)
         ar::Learned l;
-        const bool known = ar::load_quad(a.quads_dir + "/" + id + ".txt", &l);
+        const bool known = ar::load_quad(a.quads_dir + "/" + a.quad_id + ".txt", &l);
         a.s.set_quad(t, l);
         a.s.clear_signal();   // (another quad's antennas and power: its own map)
         a.loading.reset();
-        printf("ar: quad %s: %s\n", id.c_str(), known ? l.text().c_str() : "not flown with the gates before, to be learned");
+        printf("ar: quad %s: %s\n", a.quad_id.c_str(), known ? l.text().c_str() : "not flown with the gates before, to be learned");
     }
     ar::Learned l;
     if (a.quad_id.empty() || !a.s.take_quad(&l)) return;
@@ -254,6 +281,28 @@ void follow_signal(ArState& a, const gnd::LinkStats& link, int air_live_dbm, dou
         });
 }
 
+// Coin Run's coins, from and to the file of this place.
+void follow_coins(ArState& a) {
+    if (!a.s.games().game() || a.s.games().id() != ar::GameId::kCoins) { a.loading_coins.reset(); return; }
+    double lat = 0, lon = 0;
+    if (!a.loading_coins && a.s.want_coins(&lat, &lon)) {
+        a.loading_coins = std::make_shared<ArState::LoadedCoins>();
+        a.files.run([to = a.loading_coins, dir = a.coins_dir, lat, lon] {
+            to->found = ar::CoinFiles(dir).load(lat, lon, &to->coins);
+            to->done.store(true, std::memory_order_release);
+        });
+    }
+    if (a.loading_coins && a.loading_coins->done.load(std::memory_order_acquire)) {
+        a.s.give_coins(a.loading_coins->found ? &a.loading_coins->coins : nullptr);
+        a.loading_coins.reset();
+    }
+    ar::CoinRun::Kept k;
+    if (a.s.take_coins(&k))
+        a.files.run([dir = a.coins_dir, k = std::move(k)] {
+            if (!ar::CoinFiles(dir).save(k, (int64_t)std::time(nullptr))) printf("ar: coins not written to %s\n", dir.c_str());
+        });
+}
+
 ar::Rgb rgb(const float c[3]) { return { c[0], c[1], c[2] }; }
 
 int bit(unsigned g) {
@@ -265,6 +314,29 @@ int bit(unsigned g) {
 std::string upper(std::string s) {
     for (char& c : s) c = (char)std::toupper((unsigned char)c);
     return s;
+}
+
+// The ceiling: the pilot's, or the country's where one is known - or why there is none.
+ar::Ceiling ceiling_of(int set_m) {
+    ar::Ceiling c;
+    const int cc = zones::selected_country();
+    const zones::HeightLimit* l = cc >= 0 ? zones::height_limit(cc) : nullptr;
+    const std::string name = cc >= 0 ? upper(zones::country(cc).name) : std::string();
+    if (set_m > 0) {
+        c.metres = set_m;
+        std::snprintf(c.from, sizeof(c.from), "SET BY YOU");
+    } else if (cc < 0) std::snprintf(c.from, sizeof(c.from), "NO COUNTRY SET");
+    else if (!l) std::snprintf(c.from, sizeof(c.from), "NO LIMIT KNOWN FOR %s", name.c_str());
+    else if (l->metres > 0) {
+        c.metres = l->metres;
+        std::snprintf(c.from, sizeof(c.from), "%s", name.c_str());
+    } else std::snprintf(c.from, sizeof(c.from), "%s: %s", name.c_str(), l->why);
+    return c;
+}
+
+// What is missing, or waited for, by the name of what is on.
+const char* name_on(bool gates, int game, bool signal, bool home) {
+    return gates ? "AR GATES" : game ? ar::game_name((ar::GameId)game) : signal ? "SIGNAL MAP" : home ? "HOME POINT" : "AR";
 }
 
 }  // namespace
@@ -292,8 +364,23 @@ bool OSD::ar_recording() {
 
 void OSD::draw_ar(Frame& f) {
     const bool gates_on = ar_gates_, signal_on = ar_signal_, home_on = ar_home_;
-    g_ar_gates.store(gates_on || signal_on || home_on, std::memory_order_relaxed);   // the air unit polls for them (base/ar_request.hpp)
-    if ((!gates_on && !signal_on && !home_on) || analog_on() || !hud_connected_ || !f.v_width || !f.v_height || !dev) return;
+    const bool any = ar_on();
+    g_ar_gates.store(any, std::memory_order_relaxed);   // the air unit polls for them (base/ar_request.hpp)
+    if (!any || analog_on() || !dev) return;
+    if (test_ar_) {
+        std::lock_guard<std::mutex> l(ar_mu_);
+        ensure(ar_, settings_);
+        ar_->lens_w = 1920;
+        ar_->lens_h = 1080;
+        place_ar_map(f, *ar_);
+        test_ar_(&ar_->scene);
+        draw_ar_scene(f, *ar_, true);
+        return;
+    }
+    if (!hud_connected_ || !f.v_width || !f.v_height) {
+        if (ar_map_) draw_ar_lost(f);
+        return;
+    }
     // Released before signal_render, which takes osd_mutex: the AR page's keys take the
     // two the other way round (osd_mutex, then ar_command's ar_mu_).
     std::unique_lock<std::mutex> l(ar_mu_);
@@ -326,6 +413,10 @@ void OSD::draw_ar(Frame& f) {
     motion::ImuStream& imu = motion::ImuStream::get();
     const motion::ImuStream::Status st = imu.status();
     const uint64_t now = get_time_us();
+    if (gcap != a.pic_cap) {
+        a.pic_cap = gcap;
+        a.pic_us = now;
+    }
     // The flight controller's answers as the air unit stamped them, from the video's SEI.
     base::fc_answers_take(&a.seiq);
     for (const base::FcAnswer& q : a.seiq) {
@@ -355,7 +446,7 @@ void OSD::draw_ar(Frame& f) {
     }
     const double t = stale ? held_t : air ? (double)acap * 1e-6 : (double)(gcap ? gcap : now) * 1e-6;
     a.last_t = t;
-    follow_quad(a, f.link_copy.peer_mac, t);
+    follow_quad(a, f.link_copy.peer_mac, air_unit_.info.get("model"), t);
     if (air && !stale && stand_in != a.stand_in) {
         a.stand_in = stand_in;
         a.s.gyro_reset(t);
@@ -497,6 +588,20 @@ void OSD::draw_ar(Frame& f) {
     }
 
     a.s.set_layers(gates_on, signal_on, home_on);
+    if (a.ceiling_m != ar_ceiling_m_ || a.zone_gen != zones::generation()) {
+        a.ceiling_m = ar_ceiling_m_;
+        a.zone_gen = zones::generation();
+        a.extras.ceiling = ceiling_of(a.ceiling_m);
+    }
+    a.extras.game = (ar::GameId)ar_game_;
+    a.extras.ghost = ar_ghost_;
+    a.extras.rabbit = ar_rabbit_ / 100.0;
+    a.extras.ceiling_on = ar_ceiling_;
+    a.extras.map = ar_map_;
+    a.extras.area_m = a.area_m;
+    a.extras.coin_files = true;
+    a.s.set_extras(a.extras);
+    follow_coins(a);
     if (signal_on) follow_signal(a, f.link_copy, air_live_dbm(), t, stale, now);
 
     // Arriving with no course out: one near here, said once.
@@ -555,7 +660,9 @@ void OSD::draw_ar(Frame& f) {
             printf("ar: the HUD goes up with pictures %.1f ms after the one it is drawn for\n", lead * 1e3);
         }
     }
+    place_ar_map(f, a);
     a.s.frame(t + lead, &a.scene);
+    if (ar_map_ && a.pic_us && now - a.pic_us > 1500000) a.s.lost_scene(&a.scene);   // the picture stands still
     {
         std::string id;
         double best = 0;
@@ -575,6 +682,43 @@ void OSD::draw_ar(Frame& f) {
         }
     }
 
+    draw_ar_scene(f, a, m.armed);
+    // Gates on the live picture: a frame for every picture, else they stand still on every
+    // other one at 100 Hz (the 12-10 21:27 flight: drawn 60 times a second, they shook).
+    const bool every_picture = air && a.scene.world;
+    l.unlock();
+    if (every_picture) {
+        ar_flips_.store(true, std::memory_order_relaxed);
+        phase_lock_.store(true, std::memory_order_relaxed);
+    }
+    signal_render(prof::kWakeAnim);        // its rings and racing line move
+}
+
+// Where the mini-map goes: top left under the strip, the race's lap counter's other side.
+void OSD::place_ar_map(Frame& f, ArState& a) {
+    int px, py, pw, ph;
+    dev->picture_rect(f.screen_w, f.screen_h, px, py, pw, ph);
+    const float u = (float)ph / 1080.0f * f.s;
+    a.map_x = 48.0f * u;
+    a.map_y = 120.0f * u;
+    a.map_size = 230.0f * u;
+    const float k = (float)a.lens_h / (float)ph;   // (a picture is not stretched by more than a hair)
+    a.s.set_map_box(a.map_x * (float)a.lens_w / (float)pw, a.map_y * k, a.map_size * k);
+}
+
+// The link is down, or no picture has come since it was up: the mini-map alone, as the flight
+// left it.
+void OSD::draw_ar_lost(Frame& f) {
+    std::lock_guard<std::mutex> l(ar_mu_);
+    if (!ar_ || !ar_->lens_w || f.is_menu_open) return;
+    place_ar_map(f, *ar_);
+    if (ar_->s.lost_scene(&ar_->scene)) draw_ar_scene(f, *ar_, true);
+}
+
+// Under ar_mu_.
+void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
+    const HudTheme& th = hud_theme_current();
+    const bool gates_on = ar_gates_;
     // Onto the screen: the picture's pixels into picture_rect.
     const int W = f.screen_w, H = f.screen_h;
     int px, py, pw, ph;
@@ -619,23 +763,35 @@ void OSD::draw_ar(Frame& f) {
     const float cx = (float)px + pw * 0.5f;
     // Something missing, or the quad being learned: said with a course out, and without one on
     // the ground (AR Gates left on is no reason to have it in every flight's picture).
-    struct Panel { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } panels[3];   // where they are drawn, for home's text
+    struct Panel { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } panels[4];   // where they are drawn, for home's text
     const bool missing = !r.need.empty(), learning = !missing && r.learning >= 0;
-    if ((r.show || ((missing || learning) && !m.armed)) && !r.summary.show) {
-        static const float kAhead[3] = { 0.35f, 1.0f, 0.45f }, kBehind[3] = { 1.0f, 0.72f, 0.15f };
+    const ar::GameText& game = a.scene.game;
+    static const float kAhead[3] = { 0.35f, 1.0f, 0.45f }, kBehind[3] = { 1.0f, 0.72f, 0.15f }, kOver[3] = { 1.0f, 0.35f, 0.28f };
+    if (game.show && !missing && !learning) {   // a game: its figure, the rest under it, the time left
+        const char* sub = r.no_heading ? "NO HEADING YET: FLY FORWARD A FEW SECONDS" : game.sub;
+        const bool warn = game.warn || r.no_heading;
+        const float y0 = top + 120.0f * u, w = std::max(300.0f * u, std::max(px_text_w(game.title, 46.0f * u), px_text_w(sub, 18.0f * u)) + 64.0f * u);
+        panels[0] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + 86.0f * u };
+        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, 0.62f);
+        px_text(game.title, cx, y0 + 48.0f * u, 46.0f * u, 1, warn && !r.no_heading ? kBehind : th.text, 1.0f);
+        px_text(sub, cx, y0 + 74.0f * u, 18.0f * u, 1, warn ? kBehind : th.quiet, 0.95f);
+        if (game.bar >= 0) {
+            px_fill(cx - w * 0.5f, y0 + 82.0f * u, w, 4.0f * u, th.quiet, 0.35f);
+            px_fill(cx - w * 0.5f, y0 + 82.0f * u, w * std::min(1.0f, game.bar), 4.0f * u, game.bar < 0.25f ? kBehind : th.accent, 1.0f);
+        }
+    } else if ((r.show || game.show || ((missing || learning) && !armed)) && !r.summary.show) {
         char lap[48], sub[128], delta[16] = "";
         if (r.recording) {
             std::snprintf(lap, sizeof(lap), "RECORDING");
             std::snprintf(sub, sizeof(sub), "%d %s    HOLD TO FINISH", r.gates, r.gates == 1 ? "GATE" : "GATES");
             if (missing) std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
         } else if (missing) {
-            std::snprintf(lap, sizeof(lap), gates_on ? "NO AR GATES" : signal_on ? "NO SIGNAL MAP" : "NO HOME POINT");
+            std::snprintf(lap, sizeof(lap), "NO %s", name_on(gates_on, ar_game_, ar_signal_, ar_home_));
             std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
         } else if (learning) {
             std::snprintf(lap, sizeof(lap), "LEARNING THIS QUAD  %d%%", r.learning);
-            std::snprintf(sub, sizeof(sub), gates_on ? "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES"
-                                                                     : signal_on ? "FLY AND TURN FOR A MINUTE: THE SIGNAL MAP STARTS BY ITSELF"
-                                                       : "FLY AND TURN FOR A MINUTE: THE HOME POINT SHOWS BY ITSELF");
+            if (gates_on) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
+            else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(false, ar_game_, ar_signal_, ar_home_));
         } else {
             if (r.in_lap) std::snprintf(lap, sizeof(lap), "LAP %d   %s", r.lap, ar::format_time(r.lap_s).c_str());
             else std::snprintf(lap, sizeof(lap), "GATE 1 TO START");
@@ -752,6 +908,32 @@ void OSD::draw_ar(Frame& f) {
         // (moving: the wake at the end, after ar_mu_ is let go, keeps it drawn)
     }
 
+    // The ceiling's figure, under the panels.
+    if (a.scene.ceiling.text[0] && !r.summary.show) {
+        const ar::CeilingText& c = a.scene.ceiling;
+        const float size = (c.level == 2 ? 32.0f : 24.0f) * u, w = px_text_w(c.text, size);
+        const float y = (panels[0].x1 > 0 ? panels[0].y1 : top + 120.0f * u) + size + 14.0f * u;
+        panels[3] = { cx - w * 0.5f, y - size, cx + w * 0.5f, y + 8.0f * u };
+        px_text_fx(c.text, cx, y, size, 1, c.level == 2 ? kOver : c.level ? kBehind : th.text, 1.0f);
+    }
+
+    // The mini-map's words: north, how far its edge is, and once the video is gone where the
+    // quad was last seen.
+    if (a.scene.map.show) {
+        const ar::MapText& t = a.scene.map;
+        const float x0 = (float)px + a.map_x, y0 = top + a.map_y, s = a.map_size;
+        px_text_fx("N", x0 + s * 0.5f, y0 + 22.0f * u, 18.0f * u, 1, th.text, 0.95f);
+        px_text_fx(t.range, x0 + s - 8.0f * u, y0 + s - 9.0f * u, 16.0f * u, 2, th.text, 0.95f);
+        if (t.line[0]) px_text_fx(t.line, x0, y0 + s + 34.0f * u, 26.0f * u, 0, kBehind, 1.0f);
+    }
+
+    // The ghost's and the rabbit's names, with the gap.
+    for (int i = 0; i < a.scene.labels; i++) {
+        const ar::Label& t = a.scene.label[i];
+        const float c[3] = { t.colour.r, t.colour.g, t.colour.b };
+        px_text_fx(t.text, (float)px + t.x * sx, top + t.y * sy, 24.0f * u, 1, c, t.alpha);
+    }
+
     // Home's distance, over its post or by its arrow; under the race's panels where it would
     // run into one.
     if (a.scene.home.show) {
@@ -770,21 +952,14 @@ void OSD::draw_ar(Frame& f) {
     }
 
     // A lap's time, or what a switch or the menu just did: with or without a course.
+    if (r.flash.empty() && game.show && game.flash[0])
+        px_text_fx(game.flash, cx, top + ph * 0.34f, 54.0f * u, 1, game.good ? th.accent : th.text, 1.0f);
     if (!r.flash.empty())
         px_text(upper(r.flash).c_str(), cx, top + ph * 0.34f, (r.flash.size() > 18 ? 40.0f : 60.0f) * u, 1,
                 r.flash_best ? th.accent : th.text, 1.0f);
     px_flush();
     canvas_->set_transform(f.mvp_hud_c);   // as draw_shade left it, for what draws next
     canvas_->set_fade(1.0f);
-    // Gates on the live picture: a frame for every picture, else they stand still on every
-    // other one at 100 Hz (the 12-10 21:27 flight: drawn 60 times a second, they shook).
-    const bool every_picture = air && !a.scene.mesh.v.empty();
-    l.unlock();
-    if (every_picture) {
-        ar_flips_.store(true, std::memory_order_relaxed);
-        phase_lock_.store(true, std::memory_order_relaxed);
-    }
-    signal_render(prof::kWakeAnim);        // its rings and racing line move
 }
 
 // ---- HUD > AR Courses: the page ----------------------------------------------------
@@ -878,10 +1053,7 @@ void OSD::arp_key(int key) {
     case ArRow::kNote:   return;
     }
     // Done: out of the menu, to fly. AR Gates comes on with it.
-    if (!ar_gates_) {
-        ar_gates_ = true;
-        settings_.set(hud::setting::ar_gates, true);
-    }
+    if (!ar_gates_) ar_play(0);
     arp_open_ = false;
     menu_open = false;
 }

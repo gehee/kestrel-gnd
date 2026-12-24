@@ -14,6 +14,11 @@
 namespace {
 constexpr int kTargetW = 480;        // the luma is shrunk to about this wide
 constexpr double kMaxGapS = 0.25;    // two pictures farther apart are not a pair
+// The printed markers are read at twice the size, which takes the whole picture out of the
+// decoder's memory, 28 ms of it, where the small one takes 10. So they are looked for this
+// often, and in every picture for a while once one is seen.
+constexpr double kLookS = 0.25;
+constexpr double kSeenS = 1.0;
 }  // namespace
 
 ArVision::~ArVision() { stop(); }
@@ -70,15 +75,16 @@ void ArVision::drain(std::vector<Found>* out) {
     found_.clear();
 }
 
-void ArVision::follow_ground(const Job& j, const std::vector<uint8_t>& full, int fw, int fh, const std::vector<uint8_t>& grey, int w, int h) {
+void ArVision::follow_ground(const Job& j, const std::vector<uint8_t>* full, const std::vector<uint8_t>& grey, int w, int h) {
     if (j.g.epoch.all != epoch_.all) ground_.reset();
     else if (!(j.g.epoch == epoch_)) ground_.lost(j.g.epoch.turn != epoch_.turn, j.g.epoch.height != epoch_.height);
     epoch_ = j.g.epoch;
     const ar::Lens lens = ar::Lens::fisheye_hfov(w, h, j.hfov);
     Found f;
     std::vector<ar::Known> known;
-    const ar::TagReader::Pic small{ grey.data(), w, h }, big{ full.data(), fw, fh };
-    markers_.look(small, fw >= 2 * w && fh >= 2 * h ? &big : nullptr, lens, j.t, j.g.markers, &f.seen, &known);
+    const ar::TagReader::Pic small{ grey.data(), w, h }, big{ full ? full->data() : nullptr, 2 * w, 2 * h };
+    markers_.look(small, full ? &big : nullptr, lens, j.t, j.g.markers, &f.seen, &known);
+    if (!f.seen.empty()) marker_t_ = j.t;
     ground_.known(known, j.g.day_m);
     ground_.step(grey.data(), nullptr, w, h, lens, j.t, j.g.q, j.g.p, &j.q);
     f.c = ground_.correction();
@@ -87,15 +93,16 @@ void ArVision::follow_ground(const Job& j, const std::vector<uint8_t>& full, int
     if (found_.size() < 64) found_.push_back(std::move(f));
 }
 
-// The picture's luma (NV12's first plane, through its dma-buf), each output pixel the mean
-// of the middle 2x2 of its block: a quarter of the reads of a full mean, and smooth enough
-// to follow.
-bool ArVision::shrink(const Job& j, int target_w, std::vector<uint8_t>* grey, int* w, int* h) {
+// The picture's luma (NV12's first plane, through its dma-buf), each output pixel the mean of
+// the middle two rows of its block, all the way across: a row costs what it takes to copy out of
+// the decoder's memory, its columns nothing. On three stretches of video the ground was followed
+// as well as with every row; with the middle 2x2 alone, a tenth fewer corners agreed.
+bool ArVision::shrink(const Job& j, std::vector<uint8_t>* grey, int* w, int* h, std::vector<uint8_t>* full) {
     const DecodedUnit& p = *j.pic;
     if (!p.has_prime_fd || p.prime_fd < 0 || !p.pitches[0] || !p.width || !p.height) return false;
     constexpr uint32_t kNv12 = 'N' | 'V' << 8 | '1' << 16 | (uint32_t)'2' << 24;   // DRM_FORMAT_NV12
     if (p.drm_pixel_format && p.drm_pixel_format != kNv12) return false;
-    const int f = std::max(1, (int)p.width / target_w);
+    const int f = std::max(1, (int)p.width / kTargetW);
     *w = (int)p.width / f;
     *h = (int)p.height / f;
     if (*w < 160 || *h < 90) return false;
@@ -116,15 +123,47 @@ bool ArVision::shrink(const Job& j, int target_w, std::vector<uint8_t>* grey, in
     // the two rows each output row needs are copied out whole first, then read from here.
     const int o = f >= 2 ? f / 2 - 1 : 0, step = f >= 2 ? 1 : 0;
     const size_t row_len = (size_t)*w * f;
+    auto across = [f, step, row_len, n = *w](const uint8_t* a, uint8_t* d) {
+        const uint8_t* b = step ? a + row_len : a;
+        if (f == 4) {
+            for (int c = 0; c < n; c++, a += 4, b += 4)
+                d[c] = (uint8_t)((a[0] + a[1] + a[2] + a[3] + b[0] + b[1] + b[2] + b[3] + 4) >> 3);
+            return;
+        }
+        for (int c = 0; c < n; c++, a += f, b += f) {
+            int s = f;
+            for (int i = 0; i < f; i++) s += a[i] + b[i];
+            d[c] = (uint8_t)(s / (2 * f));
+        }
+    };
+    // Each value of a row from 2x2 of the picture's, two rows of it copied out one after the other.
+    auto mean = [step, row_len](const uint8_t* a, int by, int n, uint8_t* d) {
+        const uint8_t* b = step ? a + row_len : a;
+        for (int c = 0; c < n; c++, a += by, b += by) d[c] = (uint8_t)((a[0] + a[step] + b[0] + b[step] + 2) >> 2);
+    };
+    if (full) {   // (f is even) every row copied, both sizes from the copy
+        const int g = f / 2, fw = 2 * *w, go = g >= 2 ? g / 2 - 1 : 0;
+        full->resize((size_t)fw * 2 * *h);
+        rows_.resize(row_len * (f + 1));
+        for (int r = 0; r < *h; r++) {
+            const uint8_t* src = y + (size_t)(r * f) * p.pitches[0];
+            for (int k = 0; k < f; k++) std::memcpy(rows_.data() + k * row_len, src + (size_t)k * p.pitches[0], row_len);
+            across(rows_.data() + o * row_len, &(*grey)[(size_t)r * *w]);
+            for (int k = 0; k < 2; k++) {
+                const uint8_t* a = rows_.data() + (size_t)(k * g + go) * row_len + go;
+                uint8_t* d = &(*full)[(size_t)(2 * r + k) * fw];
+                if (g >= 2) mean(a, g, fw, d);
+                else std::memcpy(d, a, fw);
+            }
+        }
+        return true;
+    }
     rows_.resize(row_len * 2);
     for (int r = 0; r < *h; r++) {
         const uint8_t* src = y + (size_t)(r * f + o) * p.pitches[0];
         std::memcpy(rows_.data(), src, row_len);
         if (step) std::memcpy(rows_.data() + row_len, src + p.pitches[0], row_len);
-        const uint8_t* a = rows_.data() + o;
-        const uint8_t* b = step ? a + row_len : a;
-        uint8_t* d = &(*grey)[(size_t)r * *w];
-        for (int c = 0; c < *w; c++, a += f, b += f) d[c] = (uint8_t)((a[0] + a[step] + b[0] + b[step] + 2) >> 2);
+        across(rows_.data(), &(*grey)[(size_t)r * *w]);
     }
     return true;
 }
@@ -187,31 +226,20 @@ void ArVision::run() {
             busy_ = true;
         }
         const uint64_t t0 = get_time_us();
-        int w = 0, h = 0, fw = 0, fh = 0;
-        bool ok;
-        const int f = std::max(1, (int)j.pic->width / kTargetW);
-        if (j.ground && f % 2 == 0) {   // twice the size first, for the markers; the small one from it
-            ok = shrink(j, (int)j.pic->width / (f / 2), &full, &fw, &fh);
-            w = fw / 2;
-            h = fh / 2;
-            if (ok) {
-                grey.resize((size_t)w * h);
-                for (int y = 0; y < h; y++) {
-                    const uint8_t* a = &full[(size_t)(2 * y) * fw];
-                    const uint8_t* b = a + fw;
-                    uint8_t* d = &grey[(size_t)y * w];
-                    for (int x = 0; x < w; x++, a += 2, b += 2) d[x] = (uint8_t)((a[0] + a[1] + b[0] + b[1] + 2) >> 2);
-                }
-            }
-        } else {
-            ok = shrink(j, kTargetW, &grey, &w, &h);
+        int w = 0, h = 0;
+        bool big = false;
+        if (j.ground && std::max(1, (int)j.pic->width / kTargetW) % 2 == 0) {
+            if (j.t < look_t_) look_t_ = marker_t_ = -1e18;   // the air clock started over
+            big = j.t - look_t_ >= kLookS || j.t - marker_t_ < kSeenS;
+            if (big) look_t_ = j.t;
         }
+        const bool ok = shrink(j, &grey, &w, &h, big ? &full : nullptr);
         read_us += get_time_us() - t0;
         j.keep.reset();   // the buffer is free again
         j.pic.reset();
         if (ok && j.ground) {
             const uint64_t g0 = get_time_us();
-            follow_ground(j, full, fw, fh, grey, w, h);
+            follow_ground(j, big ? &full : nullptr, grey, w, h);
             ground_us += get_time_us() - g0;
             n_ground++;
             n_held += ground_.correction().ok && ground_.agreeing() >= 12;

@@ -27,6 +27,7 @@ void FcGyro::reset() {
 
 void FcGyro::add(double t, const int16_t gyro[3]) {
     if (!std::isfinite(t)) return;
+    t -= kLateS;
     if (!s_.empty() && t <= s_.back().t) {
         if (s_.back().t - t < 0.5) return;    // a repeat, or late
         reset();                              // the clock started over, or the newest was stamped wrong

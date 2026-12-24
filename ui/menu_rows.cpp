@@ -141,18 +141,49 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
         "Every trick the score reads: a quad flying it, how it is flown, its points, and how often you have "
         "landed it."));
     if (caps.ar_gates) {
+        auto heading = [&](const char* name) { MenuRow h; h.id = h.name = name; h.heading = true; rows.push_back(h); };
+        // Each of these wants the quad somewhere: turning one on turns the others off.
+        heading("AR: ONE AT A TIME");
         rows.push_back(external("ar_gates", "AR Gates",
             "Race gates in the picture, anchored to the flight controller's GPS. "
-            "Menu closed: Down sends you back to gate 1."));
+            "Menu closed: Down sends you back to gate 1.\nTurns the other AR games off."));
         rows.push_back(external("ar_courses", "AR Courses",
             "The courses near you to race, and a new one to record: then a button on "
             "Betaflight's USER1 drops a gate where you are, held 2 s it finishes the course."));
+        rows.push_back(external("ar_popup", "Pop-up Gates",
+            "No course: one gate at a time comes up ahead, for a few seconds. Gates in a row score more. "
+            "It cannot see trees, wires or people: look before you follow it.\nTurns the other AR games off."));
+        rows.push_back(external("ar_runner", "Sky Runner",
+            "Rings without end along a gentle curve that stays near you. Three missed end the run. "
+            "It cannot see trees, wires or people: look before you follow it.\nTurns the other AR games off."));
+        rows.push_back(external("ar_coins", "Coin Run",
+            "20 coins against the clock, in any order. The first time at a place, fly round: they are left where you "
+            "fly, and kept with your best time. Down starts again, twice sets new ones.\nTurns the other AR games off."));
+        rows.push_back(external("ar_tower", "Dive Tower",
+            "Three rings one over the other, to dive through from 20 m, and a floor at 3 m to pull out above. "
+            "It cannot see trees, wires or people: look before you dive.\nTurns the other AR games off."));
+        heading("AR: WITH ANY OF THEM");
+        rows.push_back(external("ar_ghost", "Ghost Quad",
+            "Your best lap of the course, flown beside you as a small quad, with how far ahead or behind you are. "
+            "It needs a lap flown since the goggles were turned on. Near you it fades."));
+        rows.push_back(external("ar_rabbit", "Pace Rabbit",
+            "The same lap flown a little faster, to chase."));
         rows.push_back(external("ar_signal", "Signal Map",
             "The video link over the whole field, as small dots in the air: green, amber, red. "
             "Bright where you have flown, dimmer where it is estimated from there. Needs a GPS, as AR Gates."));
         rows.push_back(external("ar_home", "Home Point",
             "A post of light where Betaflight has home, with how far it is, and an arrow towards it "
             "when it is out of the picture. Needs a GPS, as AR Gates."));
+        rows.push_back(external("ar_map", "Mini-map",
+            "From above, north up: your way, home, the gates or targets. If the video is lost it stays, with where "
+            "the quad was last seen."));
+        rows.push_back(external("ar_ceiling", "Ceiling",
+            "A net of light at the height allowed, when you come near it. Counted from take-off, not from the ground "
+            "under you. An aid, not legal advice: it knows no zones and does not stop the quad."));
+        if (caps.ar_ceiling)
+            rows.push_back(external("ar_ceiling_m", "Ceiling Height",
+                "BY COUNTRY: the limit for flying for fun in SYSTEM > Country, where one is known. Or your own, "
+                "in metres over the take-off. Check the rules where you fly."));
     }
     return rows;
 }

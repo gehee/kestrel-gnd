@@ -21,6 +21,25 @@ inline constexpr Setting<bool> ar_signal{"ar_signal", false};
 inline constexpr Setting<std::string> ar_signal_dir{"ar_signal_dir", "/etc/kestrel/ar_signal"};
 // HUD > Home Point: where Betaflight has home, marked in the picture (ar/home).
 inline constexpr Setting<bool> ar_home{"ar_home", false};
+// HUD > Ghost Quad and Pace Rabbit: the best lap of the course out flown again beside you, as it
+// was and that many percent faster (0: none) (ar/race's mate_at).
+inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
+inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
+// HUD > Pop-up Gates, Sky Runner, Coin Run, Dive Tower (ar/games): one of them or AR Gates at a
+// time. ar_area_m: how far from the take-off they put anything. ar_coins_dir: the coins and the
+// best times kept, a file for each place (where the pilot stood is in it).
+inline constexpr Setting<bool> ar_popup{"ar_popup", false};
+inline constexpr Setting<bool> ar_runner{"ar_runner", false};
+inline constexpr Setting<bool> ar_coins{"ar_coins", false};
+inline constexpr Setting<bool> ar_tower{"ar_tower", false};
+inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
+inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};
+// HUD > Ceiling (ar/ceiling), and its height, m above the take-off: 0 the country's
+// (region/height_limits.cpp).
+inline constexpr Setting<bool> ar_ceiling{"ar_ceiling", false};
+inline constexpr Setting<int> ar_ceiling_m{"ar_ceiling_m", 0};
+// HUD > Mini-map (ar/minimap).
+inline constexpr Setting<bool> ar_map{"ar_map", false};
 inline constexpr Setting<int> ar_fov_deg{"ar_fov_deg", 0};
 // What was learned of each quad, a file for each air unit: delete one to have it learned again.
 inline constexpr Setting<std::string> ar_quads_dir{"ar_quads_dir", "/etc/kestrel/ar_quads"};

@@ -45,6 +45,8 @@ void Race::restart() {
     have_prev_ = false;
     away_ = true;
     have_delta_ = false;
+    along_ = -1;
+    near_ = 0;
 }
 
 void Race::step(double t, const Vec3& p, std::vector<RaceEvent>* ev) {
@@ -88,6 +90,8 @@ void Race::step(double t, const Vec3& p, std::vector<RaceEvent>* ev) {
             in_lap_ = true;
             lap_t0_ = tc;
             path_.clear();
+            along_ = -1;
+            near_ = 0;
             split_.assign(n, -1.0);
             split_[0] = 0;
             path_.push_back({ 0, lerp(prev_, p, f) });
@@ -109,15 +113,14 @@ void Race::step(double t, const Vec3& p, std::vector<RaceEvent>* ev) {
     }
     if (in_lap_ && (path_.empty() || t - lap_t0_ - path_.back().t >= kPathStepS))
         path_.push_back({ t - lap_t0_, p });
+    if (follow_ && in_lap_) find_along(p);
     if (norm(p - gates_[0].c) > gates_[0].size / 2 + kMarginM) away_ = true;
     prev_t_ = t;
     prev_ = p;
 }
 
-bool Race::ghost_at(double t, Vec3* p) const {
-    if (!in_lap_ || best_path_.size() < 2) return false;
-    const double lt = t - lap_t0_;
-    if (lt > best_path_.back().t) return false;
+bool Race::best_at(double lt, Vec3* p) const {
+    if (best_path_.size() < 2 || lt > best_path_.back().t) return false;
     auto hi = std::upper_bound(best_path_.begin(), best_path_.end(), lt,
                                [](double tt, const Sample& s) { return tt < s.t; });
     if (hi == best_path_.begin()) { *p = hi->p; return true; }
@@ -125,6 +128,44 @@ bool Race::ghost_at(double t, Vec3* p) const {
     auto lo = hi - 1;
     *p = lerp(lo->p, hi->p, (lt - lo->t) / (hi->t - lo->t));
     return true;
+}
+
+bool Race::ghost_at(double t, Vec3* p) const { return in_lap_ && best_at(t - lap_t0_, p); }
+
+bool Race::mate_at(double t, double faster, Mate* m) const {
+    if (!in_lap_ || best_path_.size() < 2) return false;
+    const double k = 1 + faster, lt = (t - lap_t0_) * k;
+    if (!best_at(lt, &m->p)) return false;
+    // How it moved, over a third of a second each way (the path has a place every 0.1 s).
+    const double h = 0.3, end = best_path_.back().t, at = std::min(std::max(lt, h), end - h);
+    Vec3 a, b, c;
+    m->v = m->a = Vec3();
+    if (end < 2 * h || !best_at(at - h, &a) || !best_at(at, &b) || !best_at(at + h, &c)) return true;
+    m->v = (c - a) * (k / (2 * h));
+    m->a = (a + c - b * 2) * (k * k / (h * h));
+    return true;
+}
+
+// The best lap's line may cross itself: looked for a little before and after where the quad was
+// on it, and once that is lost, in the ten seconds each way.
+void Race::find_along(const Vec3& p) {
+    const size_t n = best_path_.size();
+    if (n < 2) { along_ = -1; return; }
+    const size_t back = along_ >= 0 ? 5 : 100, on = along_ >= 0 ? 30 : 100;
+    const size_t from = near_ > back ? near_ - back : 0, to = std::min(n - 1, near_ + on);
+    double best = kNearLineM * kNearLineM;
+    double found = -1;
+    for (size_t i = from; i < to; i++) {
+        const Vec3 &a = best_path_[i].p, d = best_path_[i + 1].p - a;
+        const double l = dot(d, d), f = l > 1e-9 ? std::min(1.0, std::max(0.0, dot(p - a, d) / l)) : 0;
+        const Vec3 o = a + d * f - p;
+        const double m = dot(o, o);
+        if (m >= best) continue;
+        best = m;
+        found = best_path_[i].t + (best_path_[i + 1].t - best_path_[i].t) * f;
+        near_ = i;
+    }
+    along_ = found;
 }
 
 }  // namespace ar

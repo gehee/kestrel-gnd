@@ -163,6 +163,7 @@ namespace overlay { class Encoder; }
 class HudOverlay;
 struct HudOverlayFree { void operator()(HudOverlay* o) const; };
 HudOverlay* hud_overlay_new();
+namespace ar { struct Scene; }
 struct ArState;   // hud/osd_ar.cpp: the AR gates' session and what it was fed
 
 class OSD : public display::VideoListener {
@@ -691,6 +692,17 @@ class OSD : public display::VideoListener {
         bool ar_gates_ = false;
         bool ar_signal_ = false;        // HUD > Signal Map, drawn with or without the gates
         bool ar_home_ = false;          // HUD > Home Point, likewise
+        int  ar_game_ = 0;              // the game out (ar::GameId): with none of the others, nor the gates
+        bool ar_ghost_ = false;         // HUD > Ghost Quad, Pace Rabbit (percent), Ceiling and its
+        int  ar_rabbit_ = 0;            // height (0: the country's), Mini-map: with any of them
+        bool ar_ceiling_ = false, ar_map_ = false;
+        int  ar_ceiling_m_ = 0;
+        bool ar_on() const { return ar_gates_ || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_ceiling_ || ar_map_; }
+        void ar_load();                 // from the settings, at start
+        void ar_controls(kestrel_ui::BackendState& b); // the AR rows' values
+        bool ar_apply(const std::string& id, int value);   // one set in the menu; false: not one of them
+        void ar_play(int which);        // the gates (0) or a game (1..4) on, and the others off
+        void ar_stop(int which);
         std::mutex ar_mu_;
         std::shared_ptr<ArState> ar_;   // made on first use
         std::string ar_reply_;          // the last command's reply, upper case
@@ -1071,6 +1083,9 @@ class OSD : public display::VideoListener {
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
         void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_ar(Frame& f);                  // osd_ar.cpp: the AR gates, under the panels
+        void place_ar_map(Frame& f, ArState& a);
+        void draw_ar_lost(Frame& f);             // the video gone: the mini-map alone
+        void draw_ar_scene(Frame& f, ArState& a, bool armed);   // what the session gave, on the screen
         // The AR gates (osd_ar.cpp): a command ("drop 15", "clear", "race") done now; the
         // reply is kept for the menu's status line. Any thread.
         bool ar_command(const char* cmd);
@@ -1318,6 +1333,9 @@ class OSD : public display::VideoListener {
         void test_reset_fc_screen() { msp_osd.reset_screen(); }
         void test_freeze_telem() { msp_osd.test_freeze_telem(); }
         void test_silence_telem() { msp_osd.test_silence_telem(); }
+        // The AR as a scene of a 1920x1080 picture made elsewhere (tools/test/hud_shot.cpp).
+        void test_ar(std::function<void(ar::Scene*)> fn) { test_ar_ = std::move(fn); }
+        std::function<void(ar::Scene*)> test_ar_;
         // This box's own temperature and supply, in place of its readers'.
         void test_set_local(float temp_c, float volts) {
             test_local_ = true;

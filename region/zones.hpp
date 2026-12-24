@@ -40,6 +40,15 @@ struct FpvRule {
     const char* note;        // where it comes from, shown on the page
 };
 
+// How high a drone may be flown for fun in a country (height_limits.cpp, by hand).
+struct HeightLimit {
+    const char* country;     // ISO 3166 code
+    int         metres;      // above the ground; 0: no one figure holds there
+    const char* why;         // then: why, as the picture says it
+    const char* source;      // the text it comes from
+    const char* checked;     // when that was read
+};
+
 // The generated tables (zones_data.cpp). Declared here so its definitions
 // have external linkage: a const at namespace scope is file-local otherwise.
 namespace data {
@@ -54,6 +63,8 @@ extern const Alias kAliases[];
 extern const int kAliasCount;
 extern const FpvRule kFpvRules[];   // fpv_rules.cpp
 extern const int kFpvRuleCount;
+extern const HeightLimit kHeightLimits[];   // height_limits.cpp
+extern const int kHeightLimitCount;
 }  // namespace data
 
 int            zone_count();
@@ -95,6 +106,10 @@ Verdict judge(int c, int centre_mhz, int bw_mhz, bool licensed);
 // width, outdoors. Channels only: a power cap is the TX Power setting's to
 // keep, not a reason to leave a channel out. Never with no rules.
 bool usable(int c, int centre_mhz, int bw_mhz, bool licensed);
+
+// Country c's height limit; nullptr: not known. It is for HUD > Ceiling to show, an aid: the
+// rules hold more than a height, and it is counted there from take-off.
+const HeightLimit* height_limit(int c);
 
 // The amateur band of an ITU region (1-3), MHz; false for none.
 bool amateur_band(int region, int& lo_mhz, int& hi_mhz);

@@ -7,7 +7,6 @@
 namespace ar {
 
 namespace {
-constexpr double kNearM = 0.5;        // nearer to the camera than this: not drawn
 constexpr double kGhostNearM = 3.0;   // the ghost, nearer than this: with you, not drawn
 constexpr int kHoopSteps = 48;        // pieces round a gate's hoop
 constexpr double kStreakS = 0.4;      // a pass's streaks, how long
@@ -20,115 +19,16 @@ constexpr double kLineBelowM = 1.25;  // the racing line, under the gates' centr
 constexpr double kLineMaxM = 240.0;   // and no farther along than this: a course selected from another
                                       // field is kilometres away, a point every 0.6 m of them
 
-struct P2 {
-    float x, y;   // picture pixels
-    float w;      // half the strip's width there
-    float k;      // its brightness there (0..1)
-};
-
-enum Mode { kAdd, kOver };
-
-Vec3 to_camera(const Pose& pose, const Vec3& w) { return rotate(motion::qconj(pose.q), w - pose.p); }
-
-Rgb mix(const Rgb& a, const Rgb& b, float k) {
-    return { a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k };
-}
-
-// How much added light covers as well (SceneState::add_alpha), for the scene being built.
-float g_add_alpha = 0.5f;
-
-void vtx(Mesh2D* m, float x, float y, const Rgb& c, float a, Mode mode) {
-    m->vertex(x, y, c.r * a, c.g * a, c.b * a, mode == kAdd ? a * g_add_alpha : a);
-}
-
-// World points into the picture, in runs broken where a point cannot be drawn. A point's
-// half-width is width_m seen from where it is, kept between min and max pixels.
-std::vector<std::vector<P2>> project(const Lens& lens, const Pose& pose, const std::vector<Vec3>& pts,
-                                     const std::vector<float>* k, double width_m, float min_px, float max_px,
-                                     bool* whole) {
-    std::vector<std::vector<P2>> runs(1);
-    *whole = true;
-    for (size_t i = 0; i < pts.size(); i++) {
-        const Vec3 c = to_camera(pose, pts[i]);
-        const double d = norm(c);
-        double u, v;
-        if (d < kNearM || !lens.project(c, &u, &v)) {
-            *whole = false;
-            if (!runs.back().empty()) runs.emplace_back();
-            continue;
-        }
-        const float w = (float)std::min<double>(max_px, std::max<double>(min_px, lens.f * width_m / d));
-        runs.back().push_back({ (float)u, (float)v, w, k ? (*k)[i] : 1.0f });
-    }
-    return runs;
-}
-
-// A strip along 2D points, its middle at alpha a (times each point's k), fading to nothing
-// at its edges: a line of light (kAdd) or a soft dark line (kOver).
-void strip(const std::vector<P2>& p, bool closed, const Rgb& c, float a, Mode mode, Mesh2D* out) {
-    const int n = (int)p.size();
-    if (n < 2) return;
-    std::vector<float> nx(n), ny(n);
-    for (int i = 0; i < n; i++) {
-        const P2& a0 = closed ? p[(i - 1 + n) % n] : p[std::max(i - 1, 0)];
-        const P2& a1 = closed ? p[(i + 1) % n] : p[std::min(i + 1, n - 1)];
-        float dx = a1.x - a0.x, dy = a1.y - a0.y;
-        const float l = std::sqrt(dx * dx + dy * dy);
-        if (l < 1e-6f) { dx = 1; dy = 0; } else { dx /= l; dy /= l; }
-        nx[i] = -dy;
-        ny[i] = dx;
-    }
-    const int segs = closed ? n : n - 1;
-    for (int s = 0; s < segs; s++) {
-        const int i = s, j = (s + 1) % n;
-        const P2 &A = p[i], &B = p[j];
-        const float lix = A.x + nx[i] * A.w, liy = A.y + ny[i] * A.w, rix = A.x - nx[i] * A.w, riy = A.y - ny[i] * A.w;
-        const float ljx = B.x + nx[j] * B.w, ljy = B.y + ny[j] * B.w, rjx = B.x - nx[j] * B.w, rjy = B.y - ny[j] * B.w;
-        const float ai = a * A.k, aj = a * B.k;
-        // one half: edge (nothing) to the middle (a)
-        vtx(out, lix, liy, c, 0, mode); vtx(out, A.x, A.y, c, ai, mode); vtx(out, ljx, ljy, c, 0, mode);
-        vtx(out, A.x, A.y, c, ai, mode); vtx(out, B.x, B.y, c, aj, mode); vtx(out, ljx, ljy, c, 0, mode);
-        // the other
-        vtx(out, A.x, A.y, c, ai, mode); vtx(out, rix, riy, c, 0, mode); vtx(out, B.x, B.y, c, aj, mode);
-        vtx(out, rix, riy, c, 0, mode); vtx(out, rjx, rjy, c, 0, mode); vtx(out, B.x, B.y, c, aj, mode);
-    }
-}
-
-void line3d(const Lens& lens, const Pose& pose, const std::vector<Vec3>& pts, bool closed, double width_m,
-            float min_px, float max_px, const Rgb& c, float a, Mode mode, Mesh2D* out,
-            const std::vector<float>* k = nullptr) {
-    bool whole;
-    const auto runs = project(lens, pose, pts, k, width_m, min_px, max_px, &whole);
-    for (const auto& r : runs) strip(r, closed && whole, c, a, mode, out);
-}
-
-// A point in the gate's plane: x across (right), y up, in its radii from the centre.
-Vec3 on_gate(const GateNed& g, double x, double y) {
-    const double h = g.size / 2;
-    return g.c + g.right() * (x * h) + Vec3{ 0, 0, -y * h };
-}
-
-// A circle in the gate's plane, s of its radius, as a closed loop.
-std::vector<Vec3> hoop(const GateNed& g, double s, int steps = kHoopSteps) {
-    std::vector<Vec3> pts;
-    for (int i = 0; i < steps; i++) {
-        const double a = 2 * kPi * i / steps;
-        pts.push_back(on_gate(g, s * std::cos(a), s * std::sin(a)));
-    }
-    return pts;
-}
-
-// The pane: a disc over the gate's inside, faint in the middle, brighter towards the hoop.
-void pane(const Lens& lens, const Pose& pose, const GateNed& g, const Rgb& c, float a, Mesh2D* out) {
+// The pane: a disc over the hoop's inside, faint in the middle, brighter towards the hoop.
+void pane(const Pen& pen, const Hoop& g, const Rgb& c, float a) {
     if (a <= 0.002f) return;
     P2 grid[kPaneRings + 1][kPaneSpokes];
     bool ok[kPaneRings + 1][kPaneSpokes];
     for (int i = 0; i <= kPaneRings; i++)
         for (int j = 0; j < kPaneSpokes; j++) {
             const double rho = 0.97 * i / kPaneRings, th = 2 * kPi * j / kPaneSpokes;
-            const Vec3 cc = to_camera(pose, on_gate(g, rho * std::cos(th), rho * std::sin(th)));
             double u = 0, v = 0;
-            ok[i][j] = norm(cc) > kNearM && lens.project(cc, &u, &v);
+            ok[i][j] = pen.point(g.at(rho * std::cos(th), rho * std::sin(th)), &u, &v);
             const double edge = rho < 0.7 ? 0 : (rho - 0.7) / 0.3;
             grid[i][j] = { (float)u, (float)v, 0, (float)(0.12 + 0.88 * edge * edge) };
         }
@@ -137,33 +37,9 @@ void pane(const Lens& lens, const Pose& pose, const GateNed& g, const Rgb& c, fl
             const int j1 = (j + 1) % kPaneSpokes;
             if (!ok[i][j] || !ok[i + 1][j] || !ok[i + 1][j1] || !ok[i][j1]) continue;
             const P2 &A = grid[i][j], &B = grid[i + 1][j], &C = grid[i + 1][j1], &D = grid[i][j1];
-            vtx(out, A.x, A.y, c, a * A.k, kAdd); vtx(out, B.x, B.y, c, a * B.k, kAdd); vtx(out, C.x, C.y, c, a * C.k, kAdd);
-            vtx(out, A.x, A.y, c, a * A.k, kAdd); vtx(out, C.x, C.y, c, a * C.k, kAdd); vtx(out, D.x, D.y, c, a * D.k, kAdd);
+            pen.vtx(A.x, A.y, c, a * A.k, Pen::kAdd); pen.vtx(B.x, B.y, c, a * B.k, Pen::kAdd); pen.vtx(C.x, C.y, c, a * C.k, Pen::kAdd);
+            pen.vtx(A.x, A.y, c, a * A.k, Pen::kAdd); pen.vtx(C.x, C.y, c, a * C.k, Pen::kAdd); pen.vtx(D.x, D.y, c, a * D.k, Pen::kAdd);
         }
-}
-
-// An arrowhead at the picture's edge, m pixels inside it, towards the camera-axes direction c.
-// Where its tip is, and which way it points, in tip and way (nullptr: not wanted).
-void arrow(const Lens& lens, const Vec3& c, const Rgb& colour, const Rgb& ground, double m, float s, Mesh2D* out,
-           float tip[2] = nullptr, float way[2] = nullptr) {
-    double ax = c.x, ay = c.y;
-    const double l = std::hypot(ax, ay);
-    if (l < 1e-9) { ax = 0; ay = -1; } else { ax /= l; ay /= l; }
-    const double hx = lens.w / 2.0 - m, hy = lens.h / 2.0 - m;
-    const double k = std::min(std::fabs(ax) > 1e-9 ? hx / std::fabs(ax) : 1e9, std::fabs(ay) > 1e-9 ? hy / std::fabs(ay) : 1e9);
-    const float fx = (float)ax, fy = (float)ay;
-    const float tx = (float)(lens.w / 2.0 + ax * k), ty = (float)(lens.h / 2.0 + ay * k);
-    const float bx = tx - fx * s, by = ty - fy * s;
-    const float px = -fy * s * 0.6f, py = fx * s * 0.6f;
-    // a dark one under a bright one, a little smaller
-    vtx(out, tx + fx * 6, ty + fy * 6, ground, 0.75f, kOver);
-    vtx(out, bx + px * 1.25f - fx * 5, by + py * 1.25f - fy * 5, ground, 0.75f, kOver);
-    vtx(out, bx - px * 1.25f - fx * 5, by - py * 1.25f - fy * 5, ground, 0.75f, kOver);
-    vtx(out, tx, ty, colour, 1.0f, kOver);
-    vtx(out, bx + px, by + py, colour, 1.0f, kOver);
-    vtx(out, bx - px, by - py, colour, 1.0f, kOver);
-    if (tip) { tip[0] = tx; tip[1] = ty; }
-    if (way) { way[0] = fx; way[1] = fy; }
 }
 
 // Through p0..p3 (Catmull-Rom), from p1 to p2.
@@ -182,9 +58,48 @@ std::string format_time(double s) {
     return b;
 }
 
+Hoop hoop_of(const GateNed& g) { return { g.c, g.right(), { 0, 0, -1 }, g.size / 2 }; }
+
+void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float pane_i, float flash, bool rim, double t,
+               const SceneState& st) {
+    // the pane, its rings sliding inwards, a small ring at its centre (no posts: the
+    // gates are where they are in the air, nothing holds them up)
+    if (pane_i > 0) {
+        pane(pen, g, c, pane_i * (0.35f + flash * 1.6f));
+        for (int r = 0; r < 3; r++) {
+            double ph = std::fmod(r / 3.0 - t * 0.25 * (1 + flash * 3), 1.0);
+            if (ph < 0) ph += 1;
+            if (ph < 0.12) continue;
+            pen.ring(g, ph * 0.95, 40, 0.05, 1.0f, 5, c, (float)(std::sin(ph * kPi) * 0.7) * pane_i * (1 + flash), Pen::kAdd);
+        }
+        pen.ring(g, 0.12, 16, 0.04, 1.0f, 4, c, 0.9f * pane_i, Pen::kAdd);
+    }
+    // the hoop of light: by day a dark rim under it, then the glow and the core
+    if (st.day) pen.ring(g, 1.0, kHoopSteps, 0.22, 3.0f, 22, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
+    pen.ring(g, 1.0, kHoopSteps, 0.38, 3.0f, 36, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
+    pen.ring(g, 1.0, kHoopSteps, 0.09, 1.2f, 8, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
+}
+
+void draw_streaks(const Pen& pen, double since, const SceneState& st) {
+    if (!(since >= 0 && since < kStreakS)) return;
+    const double q = since / kStreakS;
+    const double e = 1 - (1 - q) * (1 - q) * (1 - q);   // fast out, easing
+    const float W = (float)pen.lens().w, H = (float)pen.lens().h, cx0 = W / 2, cy0 = H / 2;
+    const float half = std::sqrt(W * W + H * H) / 2;
+    for (int k = 0; k < kStreaks; k++) {
+        // spread round evenly with a little jitter, each at its own speed (fixed per streak)
+        const double an = 2 * kPi * (k + 0.37 * std::sin(k * 12.9898)) / kStreaks;
+        const double sp = 0.7 + 0.6 * (0.5 + 0.5 * std::sin(k * 78.233));
+        const float r0 = (float)((0.15 + 0.9 * e * sp) * half);
+        const float r1 = r0 + (float)((0.12 + 0.35 * (1 - q)) * half);
+        const float ca = (float)std::cos(an), sa = (float)std::sin(an);
+        const P2 ln[2] = { { cx0 + r0 * ca, cy0 + r0 * sa, 2.0f, 0.0f }, { cx0 + r1 * ca, cy0 + r1 * sa, 5.0f, 1.0f } };
+        pen.strip(ln, 2, false, k % 3 ? st.pal.next : st.pal.text, (float)(1 - q) * 0.9f, Pen::kAdd);
+    }
+}
+
 void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>& gates,
                  const Race& race, double t, const SceneState& st, Scene* out) {
-    g_add_alpha = std::min(1.0f, std::max(0.0f, st.add_alpha));
     const int n = (int)gates.size();
     const int next = n ? race.next_gate() % n : 0;
     const Palette& pal = st.pal;
@@ -202,7 +117,7 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
     // No position, or no north yet (no compass, not flown forward yet): gates pointing the
     // wrong way are worse than none.
     if (!pose.att || !pose.pos || !pose.north) return;
-    Mesh2D* m = &out->mesh;
+    const Pen pen(lens, pose, st.add_alpha, &out->mesh);
 
     // The racing line, under everything: from here to the next gate, then on along the
     // course's own line - the smooth line through the gates in order, round the loop, that
@@ -239,7 +154,7 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
             keep.push_back(pts[i]);
             k.push_back((float)(in * fade * (dash > 0.45 ? 1.0 : 0.4)));
         }
-        line3d(lens, pose, keep, false, 0.32, 1.5f, 14, pal.after, 0.85f, kAdd, m, &k);
+        pen.line(keep, false, 0.32, 1.5f, 14, pal.after, 0.85f, Pen::kAdd, &k);
     }
 
     // Far gates first, so near ones are drawn over them.
@@ -256,29 +171,13 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
         const float flash = since >= 0 && since < 0.6 ? (float)(1 - since / 0.6) : 0.0f;
         const double h = g.size / 2;
 
-        // the pane, its rings sliding inwards, a small ring at its centre (no posts: the
-        // gates are where they are in the air, nothing holds them up)
-        pane(lens, pose, g, c, pane_i * (0.35f + flash * 1.6f), m);
-        for (int r = 0; r < 3; r++) {
-            double ph = std::fmod(r / 3.0 - t * 0.25 * (1 + flash * 3), 1.0);
-            if (ph < 0) ph += 1;
-            if (ph < 0.12) continue;
-            line3d(lens, pose, hoop(g, ph * 0.95, 40), true, 0.05, 1.0f, 5, c,
-                   (float)(std::sin(ph * kPi) * 0.7) * pane_i * (1 + flash), kAdd, m);
-        }
-        line3d(lens, pose, hoop(g, 0.12, 16), true, 0.04, 1.0f, 4, c, 0.9f * pane_i, kAdd, m);
-        // the hoop of light: by day a dark rim under it, then the glow and the core
-        const std::vector<Vec3> frame = hoop(g, 1.0);
-        if (st.day) line3d(lens, pose, frame, true, 0.22, 3.0f, 22, pal.ground, rank < 2 ? 0.6f : 0.3f, kOver, m);
-        line3d(lens, pose, frame, true, 0.38, 3.0f, 36, c, 0.5f * it * (1 + flash * 1.5f), kAdd, m);
-        line3d(lens, pose, frame, true, 0.09, 1.2f, 8, mix(c, pal.text, 0.35f + 0.5f * flash), 1.0f * it, kAdd, m);
+        draw_hoop(pen, hoop_of(g), c, it, pane_i, flash, rank < 2, t, st);
 
         // its number, over the next two
         if (rank <= 1) {
             const double d = norm(g.c - pose.p);
-            const Vec3 cc = to_camera(pose, g.c + Vec3{ 0, 0, -h - 1.25 });
             double u, v;
-            if (d > 5 && norm(cc) > kNearM && lens.project(cc, &u, &v) && lens.inside(u, v)) {
+            if (d > 5 && pen.point(g.c + Vec3{ 0, 0, -h - 1.25 }, &u, &v) && lens.inside(u, v)) {
                 Plate p;
                 p.x = (float)u;
                 p.y = (float)v;
@@ -296,30 +195,14 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
     {
         double last = -1e9;
         for (double pt : st.pass_t) last = std::max(last, pt);
-        const double since = t - last;
-        if (since >= 0 && since < kStreakS) {
-            const double q = since / kStreakS;
-            const double e = 1 - (1 - q) * (1 - q) * (1 - q);   // fast out, easing
-            const float W = (float)lens.w, H = (float)lens.h, cx0 = W / 2, cy0 = H / 2;
-            const float half = std::sqrt(W * W + H * H) / 2;
-            for (int k = 0; k < kStreaks; k++) {
-                // spread round evenly with a little jitter, each at its own speed (fixed per streak)
-                const double an = 2 * kPi * (k + 0.37 * std::sin(k * 12.9898)) / kStreaks;
-                const double sp = 0.7 + 0.6 * (0.5 + 0.5 * std::sin(k * 78.233));
-                const float r0 = (float)((0.15 + 0.9 * e * sp) * half);
-                const float r1 = r0 + (float)((0.12 + 0.35 * (1 - q)) * half);
-                const float ca = (float)std::cos(an), sa = (float)std::sin(an);
-                const std::vector<P2> ln{ { cx0 + r0 * ca, cy0 + r0 * sa, 2.0f, 0.0f }, { cx0 + r1 * ca, cy0 + r1 * sa, 5.0f, 1.0f } };
-                strip(ln, false, k % 3 ? pal.next : pal.text, (float)(1 - q) * 0.9f, kAdd, m);
-            }
-        }
+        draw_streaks(pen, t - last, st);
     }
 
     // The next gate, when it is not in the picture.
     if (n) {
-        const Vec3 c = to_camera(pose, gates[next].c);
+        const Vec3 c = pen.to_camera(gates[next].c);
         double u, v;
-        if (!lens.project(c, &u, &v) || !lens.inside(u, v, 40)) arrow(lens, c, pal.next, pal.ground, 70, 40, m);
+        if (!lens.project(c, &u, &v) || !lens.inside(u, v, 40)) pen.arrow(c, pal.next, pal.ground, 70, 40);
     }
 
     // The ghost: a ring the size of a quad, not when it is on top of the camera.
@@ -334,8 +217,82 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
             const double a = 2 * kPi * i / 20;
             ring.push_back(gp + r * (0.4 * std::cos(a)) + Vec3{ 0, 0, 0.4 * std::sin(a) });
         }
-        line3d(lens, pose, ring, true, 0.45, 3.0f, 30, pal.text, 0.3f, kAdd, m);
-        line3d(lens, pose, ring, true, 0.08, 1.2f, 6, pal.text, 0.9f, kAdd, m);
+        pen.line(ring, true, 0.45, 3.0f, 30, pal.text, 0.3f, Pen::kAdd);
+        pen.line(ring, true, 0.08, 1.2f, 6, pal.text, 0.9f, Pen::kAdd);
+    }
+}
+
+void build_mate(const Pen& pen, const Race& race, double t, double faster, const Rgb& c, const SceneState& st, Scene* out) {
+    Race::Mate m;
+    if (!race.mate_at(t, faster, &m)) return;
+    const double d = norm(m.p - pen.eye());
+    const float a = (float)std::min(1.0, (d - kMateGoneM) / (kMateFadeM - kMateGoneM));
+    if (a <= 0) return;
+
+    // Its trail: the second behind it.
+    constexpr int kTrail = 12;
+    Vec3 trail[kTrail];
+    float k[kTrail];
+    int n = 0;
+    for (; n < kTrail; n++) {
+        Race::Mate was;
+        if (n && !race.mate_at(t - n * 0.09, faster, &was)) break;
+        trail[n] = n ? was.p : m.p;
+        k[n] = 0.7f * (1 - (float)n / kTrail);
+    }
+    pen.line(trail, n, false, 0.12, 1.5f, 9, c, a, Pen::kAdd, k);
+
+    // A quad in X, as it leaned: its thrust along what moved it, held it up and pushed it through
+    // the air (the drag PoseConfig::thrust_drag has). Larger than life, and far off never smaller
+    // than can be seen.
+    Vec3 up = m.a + m.v * 0.43 - Vec3{ 0, 0, 9.81 };
+    const double tilt = std::hypot(up.x, up.y), most = 2.5 * std::max(4.0, -up.z);   // (68 degrees at most)
+    up.z = std::min(up.z, -4.0);
+    if (tilt > most) { up.x *= most / tilt; up.y *= most / tilt; }
+    up = up * (1 / norm(up));
+    Vec3 fw{ m.v.x, m.v.y, 0 };
+    if (norm(fw) < 0.5) fw = { 1, 0, 0 };
+    fw = fw - up * dot(fw, up);
+    fw = fw * (1 / norm(fw));
+    const Vec3 rt{ fw.y * up.z - fw.z * up.y, fw.z * up.x - fw.x * up.z, fw.x * up.y - fw.y * up.x };
+    const double r = std::max(0.35, 15.0 * pen.scale() * d / pen.lens().f);
+    const Rgb core = mix(c, st.pal.text, 0.25f);
+    for (int pass = st.day ? 0 : 1; pass < 2; pass++) {
+        auto line = [&](const Vec3* p, int np, bool closed, double w) {
+            if (pass == 0) pen.line(p, np, closed, w * 2.0 * r, 2.6f, 12, st.pal.ground, 0.6f * a, Pen::kOver);
+            else pen.line(p, np, closed, w * r, 1.6f, 8, core, a, Pen::kOver);
+        };
+        const Vec3 body[2] = { m.p + fw * (0.3 * r), m.p - fw * (0.3 * r) };
+        line(body, 2, false, 0.2);
+        for (int s = -1; s <= 1; s += 2) {
+            const Vec3 arm[2] = { m.p + (fw + rt * s) * (r * 0.7), m.p - (fw + rt * s) * (r * 0.7) };
+            line(arm, 2, false, 0.1);
+            for (const Vec3& hub : arm) {
+                Vec3 rotor[10];
+                for (int i = 0; i < 10; i++) {
+                    const double an = 2 * kPi * i / 10;
+                    rotor[i] = hub + up * (0.12 * r) + fw * (0.42 * r * std::cos(an)) + rt * (0.42 * r * std::sin(an));
+                }
+                line(rotor, 10, true, 0.07);
+            }
+        }
+    }
+    double u, v;
+    if (!pen.point(m.p, &u, &v) || !pen.lens().inside(u, v)) return;
+    pen.glow((float)u, (float)v, (float)(2.2 * r / d * pen.lens().f), c, 0.3f * a);
+    if (out->labels >= Scene::kLabels) return;
+    Label& l = out->label[out->labels++];
+    l.x = (float)u;
+    l.y = (float)(v - 1.3 * r / d * pen.lens().f - 24 * pen.scale());
+    l.alpha = a;
+    l.colour = c;
+    double gap = 0;
+    const char* name = faster > 0 ? "RABBIT" : "BEST";
+    if (race.gap(t, faster, &gap)) {
+        std::snprintf(l.text, sizeof(l.text), "%s %+.1f", name, gap);
+        l.colour = gap <= 0 ? st.pal.next : kWarn;
+    } else {
+        std::snprintf(l.text, sizeof(l.text), "%s", name);
     }
 }
 
@@ -343,42 +300,41 @@ void build_home(const Lens& lens, const Pose& pose, const Vec3& home, const Scen
     if (!pose.att || !pose.pos || !pose.north || !finite(pose.p) || !finite(home)) return;
     const double d = norm(home - pose.p);
     if (d < kHomeNearM || d > 50000) return;
-    g_add_alpha = std::min(1.0f, std::max(0.0f, st.add_alpha));
     const float in = (float)std::min(1.0, (d - kHomeNearM) / (kHomeFullM - kHomeNearM));
     const Rgb c = none_in_fc ? kWarn : st.pal.text;   // the text's: the gates' colours and the signal's say other things
-    Mesh2D* m = &out->mesh;
+    const Pen pen(lens, pose, st.add_alpha, &out->mesh);
 
-    std::vector<Vec3> ring, post;
-    std::vector<float> up;
+    Vec3 ring[32], post[13];
+    float up[13];
     for (int i = 0; i < 32; i++) {
         const double a = 2 * kPi * i / 32;
-        ring.push_back(home + Vec3{ kHomeRingM * std::cos(a), kHomeRingM * std::sin(a), 0 });
+        ring[i] = home + Vec3{ kHomeRingM * std::cos(a), kHomeRingM * std::sin(a), 0 };
     }
     for (int i = 0; i <= 12; i++) {
-        post.push_back(home + Vec3{ 0, 0, -kHomePostM * i / 12 });
-        up.push_back(1.0f - 0.3f * (float)i / 12);
+        post[i] = home + Vec3{ 0, 0, -kHomePostM * i / 12 };
+        up[i] = 1.0f - 0.3f * (float)i / 12;
     }
     if (st.day) {
-        line3d(lens, pose, ring, true, 0.25, 3.0f, 18, st.pal.ground, 0.6f * in, kOver, m);
-        line3d(lens, pose, post, false, 0.3, 4.5f, 16, st.pal.ground, 0.45f * in, kOver, m, &up);
+        pen.line(ring, 32, true, 0.25, 3.0f, 18, st.pal.ground, 0.6f * in, Pen::kOver);
+        pen.line(post, 13, false, 0.3, 4.5f, 16, st.pal.ground, 0.45f * in, Pen::kOver, up);
     }
-    line3d(lens, pose, ring, true, 0.16, 2.2f, 10, c, 0.95f * in, kOver, m);
-    line3d(lens, pose, post, false, 0.18, 3.0f, 10, c, 1.0f * in, kOver, m, &up);
+    pen.line(ring, 32, true, 0.16, 2.2f, 10, c, 0.95f * in, Pen::kOver);
+    pen.line(post, 13, false, 0.18, 3.0f, 10, c, 1.0f * in, Pen::kOver, up);
 
     out->home.show = true;
     out->home.none_in_fc = none_in_fc;
     out->home.dist_m = std::hypot(home.x - pose.p.x, home.y - pose.p.y);
     // The text over the post; its top out of the picture, over the ring; both out, the arrow.
     const float k = (float)lens.h / 1080.0f;
-    for (const Vec3& w : { post.back(), home }) {
+    for (const Vec3& w : { post[12], home }) {
         double u, v;
-        if (!lens.project(to_camera(pose, w), &u, &v) || !lens.inside(u, v, 60 * k)) continue;
+        if (!lens.project(pen.to_camera(w), &u, &v) || !lens.inside(u, v, 60 * k)) continue;
         out->home.x = (float)u;
         out->home.y = (float)v - 34 * k;
         return;
     }
     float tip[2], way[2];
-    arrow(lens, to_camera(pose, home), c, st.pal.ground, 150 * k, 30 * k, m, tip, way);
+    pen.arrow(pen.to_camera(home), c, st.pal.ground, 150 * k, 30 * k, tip, way);
     out->home.x = tip[0] - way[0] * 95 * k;
     out->home.y = tip[1] - way[1] * 65 * k;
 }

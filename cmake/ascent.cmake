@@ -37,7 +37,7 @@ add_library(kg_hal STATIC hal/v4l2/vdec_v4l2.cpp hal/source_decoder.cpp
     hal/artosyn/wave5_rec_encoder.cpp)
 target_include_directories(kg_hal PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(kg_hal PUBLIC kg_base)
-add_library(kg_region STATIC region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp)
+add_library(kg_region STATIC region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp region/height_limits.cpp)
 target_link_libraries(kg_region PUBLIC kg_base)
 add_library(kg_motion STATIC motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
 target_link_libraries(kg_motion PUBLIC kg_base)

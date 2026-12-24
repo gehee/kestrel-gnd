@@ -1344,8 +1344,8 @@ static void learning(bool camera_gyro) {
             put(&p, std::lround(one_g + (still ? 3 : 2000) * rnd()), 2);
             const int16_t g[3] = { (int16_t)std::lround(r[0] * k), (int16_t)std::lround(-r[1] * k), (int16_t)std::lround(-r[2] * k) };
             for (int16_t x : g) put(&p, x, 2);
-            s.fc_answer(t, 102, p.data(), (int)p.size());
-            stand.add(t, g);
+            s.fc_answer(t + FcGyro::kLateS, 102, p.data(), (int)p.size());
+            stand.add(t + FcGyro::kLateS, g);
         }
         const Quat cam = motion::qmul(body(t), mount);
         if (camera_gyro) s.gyro(t, cam);
@@ -1413,6 +1413,29 @@ static void learning(bool camera_gyro) {
     CHECK(!s.learning() && !s.take_quad(&l));
 }
 
+// The lens known by the air unit's model: not learned, whatever the pictures say of it; and
+// learned again on one that is not known.
+static void lens_by_model() {
+    CHECK(known_lens("Ascent Lite") == 127 && known_lens("Ascent Lite+") == 127);
+    CHECK(known_lens("BETAFPV P1 Air") == 0 && known_lens("") == 0 && known_lens("Ascent Lite++") == 0);
+    Session s;
+    SessionConfig sc;
+    sc.learn = true;
+    s.configure(sc);
+    s.set_picture(1920, 1080, 1.0);
+    Learned l;
+    CHECK(l.parse("quad 1 acc 2048 mount 1 14 0 0 lens 1 136.99 gps 1 0.1"));
+    s.set_quad(0, l);
+    s.fix_lens(1, known_lens("Ascent Lite+"));
+    CHECK(!s.learning() && s.hfov() == 127 && s.quad().tilt_deg == 14);
+    CHECK(s.take_quad(&l) && l.hfov_deg == 127);
+    s.set_quad(2, Learned());              // another quad with the same air unit's model
+    CHECK(s.learning() && s.quad().lens && s.hfov() == 127);
+    s.fix_lens(3, 0);
+    s.set_quad(3, Learned());              // and one whose lens is to be learned
+    CHECK(s.learning() && !s.quad().lens);
+}
+
 // While something is missing, or the quad is not known yet: no gates drawn, no laps counted.
 static void nothing_wrong_drawn() {
     ar_synth::Flight fl;
@@ -1449,6 +1472,7 @@ int main() {
     answers();
     status();
     quad_file();
+    lens_by_model();
     learning(true);
     learning(false);
     nothing_wrong_drawn();

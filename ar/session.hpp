@@ -50,6 +50,9 @@
 #include <vector>
 
 #include "ar/calib.hpp"
+#include "ar/ceiling.hpp"
+#include "ar/games.hpp"
+#include "ar/minimap.hpp"
 #include "ar/course.hpp"
 #include "ar/lens.hpp"
 #include "ar/library.hpp"
@@ -73,6 +76,19 @@ struct SessionConfig {
     bool defer_best = false;         // a new best lap is given to take_best(), not written at once
     double marker_m = 0.67;          // a printed marker's black square, across (ar/marker)
     std::string library_dir;         // where the courses are kept (ar/library); "": in memory only
+};
+
+// What else may be drawn, each by itself or with the rest (HUD > the AR rows). All off, there
+// is nothing of it in memory and nothing done.
+struct Extras {
+    GameId game = GameId::kNone;     // one at a time: they would each want the quad elsewhere
+    bool ghost = false;              // the best lap as a quad, with the gap to it (else a ring, with the gates)
+    double rabbit = 0;               // and again, so much faster (0.03: 3 %; 0: none)
+    bool ceiling_on = false;
+    Ceiling ceiling;                 // known or set: the games stay under it, drawn or not
+    bool map = false;
+    double area_m = 120;             // the games stay this near to the take-off
+    bool coin_files = false;         // the coins are kept: want_coins() is answered
 };
 
 // A course's gates turned to face along it: each along the smooth line through all the
@@ -234,6 +250,19 @@ public:
     // What frame() draws: the gates with their race, the signal's dots, the home point. Without the gates
     // there is no race: no laps are counted.
     void set_layers(bool gates, bool signal, bool home = false) { gates_on_ = gates; signal_on_ = signal; home_on_ = home; }
+    void set_extras(const Extras& x);
+    const Games& games() const { return games_; }
+    const MiniMap& mini_map() const { return mini_; }
+    // Where the mini-map goes: a square, in the picture's pixels.
+    void set_map_box(float x, float y, float size) { map_x_ = x; map_y_ = y; map_size_ = size; }
+    // The video is gone: the mini-map alone, with where the quad was last seen. False: it is not
+    // on, or the quad had landed at home and there is nothing to look for.
+    bool lost_scene(Scene* out);
+    // The coins kept for here (CoinFiles), as the signal map's: asked for once, then given, and
+    // to be kept when they or their best time change.
+    bool want_coins(double* lat, double* lon);
+    void give_coins(const CoinRun::Kept* k);   // nullptr: there are none
+    bool take_coins(CoinRun::Kept* k);
     const Home& home() const { return home_; }
     const SignalMap& signal_map() const { return map_; }
     void clear_signal() { map_.clear(); map_asked_ = map_changed_ = false; }
@@ -260,10 +289,10 @@ public:
     double hfov() const { return known_.hfov_deg * pic_share_; }
     double whole_hfov() const { return known_.hfov_deg; }
     // The lens is given, not learned.
-    void fix_lens(double t, double hfov_deg);
+    void fix_lens(double t, double hfov_deg);   // (0: to be learned again)
     // Everything known of where the camera is and points, forgotten: its times are on
     // another clock from now on. The course and the race stay.
-    void reset_pose() { pf_.reset(); start_over(); }
+    void reset_pose() { pf_.reset(); start_over(); if (games_.game()) games_.game()->other_clock(); }
     const std::vector<RaceEvent>& events() const { return events_; }
 
     Pose pose(double t) const;
@@ -304,6 +333,8 @@ private:
     void set_learned(double t, const Learned& l);
     bool learns() const { return cfg_.learn; }
     void start_over(bool turn = true, bool height = true, bool place = true);
+    void play_game(double t, const Pose& p);
+    void draw_map(Scene* out, bool lost);
     void show_correction(double t);                // a step of shown_ towards fix_
     void place_seen(double t);
     void add_marker(const Marker& m);
@@ -362,6 +393,14 @@ private:
     bool map_asked_ = false, map_changed_ = false, map_due_ = false;
     double signal_t_ = -1;           // the last reading taken (-1: none since arming)
     Vec3 signal_p_;                  // and where
+    // The extras.
+    Extras x_;
+    Games games_;
+    std::unique_ptr<Field> field_;   // while a game is out
+    bool coins_asked_ = false, coins_here_ = false;   // here: the answer has come
+    Vec3 coins_at_;                  // the place asked for (NED)
+    MiniMap mini_;
+    float map_x_ = 48, map_y_ = 120, map_size_ = 230;
     std::string best_id_;            // waiting for take_best()
     double best_wait_ = 0;
 };

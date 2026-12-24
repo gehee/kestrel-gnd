@@ -17,9 +17,12 @@ class FcGyro {
 public:
     static constexpr double kPerDps = 16.4;     // Betaflight's gyro in MSP_RAW_IMU: counts a degree a second
     static constexpr double kGapS = 0.12;       // answers farther apart than this: the turn between is not known
-    static constexpr double kAheadS = 0.06;     // carried on past the newest at its rate for this long
+    static constexpr double kAheadS = 0.066;    // carried on past the newest at its rate for this long
+    // An answer is stamped as it arrives; what it says was measured, filtered and sent this much
+    // before. Against the camera's own gyro on six flights: 5 to 6 ms, on every one.
+    static constexpr double kLateS = 0.006;
 
-    // An answer's gyro as sent, at t (the air unit's clock, seconds).
+    // An answer's gyro as sent, come at t (the air unit's clock, seconds).
     void add(double t, const int16_t gyro[3]);
     void reset();
     // The airframe's orientation at t, in its own axes (forward, right, down), from an

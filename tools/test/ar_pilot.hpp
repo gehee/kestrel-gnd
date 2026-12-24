@@ -1,0 +1,84 @@
+#pragma once
+// A made-up quad that flies to where it is told: for the games of ar/games, whose targets are
+// put up as it goes. Its pose as it is, and what the goggles would receive of it.
+#include <algorithm>
+#include <cmath>
+
+#include "ar/session.hpp"
+
+namespace ar_pilot {
+
+using namespace ar;
+
+struct Pilot {
+    double t = 0, yaw = 0, pitch = 0, tilt = 25;   // degrees; pitch: nose up
+    Vec3 p, v;
+    int k = 0;                                     // steps of 10 ms
+
+    // One step towards goal (NED) at speed, arriving slowly only if it is to stay there.
+    void to(const Vec3& goal, double speed, bool stay = false) {
+        const Vec3 d = goal - p;
+        const double l = norm(d);
+        const Vec3 want = l > 1e-6 ? d * ((stay ? std::min(speed, l * 1.5) : speed) / l) : Vec3();
+        steer(want);
+    }
+    void steer(const Vec3& want) {
+        const double dt = 0.01;
+        Vec3 a = (want - v) * 4;
+        const double al = norm(a);
+        if (al > 30) a = a * (30 / al);
+        v = v + a * dt;
+        p = p + v * dt;
+        const double along = std::hypot(v.x, v.y);
+        if (along > 1) yaw += std::max(-3.0, std::min(3.0, angle_diff(std::atan2(v.y, v.x) / kDeg, yaw)));
+        const double want_pitch = v.z > 4 && along < v.z ? -75 : -std::min(35.0, along * 1.8);
+        pitch += std::max(-2.0, std::min(2.0, want_pitch - pitch));
+        t = ++k * dt;
+    }
+    Pose pose() const {
+        Pose o;
+        o.q = motion::qmul(from_euler(0, pitch, yaw), camera_mount(tilt));
+        o.p = p;
+        o.v = v;
+        o.att = o.north = o.pos = true;
+        return o;
+    }
+    // What a session gets of this step: the gyro, and at their own pace the attitude, the
+    // fixes and the height.
+    void feed(Session& s) const {
+        s.gyro(t, pose().q);
+        if (k % 20 == 0) s.fc_attitude(t + 0.03, 0, pitch, std::fmod(yaw + 720, 360));
+        if (k % 10 == 0) {
+            const double c = std::atan2(v.y, v.x) / kDeg;
+            s.gps_ned(t + 0.08, p - v * 0.0 + Vec3{ 0, 0, -p.z }, 2, 14, std::hypot(v.x, v.y), c < 0 ? c + 360 : c);
+        }
+        if (k % 15 == 0) s.height(t + 0.03, -p.z, -v.z);
+    }
+};
+
+// Where to fly for the game that is out: to its first target and on through it.
+inline void fly_game(Pilot& q, const Session& s, double speed) {
+    const Game* g = s.games().game();
+    Vec3 to[2];
+    int n = g ? g->targets(to, 2) : 0;
+    if (s.games().id() == GameId::kCoins && static_cast<const CoinRun*>(g)->set() < CoinRun::kCoins) n = 0;   // still setting them
+    if (s.games().id() == GameId::kTower) {
+        const DiveTower* d = static_cast<const DiveTower*>(g);
+        if (d->up()) {
+            const Vec3 top = d->ring(0).c - Vec3{ 0, 0, 8 };
+            if (d->next() || q.v.z > 6) {                       // diving: straight down, and out of it in time
+                const double h = -q.p.z;
+                const Vec3 c = d->ring(2).c;
+                q.steer({ (c.x - q.p.x) * 2, (c.y - q.p.y) * 2, h > -c.z + 5 ? 14.0 : h > -c.z ? 9.0 : 0.0 });
+            } else if (std::hypot(q.p.x - top.x, q.p.y - top.y) < 0.7 && q.p.z < top.z + 2) q.steer({ 0, 0, 14 });
+            else if (-q.p.z < -top.z - 3 && std::hypot(q.p.x - top.x, q.p.y - top.y) < 12) q.steer({ (q.p.x - top.x) * 2, (q.p.y - top.y) * 2 + 3, -8 });
+            else q.to(top, speed, true);
+            return;
+        }
+    }
+    if (n) { q.to(to[0], speed); return; }
+    const double a = q.t * speed / 40;                          // nothing to fly to: round the field
+    q.to({ 45 * std::cos(a), 45 * std::sin(a), -10 - 6 * std::sin(a * 0.7) }, speed);
+}
+
+}  // namespace ar_pilot

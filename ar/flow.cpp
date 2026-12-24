@@ -2,10 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace ar {
 
 namespace {
+
+typedef float F4 __attribute__((vector_size(16)));   // four at a time (NEON; SSE on a PC)
+inline F4 load4(const float* p) { F4 v; std::memcpy(&v, p, sizeof v); return v; }
+inline void store4(float* p, const F4& v) { std::memcpy(p, &v, sizeof v); }
 
 inline float at(const std::vector<float>& px, int w, int h, int x, int y) {
     x = x < 0 ? 0 : x >= w ? w - 1 : x;
@@ -23,6 +28,29 @@ inline float sample(const std::vector<float>& px, int w, int h, float x, float y
     const float fx = x - x0, fy = y - y0;
     const float* p = &px[(size_t)y0 * w + x0];
     return (p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[w] * (1 - fx) + p[w + 1] * fx) * fy;
+}
+
+// The n x n values about (cx, cy), r = n / 2 each way, into rows of `stride` (a multiple of 4,
+// n or more; what is past n in a row is anything). All lie equally far between their pixels, so
+// the four weights are worked out once. The same as sample() of each.
+void window(const std::vector<float>& px, int w, int h, float cx, float cy, int n, int stride, float* out) {
+    const int r = n / 2;
+    const float fx0 = std::floor(cx), fy0 = std::floor(cy);
+    const int x0 = (int)fx0 - r, y0 = (int)fy0 - r;
+    if (!(x0 >= 0 && y0 >= 0 && x0 + stride + 1 <= w && y0 + n + 1 <= h)) {   // over the edge
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < n; i++) out[j * stride + i] = sample(px, w, h, cx + (i - r), cy + (j - r));
+        return;
+    }
+    const float fx = cx - fx0, fy = cy - fy0;
+    const float a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy;
+    const F4 va = { a, a, a, a }, vb = { b, b, b, b }, vc = { c, c, c, c }, vd = { d, d, d, d };
+    for (int j = 0; j < n; j++) {
+        const float* p = &px[(size_t)(y0 + j) * w + x0];
+        const float* q = p + w;
+        for (int i = 0; i < stride; i += 4)
+            store4(out + j * stride + i, load4(p + i) * va + load4(p + i + 1) * vb + load4(q + i) * vc + load4(q + i + 1) * vd);
+    }
 }
 
 // A unit vector in the camera's axes from a pixel (the lens's project() the other way).
@@ -102,7 +130,8 @@ bool solve5(double A[5][5], double b[5], double x[5]) {
 }  // namespace
 
 void FlowTracker::build(const uint8_t* grey, int w, int h, Pyramid* p) const {
-    p->assign(cfg_.levels, Level());
+    p->resize(cfg_.levels);   // (their memory is kept from picture to picture)
+    std::vector<float> row;
     Level& l0 = (*p)[0];
     l0.w = w;
     l0.h = h;
@@ -115,15 +144,19 @@ void FlowTracker::build(const uint8_t* grey, int w, int h, Pyramid* p) const {
         b.h = a.h / 2;
         if (b.w < 16 || b.h < 16) { p->resize(k); break; }
         b.px.resize((size_t)b.w * b.h);
-        for (int y = 0; y < b.h; y++)
-            for (int x = 0; x < b.w; x++) {
-                // each from the 4x4 around it, weighted 1 3 3 1 each way: no aliasing down the levels
-                static const float kW[4] = { 0.125f, 0.375f, 0.375f, 0.125f };
-                float s = 0;
-                for (int j = 0; j < 4; j++)
-                    for (int i = 0; i < 4; i++) s += kW[i] * kW[j] * at(a.px, a.w, a.h, 2 * x - 1 + i, 2 * y - 1 + j);
-                b.px[(size_t)y * b.w + x] = s;
-            }
+        // each from the 4x4 around it, weighted 1 3 3 1 each way: no aliasing down the levels.
+        // Down the columns first, a row at a time, then along the row.
+        row.resize((size_t)a.w + 3);
+        for (int y = 0; y < b.h; y++) {
+            const float* r[4];
+            for (int j = 0; j < 4; j++) r[j] = &a.px[(size_t)std::min(a.h - 1, std::max(0, 2 * y - 1 + j)) * a.w];
+            float* c = row.data() + 1;
+            for (int x = 0; x < a.w; x++) c[x] = 0.125f * (r[0][x] + r[3][x]) + 0.375f * (r[1][x] + r[2][x]);
+            c[-1] = c[0];
+            c[a.w] = c[a.w + 1] = c[a.w - 1];
+            float* o = &b.px[(size_t)y * b.w];
+            for (int x = 0; x < b.w; x++) o[x] = 0.125f * (c[2 * x - 1] + c[2 * x + 2]) + 0.375f * (c[2 * x] + c[2 * x + 1]);
+        }
     }
 }
 
@@ -132,7 +165,11 @@ void FlowTracker::build(const uint8_t* grey, int w, int h, Pyramid* p) const {
 void FlowTracker::corners(const Level& l, const uint8_t* mask, std::vector<float>* xy) const {
     xy->clear();
     const int w = l.w, h = l.h, r = cfg_.block / 2;
-    std::vector<float> ixx((size_t)w * h, 0), iyy((size_t)w * h, 0), ixy((size_t)w * h, 0);
+    // (kept from picture to picture: 2.5 MB asked for anew each time is as many pages to clear)
+    std::vector<float>&ixx = work_[0], &iyy = work_[1], &ixy = work_[2], &t = work_[3], &score = work_[4], &sum = work_[5];
+    for (int i = 0; i < 5; i++) work_[i].resize((size_t)w * h);
+    for (int i = 0; i < 3; i++) std::fill(work_[i].begin(), work_[i].end(), 0.0f);
+    sum.resize(w);
     for (int y = 1; y < h - 1; y++)
         for (int x = 1; x < w - 1; x++) {
             const size_t i = (size_t)y * w + x;
@@ -143,7 +180,7 @@ void FlowTracker::corners(const Level& l, const uint8_t* mask, std::vector<float
         }
     // sums over the block: rows, then columns
     auto box = [&](std::vector<float>& a) {
-        std::vector<float> t((size_t)w * h, 0);
+        std::fill(t.begin(), t.end(), 0.0f);
         for (int y = 0; y < h; y++) {
             float s = 0;
             const size_t o = (size_t)y * w;
@@ -153,13 +190,16 @@ void FlowTracker::corners(const Level& l, const uint8_t* mask, std::vector<float
                 if (x >= r) t[o + x - r] = s;
             }
         }
-        for (int x = 0; x < w; x++) {
-            float s = 0;
-            for (int y = 0; y < h; y++) {
-                s += t[(size_t)y * w + x];
-                if (y > 2 * r) s -= t[(size_t)(y - 2 * r - 1) * w + x];
-                if (y >= r) a[(size_t)(y - r) * w + x] = s;
+        // (all the columns together, a row at a time: down one after the other, every step is a miss)
+        std::fill(sum.begin(), sum.end(), 0.0f);
+        for (int y = 0; y < h; y++) {
+            const float* in = &t[(size_t)y * w];
+            for (int x = 0; x < w; x++) sum[x] += in[x];
+            if (y > 2 * r) {
+                const float* gone = &t[(size_t)(y - 2 * r - 1) * w];
+                for (int x = 0; x < w; x++) sum[x] -= gone[x];
             }
+            if (y >= r) std::copy(sum.begin(), sum.end(), a.begin() + (size_t)(y - r) * w);
         }
     };
     box(ixx);
@@ -168,16 +208,19 @@ void FlowTracker::corners(const Level& l, const uint8_t* mask, std::vector<float
     const int m = std::max(cfg_.mask_margin, cfg_.win / 2 + 1);
     struct C { float s; int x, y; };
     std::vector<C> cand;
-    std::vector<float> score((size_t)w * h, 0);
     float best = 0;
-    for (int y = m; y < h - m; y++)
+    std::fill(score.begin(), score.end(), 0.0f);
+    for (int y = m; y < h - m; y++) {
+        const size_t o = (size_t)y * w;
+        const float *pa = &ixx[o], *pb = &ixy[o], *pc = &iyy[o];
+        float* e = &score[o];
         for (int x = m; x < w - m; x++) {
-            const size_t i = (size_t)y * w + x;
-            const float a = ixx[i], b = ixy[i], c = iyy[i];
-            const float e = 0.5f * (a + c) - std::sqrt(0.25f * (a - c) * (a - c) + b * b);
-            score[i] = e;
-            if (!mask || mask[i]) best = std::max(best, e);   // (the HUD's own edges do not set the bar)
+            const float half = 0.5f * (pa[x] - pc[x]);
+            e[x] = 0.5f * (pa[x] + pc[x]) - __builtin_sqrtf(half * half + pb[x] * pb[x]);
         }
+        for (int x = m; x < w - m; x++)
+            if (e[x] > best && (!mask || mask[o + x])) best = e[x];   // (the HUD's own edges do not set the bar)
+    }
     const float thr = best * (float)cfg_.quality;
     const int mm = cfg_.mask_margin;
     for (int y = m; y < h - m; y++)
@@ -219,41 +262,45 @@ bool FlowTracker::track(const Pyramid& a, const Pyramid& b, float x, float y, fl
     const int levels = (int)std::min(a.size(), b.size()), r = cfg_.win / 2;
     // from the guess, at the coarsest level's scale
     float dx = (gx0 - x) / (float)(1 << (levels - 1)), dy = (gy0 - y) / (float)(1 << (levels - 1));
-    std::vector<float> tpl((size_t)cfg_.win * cfg_.win), gxs(tpl.size()), gys(tpl.size());
+    const int n = 2 * r + 1, stride = (n + 3) & ~3, wide = (n + 2 + 3) & ~3;
+    constexpr int kMax = 32;
+    if (n + 2 > kMax) return false;
+    alignas(16) float big[kMax * kMax], tpl[kMax * kMax], gxs[kMax * kMax], gys[kMax * kMax], now[kMax * kMax];
     for (int k = levels - 1; k >= 0; k--) {
         const Level& la = a[k];
         const Level& lb = b[k];
         const float s = 1.0f / (float)(1 << k), cx = x * s, cy = y * s;
         double gxx = 0, gxy = 0, gyy = 0;
-        size_t n = 0;
-        for (int j = -r; j <= r; j++)
-            for (int i = -r; i <= r; i++, n++) {
-                const float px = cx + i, py = cy + j;
-                tpl[n] = sample(la.px, la.w, la.h, px, py);
-                const float gx = 0.5f * (sample(la.px, la.w, la.h, px + 1, py) - sample(la.px, la.w, la.h, px - 1, py));
-                const float gy = 0.5f * (sample(la.px, la.w, la.h, px, py + 1) - sample(la.px, la.w, la.h, px, py - 1));
-                gxs[n] = gx;
-                gys[n] = gy;
-                gxx += gx * gx;
-                gxy += gx * gy;
-                gyy += gy * gy;
+        window(la.px, la.w, la.h, cx, cy, n + 2, wide, big);   // one more all round, for the gradients
+        for (int j = 0; j < n; j++) {
+            const float* m = big + (j + 1) * wide + 1;
+            float *tp = tpl + j * stride, *gx = gxs + j * stride, *gy = gys + j * stride;
+            for (int i = 0; i < n; i++) {
+                tp[i] = m[i];
+                gx[i] = 0.5f * (m[i + 1] - m[i - 1]);
+                gy[i] = 0.5f * (m[i + wide] - m[i - wide]);
+                gxx += gx[i] * gx[i];
+                gxy += gx[i] * gy[i];
+                gyy += gy[i] * gy[i];
             }
+            for (int i = n; i < stride; i++) tp[i] = gx[i] = gy[i] = 0;   // (counts for nothing)
+        }
         const double det = gxx * gyy - gxy * gxy;
-        if (det < 1e-3 * tpl.size() * tpl.size()) {   // nothing to hold on to at this level
+        if (det < 1e-3 * (n * n) * (n * n)) {   // nothing to hold on to at this level
             if (k == 0) return false;
             dx *= 2;
             dy *= 2;
             continue;
         }
         for (int it = 0; it < cfg_.iters; it++) {
-            double bx = 0, by = 0;
-            n = 0;
-            for (int j = -r; j <= r; j++)
-                for (int i = -r; i <= r; i++, n++) {
-                    const float d = tpl[n] - sample(lb.px, lb.w, lb.h, cx + dx + i, cy + dy + j);
-                    bx += d * gxs[n];
-                    by += d * gys[n];
-                }
+            window(lb.px, lb.w, lb.h, cx + dx, cy + dy, n, stride, now);
+            F4 sx = {}, sy = {};
+            for (int i = 0; i < n * stride; i += 4) {
+                const F4 d = load4(tpl + i) - load4(now + i);
+                sx += d * load4(gxs + i);
+                sy += d * load4(gys + i);
+            }
+            const double bx = (double)sx[0] + sx[1] + sx[2] + sx[3], by = (double)sy[0] + sy[1] + sy[2] + sy[3];
             const float ux = (float)((gyy * bx - gxy * by) / det), uy = (float)((gxx * by - gxy * bx) / det);
             dx += ux;
             dy += uy;
@@ -275,7 +322,7 @@ bool FlowTracker::track(const Pyramid& a, const Pyramid& b, float x, float y, fl
 bool FlowTracker::step(const uint8_t* grey, const uint8_t* mask, int w, int h, std::vector<TrackedPoint>* pairs,
                        const Guess& guess) {
     pairs->clear();
-    Pyramid cur;
+    Pyramid& cur = cur_;
     build(grey, w, h, &cur);
     const bool usable = have_ && !prev_.empty() && prev_[0].w == w && prev_[0].h == h;
     if (usable) {

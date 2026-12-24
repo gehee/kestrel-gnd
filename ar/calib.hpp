@@ -44,11 +44,15 @@ struct Learned {
 bool load_quad(const std::string& path, Learned* l);
 bool save_quad(const std::string& path, const Learned& l);
 
+// How wide the whole sensor sees on an air unit whose lens is known, by the model it says it is
+// (degrees); 0: not known, to be learned. The lens comes with the air unit, whatever quad it is on.
+double known_lens(const std::string& model);
+
 class Calibrator {
 public:
     // From what is known of this quad (a file's, or nothing).
     void start(const Learned& known);
-    // The picture's lens is given (hfov) and not to be learned.
+    // The picture's lens is given (hfov) and not to be learned; 0: it is to be learned again.
     void fix_lens(double hfov_deg);
 
     void fc_imu(double t, const int16_t acc[3], const int16_t gyro[3]);

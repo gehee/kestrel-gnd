@@ -65,8 +65,9 @@ private:
         Ground g;
     };
     void run();
-    bool shrink(const Job& j, int target_w, std::vector<uint8_t>* grey, int* w, int* h);
-    void follow_ground(const Job& j, const std::vector<uint8_t>& full, int fw, int fh, const std::vector<uint8_t>& grey, int w, int h);
+    // full (or null): twice that size too.
+    bool shrink(const Job& j, std::vector<uint8_t>* grey, int* w, int* h, std::vector<uint8_t>* full);
+    void follow_ground(const Job& j, const std::vector<uint8_t>* full, const std::vector<uint8_t>& grey, int w, int h);
 
     mutable std::mutex mu_;
     std::condition_variable cv_;
@@ -80,6 +81,7 @@ private:
     ar::GroundTracker ground_;
     ar::MarkerEye markers_;
     ar::Session::Epoch epoch_;
+    double look_t_ = -1e18, marker_t_ = -1e18;   // a picture last read whole for the markers, and one last seen
     bool have_prev_ = false;
     double prev_t_ = 0;
     ar::Quat prev_q_;
@@ -93,5 +95,5 @@ private:
     uint32_t maps_epoch_ = 0;
     const uint8_t* mapped(int fd, uint32_t epoch, size_t len);
     void unmap_all();
-    std::vector<uint8_t> rows_;   // two rows of the picture, copied out to be read
+    std::vector<uint8_t> rows_;   // some rows of the picture, copied out to be read
 };

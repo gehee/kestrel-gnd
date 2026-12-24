@@ -4,7 +4,7 @@
 // pressed as the buttons would, and each screen it draws written to OUTDIR as
 // a PNG, with a digest of its pixels:
 //
-//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog] [render node]
+//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog | ar] [render node]
 //
 // canopy (the default) takes the idle screen, the HUD, every tab of the
 // menu and the channel page, and with HUD_SHOT_DVR the gallery; the other
@@ -13,6 +13,9 @@
 // analog receiver's channel page (a search finished, a picture locked) in
 // its SPECTRUM view (the default), the cursor on VIEW, then GRID. The render node is
 // /dev/dri/renderD128 unless given.
+//
+// ar draws what is flown over the picture beside the gates (ar/games, the ghost, the ceiling, the
+// mini-map) as a made-up quad flies it (tools/test/ar_pilot.hpp), a .png over black and a .pam each.
 //
 // canopy then draws, and scenes draws alone, the UI simulator's scenes
 // (ui/sim_scenes.hpp: the same states kestrel-ui-shot draws on the AR9311s'
@@ -63,6 +66,7 @@
 #include "hud/osd.hpp"
 #include "hud/parts.hpp"
 #include "tools/test/fake_parts.hpp"
+#include "tools/test/ar_pilot.hpp"
 #include "motion/tricks.hpp"
 #include "hud/settings.hpp"
 #include "region/settings.hpp"
@@ -294,6 +298,96 @@ struct Rig {
     }
 };
 
+// A flight for each: the quad flies until the scene is as asked, and that picture is drawn.
+void ar_scenes(Rig& r) {
+    using namespace ar;
+    r.osd->set_video_resolution(1920, 1080);
+    r.st.link.state = gnd::kLinkUp;
+    r.st.link.active = true;
+    r.publish();
+    BfTelem telem;
+    telem.arm = true;
+    r.osd->test_set_telem(&telem);
+    struct Case { const char* name; Extras x; bool gates; double height; std::function<bool(const Session&, const Scene&, double t)> when; bool lost = false; };
+    std::vector<Case> cases;
+    auto add = [&](const char* name, std::function<void(Extras&)> set, bool gates, double height, decltype(Case::when) when, bool lost = false) {
+        Case c{ name, Extras(), gates, height, std::move(when), lost };
+        set(c.x);
+        cases.push_back(std::move(c));
+    };
+    auto after = [](double t0) { return [t0](const Session&, const Scene&, double t) { return t > t0; }; };
+    auto limit = [](Extras& x, double m, const char* from) { x.ceiling_on = true; x.ceiling.metres = m; std::snprintf(x.ceiling.from, sizeof(x.ceiling.from), "%s", from); };
+    add("popup", [](Extras& x) { x.game = GameId::kPopup; }, false, 0, [](const Session&, const Scene& s, double t) { return t > 30 && s.game.bar < 0.6 && s.game.bar > 0.4; });
+    add("popup_passed", [](Extras& x) { x.game = GameId::kPopup; }, false, 0, [](const Session&, const Scene& s, double t) { return t > 30 && s.game.flash[0]; });
+    add("popup_arrow", [](Extras& x) { x.game = GameId::kPopup; }, false, 0, [](const Session&, const Scene& s, double t) { return t > 30 && s.game.bar > 0.97; });
+    add("runner", [](Extras& x) { x.game = GameId::kRunner; }, false, 0, after(25));
+    add("coins_setting", [](Extras& x) { x.game = GameId::kCoins; }, false, 0, after(14));
+    add("coins", [](Extras& x) { x.game = GameId::kCoins; }, false, 0, [](const Session&, const Scene& s, double) { return std::strncmp(s.game.sub, "6 OF 20", 7) == 0; });
+    add("tower_top", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double t) { return t > 3 && t < 9 && -s.pose(t).p.z > 14; });
+    add("tower_dive", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double) { return static_cast<const DiveTower*>(s.games().game())->next() == 1; });
+    add("ceiling_near", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 104, after(45));
+    add("ceiling_over", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 127, after(50));
+    add("ceiling_unknown", [&](Extras& x) { limit(x, 0, "NO LIMIT KNOWN FOR KENYA"); }, false, 0, after(2));
+    add("map", [](Extras& x) { x.map = true; }, true, 12, after(50));
+    add("map_lost", [](Extras& x) { x.map = true; }, true, 12, after(45), true);
+    add("ghost", [](Extras& x) { x.ghost = true; x.rabbit = 0.05; }, true, 12, after(75));
+    add("all", [&](Extras& x) { x.ghost = x.map = true; x.rabbit = 0.05; limit(x, 30, "SET BY YOU"); }, true, 12, after(75));
+    add("all_popup", [&](Extras& x) { x.game = GameId::kPopup; x.map = true; limit(x, 30, "SET BY YOU"); }, false, 0, [](const Session&, const Scene& s, double t) { return t > 40 && s.game.bar < 0.6; });
+    r.osd->test_ar([](Scene* out) { out->clear(); });
+    r.video(3000);   // out of the idle screen
+    for (const Case& c : cases) {
+        Session s;
+        SessionConfig sc;
+        sc.lens = Lens::fisheye_hfov(1920, 1080, 127);
+        s.configure(sc);
+        s.set_layers(c.gates, false, c.lost || c.x.map);
+        s.set_extras(c.x);
+        if (c.gates) {
+            std::vector<GateNed> g(5);
+            for (int i = 0; i < 5; i++) {
+                const double a = 2 * kPi * i / 5;
+                g[i].c = { 45 * std::cos(a), 45 * std::sin(a), -10 - 2 * std::sin(a) };
+                g[i].size = 6;
+            }
+            smooth_headings(&g);
+            s.set_gates(g, 0);
+        }
+        ar_pilot::Pilot q;
+        Scene scene, shown;
+        auto step = [&] { q.feed(s); s.frame(q.t, &scene); };
+        for (int i = 0; i < 200; i++) { q.to({}, 1, true); step(); }
+        bool done = c.when(s, scene, q.t);
+        if (!done) s.set_armed(q.t, true);
+        while (!done && q.t < 300) {
+            if (c.gates) {   // round the course, each lap a little differently
+                const int lap = s.race().laps();
+                const Vec3 to = s.gates()[s.race().next_gate()].c + Vec3{ 0, 0, lap % 2 ? 1.5 : 0 };
+                q.to(to, s.race().has_best() ? 9.0 : 10.0);
+            } else if (c.x.game != GameId::kNone && -q.p.z < 9 && q.t < 8) q.to({ 0, 0, -10 }, 6);
+            else if (c.x.game != GameId::kNone) ar_pilot::fly_game(q, s, 11);
+            else q.to({ 60 * std::cos(q.t * 0.1), 60 * std::sin(q.t * 0.1), -c.height }, 7);
+            step();
+            done = c.when(s, scene, q.t);
+        }
+        if (c.lost) s.lost_scene(&scene);
+        r.osd->test_ar([&](Scene* out) { *out = scene; });
+        r.scene_shot((std::string("ar_") + c.name).c_str(), 300);
+        printf("  t %.1f  %d vertices  [%s | %s | %s] [%s] [%s %s]\n", q.t, scene.mesh.vertices(), scene.game.title, scene.game.sub, scene.game.flash,
+               scene.ceiling.text, scene.map.range, scene.map.line);
+    }
+    r.osd->test_ar(nullptr);
+    // The menu's AR rows: the top of the HUD tab, one game after another turned on, the end.
+    const int kDown = 0x102, kLeft = 0x104, kOk = 13;
+    for (int k : { kOk, kLeft, kOk }) r.key(k, 400);
+    for (int i = 0; i < 9; i++) r.key(kDown, 60);
+    for (int i = 0; i < 2; i++) { r.key(kDown, 60); r.key(kOk, 100); r.key(kDown, 100); r.key(kOk, 100); }
+    r.scene_shot("ar_menu", 600);
+    for (int i = 0; i < 7; i++) r.key(kDown, 60);
+    r.key(kOk, 100); r.key(kDown, 100); r.key(kOk, 100);
+    r.key(kDown, 100);
+    r.scene_shot("ar_menu_end", 600);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -301,14 +395,14 @@ int main(int argc, char** argv) {
     // anything asks platform::caps().
     setenv("KESTREL_SIM_REFRESH_SYNC", "1", 1);
     if (argc < 2) {
-        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog] [render node]\n", argv[0]);
+        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|ar] [render node]\n", argv[0]);
         return 2;
     }
     const std::string style = argc > 2 ? argv[2] : "canopy";
     const char* node = argc > 3 ? argv[3] : "/dev/dri/renderD128";
     const bool scenes_only = style == "scenes";
-    const bool analog = style == "analog";
-    const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog) ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
+    const bool analog = style == "analog", ar_only = style == "ar";
+    const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog || ar_only) ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
     if (overlay < 0) { fprintf(stderr, "unknown style %s\n", style.c_str()); return 2; }
     const char* hs = getenv("HUD_SHOT_HEIGHT");
     const int screen_h = hs && atoi(hs) == 720 ? 720 : 1080, screen_w = screen_h == 720 ? 1280 : 1920;
@@ -328,6 +422,7 @@ int main(int argc, char** argv) {
     settings.set(hud::setting::clock_show, 0);
     settings.set(hud::setting::bg_video_enabled, false);
     settings.set(hud::setting::hud_overlay, overlay);
+    if (ar_only) settings.set(hud::setting::ar_home, true);   // (any of them: the AR is drawn)
     if (analog) settings.set(region::setting::time_zone, std::string("Europe/Paris"));   // rules to hatch
     zones::load(settings);
 
@@ -398,6 +493,10 @@ int main(int argc, char** argv) {
     // (the hold has its own tests: ui/preferences_tests.cpp, flight_replay_test).
     osd.set_figure_hold_us(0);
 
+    if (ar_only) {
+        ar_scenes(r);
+        return 0;
+    }
     if (scenes_only) {
         // The simulator's scenes, each from the state the one before left:
         // the menu folded, then the scene's link, flight, recording, icons,

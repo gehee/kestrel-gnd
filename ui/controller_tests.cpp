@@ -315,7 +315,13 @@ int main() {
             check(!find(m.rows(monotonic_us()), "ar_gates"), "No AR rows without the caps");
             m.menu.hud.ar_gates = true;
             const auto rows = m.rows(monotonic_us());
-            check(find(rows, "ar_gates") && find(rows, "ar_courses") && find(rows, "ar_signal") && find(rows, "ar_home"), "AR Gates, AR Courses, Signal Map and Home Point on the HUD tab");
+            bool all = true;
+            for (const char* id : {"ar_gates", "ar_courses", "ar_popup", "ar_runner", "ar_coins", "ar_tower", "ar_ghost", "ar_rabbit",
+                                   "ar_signal", "ar_home", "ar_map", "ar_ceiling"}) all = all && find(rows, id);
+            check(all, "Every AR row on the HUD tab");
+            check(!find(rows, "ar_ceiling_m"), "Ceiling Height only with the ceiling on");
+            m.menu.hud.ar_ceiling = true;
+            check(find(m.rows(monotonic_us()), "ar_ceiling_m"), "Ceiling Height with it");
         }
         // HUD > Trick Library's page, as both receivers take its keys.
         {

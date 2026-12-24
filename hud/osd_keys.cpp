@@ -107,10 +107,10 @@ void OSD::handle_key(kestrel_ui::Key k) {
         return;
     }
     // With the AR gates on, Up drops a gate ahead while recording a course, and Down sends you
-    // back to gate 1: nothing else uses them over the live picture.
-    if (!menu_open && ar_gates_ && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
+    // back to gate 1, or starts the AR game anew: nothing else uses them over the live picture.
+    if (!menu_open && (ar_gates_ || ar_game_ || ar_ghost_ || ar_rabbit_) && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
         if (k == kestrel_ui::Key::Down) ar_command("race");
-        else if (ar_recording()) ar_command("drop 15");
+        else if (ar_gates_ && ar_recording()) ar_command("drop 15");
         pthread_mutex_unlock(&osd_mutex);
         return;
     }

@@ -55,15 +55,15 @@ Four things differ from quad to quad and are learned from flying it (`ar/calib`)
 |---|---|---|
 | What Betaflight's accelerometer reads at 1 g | sitting still | a second or two |
 | How the camera sits on the quad: tilt, and a few degrees of yaw and roll | the camera's gyro against Betaflight's; without a camera gyro, the picture's turns against it | some turns |
-| How wide the lens sees | the width at which the world swims least in the picture as it turns | half a minute of turning |
+| How wide the lens sees | the air unit's model: 127 degrees on the Ascent Lite and Lite+ (`known_lens`). On any other, the width at which the world swims least in the picture as it turns | at once; learned, half a minute of turning |
 | How often the GPS makes a fix | the fixes | a few seconds flying |
 
 The first flight of a quad shows LEARNING THIS QUAD with how far along it is: fly
-and turn normally for about a minute. No gates are drawn and no laps count until
+and turn normally for half a minute to a minute. No gates are drawn and no laps count until
 it is done; then QUAD LEARNED, and the race is on. What was learned is kept in a file
 for each air unit (`ar_quads_dir`, `/etc/kestrel/ar_quads/<its address>.txt`), so the
 next flight starts with it. It goes on being checked: a camera tilted differently
-since is corrected in flight once it is over 2 degrees off, a lens over 4 %, and
+since is corrected in flight once it is over 2 degrees off, a learned lens over 4 %, and
 smaller differences at landing. Delete the file to have the quad learned from nothing.
 
 ## What it says when something is missing
@@ -164,6 +164,100 @@ needs all that they need (above), and is off by default. It has not been flown y
 - **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
 - `ar_replay --home` draws it from a recording and lists where it was.
 
+## Games: Pop-up Gates, Sky Runner, Coin Run, Dive Tower
+
+Four games that need no course. They need all that the gates need (above), work with AR
+Gates off, and are off by default. **None has been flown yet.**
+
+**The goggles cannot see trees, wires, buildings or people.** They put targets where the
+quad's position says there is air, not where they have seen that it is clear. Fly them over
+an open field you know, with a spotter, and leave a target you do not like the look of.
+
+- **One at a time.** AR Gates and the four games each want the quad somewhere else, so turning
+  one on turns the others off (HUD > AR: ONE AT A TIME). What is under AR: WITH ANY OF THEM
+  goes with all of them, and with nothing else on.
+- **Where targets go:** within 120 m of the take-off (`ar_area_m`), no edge lower than 3 m or
+  higher than 60 m over it, and 5 m or more under the height limit when one is known or set,
+  the Ceiling on or off. Where the quad has already flown is preferred. All heights are over
+  the take-off: on a slope the ground may be nearer than that.
+- **Menu closed, Down** starts the game again.
+
+| | |
+|---|---|
+| **Pop-up Gates** | One gate at a time, 40 to 80 m ahead, with an arrow to it when it is out of the picture and a bar for the time left. Through it, the next comes. A gate is worth as many points as there are in a row, 5 at most; the time gets shorter with the streak. |
+| **Sky Runner** | Six rings ahead along a line that curves gently and turns back before the area's edge. Three missed and the run is over; the next starts by itself after 8 s. |
+| **Coin Run** | 20 coins in any order against the clock, taken within 3 m; the nearest five are bright. The first time at a place, fly round: they are left where the quad flies, up to 4 m higher. Down twice within 4 s sets new ones. |
+| **Dive Tower** | Three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT comes before it. A lower ceiling makes the tower lower; too low, and there is none. |
+
+**Dive Tower's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
+flights measured, and counts from the take-off: 3 m can be 1.5 m, less where the ground is
+higher than there. Pull out by what you see, not by the ring.
+
+The coins and the best time are kept for each place (within 20 m) in `ar_coins_dir`
+(`/etc/kestrel/ar_coins`, the newest 20). **These files hold a latitude and longitude**, as
+the signal maps do: do not pass them on. The other games' bests last until the game is
+turned off.
+
+## Ghost Quad and Pace Rabbit
+
+- **Ghost Quad:** the best lap as a small quad with a trail and the gap in seconds, in place
+  of the ring that otherwise shows it.
+- **Pace Rabbit:** another, flying the best lap 1, 2, 3, 5 or 10 % faster.
+
+Both need a course selected and a lap flown on it since the goggles were turned on: the way
+flown is not kept, only its time. They work with AR Gates off too, the laps still counted.
+Both fade from 5 m and are gone at 2.5 m, so as not to hide what is ahead. Not flown yet.
+
+## Ceiling
+
+HUD > Ceiling draws a net of light at the height limit from 25 m below it, with how much is
+left: amber under 10 m, red above it. Not flown yet.
+
+- **It is an aid, not legal advice, and it does not stop the quad.**
+- **The height is over the take-off.** Most rules count from the ground under the quad, so
+  over a valley or down a hill the legal limit is lower than the net.
+- **Ceiling Height, BY COUNTRY:** the general limit for flying for fun in SYSTEM > Country,
+  from `region/height_limits`, each with its source and the date it was read. Zones near
+  airports, parks and cities, clubs' permissions and a drone's class are not in it. Rules
+  change: check them where you fly.
+- **NO LIMIT KNOWN** where the country has none in the table or the source gives no one
+  figure: nothing is drawn until you set a height yourself. None is made up.
+
+## Mini-map
+
+HUD > Mini-map, top left: north up, home in the middle, the way flown (the last 192 points),
+the targets of whatever is on, and the quad's heading. The figure is the distance to its edge.
+
+**When the video is lost** the map stays, with a cross where the quad was last seen and the
+distance, direction and height from home. After a disarm within 15 m of home it goes. It is
+the last place known, not where the quad came down: it may have gone on. Not flown yet.
+
+## What they cost
+
+Building one picture's drawing on the CPU, on a recorded race (60 s of laps), **in Docker on
+a Mac, not on the VRX Pro**: read them against each other. The GPU's part was not measured;
+the vertices say how much there is to draw. In brackets, the most in one picture.
+
+| | mean | vertices |
+|---|---|---|
+| AR Gates before all this | 84 us | 16065 (25176) |
+| AR Gates | 85 us | 12895 (22512) |
+| + Ghost Quad | 87 us | 13114 (23466) |
+| + Pace Rabbit | 89 us | 13367 (23616) |
+| + Ceiling, always near | 101 us | 15166 (24888) |
+| + Mini-map | 94 us | 15186 (24318) |
+| + all four and Home Point | 118 us | 18719 (28416) |
+| Pop-up Gates alone | 13 us | 1847 (5190) |
+| Sky Runner alone | 33 us | 5177 (13218) |
+| Coin Run alone | 5 us | 874 (1962) |
+| Dive Tower alone | 39 us | 4400 (13674) |
+| All off | 0.1 us | 0 |
+
+No game, nor the ceiling, map or Home Point, allocates memory while drawing. No thread was
+added; the coins are read and written on the file thread the courses use.
+`ar_replay --bench` measures it again, `--ghost`, `--rabbit`, `--game`, `--ceiling` and
+`--map` draw each from a recording.
+
 ## How the gates are placed
 
 - **The camera's gyro** (or Betaflight's, without one) turns the gates with the
@@ -184,7 +278,12 @@ needs all that they need (above), and is off by default. It has not been flown y
   nothing to follow it fades, and the gates are where the filter has them. The way of
   it, and the marker reader, are from [fr0gOS](https://github.com/fr0gzero/fr0gOS)'s
   Live AR (MIT).
-- **A printed marker**, if there is one: see below.
+- **A printed marker**, if there is one: see below. Looked for four times a second at twice the
+  size, and in every picture for a second after one is seen.
+- **What the pictures cost** (VRX Pro, a flight of 2026-12-24, before this was cut): the direction
+  of travel 87 % of one processor core and the ground 79 % of another, most of the second
+  copying the picture out of the decoder's memory (28 ms each). `ar vision:` and `ar ground:`
+  in the log say it every 10 s.
 - **At rest** on the ground, place and height hold still, so the gates do not
   wander with the GPS.
 - **The VRX Pro's screen** drops HUD pixels of zero alpha over the video (the
@@ -258,12 +357,18 @@ do better: `tools/ar_overlay` draws the one onto the other.
 
 On an air unit without a camera IMU, `ar/fc_gyro` turns Betaflight's gyro into the
 camera's axes by the mount learned. Tried on the Ascent Lite's flights, its camera's
-gyro left out and kept as the reference, at 50 answers a second (it now asks for 75):
+gyro left out and kept as the reference, at 50 answers a second (it now asks for 75).
+Its answers are 5 to 6 ms older than their stamps, on all six flights, and taken as that
+(`FcGyro::kLateS`): uncorrected, over 0.1 s of a turn faster than 250 degrees a second it was 0.6 to 2.6 degrees
+off on four of them.
 
 - between two pictures 0.1 s apart, 0.12 to 0.18 degrees off (median);
 - the pose it gives, against the one with the camera's gyro: level within 1.3 to 1.7
   degrees and north within 0.6 to 1.2 (median; 2.5 to 4.6 and 4 to 11 at worst, 95 %),
-  place within 0.2 m (0.4 to 0.7 m); the same laps counted.
+  place within 0.2 m (0.4 to 0.7 m); the same laps counted;
+- a quad learned from nothing, the pictures' turns in place of the camera's gyro (three
+  videos): ready 30 to 42 s after arming with the lens known, 43 to 54 s with it learned
+  too; with the camera's gyro 17 to 19 s.
 
 So gates sit a little off and wobble more, most in fast turns and after a tumble.
 Correcting it by the turns seen in the picture did not make it better, so that is not done.

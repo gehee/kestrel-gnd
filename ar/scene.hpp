@@ -21,14 +21,11 @@
 #include <vector>
 
 #include "ar/course.hpp"
+#include "ar/draw.hpp"
 #include "ar/lens.hpp"
 #include "ar/race.hpp"
 
 namespace ar {
-
-struct Rgb {
-    float r = 1, g = 1, b = 1;
-};
 
 // The HUD theme's roles (hud/hud_theme.hpp), as the AR uses them.
 struct Palette {
@@ -37,13 +34,6 @@ struct Palette {
     Rgb other{ 0.55f, 0.62f, 0.7f };       // quiet: the rest
     Rgb ground{ 0.024f, 0.125f, 0.2f };    // the dark under the light
     Rgb text{ 1, 1, 1 };
-};
-
-struct Mesh2D {
-    std::vector<float> v;   // per vertex x, y, r, g, b, a - premultiplied; triangles
-    int vertices() const { return (int)(v.size() / 6); }
-    void clear() { v.clear(); }
-    void vertex(float x, float y, float r, float g, float b, float a) { v.insert(v.end(), { x, y, r, g, b, a }); }
 };
 
 struct Plate {                   // a gate's number, over its top
@@ -92,12 +82,60 @@ struct HomeText {                // "HOME" and how far, by the home point or by 
     double dist_m = 0;           // along the ground: Betaflight's, or without it the pose's
 };
 
+// A few words in the picture, beside what they are about.
+struct Label {
+    float x = 0, y = 0;          // the text's middle, picture pixels
+    Rgb colour;
+    float alpha = 1;
+    char text[32] = "";
+};
+
+// What a game says (ar/games), at the top of the picture.
+struct GameText {
+    bool show = false;
+    char title[48] = "";         // the figure to look at: "SCORE 12"
+    char sub[96] = "";           // the rest, small
+    float bar = -1;              // time left, 0..1 (-1: no bar)
+    bool warn = false;           // in amber: something to do first
+    char flash[48] = "";         // said large for a moment
+    bool good = false;           // that in the accent
+};
+
+struct CeilingText {             // the ceiling's figure ("": nothing to say)
+    char text[128] = "";
+    int level = 0;               // 1: near it, 2: over it, or none is known
+};
+
+struct MapText {                 // what goes on the mini-map
+    bool show = false;
+    char range[16] = "";         // how far its edge is from its middle: "100 M"
+    char line[64] = "";          // under it: "LAST SEEN 143 M NW OF HOME"
+    bool lost = false;           // that is it: the video is gone
+};
+
 struct Scene {
+    static constexpr int kLabels = 4;
     Mesh2D mesh;
+    bool world = false;          // something in it hangs in the world, and moves with every picture
     std::vector<Plate> plates;
     RaceText race;
     HomeText home;
-    void clear() { mesh.clear(); plates.clear(); race = RaceText(); home = HomeText(); }
+    Label label[kLabels];
+    int labels = 0;
+    GameText game;
+    CeilingText ceiling;
+    MapText map;
+    void clear() {
+        mesh.clear();
+        plates.clear();
+        race = RaceText();
+        home = HomeText();
+        labels = 0;
+        world = false;
+        game.show = map.show = map.lost = false;
+        ceiling.text[0] = 0;
+        ceiling.level = 0;
+    }
 };
 
 struct SceneState {
@@ -110,6 +148,15 @@ struct SceneState {
     float add_alpha = 0.5f;          // light added also covers this much of its brightness (0: added alone)
 };
 
+// A gate's circle.
+Hoop hoop_of(const GateNed& g);
+// A ring of light with its pane: light, how bright the ring; pane, the pane and the rings
+// sliding through it (0: none); flash, 0..1, just passed; rim: the dark under it at its darkest.
+void draw_hoop(const Pen& pen, const Hoop& h, const Rgb& c, float light, float pane, float flash, bool rim, double t,
+               const SceneState& st);
+// Streaks rushing out from the middle of the picture, for a moment after a pass (since, seconds).
+void draw_streaks(const Pen& pen, double since, const SceneState& st);
+
 // Adds this moment's AR to out. Nothing without attitude; the gates need a position too.
 void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>& gates,
                  const Race& race, double t, const SceneState& st, Scene* out);
@@ -119,6 +166,12 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
 // at take-off, it is not drawn. none_in_fc: in amber, a warning (Home::none_in_fc). Nothing without attitude, north and a position.
 void build_home(const Lens& lens, const Pose& pose, const Vec3& home, const SceneState& st, Scene* out,
                 bool none_in_fc = false);
+
+// The best lap flown again beside this one, as a small quad with its trail and the gap to it in
+// seconds: as it was (faster 0: BEST), or faster (0.03: RABBIT). Nearer than kMateFadeM it
+// fades, and nearer than kMateGoneM it is not there: nothing is in the way of the gate.
+constexpr double kMateFadeM = 5.0, kMateGoneM = 2.5;
+void build_mate(const Pen& pen, const Race& race, double t, double faster, const Rgb& c, const SceneState& st, Scene* out);
 
 // "1:02.34" or "12.34"
 std::string format_time(double s);

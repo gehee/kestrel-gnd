@@ -1,0 +1,92 @@
+#pragma once
+// Where a game may put something for the pilot to fly to: about the take-off, above a floor,
+// under a top, and rather where the quad has flown already. The goggles know nothing of
+// trees, wires, buildings or people: where the quad has been is all they know to be open.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "ar/geom.hpp"
+
+namespace ar {
+
+// The games' own random numbers: the same from the same seed on every machine.
+struct Rng {
+    uint32_t s = 1;
+    void seed(uint32_t v) { s = v ? v : 1; for (int i = 0; i < 4; i++) next(); }
+    uint32_t next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    double unit() { return (next() >> 8) / 16777216.0; }                     // 0..1
+    double in(double a, double b) { return a + (b - a) * unit(); }
+};
+
+// Where the quad has flown: columns of 8 m, each with the lowest and the highest it was there.
+class Flown {
+public:
+    static constexpr int kN = 48;            // columns each way about the first place: 190 m out
+    static constexpr double kCellM = 8.0;
+    void clear() { *this = Flown(); }
+    void add(const Vec3& p) {
+        if (!finite(p)) return;
+        if (!have_) { have_ = true; c_ = p; }
+        Cell* c = cell(p);
+        if (!c) return;
+        const uint8_t h = (uint8_t)std::min(250.0, std::max(0.0, -p.z));
+        if (c->hi < c->lo) { c->lo = c->hi = h; return; }
+        c->lo = std::min(c->lo, h);
+        c->hi = std::max(c->hi, h);
+    }
+    // The heights flown over p; false: it was not flown there.
+    bool at(const Vec3& p, double* lo, double* hi) const {
+        const Cell* c = have_ ? const_cast<Flown*>(this)->cell(p) : nullptr;
+        if (!c || c->hi < c->lo) return false;
+        *lo = c->lo;
+        *hi = c->hi;
+        return true;
+    }
+
+private:
+    struct Cell { uint8_t lo = 255, hi = 0; };
+    Cell* cell(const Vec3& p) {
+        const double x = std::floor((p.x - c_.x) / kCellM) + kN / 2, y = std::floor((p.y - c_.y) / kCellM) + kN / 2;
+        return x >= 0 && y >= 0 && x < kN && y < kN ? &cells_[(int)y * kN + (int)x] : nullptr;
+    }
+    bool have_ = false;
+    Vec3 c_;
+    Cell cells_[kN * kN];
+};
+
+// The room a game has.
+struct Field {
+    static constexpr double kClearM = 3.0;    // the least under the lowest edge of anything put up
+    static constexpr double kTopM = 60.0;     // nothing higher, whatever the country allows
+    static constexpr double kUnderM = 5.0;    // and this far under the country's limit, or the pilot's
+    static constexpr double kFlyingM = 3.0;   // higher than this the quad is flying
+
+    bool known = false;                       // where the take-off was
+    Vec3 home;
+    double radius = 120;                      // from it, along the ground
+    double limit = 0;                         // the ceiling set or known, m; 0: none known
+    Flown flown;
+
+    double top() const { return limit > 0 ? std::min(kTopM, limit - kUnderM) : kTopM; }
+    double out(const Vec3& p) const { return std::hypot(p.x - home.x, p.y - home.y); }
+    bool inside(const Vec3& p, double margin = 0) const { return out(p) <= radius - margin; }
+    // A height for the middle of something r high to each side.
+    double height(double h, double r) const {
+        const double lo = kClearM + r, hi = std::max(lo, top() - r);
+        return std::min(hi, std::max(lo, h));
+    }
+};
+
+// Where the step a->b goes through a disc (its middle, its unit normal, its radius): the
+// fraction along it, and how far from the middle. False: it does not, either way.
+inline bool through(const Vec3& c, const Vec3& n, double r, const Vec3& a, const Vec3& b, double* frac = nullptr, double* off = nullptr) {
+    const double da = dot(a - c, n), db = dot(b - c, n);
+    if ((da < 0) == (db < 0) || da == db) return false;
+    const double f = da / (da - db), o = norm(lerp(a, b, f) - c);
+    if (frac) *frac = f;
+    if (off) *off = o;
+    return o <= r;
+}
+
+}  // namespace ar

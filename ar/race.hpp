@@ -51,7 +51,25 @@ public:
     // Where the best lap was at this lap's time; false with no best lap or not in one.
     bool ghost_at(double t, Vec3* p) const;
 
+    // The best lap flown again beside this one: as it was (faster 0: the ghost), or that much
+    // faster (0.03: the rabbit, 3 %). p, v and a are its place and how it moved.
+    struct Mate { Vec3 p, v, a; };
+    // Where it is at t; false: no best lap, not in one, or it is over the line already.
+    bool mate_at(double t, double faster, Mate* m) const;
+    // Whether the gap to it is wanted: where along the best lap the quad is, found each step.
+    void follow(bool on) { follow_ = on; if (!on) along_ = -1; }
+    // This lap against it, here, seconds (negative: ahead of it). False: far from its line.
+    bool gap(double t, double faster, double* s) const {
+        if (!in_lap_ || along_ < 0) return false;
+        *s = t - lap_t0_ - along_ / (1 + faster);
+        return true;
+    }
+    static constexpr double kNearLineM = 25.0;
+
 private:
+    bool best_at(double lap_t, Vec3* p) const;
+    void find_along(const Vec3& p);
+
     struct Sample { double t; Vec3 p; };
     std::vector<GateNed> gates_;
     int next_ = 0;
@@ -66,6 +84,9 @@ private:
     std::vector<double> split_, best_split_;   // seconds into the lap at each gate (-1: not passed)
     double delta_ = 0;
     bool have_delta_ = false;
+    bool follow_ = false;
+    double along_ = -1;      // the best lap's time where it is nearest to the quad (-1: not known)
+    size_t near_ = 0;        // and the piece of its path that is
 };
 
 }  // namespace ar

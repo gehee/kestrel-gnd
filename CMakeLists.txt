@@ -161,7 +161,7 @@ kestrel_module(bsp FOLDERS bsp DEPS base
 # The parts of the system as the rest sees them (interfaces, no code).
 kestrel_module(system FOLDERS system DEPS base)
 kestrel_module(region FOLDERS region DEPS base
-    SOURCES region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp)
+    SOURCES region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp region/height_limits.cpp)
 kestrel_module(render FOLDERS render DEPS base
     SOURCES render/gl_context.cpp render/canvas_gles.cpp render/gles_2d.cpp render/text_cache.cpp
     LIBS ${GFX_LIBRARIES} ${CAIRO_LIBRARIES})
@@ -178,8 +178,10 @@ kestrel_module(motion FOLDERS motion DEPS system
 # The AR gates: race gates anchored to GPS, drawn into the picture (no drawing here: a
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
-    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/ground.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/scene.cpp ar/session.cpp
+    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/ground.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/games.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/session.cpp
             ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
+# Loops over whole pictures, many times a second while flying.
+set_source_files_properties(ar/flow.cpp ar/ground.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
 kestrel_module(msp FOLDERS msp DEPS motion
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
@@ -237,7 +239,7 @@ kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display pl
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/ar_vision.cpp hud/ar_files.cpp
+            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines
@@ -408,10 +410,12 @@ if(KESTREL_TESTS)
     kestrel_test(msp_osd_lq_test msp)
     kestrel_test(msp_osd_fcimu_test msp)
     kestrel_test(msp_osd_sticks_test msp)
+    kestrel_test(height_limits_test region)
     kestrel_test(ar_test ar)
     kestrel_test(ar_ground_test ar)
     kestrel_test(ar_signal_test ar)
     kestrel_test(ar_home_test ar)
+    kestrel_test(ar_games_test ar)
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)

@@ -299,6 +299,7 @@ bool Session::clock(double t) {
         scene_.pass_p.assign(gates_.size(), Vec3{});
         flash_until_ = notice_until_ = -1;
         landed_t_ = -1;
+        if (games_.game()) games_.game()->other_clock();
         last_t_ = t;
         return true;
     }
@@ -443,6 +444,8 @@ void Session::set_armed(double t, bool armed) {
         apply(t);
     }
     signal_t_ = -1;
+    if (armed) mini_.clear();
+    else if (games_.game()) games_.game()->landed(t);
     if (armed) {
         const Pose at = pose(t);
         if (at.pos) home_.armed(at.p);   // (no place yet: Betaflight's answers will say)
@@ -556,6 +559,95 @@ bool Session::take_signal(SignalMap::Kept* k) {
     return true;
 }
 
+void Session::set_extras(const Extras& x) {
+    if (x.map != x_.map) mini_.clear();
+    race_.follow(x.ghost || x.rabbit > 0);
+    if (games_.set(x.game, (uint32_t)(std::fabs(last_t_) * 1000) + 1)) {
+        field_.reset(x.game == GameId::kNone ? nullptr : new Field);
+        coins_asked_ = coins_here_ = false;
+    }
+    if (field_) {
+        field_->radius = std::min(400.0, std::max(60.0, x.area_m));
+        field_->limit = x.ceiling.metres;
+    }
+    x_ = x;
+}
+
+bool Session::want_coins(double* lat, double* lon) {
+    if (!games_.coins() || coins_asked_ || !geo_.has_origin() || last_t_ < 0) return false;
+    // The take-off's place: before it, where the quad stands.
+    if (armed_ == 1) {
+        if (!home_.known()) return false;
+        coins_at_ = home_.at();
+    } else {
+        const Pose p = pose(last_t_);
+        if (!p.pos) return false;
+        coins_at_ = { p.p.x, p.p.y, 0 };
+    }
+    coins_asked_ = true;
+    geo_.to_latlon(coins_at_, lat, lon);
+    return true;
+}
+
+void Session::give_coins(const CoinRun::Kept* k) {
+    CoinRun* c = games_.coins();
+    if (!c || coins_here_) return;
+    coins_here_ = true;
+    if (!k || k->coins.size() != CoinRun::kCoins || !geo_.has_origin()) return;
+    const Vec3 from = geo_.to_ned(k->lat, k->lon, 0);
+    Vec3 at[CoinRun::kCoins];
+    for (int i = 0; i < CoinRun::kCoins; i++) at[i] = from + k->coins[i];
+    c->give(at, CoinRun::kCoins, k->best_s);
+}
+
+bool Session::take_coins(CoinRun::Kept* k) {
+    CoinRun* c = games_.coins();
+    if (!c || !geo_.has_origin() || !c->take_change()) return false;
+    geo_.to_latlon(coins_at_, &k->lat, &k->lon);
+    k->coins.clear();
+    for (int i = 0; i < CoinRun::kCoins; i++) k->coins.push_back(c->coin(i) - coins_at_);
+    k->best_s = c->best();
+    return true;
+}
+
+// The game, a step on: with all of the pose, in the air, and the take-off known.
+void Session::play_game(double t, const Pose& p) {
+    Game* g = games_.game();
+    if (!g || armed_ != 1 || !p.pos || !p.att || !p.north) return;
+    Field& f = *field_;
+    f.known = home_.known();
+    if (!f.known || (games_.coins() && x_.coin_files && !coins_here_)) return;
+    f.home = home_.at();
+    f.flown.add(p.p);
+    g->step(t, p, f);
+}
+
+void Session::draw_map(Scene* out, bool lost) {
+    Vec3 at[32];
+    int n = 0, next = -1;
+    if (const Game* g = games_.game()) {
+        n = g->targets(at, 32);
+        next = n ? 0 : -1;
+    } else if (gates_on_ && !gates_.empty()) {
+        // (more gates than there is room for: from the next one on)
+        const int all = (int)gates_.size(), first = all > 32 ? race_.next_gate() : 0;
+        for (; n < std::min(all, 32); n++) at[n] = gates_[(first + n) % all].c;
+        next = all > 32 ? 0 : race_.next_gate();
+    }
+    const Pen pen(cfg_.lens, Pose(), scene_.add_alpha, &out->mesh);   // (flat: nothing of it is in the world)
+    const Vec3 home = home_.at();
+    mini_.draw(pen, map_x_, map_y_, map_size_, home_.known() ? &home : nullptr, at, n, next, lost, scene_, &out->map);
+}
+
+bool Session::lost_scene(Scene* out) {
+    if (!x_.map || !mini_.seen()) return false;
+    const Vec3 h = home_.known() ? home_.at() : Vec3();
+    if (armed_ != 1 && std::hypot(mini_.last().x - h.x, mini_.last().y - h.y) < 15) return false;
+    out->clear();
+    draw_map(out, true);
+    return true;
+}
+
 bool Session::command(double t, const std::string& cmd, std::string* reply) {
     clock(t);
     if (rec_ && !playing_) std::fprintf(rec_, "C %.4f %s\n", t, cmd.c_str());
@@ -563,6 +655,7 @@ bool Session::command(double t, const std::string& cmd, std::string* reply) {
     // Said in the picture for a moment, as it is said to the menu.
     notice_ = *reply;
     notice_until_ = t + kNoticeS;
+    if (cmd == "race" && games_.game()) notice_.clear();   // (the game says it)
     return ok;
 }
 
@@ -675,6 +768,11 @@ bool Session::run(double t, const std::string& cmd, std::string* reply) {
         return true;
     }
     if (w == "race") {
+        if (Game* g = games_.game()) {
+            g->restart(t);
+            *reply = std::string(game_name(games_.id())) + ": from the start";
+            return true;
+        }
         race_.restart();
         *reply = "to gate 1";
         return true;
@@ -764,8 +862,11 @@ void Session::frame(double t, Scene* out) {
         notice_until_ = t + kFlashS;
     }
     was_learning_ = learning();
+    const bool race_on = gates_on_ || x_.ghost || x_.rabbit > 0;   // (the ghost needs its laps)
     // Only where all of it is known: a place alone could be anywhere the last one drifted to.
-    if (p.pos && p.att && p.north && !recording_ && !learning() && gates_on_) race_.step(t, p.p, &events_);
+    if (p.pos && p.att && p.north && !recording_ && !learning() && race_on) race_.step(t, p.p, &events_);
+    if (x_.map && p.pos) mini_.add(p);
+    play_game(t, p);
     for (const RaceEvent& e : events_) {
         if (e.gate >= 0 && e.gate < (int)scene_.pass_t.size()) {
             scene_.pass_t[e.gate] = e.t;
@@ -785,24 +886,46 @@ void Session::frame(double t, Scene* out) {
     }
     if (!out) return;
     out->clear();
-    SceneState st = scene_;
-    st.ghost = ghost_on_ && !recording_;
-    st.line = scene_.line && !recording_;
     if (signal_on_) map_.draw(cfg_.lens, p, &out->mesh);   // under the gates
+    const bool whole = p.pos && p.att && p.north;
+    const Pen pen(cfg_.lens, p, scene_.add_alpha, &out->mesh);
+    if (x_.ceiling_on) {
+        if (whole) draw_ceiling(pen, x_.ceiling, scene_);
+        if (p.pos || armed_ != 1) ceiling_text(x_.ceiling, armed_ == 1 && -p.p.z > Field::kFlyingM, -p.p.z, &out->ceiling);
+    }
     if (home_on_ && home_.known()) {
-        build_home(cfg_.lens, p, home_.at(), st, out, home_.none_in_fc());
+        build_home(cfg_.lens, p, home_.at(), scene_, out, home_.none_in_fc());
         // Betaflight's distance, by the GPS. (0 is also what it says with no home - too few
         // satellites when it was armed - and then it is the pose's.)
         if (home_dist_m_ > 0 && std::fabs(t - home_dist_t_) < 2) out->home.dist_m = home_dist_m_;
     }
-    if (!gates_on_) {
-        out->race.no_heading = p.att && !p.north;
-        out->race.need = need_text(need_, sats_);
-        out->race.learning = learning() ? learning_percent() : -1;
-        if (t < notice_until_) out->race.flash = notice_;
-        return;
+    if (gates_on_) {
+        SceneState st = scene_;
+        st.ghost = ghost_on_ && !recording_ && !x_.ghost;
+        st.line = scene_.line && !recording_;
+        build_scene(cfg_.lens, p, gates_, race_, t, st, out);
     }
-    build_scene(cfg_.lens, p, gates_, race_, t, st, out);
+    if (whole && !recording_) {
+        if (x_.rabbit > 0) build_mate(pen, race_, t, x_.rabbit, scene_.pal.after, scene_, out);
+        if (x_.ghost) build_mate(pen, race_, t, 0, scene_.pal.text, scene_, out);
+    }
+    if (const Game* g = games_.game()) {
+        if (whole) g->draw(t, pen, scene_);
+        g->text(t, home_.known() || armed_ != 1, &out->game);
+    }
+    out->world = !out->mesh.v.empty();
+    if (x_.map && p.pos) draw_map(out, false);
+
+    out->race.no_heading = p.att && !p.north;
+    out->race.need = need_text(need_, sats_);
+    out->race.learning = learning() ? learning_percent() : -1;
+    if (t < flash_until_ && !games_.game()) {   // (a game has its own to say)
+        out->race.flash = (flash_best_ ? "BEST LAP " : "LAP ") + format_time(flash_lap_);
+        out->race.flash_best = flash_best_;
+    } else if (t < notice_until_) {
+        out->race.flash = notice_;
+    }
+    if (!gates_on_) return;
     out->race.course = course_name_;
     out->race.laps = flight_laps_;
     if (course_best_ > 0 && (out->race.best_s <= 0 || course_best_ < out->race.best_s)) out->race.best_s = course_best_;
@@ -811,19 +934,10 @@ void Session::frame(double t, Scene* out) {
         out->race.summary.show = true;
         out->race.summary.since = t - landed_t_;
     }
-    out->race.no_heading = p.att && !p.north;
-    out->race.need = need_text(need_, sats_);
-    out->race.learning = learning() ? learning_percent() : -1;
     if (recording_) {
         out->race.show = true;
         out->race.recording = true;
         out->race.gates = (int)gates_.size();
-    }
-    if (t < flash_until_) {
-        out->race.flash = (flash_best_ ? "BEST LAP " : "LAP ") + format_time(flash_lap_);
-        out->race.flash_best = flash_best_;
-    } else if (t < notice_until_) {
-        out->race.flash = notice_;
     }
 }
 

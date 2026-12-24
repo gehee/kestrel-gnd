@@ -122,6 +122,12 @@ bool Learned::parse(const std::string& s) {
     return true;
 }
 
+double known_lens(const std::string& model) {
+    // Three videos of two flights of an Ascent Lite: 126 to 128 degrees each time. The Ascent
+    // Lite+ has the same lens.
+    return model == "Ascent Lite" || model == "Ascent Lite+" ? 127.0 : 0.0;
+}
+
 void Calibrator::gather_clear() {
     pairs_.clear();
     looks_.clear();
@@ -162,6 +168,7 @@ void Calibrator::start(const Learned& known) {
 }
 
 void Calibrator::fix_lens(double hfov) {
+    if (hfov == 0) lens_given_ = false;
     if (!sane_lens(hfov) || (lens_given_ && now_.hfov_deg == hfov)) return;
     lens_given_ = true;
     now_.lens = true;

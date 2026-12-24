@@ -206,7 +206,8 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     caps.card_logs = true;
     // ANALOG: its own HUD Style and the clock (ui/menu_rows.hpp).
     caps.analog = analog_on();
-    caps.ar_gates = true;   // AR Gates and AR Courses (osd_ar.cpp)
+    caps.ar_gates = true;   // the AR rows (osd_ar_menu.cpp)
+    caps.ar_ceiling = ar_ceiling_;
     return caps;
 }
 
@@ -482,10 +483,8 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
 
     // HUD: Trick Score and Trick Library, as every receiver makes them.
     kestrel_ui::trick_score::controls(b);
-    // HUD > AR Gates, and AR Courses with what the last AR command did.
-    setting("ar_gates", ar_gates_ ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, true);
-    setting("ar_signal", ar_signal_ ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, true);
-    setting("ar_home", ar_home_ ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, true);
+    // HUD > the AR rows, and AR Courses with what the last AR command did.
+    ar_controls(b);
     {
         std::lock_guard<std::mutex> l(ar_mu_);
         action("ar_courses", "ENTER: OPEN", ar_reply_);
@@ -669,22 +668,8 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
     }
     if (id == "radio_firmware") { asked_.fw = parts_.radio.set_firmware(value); return true; }
     if (id == "trick_mode") { kestrel_ui::trick_score::apply(settings_, value); return true; }
-    if (id == "ar_gates") {
-        ar_gates_ = value != 0;
-        settings_.set(hud::setting::ar_gates, ar_gates_);
-        return true;
-    }
-    if (id == "ar_signal") {
-        ar_signal_ = value != 0;
-        settings_.set(hud::setting::ar_signal, ar_signal_);
-        return true;
-    }
-    if (id == "ar_home") {
-        ar_home_ = value != 0;
-        settings_.set(hud::setting::ar_home, ar_home_);
-        return true;
-    }
     if (id == "ar_courses") { arp_open(); return true; }
+    if (id.compare(0, 3, "ar_") == 0) return ar_apply(id, value);
     if (id == "bg_video") {
         // Switching it starts or stops a player: after the lock is let go.
         bg_video_enabled = value != 0;

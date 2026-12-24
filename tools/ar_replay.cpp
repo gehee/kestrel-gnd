@@ -11,6 +11,14 @@
 //   --signal        the signal map's dots, from a made-up link where the recording has none:
 //                   free space, and a clump of trees 45 m from the first fix
 //   --home          the home point, and what it was at each arming and landing
+//   --ghost         the best lap as a quad with the gap to it; --rabbit 3: and one 3 % faster
+//   --game popup    a game: popup, runner, coins or tower (the recording does not fly to what
+//                   it puts up; tools/test/ar_games_test.cpp's quad does)
+//   --ceiling 120   the ceiling at 120 m (0: none known)
+//   --map           the mini-map; with --lost, the pictures are as after the video went
+//   --no-gates      without the gates and their race
+//   --bench         every picture's scene is built and timed (no pictures written): what the
+//                   features asked for cost on this machine
 //   --out dir       where the pictures go (default .)
 //
 // The plates and the race's text are listed, not drawn; the picture is a stand-in sky
@@ -21,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -28,6 +37,16 @@
 #include "tools/test/ar_synth.hpp"
 
 using namespace ar;
+
+// What is allocated while a scene is built (--bench).
+static size_t g_news = 0;
+void* operator new(std::size_t n) {
+    g_news++;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 
@@ -89,6 +108,7 @@ struct Writer {
 
 int usage() {
     std::fprintf(stderr, "usage: ar_replay <flight.kar> [--shot t,t...] [--out dir] [--hfov deg] [--tilt deg] [--course] [--signal] [--home]\n"
+                         "       [--ghost] [--rabbit percent] [--game popup|runner|coins|tower] [--ceiling m] [--map] [--lost] [--no-gates] [--bench]\n"
                          "       ar_replay --synth <flight.kar>\n");
     return 2;
 }
@@ -99,7 +119,8 @@ int main(int argc, char** argv) {
     std::string in, out_dir = ".";
     std::vector<double> shots;
     double hfov = 150, tilt = 25;
-    bool course = false, signal = false, home = false;
+    bool course = false, signal = false, home = false, gates = true, lost = false, bench = false;
+    Extras x;
     std::string synth;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -119,6 +140,24 @@ int main(int argc, char** argv) {
         else if (a == "--course") course = true;
         else if (a == "--signal") signal = true;
         else if (a == "--home") home = true;
+        else if (a == "--ghost") x.ghost = true;
+        else if (a == "--rabbit") { const char* v = next(); if (!v) return usage(); x.rabbit = std::atof(v) / 100; }
+        else if (a == "--game") {
+            const std::string v = i + 1 < argc ? argv[++i] : "";
+            x.game = v == "popup" ? GameId::kPopup : v == "runner" ? GameId::kRunner : v == "coins" ? GameId::kCoins : v == "tower" ? GameId::kTower : GameId::kNone;
+            if (x.game == GameId::kNone) return usage();
+        }
+        else if (a == "--ceiling") {
+            const char* v = next();
+            if (!v) return usage();
+            x.ceiling_on = true;
+            x.ceiling.metres = std::atof(v);
+            std::snprintf(x.ceiling.from, sizeof(x.ceiling.from), x.ceiling.metres > 0 ? "SET" : "");
+        }
+        else if (a == "--map") x.map = true;
+        else if (a == "--lost") lost = true;
+        else if (a == "--no-gates") gates = false;
+        else if (a == "--bench") bench = true;
         else if (a == "--synth") { const char* v = next(); if (!v) return usage(); synth = v; }
         else if (a[0] == '-') return usage();
         else in = a;
@@ -149,7 +188,11 @@ int main(int argc, char** argv) {
     if (!f) { std::perror(in.c_str()); return 1; }
     Session s;
     s.configure(sc);
-    s.set_layers(true, signal, home);
+    s.set_layers(gates, signal, home);
+    s.set_extras(x);
+    std::vector<double> took;
+    size_t news = 0, vertices = 0, most = 0;
+    Scene again;                     // one scene for all, as the goggles have it
     Vec3 home_was;
     bool home_known = false;
     double map_ms = 0;
@@ -175,8 +218,17 @@ int main(int argc, char** argv) {
             const auto t0 = std::chrono::steady_clock::now();
             s.frame(ft, &scene);
             map_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        } else if (bench) {
+            const size_t n0 = g_news;
+            const auto t0 = std::chrono::steady_clock::now();
+            s.frame(ft, &again);
+            took.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+            news += g_news - n0;
+            vertices += again.mesh.vertices();
+            most = std::max(most, (size_t)again.mesh.vertices());
         } else {
             s.frame(ft, want ? &scene : nullptr);
+            if (want && lost) s.lost_scene(&scene);
         }
         if (home && s.home().known() && (!home_known || norm(s.home().at() - home_was) > 0.01)) {
             home_known = true;
@@ -198,7 +250,7 @@ int main(int argc, char** argv) {
                         p.p.x, p.p.y, -p.p.z);
             next_status = std::floor(ft) + 1;
         }
-        if (want) {
+        if (want && !bench) {
             Image img(sc.lens.w, sc.lens.h);
             img.mesh(scene.mesh);
             char name[64];
@@ -211,6 +263,10 @@ int main(int argc, char** argv) {
                 std::printf("  [%s | best %s | gate %d/%d %.0f m%s%s]", r.in_lap ? format_time(r.lap_s).c_str() : "gate 1 to start",
                             r.best_s > 0 ? format_time(r.best_s).c_str() : "-", r.gate, r.gates, r.dist_m,
                             r.flash.empty() ? "" : " | ", r.flash.c_str());
+            for (int i = 0; i < scene.labels; i++) std::printf("  [%s at %.0f,%.0f]", scene.label[i].text, scene.label[i].x, scene.label[i].y);
+            if (scene.game.show) std::printf("  [%s | %s%s%s]", scene.game.title, scene.game.sub, scene.game.flash[0] ? " | " : "", scene.game.flash);
+            if (scene.ceiling.text[0]) std::printf("  [%s]", scene.ceiling.text);
+            if (scene.map.show) std::printf("  [map %s %s]", scene.map.range, scene.map.line);
             std::printf("\n");
             if (!img.save(path)) std::perror(path.c_str());
             while (shot < shots.size() && shots[shot] <= ft) shot++;
@@ -218,6 +274,13 @@ int main(int argc, char** argv) {
     }
     std::fclose(f);
     if (signal && frames) std::printf("signal map: %zu cells, %.2f ms a frame\n", s.signal_map().cells(), map_ms / (double)frames);
+    if (!took.empty()) {
+        double sum = 0;
+        for (double v : took) sum += v;
+        std::sort(took.begin(), took.end());
+        std::printf("a scene: %.1f us on average, %.1f the middle one, %.1f the 99th percentile; %zu vertices on average, %zu at most; %.2f allocations\n",
+                    sum / took.size(), took[took.size() / 2], took[took.size() * 99 / 100], vertices / took.size(), most, (double)news / took.size());
+    }
     std::printf("%zu pictures, %d laps, best %s%s\n", frames, s.race().laps(),
                 s.race().has_best() ? format_time(s.race().best()).c_str() : "-",
                 bad ? (", " + std::to_string(bad) + " lines not read").c_str() : "");
