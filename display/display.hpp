@@ -163,6 +163,9 @@ public:
     // starts an animation frame right after one). Before the threads start,
     // and cleared (nullptr) before the caller goes.
     virtual void set_flip_hook(void (*hook)(void*), void* ctx) = 0;
+    // And each time a picture has been handed to the screen, to be up at the refresh after
+    // (shown_picture() is that one from then on): some milliseconds before its flip lands.
+    virtual void set_submit_hook(void (*hook)(void*), void* ctx) { (void)hook; (void)ctx; }
     // Whether a flip is a picture reaching the screen (true with vsync):
     // otherwise its timing says nothing about smoothness.
     virtual bool flips_are_frames() const = 0;

@@ -282,6 +282,12 @@ public:
 
     Pose at(double t) const;
 
+    // The camera's turn from t1 to t2 by its gyro (camera at t1 from camera at t2). False: not
+    // known over all of it.
+    bool turned(double t1, double t2, Quat* q) const;
+    // The newest gyro()'s time (-1e18: none).
+    double gyro_newest() const { return g_.empty() ? -1e18 : g_.back().t; }
+
     bool gyro_live(double t) const;
     void reset();
 

@@ -57,6 +57,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     
     pthread_mutex_init(&osd_mutex, NULL);
     dev->set_flip_hook([](void* c) { static_cast<OSD*>(c)->on_flip(); }, this);
+    if (const char* w = getenv("KESTREL_AR_WAKE")) ar_wake_submit_ = std::string(w) != "flip";
+    dev->set_submit_hook([](void* c) { static_cast<OSD*>(c)->on_submit(); }, this);
 
     osd_vars.ui_scale = 1.0f;
     osd_vars.slices_received = false;
@@ -127,6 +129,13 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
 void OSD::on_flip() {
     last_flip_seen_us_.store(get_time_us(), std::memory_order_relaxed);
     if (!phase_lock_.load(std::memory_order_relaxed)) return;
+    if (ar_pace_.load(std::memory_order_relaxed)) return;   // (on_submit starts those)
+    flip_tick_ = true;
+    hud_wake_.poke();
+}
+
+void OSD::on_submit() {
+    if (!ar_pace_.load(std::memory_order_relaxed)) return;
     flip_tick_ = true;
     hud_wake_.poke();
 }
@@ -135,6 +144,7 @@ OSD::~OSD() {
     motion::Tricks::get().watch(nullptr);
     if (parts_.analog) parts_.analog->watch(nullptr);
     dev->set_flip_hook(nullptr, nullptr);
+    dev->set_submit_hook(nullptr, nullptr);
     canvas_->bind_thread();   // the images go here, what it draws with with the canvas
     canvas_->free_image(fps_tex);
     canvas_->free_image(lat_tex);
@@ -308,6 +318,9 @@ void OSD::run() {
         pthread_mutex_unlock(&osd_mutex);
         loop_start_us_ = get_time_us();
         if (layer_ready_) render_frame();
+        // (kept between frames: each frame clears ar_flips_ and its lock while it draws, and a
+        // picture handed over meanwhile must still start the next)
+        ar_pace_.store(ar_wake_submit_ && ar_flips_.load(std::memory_order_relaxed) && phase_lock_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         // The FPS counter: frames drawn, and the slowest one's drawing.
         if (!prefs_.fps_counter) frame_rate_.reset();
         else if (layer_ready_) {

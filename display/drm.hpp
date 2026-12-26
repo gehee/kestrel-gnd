@@ -212,6 +212,9 @@ public:
     void (*flip_hook)(void*) = nullptr;
     void* flip_hook_ctx = nullptr;
     void set_flip_hook(void (*hook)(void*), void* ctx) override { flip_hook_ctx = ctx; flip_hook = hook; }
+    void (*submit_hook)(void*) = nullptr;
+    void* submit_hook_ctx = nullptr;
+    void set_submit_hook(void (*hook)(void*), void* ctx) override { submit_hook_ctx = ctx; submit_hook = hook; }
     void cleanup() override;
     void cond_signal() override;
     // video

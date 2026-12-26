@@ -82,6 +82,7 @@ struct SessionConfig {
     double drop_dist_m = 15.0;       // how far ahead a goggle button's drop puts a gate (the owner's)
     bool learn = false;              // learn the quad (ar/calib); off, the figures here are its
     bool defer_best = false;         // a new best lap is given to take_best(), not written at once
+    bool cam_turn = true;            // what the tracker places turns on by the camera's own gyro (vio_pose)
     double marker_m = 0.67;          // a printed marker's black square, across (ar/marker)
     std::string library_dir;         // where the courses are kept (ar/library); "": in memory only
 };
@@ -179,6 +180,12 @@ public:
 
     // Inputs.
     void gyro(double t, const Quat& q);
+    // How the camera has turned from gyro(t)'s picture to `to` (the camera at t from the camera
+    // at `to`), by its own gyro's samples that came after that picture. The HUD draws for a
+    // picture later than the one it has (HudLead), and those samples reach most of the way
+    // there: given before frame(to), what is drawn turns by it, in place of a rate held. Only
+    // what is drawn: nothing the place is worked out from. Until the next gyro().
+    void ahead(double t, double to, const Quat& turn);
     void gyro_reset(double t);
     // Samples of the gyro were lost before t (PoseFilter::gyro_gap), before gyro(t).
     void gyro_gap(double t);
@@ -389,6 +396,10 @@ private:
     bool enough() const { return by_picture_ ? known_.ready_by_picture() : known_.ready(); }
     void forget_vio();
     Pose vio_pose(double t) const;
+    // ahead(), as far as t: the turn since the picture it was given for, and that picture's time.
+    bool ahead_turn(double t, Quat* q, double* from) const;
+    double ahead_t_ = -1e18, ahead_to_ = -1e18;
+    Quat ahead_q_;
     bool learns() const { return cfg_.learn; }
     void start_over(bool turn = true, bool height = true, bool place = true);
     void play_game(double t, const Pose& p);

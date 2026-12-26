@@ -164,6 +164,11 @@ public:
     bool step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t);
     VioState state() const;
 
+    // Where a picture's time went, summed since reset_cost(): microseconds, and how many pictures.
+    struct Cost { double imu = 0, pyramid = 0, follow = 0, fit = 0, corners = 0; int pictures = 0; };
+    const Cost& cost() const { return cost_; }
+    void reset_cost() { cost_ = Cost(); }
+
     int followed() const { return followed_; }
     int used() const { return used_; }
     int refused() const { return refused_; }
@@ -240,6 +245,7 @@ private:
     bool resume(double t);
     double flow_ = 0;                                 // how far the corners moved, median
     uint32_t phase_ = 0;
+    Cost cost_;
 };
 
 // The samples and the attitude that came since the last picture handed over, and what is known
@@ -274,6 +280,7 @@ public:
     void configure(const VioConfig& c) { cfg_ = c; }
     Out step(const VioFeed& f, const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t);
     const Vio& vio() const { return v_; }
+    void reset_cost() { v_.reset_cost(); }
 
 private:
     Vio v_;

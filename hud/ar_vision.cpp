@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 
 #include "base/time_util.h"
 #include "hal/picture.hpp"
@@ -15,8 +16,10 @@ namespace {
 constexpr int kTargetW = 480;        // the luma is shrunk to about this wide
 constexpr double kMaxGapS = 0.25;    // two pictures farther apart are not a pair
 // The printed markers are read at twice the size, which takes the whole picture out of the
-// decoder's memory, 28 ms of it, where the small one takes 10. So they are looked for this
-// often, and in every picture for a while once one is seen.
+// decoder's memory, 28 ms of it, where the small one takes 10; and looking for them in the
+// small one is 3.7 ms a picture on the RK3568, as much as following the corners and fitting
+// them together. So they are looked for this often, and in every picture for a while once one
+// is seen: a marker coming into view is seen a quarter of a second later at most.
 constexpr double kLookS = 0.25;
 constexpr double kSeenS = 1.0;
 }  // namespace
@@ -115,7 +118,7 @@ void ArVision::follow_ground(const Job& j, const std::vector<uint8_t>* full, con
     Found f;
     std::vector<ar::Known> known;
     const ar::TagReader::Pic small{ grey.data(), w, h }, big{ full ? full->data() : nullptr, 2 * w, 2 * h };
-    markers_.look(small, full ? &big : nullptr, lens, j.t, j.g.markers, &f.seen, &known);
+    if (j.markers) markers_.look(small, full ? &big : nullptr, lens, j.t, j.g.markers, &f.seen, &known);
     if (!f.seen.empty()) marker_t_ = j.t;
     ground_.known(known, j.g.day_m);
     ground_.step(grey.data(), nullptr, w, h, lens, j.t, j.g.q, j.g.p, &j.q);
@@ -138,6 +141,16 @@ bool ArVision::shrink(const Job& j, std::vector<uint8_t>* grey, int* w, int* h, 
     *w = (int)p.width / f;
     *h = (int)p.height / f;
     if (*w < 160 || *h < 90) return false;
+    // The Rockchip's scaler, where there is one: the picture is not read by the processor at all.
+    // (Each value the mean of all it covers, where the rows below take the middle two rows of it:
+    // the same place in the picture.)
+    grey->resize((size_t)*w * *h);
+    if (full) full->resize((size_t)4 * *w * *h);
+    if (scaler_.shrink(p, *w, *h, grey->data()) && (!full || scaler_.shrink(p, 2 * *w, 2 * *h, full->data()))) {
+        scaled_++;
+        return true;
+    }
+    copied_++;
     const size_t len = (size_t)p.offsets[0] + (size_t)p.pitches[0] * p.height;
     const uint8_t* m = mapped(p.prime_fd, p.buf_epoch, len);
     if (!m) {
@@ -245,7 +258,7 @@ void ArVision::run() {
     std::vector<ar::TrackedPoint> pairs;
     uint64_t log_us = get_time_us(), work_us = 0, read_us = 0;
     int n_pairs = 0, n_read = 0, sum_used = 0, n_ground = 0, n_held = 0, n_place = 0;
-    uint64_t ground_us = 0;
+    uint64_t ground_us = 0, marker_us = 0;
     for (;;) {
         Job j;
         {
@@ -261,10 +274,12 @@ void ArVision::run() {
         int w = 0, h = 0;
         bool big = false;
         const bool ground = j.what == Job::kGround;
-        if (j.markers && std::max(1, (int)j.pic->width / kTargetW) % 2 == 0) {
+        const bool with_markers = j.markers;
+        if (j.markers) {
             if (j.t < look_t_) look_t_ = marker_t_ = -1e18;   // the air clock started over
-            big = j.t - look_t_ >= kLookS || j.t - marker_t_ < kSeenS;
-            if (big) look_t_ = j.t;
+            j.markers = j.t - look_t_ >= kLookS || j.t - marker_t_ < kSeenS;
+            if (j.markers) look_t_ = j.t;
+            big = j.markers && std::max(1, (int)j.pic->width / kTargetW) % 2 == 0;
         }
         const bool ok = shrink(j, &grey, &w, &h, big ? &full : nullptr);
         read_us += get_time_us() - t0;
@@ -285,8 +300,9 @@ void ArVision::run() {
                 const ar::TagReader::Pic small{ grey.data(), w, h }, twice{ big ? full.data() : nullptr, 2 * w, 2 * h };
                 markers_.look(small, big ? &twice : nullptr, lens, j.t, j.g.markers, &o.seen, &j.feed.known);
                 if (!o.seen.empty()) marker_t_ = j.t;
-                j.feed.day_m = j.g.day_m;
+                marker_us += get_time_us() - g0;
             }
+            if (with_markers) j.feed.day_m = j.g.day_m;
             o.at = flight_.step(j.feed, grey.data(), nullptr, w, h, lens, j.t);
             ground_us += get_time_us() - g0;
             n_place++;
@@ -330,7 +346,15 @@ void ArVision::run() {
                 printf("ar place: %.1f pictures/s, %.1f ms each and %.1f reading it, known in %d of %d, %d corners followed, %d of %d fitting, a marker in %d\n",
                        n_place / ((t1 - log_us) * 1e-6), ground_us * 1e-3 / n_place, read_us * 1e-3 / n_place, n_held, n_place,
                        flight_.vio().followed(), flight_.vio().used(), flight_.vio().used() + flight_.vio().refused(), flight_.vio().marked());
-            ground_us = 0;
+            if (const ar::Vio::Cost c = flight_.vio().cost(); n_place && c.pictures) {
+                const double k = 1e-3 / c.pictures;
+                printf("ar place: of that, ms a picture: looking for markers %.1f, the samples %.1f, its sizes %.1f, following corners %.1f, fitting %.1f, new corners %.1f\n",
+                       marker_us * 1e-3 / n_place, c.imu * k, c.pyramid * k, c.follow * k, c.fit * k, c.corners * k);
+            }
+            if (scaled_ + copied_) printf("ar eye: %d pictures shrunk by the scaler, %d read row by row\n", scaled_, copied_);
+            scaled_ = copied_ = 0;
+            flight_.reset_cost();
+            ground_us = marker_us = 0;
             n_ground = n_held = n_place = 0;
             log_us = t1;
             work_us = read_us = 0;

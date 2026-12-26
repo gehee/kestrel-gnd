@@ -1,8 +1,12 @@
 #include "ar/vio.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "ar/fc_gyro.hpp"
 #include "ar/solve.hpp"
@@ -37,6 +41,77 @@ ImuSample imu_sample(double t, const int16_t acc[3], double one, int16_t gx, int
     const double g = kG / one, r = kDeg / FcGyro::kPerDps;
     return { t - FcGyro::kLateS, { gx * r, -gy * r, -gz * r }, { acc[0] * g, -acc[1] * g, -acc[2] * g } };
 }
+
+namespace {
+// The filter's two sums, where four fifths of its time went on the RK3568's Cortex-A55: there a
+// value read, added to and written back takes 13 cycles, and one kept in a register while n rows
+// are added to it, 2 a row. Each number is the same sum in the same order as a row at a time
+// gives (a multiply and add as one step, rounded once: std::fma, the processor's own on arm64).
+#if defined(__aarch64__) && !defined(AR_VIO_PLAIN)
+// o[0..D) = hs[0] * ps[0][.] + hs[1] * ps[1][.] + ...
+inline void rows_sum(const double* hs, const double* const* ps, int n, int D, double* o) {
+    int j = 0;
+    for (; j + 8 <= D; j += 8) {
+        float64x2_t a = vdupq_n_f64(0), b = a, c = a, d = a;
+        for (int t = 0; t < n; t++) {
+            const float64x2_t h = vdupq_n_f64(hs[t]);
+            const double* p = ps[t] + j;
+            a = vfmaq_f64(a, h, vld1q_f64(p));
+            b = vfmaq_f64(b, h, vld1q_f64(p + 2));
+            c = vfmaq_f64(c, h, vld1q_f64(p + 4));
+            d = vfmaq_f64(d, h, vld1q_f64(p + 6));
+        }
+        vst1q_f64(o + j, a);
+        vst1q_f64(o + j + 2, b);
+        vst1q_f64(o + j + 4, c);
+        vst1q_f64(o + j + 6, d);
+    }
+    for (; j < D; j++) {
+        double x = 0;
+        for (int t = 0; t < n; t++) x = std::fma(hs[t], ps[t][j], x);
+        o[j] = x;
+    }
+}
+// p[0..D) -= xs[0] * rows[0][.], then xs[1] * rows[1][.], ...; the rows `stride` apart.
+inline void rows_take(const double* xs, const double* rows, int stride, int m, int D, double* p) {
+    int j = 0;
+    for (; j + 8 <= D; j += 8) {
+        float64x2_t a = vld1q_f64(p + j), b = vld1q_f64(p + j + 2), c = vld1q_f64(p + j + 4), d = vld1q_f64(p + j + 6);
+        const double* o = rows + j;
+        for (int i = 0; i < m; i++, o += stride) {
+            const float64x2_t x = vdupq_n_f64(xs[i]);
+            a = vfmsq_f64(a, x, vld1q_f64(o));
+            b = vfmsq_f64(b, x, vld1q_f64(o + 2));
+            c = vfmsq_f64(c, x, vld1q_f64(o + 4));
+            d = vfmsq_f64(d, x, vld1q_f64(o + 6));
+        }
+        vst1q_f64(p + j, a);
+        vst1q_f64(p + j + 2, b);
+        vst1q_f64(p + j + 4, c);
+        vst1q_f64(p + j + 6, d);
+    }
+    for (; j < D; j++) {
+        double x = p[j];
+        for (int i = 0; i < m; i++) x = std::fma(-xs[i], rows[(size_t)i * stride + j], x);
+        p[j] = x;
+    }
+}
+#else
+inline void rows_sum(const double* hs, const double* const* ps, int n, int D, double* o) {
+    std::fill(o, o + D, 0.0);
+    for (int t = 0; t < n; t++) {
+        const double h = hs[t], *p = ps[t];
+        for (int j = 0; j < D; j++) o[j] += h * p[j];
+    }
+}
+inline void rows_take(const double* xs, const double* rows, int stride, int m, int D, double* p) {
+    for (int i = 0; i < m; i++) {
+        const double x = xs[i], *o = rows + (size_t)i * stride;
+        for (int j = 0; j < D; j++) p[j] -= x * o[j];
+    }
+}
+#endif
+}  // namespace
 
 VioState vio_carry(VioState s, const std::vector<ImuSample>& imu, double t) {
     if (!s.ok || !(t > s.t)) return s;
@@ -574,11 +649,14 @@ bool Vio::fuse(int m, double* H, double* r, double var, double bound, double* dx
     }
     for (int i = 0; i < m; i++) {
         double* o = &hp_[(size_t)i * kMax];
-        std::fill(o, o + D, 0.0);
+        double hs[kMax];
+        const double* ps[kMax];
+        int n = 0;
         for (int c = 0; c < nc; c++) {
-            const double h = H[i * kMax + cols[c]], *p = &P(cols[c], 0);
-            if (h != 0) for (int j = 0; j < D; j++) o[j] += h * p[j];
+            const double h = H[i * kMax + cols[c]];
+            if (h != 0) { hs[n] = h; ps[n++] = &P(cols[c], 0); }
         }
+        rows_sum(hs, ps, n, D, o);
         for (int c = 0; c < nc; c++) r[i] -= H[i * kMax + cols[c]] * dx[cols[c]];
     }
     for (int i = 0; i < m; i++)
@@ -619,11 +697,12 @@ bool Vio::fuse(int m, double* H, double* r, double var, double bound, double* dx
     for (int i = 0; i < m; i++) {
         const double* o = &hp_[(size_t)i * kMax];
         for (int j = 0; j < D; j++) dx[j] += o[j] * r[i];
-        for (int a = 0; a < D; a++) {
-            const double x = o[a];
-            double* p = &P(a, 0);
-            for (int j = 0; j < D; j++) p[j] -= x * o[j];
-        }
+    }
+    // P loses each row's product with itself, a row of P at a time (rows_take).
+    for (int a = 0; a < D; a++) {
+        double xs[2 * kClones + 32];
+        for (int i = 0; i < m; i++) xs[i] = hp_[(size_t)i * kMax + a];
+        rows_take(xs, hp_.data(), kMax, m, D, &P(a, 0));
     }
     return true;
 }
@@ -862,10 +941,18 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
     mul(R_, M, Ra);
     const Vec3 Ca = p_;
     const double before = t_;
+    using Clock = std::chrono::steady_clock;
+    auto lap = [at = Clock::now()](double* into) mutable {
+        const Clock::time_point now = Clock::now();
+        *into += std::chrono::duration<double, std::micro>(now - at).count();
+        at = now;
+    };
     propagate(t + late_);
     if (!ok_) { lose(); return false; }
+    lap(&cost_.imu);
     mul(R_, M, Rb);
     build_pyramid(grey, w, h, now_);
+    lap(&cost_.pyramid);
     const int used0 = used_, refused0 = refused_;
     // The corners on from the last picture: looked for where each should be by now.
     followed_ = 0;
@@ -901,6 +988,7 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         std::nth_element(moved.begin(), moved.begin() + moved.size() / 2, moved.end());
         flow_ = moved[moved.size() / 2];
     }
+    lap(&cost_.follow);
     if (norm(v_) > 1.0 || stood_.z - p_.z > 0.6) flown_ = true;
     if (!flown_ && moved.size() >= 10 && flow_ < 0.25) still_update();
 
@@ -966,7 +1054,10 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
     // (while it hardly turns: its attitude is some way behind)
     if (std::fabs(t_ - lv_t_) < 0.1 && !imu_.empty() && norm(imu_.back().w - bg_) < 40 * kDeg)
         off_ = angle_diff(heading_of(from_matrix(R_)), lv_h_);
+    lap(&cost_.fit);
     find_corners(mask);
+    lap(&cost_.corners);
+    cost_.pictures++;
     std::swap(last_, now_);
     have_ = true;
     if (!finite(p_) || !finite(v_) || norm(v_) > 80 || norm(ba_) > 8) { lose(); return false; }

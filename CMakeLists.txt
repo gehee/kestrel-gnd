@@ -144,7 +144,7 @@ kestrel_module(base FOLDERS base DEPS utils
             base/ltrace.cpp base/video_pool.cpp base/restart.cpp base/settings.cpp base/shell.cpp
             base/frame_mode.cpp base/fc_answers.cpp
     LIBS pthread m)
-set(_hal_srcs hal/ffmpeg/vdec_ffmpeg.cpp hal/frame_length.cpp hal/plane_rules.cpp hal/wifi_ap.cpp
+set(_hal_srcs hal/ffmpeg/vdec_ffmpeg.cpp hal/frame_length.cpp hal/plane_rules.cpp hal/wifi_ap.cpp hal/grey_scaler.cpp
               hal/rockchip/vop2_frame_length.cpp)
 if(USE_RKMPP)
     list(APPEND _hal_srcs hal/rockchip/vdec_rk.cpp hal/rockchip/mpp_encoder.cpp
@@ -433,6 +433,9 @@ if(KESTREL_TESTS)
     # Either way of finding the place, with a GPS, the same way (not a ctest: see the source).
     add_executable(ar_score tools/ar_score.cpp)
     target_link_libraries(ar_score kg_ar)
+    # How well what is drawn turns with the picture it goes up with, from a recording.
+    add_executable(ar_ahead tools/ar_ahead.cpp)
+    target_link_libraries(ar_ahead kg_ar)
     # The AR drawn onto a recorded DVR video, with a horizon and a take-off marker to show
     # how right it is (not a ctest: see the source).
     add_executable(ar_overlay tools/ar_overlay.cpp)

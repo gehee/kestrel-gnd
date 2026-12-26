@@ -296,6 +296,12 @@ class OSD : public display::VideoListener {
         // 100 pictures a second), not the 60 the gallery's lock allows. Set by each frame.
         std::atomic<bool> ar_flips_{false};
         void on_flip();
+        // Its frames begin when a picture is handed to the screen, not when its flip lands some
+        // milliseconds later: the frame is then ready for the next picture's flip more often,
+        // and goes up a picture sooner (ArState::lead). KESTREL_AR_WAKE=flip: as it was.
+        void on_submit();
+        bool ar_wake_submit_ = true;
+        std::atomic<bool> ar_pace_{false};      // the last frame drew the AR gates: the next begins so
         std::atomic<uint64_t> latency_frames_total_{0};   // pictures rendered, ever (KESTREL_PROF)
         // The renderer's latency frames on their way to osd_vars.latency_ring:
         // it pushes without a lock, the HUD drains under osd_mutex at every

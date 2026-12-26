@@ -18,6 +18,7 @@
 #include "ar/flow.hpp"
 #include "ar/session.hpp"
 #include "ar/vio.hpp"
+#include "hal/grey_scaler.hpp"
 
 struct DecodedUnit;
 
@@ -108,4 +109,6 @@ private:
     const uint8_t* mapped(int fd, uint32_t epoch, size_t len);
     void unmap_all();
     std::vector<uint8_t> rows_;   // some rows of the picture, copied out to be read
+    hal::GreyScaler scaler_;      // or the Rockchip's scaler does it, where it can
+    int scaled_ = 0, copied_ = 0; // pictures shrunk by it, and by us, since the last log line
 };

@@ -181,6 +181,35 @@ void ImuStream::add(const air::ImuBatch& b) {
 
 bool ImuStream::orientation_at(int64_t t, Quat* out) const {
     std::lock_guard<std::mutex> l(mu_);
+    return q_at(t, out);
+}
+
+bool ImuStream::turn_ahead(int64_t from, int64_t to, Quat* turn, int64_t* newest_us) const {
+    std::lock_guard<std::mutex> l(mu_);
+    Quat a, b;
+    if (to <= from || to - from > 60000 || !q_at(from, &a)) return false;
+    const Entry& last = at(count_ - 1);
+    if (newest_us) *newest_us = last.t;
+    if (to <= last.t) {
+        if (!q_at(to, &b)) return false;
+    } else {
+        // Past the newest sample: on at the mean rate of its last 4 ms (one sample's shakes).
+        const int64_t t0 = std::max(from, last.t);
+        if (to - t0 > 40000) return false;
+        double w[3] = { 0, 0, 0 };
+        int n = 0;
+        for (size_t k = count_; k > 0 && last.t - at(k - 1).t <= 4000; k--, n++)
+            for (int i = 0; i < 3; i++) w[i] += at(k - 1).w[i];
+        const double d = (double)(to - t0) * 1e-6 / n;
+        const double v[3] = { w[0] * d, w[1] * d, w[2] * d };
+        if (from >= last.t) { *turn = qexp(v); return true; }
+        b = qnorm(qmul(last.q, qexp(v)));
+    }
+    *turn = qnorm(qmul(qconj(a), b));
+    return true;
+}
+
+bool ImuStream::q_at(int64_t t, Quat* out) const {
     if (count_ < 2) return false;
     const Entry& first = at(0);
     const Entry& last = at(count_ - 1);

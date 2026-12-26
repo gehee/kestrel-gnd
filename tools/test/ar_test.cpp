@@ -1147,6 +1147,43 @@ static void hud_lead() {
     CHECK(std::fabs(h.lead() - 0.020) < 1e-9);
 }
 
+// Drawn for a picture later than the one shown: turned by what the camera's samples say it has
+// turned since, not by the rate between the last two pictures.
+static void drawn_ahead() {
+    Session s;
+    SessionConfig c;
+    s.configure(c);
+    double t = 0;
+    for (; t < 3.0 - 1e-9; t += 0.01) {
+        s.gyro(t, Quat{});
+        s.fc_attitude(t, 0, 0, 90);
+        s.frame(t, nullptr);
+    }
+    s.gyro(t, Quat{});                        // still up to this picture; then it begins to turn
+    const Pose shown = s.pose(t);
+    CHECK(shown.att);
+    auto apart = [](const Quat& a, const Quat& b) {
+        double r[3];
+        motion::qlog(motion::qmul(motion::qconj(a), b), r);
+        return std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+    };
+    CHECK(apart(shown.q, s.pose(t + 0.02).q) < 1e-9);      // nothing says so yet
+    const double z[3] = { 0, 0, 0.04 };
+    const Quat turn = motion::qexp(z);
+    s.ahead(t - 0.01, t + 0.02, turn);                     // not the newest picture's: not taken
+    CHECK(apart(shown.q, s.pose(t + 0.02).q) < 1e-9);
+    s.ahead(t, t + 0.02, turn);
+    CHECK(apart(motion::qmul(shown.q, turn), s.pose(t + 0.02).q) < 1e-9);
+    CHECK(std::fabs(apart(shown.q, s.pose(t + 0.01).q) - 0.02) < 1e-9);    // part of the way: part of the turn
+    CHECK(apart(shown.q, s.pose(t).q) < 1e-12);
+    CHECK(apart(shown.q, s.pose(t + 0.03).q) < 1e-9);      // well past what was given: as without
+    const double z1[3] = { 0, 0, 0.02 };
+    s.gyro(t + 0.01, motion::qexp(z1));                    // the next picture: the turn given is over
+    CHECK(std::fabs(apart(shown.q, s.pose(t + 0.02).q) - 0.04) < 1e-6);    // (on at the rate between the two)
+    s.ahead(t + 0.01, t + 0.5, turn);                      // too far ahead to be a picture's: not taken
+    CHECK(std::fabs(apart(shown.q, s.pose(t + 0.02).q) - 0.04) < 1e-6);
+}
+
 // A driver that spoils inputs now and then: one value in each kind that is no number, or that
 // nothing real reads. The pose must come through as if they had not been sent.
 struct Spoiler : Driver {
@@ -1468,6 +1505,7 @@ static void nothing_wrong_drawn() {
 
 int main() {
     hud_lead();
+    drawn_ahead();
     picture_clock();
     geometry();
     lens();

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ar/session.hpp"
+#include "tools/ar_samples.hpp"
 
 using namespace ar;
 
@@ -21,6 +22,7 @@ int main(int argc, char** argv) {
     std::string kar, eye = "ground";
     double t0 = 0, fps = 30, from = 0, until = 1e18, fov = 127, tilt = 17.8, late = 0.05, hz = 0, no_from = 1e18, no_for = 0, no_every = 1e18;
     VioConfig vc;
+    bool ahead = true;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         const char* v = argv[i + 1];
@@ -44,6 +46,7 @@ int main(int argc, char** argv) {
         else if (a == "--baro") vc.baro_m = atof(v);
         else if (a == "--px") vc.px = atof(v);
         else if (a == "--drag") vc.drag = atof(v);
+        else if (a == "--ahead") ahead = atoi(v) != 0;       // 0: as before the camera's samples turned what is drawn
         else { std::fprintf(stderr, "ar_score: %s?\n", argv[i]); return 1; }
     }
     constexpr int kW = 480, kH = 270;
@@ -51,6 +54,7 @@ int main(int argc, char** argv) {
     SessionConfig sc;
     sc.pose.tilt_deg = tilt;
     sc.lens = Lens::fisheye_hfov(1920, 1080, fov);
+    sc.cam_turn = ahead;
     const Lens small = Lens::fisheye_hfov(kW, kH, fov);
     Session s;
     s.configure(sc);
@@ -69,9 +73,15 @@ int main(int argc, char** argv) {
     double next = -1e18, last = -1e18, ms = 0;
     int n = 0, known = 0, begun = 0;
     bool more = true;
+    std::vector<Sample> cam;
+    double pic = -1e18;
     char l[1024];
     while (std::fgets(l, sizeof l, f)) {
         double t = -1, at = 0;
+        // The camera's samples the goggles had when they drew this frame: its turn up to then, below.
+        if (take_sample(l, &cam)) continue;
+        if (l[0] == 'G' && l[1] == ' ') std::sscanf(l + 1, "%lf", &pic);
+        if (l[0] == 'G' && l[1] == 'A') continue;
         if (l[0] == 'P' && std::sscanf(l + 1, "%lf", &at) == 1 && at >= no_from && std::fmod(at - no_from, no_every) < no_for) continue;
         s.play(l, &t);
         if (t < 0) continue;
@@ -116,6 +126,8 @@ int main(int argc, char** argv) {
                 next = t + 0.9 / hz;
             }
         }
+        // (after the tracker has been given its picture: on the goggles that is the one shown, not the one drawn for)
+        if (ahead && t > pic && t - pic < 0.05 && !cam.empty() && cam.back().t > pic - 0.02) s.ahead(pic, t, turn(cam, cam.size(), pic, t));
         s.frame(t, nullptr);
         if (t < from || t > until || t - last < 0.008) continue;
         last = t;
@@ -125,4 +137,8 @@ int main(int argc, char** argv) {
     }
     std::fclose(f);
     std::fprintf(stderr, "ar_score: %d pictures, %.2f ms each, known in %d, begun %d\n", n, n ? ms / n : 0, known, begun);
+    const Vio::Cost& c = fl.vio().cost();
+    if (one && c.pictures)
+        std::fprintf(stderr, "ar_score: of %d pictures, ms each: samples %.3f, sizes %.3f, following %.3f, fitting %.3f, new corners %.3f\n", c.pictures,
+                     c.imu * 1e-3 / c.pictures, c.pyramid * 1e-3 / c.pictures, c.follow * 1e-3 / c.pictures, c.fit * 1e-3 / c.pictures, c.corners * 1e-3 / c.pictures);
 }

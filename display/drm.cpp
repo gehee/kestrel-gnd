@@ -984,9 +984,12 @@ void DrmDevice::direct_shown() {
             tap_.landed(seq + 1);
         }
     }
-    std::lock_guard<std::mutex> lk(shown_m_);
-    last_shown_ = std::move(pic);
-    vrect_x_ = vx; vrect_y_ = vy; vrect_w_ = vw; vrect_h_ = vh;
+    {
+        std::lock_guard<std::mutex> lk(shown_m_);
+        last_shown_ = std::move(pic);
+        vrect_x_ = vx; vrect_y_ = vy; vrect_w_ = vw; vrect_h_ = vh;
+    }
+    if (submit_hook) submit_hook(submit_hook_ctx);
 }
 
 void DrmDevice::start_screen_tap() {
@@ -1292,8 +1295,11 @@ bool DrmDevice::page_flip(int fb_id, uint64_t recv_ts, uint64_t dec_start_ts, ui
     int ret = drmModeAtomicCommit(drm_fd, output_list->video_request, flags, (void*)(uintptr_t)seq);
     if (ret != 0) tap_.submit_failed();
     if (ret == 0 && pic) {
-        std::lock_guard<std::mutex> lk(shown_m_);
-        last_shown_ = std::move(pic);
+        {
+            std::lock_guard<std::mutex> lk(shown_m_);
+            last_shown_ = std::move(pic);
+        }
+        if (submit_hook) submit_hook(submit_hook_ctx);
     }
     if (ret == 0) {
         split_on_ = split;

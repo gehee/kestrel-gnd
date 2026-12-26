@@ -290,6 +290,13 @@ void PoseFilter::travel_second() {
     tv_last_ = now;
 }
 
+bool PoseFilter::turned(double t1, double t2, Quat* q) const {
+    Quat a, b;
+    if (!gyro_at(t1, &a) || !gyro_at(t2, &b)) return false;
+    *q = qnorm(qmul(qconj(a), b));
+    return true;
+}
+
 bool PoseFilter::gyro_live(double t) const {
     return !g_.empty() && t - g_.back().t <= kGyroAheadS && t >= g_.front().t;
 }

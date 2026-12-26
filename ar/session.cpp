@@ -162,6 +162,22 @@ Pose Session::vio_pose(double t) const {
     const VioState s = vio_carry(vio_, imu_, t + vio_.late);
     if (!s.ok || s.t < t + vio_.late - 1e-6) return p;
     p.q = motion::qnorm(motion::qmul(s.q, s.cam));
+    // Its turn since the flight controller's newest sample, by the camera's own gyro where that is
+    // the one given: a thousand samples a second on the pictures' clock, reaching past the picture
+    // shown (ahead()). The flight controller's 50 a second end before that picture, and the newest
+    // was held from there to the time drawn for. (Up to that sample it is theirs that turn it, as
+    // in the tracker: the two gyros do not sit quite alike, and over all the time since the
+    // tracker's picture the camera's had it 8 px off in a turn of 90 deg/s.)
+    Quat d;
+    const double had = imu_.empty() ? -1e18 : imu_.back().t - vio_.late;   // on the pictures' clock
+    Quat on;
+    double from = t;
+    const bool more = ahead_turn(t, &on, &from);
+    if (cfg_.cam_turn && !stand_in_ && had < t && had > vio_.t - vio_.late && pf_.turned(had, from, &d)) {
+        const VioState c = vio_carry(vio_, imu_, imu_.back().t);
+        if (more) d = motion::qmul(d, on);
+        if (c.ok) p.q = motion::qnorm(motion::qmul(motion::qmul(c.q, c.cam), d));
+    }
     p.p = s.p;
     p.v = s.v;
     p.att = p.north = true;
@@ -203,6 +219,13 @@ Pose Session::pose(double t) const {
         if (p.pos) return p;
     }
     Pose p = pf_.at(t);
+    // (the turn since the picture shown by the camera's samples, not at the rate between two pictures)
+    Quat on;
+    double from = t;
+    if (p.att && ahead_turn(t, &on, &from)) {
+        const Pose was = pf_.at(from);
+        if (was.att) p.q = motion::qnorm(motion::qmul(was.q, on));
+    }
     if (!shown_.ok || !p.pos || !p.att || !p.north) return p;   // (not lined up: nothing to correct)
     p.p = shown_.place(p.p);
     p.q = shown_.turn(p.q);
@@ -429,6 +452,25 @@ void Session::gyro(double t, const Quat& q) {
     pf_.gyro(t, q);
     if (learns() && !stand_in_) cal_.camera(t, q);
     if (rec_ && !playing_) std::fprintf(rec_, "G %.4f %.6f %.6f %.6f %.6f\n", t, q.w, q.x, q.y, q.z);
+}
+
+bool Session::ahead_turn(double t, Quat* q, double* from) const {
+    if (!cfg_.cam_turn || stand_in_ || ahead_t_ != pf_.gyro_newest() || !(t > ahead_t_) || t > ahead_to_ + 0.005) return false;
+    double r[3];
+    motion::qlog(ahead_q_, r);
+    const double k = (t - ahead_t_) / (ahead_to_ - ahead_t_);
+    for (double& x : r) x *= k;
+    *q = motion::qexp(r);
+    *from = ahead_t_;
+    return true;
+}
+
+void Session::ahead(double t, double to, const Quat& turn) {
+    if (!sane(turn) || !std::isfinite(t + to) || !(to > t) || to - t > 0.06 || t != pf_.gyro_newest()) return;
+    ahead_t_ = t;
+    ahead_to_ = to;
+    ahead_q_ = turn;
+    if (rec_ && !playing_) std::fprintf(rec_, "GA %.4f %.4f %.6f %.6f %.6f %.6f\n", t, to, turn.w, turn.x, turn.y, turn.z);
 }
 
 void Session::accel(double t, const Vec3& u, double samples, double sum_g2) {
@@ -1282,7 +1324,10 @@ bool Session::play(const char* line, double* frame_t) {
     double t = 0, a = 0, b = 0, c = 0, d = 0, e = 0;
     int i = 0, j = 0;
     bool ok = true;
-    if (line[0] == 'G' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf", &t, &a, &b, &c, &d) == 5) {
+    if (line[0] == 'G' && line[1] == 'A') {
+        ok = std::sscanf(line + 2, "%lf %lf %lf %lf %lf %lf", &t, &a, &b, &c, &d, &e) == 6;
+        if (ok) ahead(t, a, Quat{ b, c, d, e });
+    } else if (line[0] == 'G' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf", &t, &a, &b, &c, &d) == 5) {
         gyro(t, Quat{ a, b, c, d });
     } else if (line[0] == 'U' && std::sscanf(line + 1, "%lf %lf %lf %lf %lf %lf", &t, &a, &b, &c, &d, &e) == 6) {
         accel(t, Vec3{ a, b, c }, d, e);

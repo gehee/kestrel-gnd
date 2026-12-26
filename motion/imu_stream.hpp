@@ -28,6 +28,12 @@ public:
     // False when there is no data around t_us.
     bool orientation_at(int64_t t_us, Quat* q) const;
 
+    // How the camera turns from one air-clock time to a later one (the camera then from the
+    // camera after): the samples as far as they have come, and from the newest on at the mean
+    // rate of its last 4 ms, for 40 ms at most. For what is drawn for a picture that is not here
+    // yet: the samples come sooner than the pictures. newest_us (or null): the newest sample's time.
+    bool turn_ahead(int64_t from_us, int64_t to_us, Quat* turn, int64_t* newest_us) const;
+
     // How many long holes (over 0.1 s) the samples had up to t_us: the orientation above does not
     // turn over a hole, so one more than at the picture before means it is off by whatever the
     // camera turned meanwhile. A shorter one is left out: over three flights lining up again on
@@ -117,6 +123,7 @@ private:
     std::vector<Raw> raw_;
 
     const Entry& at(size_t i) const { return ring_[(head_ + i) % ring_.size()]; }
+    bool q_at(int64_t t_us, Quat* q) const;   // orientation_at, mu_ held
 };
 
 // The camera's angular rates (x right, y down, z along the lens; deg/s) in the AIRCRAFT's axes, the

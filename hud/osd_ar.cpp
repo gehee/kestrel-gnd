@@ -61,6 +61,8 @@ struct ArState {
     ar::PictureClock pclock;         // a picture stamped in the past is not taken (ar/session.hpp)
     uint64_t lead_log_us = 0;
     ar::HudLead lead;                // how much later the picture this frame goes up with
+    int ahead_n = 0;                 // frames since the last log line turned on by the camera's samples (Session::ahead),
+    int64_t ahead_left_us = 0;       // and how far short of the time drawn for the samples were, summed
     int lens_w = 0, lens_h = 0;
     double share = 0;                // of the sensor's width in the picture
     // The quad: whose file (the air unit's address), and where they are.
@@ -787,7 +789,20 @@ void OSD::draw_ar(Frame& f) {
         lead = a.lead.lead();
         if (now - a.lead_log_us > 10000000) {
             a.lead_log_us = now;
-            printf("ar: the HUD goes up with pictures %.1f ms after the one it is drawn for\n", lead * 1e3);
+            printf("ar: the HUD goes up with pictures %.1f ms after the one it is drawn for; the camera's samples reach all but %.1f ms of that (%d frames)\n",
+                   lead * 1e3, a.ahead_n ? a.ahead_left_us * 1e-3 / a.ahead_n : 0.0, a.ahead_n);
+            a.ahead_n = 0;
+            a.ahead_left_us = 0;
+        }
+    }
+    // The camera's turn up to then by its own samples, which are ahead of the pictures.
+    if (lead > 0 && air && !stale && !a.stand_in) {
+        motion::Quat turn;
+        int64_t newest = 0;
+        if (imu.turn_ahead((int64_t)acap, (int64_t)acap + (int64_t)std::llround(lead * 1e6), &turn, &newest)) {
+            a.s.ahead(t, t + lead, turn);
+            a.ahead_n++;
+            a.ahead_left_us += std::max<int64_t>(0, (int64_t)acap + (int64_t)std::llround(lead * 1e6) - newest);
         }
     }
     place_ar_map(f, a);
