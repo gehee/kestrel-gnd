@@ -43,6 +43,7 @@ void Session::configure(const SessionConfig& c) {
 }
 
 void Session::set_learned(double t, const Learned& l) {
+    if (std::fabs(l.acc_1g - known_.acc_1g) > 0.05 * known_.acc_1g) forget_vio();   // (its samples were not in m/s2)
     known_ = l;
     learned_mode_ = true;
     quad_changed_ = true;
@@ -94,7 +95,113 @@ void Session::show_correction(double t) {
     shown_.ok = true;
 }
 
+void Session::forget_vio() {
+    imu_.clear();
+    feed_ = VioFeed();
+    feed_.fresh = true;
+    vio_ = VioState();
+    fix_t_ = -1e18;
+    vio_flight_ = -1;
+    glide_p_ = glide_r_ = Vec3();
+    glide_t_ = -1e18;
+}
+
+void Session::set_by_picture(double t, bool on) {
+    if (on == by_picture_) return;
+    by_picture_ = on;
+    forget_vio();
+    start_over();
+    // Another place to count from: nothing put up, or taken from its file, is where it was.
+    home_.clear();
+    mini_.clear();
+    maker_.cancel();
+    area_ = Area();
+    area_kept_ = AreaFiles::Kept();
+    area_asked_ = area_here_ = area_changed_ = false;
+    area_until_ = -1;
+    signal_t_ = -1;
+    race_.restart();
+    if (field_) {
+        *field_ = Field();
+        games_.game()->moved(t, *field_);
+        games_.game()->other_clock();
+    }
+    set_extras(x_);
+    was_learning_ = learning();
+    if (rec_ && !playing_) std::fprintf(rec_, "O %.4f %d\n", t, on ? 1 : together_ ? 2 : 0);
+}
+
+void Session::set_together(double t, bool on) {
+    if (on == together_) return;
+    together_ = on;
+    pf_.keep_told(on);
+    if (by_picture_) return;   // (it goes on as it is)
+    forget_vio();
+    if (rec_ && !playing_) std::fprintf(rec_, "O %.4f %d\n", t, on ? 2 : 0);
+}
+
+void Session::take_feed(double t, VioFeed* f) {
+    if (together()) {
+        for (const PoseFilter::Told& x : pf_.take_told()) feed_.told.push_back({ x.t, x.height, x.p, x.v, x.noise });
+        const Pose p = pf_.at(t);
+        feed_.have_pose = p.pos && p.att && p.north;
+        feed_.q = p.q;
+        feed_.p = p.p;
+        feed_.v = p.v;
+    }
+    feed_.armed = armed_ == 1;
+    feed_.indoors = field_ && field_->room.on;
+    feed_.mount = known_.body_from_cam();
+    feed_.mount_known = known_.mount;
+    std::swap(*f, feed_);
+    feed_ = VioFeed();
+}
+
+Pose Session::vio_pose(double t) const {
+    Pose p;
+    const VioState s = vio_carry(vio_, imu_, t + vio_.late);
+    if (!s.ok || s.t < t + vio_.late - 1e-6) return p;
+    p.q = motion::qnorm(motion::qmul(s.q, s.cam));
+    p.p = s.p;
+    p.v = s.v;
+    p.att = p.north = true;
+    p.pos = s.sd_v < kUnsureMs;
+    const double k = std::exp(-std::max(0.0, t - glide_t_) / 0.15);
+    const double r[3] = { glide_r_.x * k, glide_r_.y * k, glide_r_.z * k };
+    p.p = p.p + glide_p_ * k;
+    p.q = motion::qnorm(motion::qmul(motion::qexp(r), p.q));
+    return p;
+}
+
+void Session::vio(const VioState& s, int flight) {
+    if ((!by_picture_ && !together_) || !std::isfinite(s.t + s.late + s.sd_v + s.sd_p) || !sane(s.q) || !sane(s.cam) || !finite(s.p) || !finite(s.v) || !finite(s.bg) || !finite(s.ba)) return;
+    if (rec_ && !playing_)
+        std::fprintf(rec_, "OS %.4f %d %d %.6f %.6f %.6f %.6f %.3f %.3f %.3f %.3f %.3f %.3f %.5f %.5f %.5f %.4f %.4f %.4f %.6f %.6f %.6f %.6f %.4f %.3f %.3f %d\n",
+                     s.t, flight, !s.ok ? 0 : s.placed ? 2 : 1, s.q.w, s.q.x, s.q.y, s.q.z, s.p.x, s.p.y, s.p.z, s.v.x, s.v.y, s.v.z, s.bg.x, s.bg.y, s.bg.z,
+                     s.ba.x, s.ba.y, s.ba.z, s.cam.w, s.cam.x, s.cam.y, s.cam.z, s.late, s.sd_v, s.sd_p, s.points);
+    // What is drawn goes on from where it was, and over to the new answer.
+    const double now = last_t_;
+    const Pose was = pose(now);
+    const bool same = flight == vio_flight_ || together();
+    vio_ = s;
+    vio_flight_ = flight;
+    glide_p_ = glide_r_ = Vec3();
+    glide_t_ = now;
+    const Pose is = pose(now);
+    if (together() && !by_vio(now)) return;
+    if (!same || !was.pos || !is.pos) return;
+    double r[3];
+    motion::qlog(motion::qmul(was.q, motion::qconj(is.q)), r);
+    glide_p_ = was.p - is.p;
+    glide_r_ = { r[0], r[1], r[2] };
+}
+
 Pose Session::pose(double t) const {
+    if (by_picture_) return vio_pose(t);
+    if (by_vio(t)) {
+        const Pose p = vio_pose(t);
+        if (p.pos) return p;
+    }
     Pose p = pf_.at(t);
     if (!shown_.ok || !p.pos || !p.att || !p.north) return p;   // (not lined up: nothing to correct)
     p.p = shown_.place(p.p);
@@ -117,7 +224,7 @@ void Session::sighted(const Sighting& s) {
         std::fprintf(rec_, "\n");
     }
     // (played back, the recording's own KM lines say where they are)
-    if (playing_ || (!recording_ && gates_.empty()) || learning()) return;
+    if (playing_ || (!recording_ && gates_.empty()) || learning() || by_picture_) return;
     for (const Marker& m : markers_) if (m.id == s.id) return;
     // Near enough that a pixel is a few centimetres.
     if (marker_angle(s) < cfg_.marker_m / kMarkerFarM) return;
@@ -151,17 +258,18 @@ void Session::apply(double t) {
 void Session::set_quad(double t, const Learned& known) {
     home_dist_t_ = -1e9;
     home_.clear();   // (another quad's; its own answers say where its is)
+    forget_vio();
     if (!learns()) return;
     if (!known.mount) cfg_.pose.yaw_deg = cfg_.pose.roll_deg = 0;   // (not the quad's before)
     if (!known.gps) cfg_.pose.gps_period_s = Learned().gps_period_s;
     cal_.start(known);
-    was_learning_ = !known.ready();
+    was_learning_ = !(by_picture_ ? known.ready_by_picture() : known.ready());
     apply(t);
     quad_changed_ = false;   // as it is kept already
 }
 
 bool Session::take_quad(Learned* l) {
-    if (!quad_changed_ || !known_.ready()) return false;
+    if (!quad_changed_ || !enough()) return false;
     quad_changed_ = false;
     *l = known_;
     return true;
@@ -226,6 +334,7 @@ void Session::record(FILE* f) {
     if (learned_mode_) std::fprintf(rec_, "L 0 %s\n", known_.text().c_str());
     if (exact_) std::fprintf(rec_, "E 0 1\n");
     if (stand_in_) std::fprintf(rec_, "T 0 1\n");
+    if (by_picture_ || together_) std::fprintf(rec_, "O 0 %d\n", by_picture_ ? 1 : 2);
     if (need_ != Need::kNone) std::fprintf(rec_, "W 0 %d\n", (int)need_);
     if (!gates_.empty()) set_gates(gates_, 0);
     if (area_.ok()) record_area(rec_, 0, area_);
@@ -301,6 +410,7 @@ bool Session::clock(double t) {
     if (last_t_ >= 0 && t < last_t_ - 1.0) {
         pf_.reset();
         start_over();
+        forget_vio();
         race_.restart();
         scene_.pass_t.assign(gates_.size(), -1e9);
         scene_.pass_p.assign(gates_.size(), Vec3{});
@@ -353,6 +463,7 @@ void Session::gyro_gap(double t) {
 void Session::fc_attitude(double t, double roll, double pitch, double heading) {
     if (!(std::fabs(roll) <= 360 && std::fabs(pitch) <= 360 && std::fabs(heading) <= 720) || !clock(t)) return;
     pf_.fc_attitude(t, roll, pitch, heading);
+    if ((by_picture_ || together_) && feed_.level.size() < 400) feed_.level.push_back({ t, roll, pitch, heading });
     if (rec_ && !playing_) std::fprintf(rec_, "A %.4f %.1f %.1f %.1f\n", t, roll, pitch, heading);
 }
 
@@ -415,12 +526,19 @@ void Session::fc_answer(double t, int cmd, const uint8_t* p, int n) {
         }
         const double one = known_.acc_1g > 0 ? known_.acc_1g : learned_mode_ ? 0 : 2048;   // (not known yet: not used)
         if (one > 0) pf_.fc_accel(t, Vec3{ a[0] / one, a[1] / one, a[2] / one });
+        if ((by_picture_ || together_) && one > 0 && n >= 12) {
+            const ImuSample s = imu_sample(t, a, one, i16(6), i16(8), i16(10));
+            if (!imu_.empty() && s.t <= imu_.back().t) return;
+            imu_.push_back(s);
+            if (feed_.imu.size() < 400) feed_.imu.push_back(s);
+            if (imu_.size() > 200) imu_.erase(imu_.begin(), imu_.begin() + 100);   // (a second at least stays)
+        }
         return;
     }
     if (cmd == 107 && n >= 4) {   // MSP_COMP_GPS
         home_dist_m_ = (uint16_t)i16(0);
         home_dist_t_ = t;
-        if (armed_ != 1) return;
+        if (armed_ != 1 || by_picture_) return;   // (its place is by the GPS)
         const Pose p = pose(t);
         if (p.pos) home_.told(p.p, (uint16_t)i16(0), i16(2));
         return;
@@ -451,6 +569,8 @@ void Session::set_armed(double t, bool armed) {
         apply(t);
     }
     signal_t_ = -1;
+    if (armed && field_) field_->room.moved = Vec3();
+    if (armed && by_picture_ && field_) field_->flown.clear();   // (each flight counts from its own start)
     if (armed) mini_.clear();
     else if (games_.game()) games_.game()->landed(t);
     if (armed) {
@@ -458,7 +578,7 @@ void Session::set_armed(double t, bool armed) {
         if (at.pos) home_.armed(at.p);   // (no place yet: Betaflight's answers will say)
         else home_.clear();
         // The pilot stands where the quad takes off, the first time: later ones may be a crash's.
-        if (!map_.cells() && !map_.has_pilot()) {
+        if (!map_.cells() && !map_.has_pilot() && !by_picture_) {
             const Pose p = pose(t);
             if (p.pos) map_.set_pilot(p.p);
         }
@@ -508,6 +628,7 @@ void Session::gps_ned(double t, const Vec3& ne, int fix, int sats, double speed,
     if (rec_ && !playing_)
         std::fprintf(rec_, "P %.4f %.2f %.2f %d %d %.2f %.1f %.2f\n", t, ne.x, ne.y, fix, sats, speed, course, pdop);
     if (fix < 2) return;
+    fix_t_ = t;
     pf_.set_gps_noise(gps_noise(sats, pdop));
     pf_.fix(t, ne, speed, course);
 }
@@ -524,7 +645,7 @@ void Session::signal(double t, double left_db, int warn) {
     signal_warn_ = std::max(signal_warn_, std::min(2, warn));
     if (signal_t_ >= 0 && t >= signal_t_ && t - signal_t_ < 0.1) return;
     const Pose p = pose(t);
-    if (armed_ != 1 || !p.pos || (need_ != Need::kNone && need_ != Need::kSats)) return;
+    if (armed_ != 1 || by_picture_ || !p.pos || (need_ != Need::kNone && need_ != Need::kSats)) return;
     // (armed before the map was on, or before a fix: the first fix is where the quad was powered)
     if (!map_.has_pilot()) map_.set_pilot(Vec3());
     warn = std::exchange(signal_warn_, -1);
@@ -548,7 +669,7 @@ void Session::signal_lost(double t) {
 }
 
 bool Session::want_signal(double* lat, double* lon) {
-    if (map_asked_ || map_.cells() || armed_ == 1 || !geo_.has_origin() || last_t_ < 0) return false;
+    if (by_picture_ || map_asked_ || map_.cells() || armed_ == 1 || !geo_.has_origin() || last_t_ < 0) return false;
     const Pose p = pose(last_t_);
     if (!p.pos) return false;
     map_asked_ = true;
@@ -586,12 +707,25 @@ void Session::set_extras(const Extras& x) {
     if (field_) {
         field_->radius = std::min(400.0, std::max(60.0, x.area_m));
         field_->limit = x.ceiling.metres;
+        field_->low = Field::kClearM;
+        if (by_picture_) {               // (metres off by the end of a flight: nearer, and higher off the ground)
+            field_->radius = std::min(field_->radius, 80.0);
+            field_->low = Field::kClearM + 2;
+        }
+        const bool indoor = x.indoor && by_picture_ && plays_by_picture(x.game);
+        const double size = x.room_m > 0 ? std::max(3.0, x.room_m) : 0;
+        if (indoor != field_->room.on || size != field_->room.size) {
+            field_->room = Room();
+            field_->room.on = indoor;
+            field_->room.size = size;
+            games_.game()->moved(last_t_, *field_);
+        }
     }
     x_ = x;
 }
 
 bool Session::want_coins(double* lat, double* lon) {
-    if (!games_.coins() || coins_asked_ || !geo_.has_origin() || last_t_ < 0) return false;
+    if (by_picture_ || !games_.coins() || coins_asked_ || !geo_.has_origin() || last_t_ < 0) return false;
     // The take-off's place: before it, where the quad stands.
     if (armed_ == 1) {
         if (!home_.known()) return false;
@@ -629,7 +763,7 @@ bool Session::take_coins(CoinRun::Kept* k) {
 }
 
 bool Session::want_area(double* lat, double* lon) {
-    if (!geo_.has_origin() || last_t_ < 0 || maker_.on() || area_changed_) return false;
+    if (by_picture_ || !geo_.has_origin() || last_t_ < 0 || maker_.on() || area_changed_) return false;
     Vec3 at;
     if (armed_ == 1) {
         if (!home_.known()) return false;
@@ -648,6 +782,7 @@ bool Session::want_area(double* lat, double* lon) {
 }
 
 void Session::give_area(const AreaFiles::Kept* k) {
+    if (by_picture_) return;
     area_here_ = true;
     if (!geo_.has_origin() || maker_.on() || area_changed_) return;   // (a new one by now)
     if (!k || !k->a.ok()) {
@@ -786,10 +921,12 @@ void Session::play_game(double t, const Pose& p) {
     Game* g = games_.game();
     if (!g || armed_ != 1 || maker_.on() || !p.pos || !p.att || !p.north) return;
     Field& f = *field_;
+    if (by_picture_ && !home_.known()) home_.armed(Vec3());   // (it counts from there)
     f.known = home_.known();
-    if (!f.known || (x_.area_files && !area_here_) || (games_.coins() && x_.coin_files && !coins_here_)) return;
+    if (!f.known || (x_.area_files && !area_here_ && !by_picture_) || (games_.coins() && x_.coin_files && !coins_here_)) return;
     f.home = home_.at();
     f.flown.add(p.p);
+    if (f.room.on) f.room.hold(f.home, p.p);
     g->step(t, p, f);
 }
 
@@ -862,6 +999,10 @@ bool Session::run(double t, const std::string& cmd, std::string* reply) {
         if (course_id_ == arg) put_away(t);
         *reply = info.name + " deleted";
         return true;
+    }
+    if (by_picture_ && !playing_ && ((w == "area" && arg == "new") || w == "record" || w == "drop")) {
+        *reply = "it needs a GPS and a barometer";
+        return false;
     }
     if (w == "area") return run_area(t, arg, reply);
     if (w == "again") {
@@ -1048,11 +1189,12 @@ void Session::frame(double t, Scene* out) {
         notice_until_ = t + kFlashS;
     }
     was_learning_ = learning();
-    const bool making = maker_.on(), gates = gates_on_ && !making;   // (an area being made is all there is to do)
-    const bool race_on = !making && (gates_on_ || x_.ghost || x_.rabbit > 0);   // (the ghost needs its laps)
+    // (by the picture: the games that can do with it, and nothing else)
+    const bool making = maker_.on(), placed = !by_picture_, gates = gates_on_ && placed && !making;   // (an area being made is all there is to do)
+    const bool race_on = placed && !making && (gates_on_ || x_.ghost || x_.rabbit > 0);   // (the ghost needs its laps)
     // Only where all of it is known: a place alone could be anywhere the last one drifted to.
     if (p.pos && p.att && p.north && !recording_ && !learning() && race_on) race_.step(t, p.p, &events_);
-    const bool map = x_.map || area_showing();
+    const bool map = placed && (x_.map || area_showing());
     if (map && p.pos) mini_.add(p);
     play_game(t, p);
     for (const RaceEvent& e : events_) {
@@ -1074,14 +1216,17 @@ void Session::frame(double t, Scene* out) {
     }
     if (!out) return;
     out->clear();
-    if (signal_on_) map_.draw(cfg_.lens, p, &out->mesh);   // under the gates
+    if (signal_on_ && placed) map_.draw(cfg_.lens, p, &out->mesh);   // under the gates
     const bool whole = p.pos && p.att && p.north;
     const Pen pen(cfg_.lens, p, scene_.add_alpha, &out->mesh);
-    if (x_.ceiling_on) {
+    if (x_.ceiling_on && !placed) {
+        out->ceiling.level = 1;
+        std::snprintf(out->ceiling.text, sizeof(out->ceiling.text), "NO CEILING: IT NEEDS A GPS AND A BAROMETER");
+    } else if (x_.ceiling_on) {
         if (whole) draw_ceiling(pen, x_.ceiling, scene_);
         if (p.pos || armed_ != 1) ceiling_text(x_.ceiling, armed_ == 1 && -p.p.z > Field::kFlyingM, -p.p.z, &out->ceiling);
     }
-    if (home_on_ && home_.known()) {
+    if (home_on_ && placed && home_.known()) {
         build_home(cfg_.lens, p, home_.at(), scene_, out, home_.none_in_fc());
         // Betaflight's distance, by the GPS. (0 is also what it says with no home - too few
         // satellites when it was armed - and then it is the pose's.)
@@ -1095,14 +1240,14 @@ void Session::frame(double t, Scene* out) {
     }
     if (whole && making) draw_area(pen, maker_.area(), true, maker_.crossed(), scene_);
     else if (whole && t < area_until_) draw_area(pen, area_, false, false, scene_);
-    if (whole && !recording_ && !making) {
+    if (whole && placed && !recording_ && !making) {
         if (x_.rabbit > 0) build_mate(pen, race_, t, x_.rabbit, scene_.pal.after, scene_, out);
         if (x_.ghost) build_mate(pen, race_, t, 0, scene_.pal.text, scene_, out);
     }
     if (making) area_text(&out->game);
     else if (const Game* g = games_.game()) {
         if (whole) g->draw(t, pen, scene_);
-        g->text(t, home_.known() || armed_ != 1, &out->game);
+        g->text(t, home_.known() || armed_ != 1 || by_picture_, &out->game);
     }
     out->world = !out->mesh.v.empty();
     if (map && p.pos) draw_map(out, false);
@@ -1231,6 +1376,18 @@ bool Session::play(const char* line, double* frame_t) {
         for (const char* h = line + 1 + j; n < 64 && std::isxdigit((unsigned char)h[0]) && std::isxdigit((unsigned char)h[1]); h += 2)
             b[n++] = (uint8_t)std::strtol(std::string(h, 2).c_str(), nullptr, 16);
         fc_answer(t, i, b, n);
+    } else if (line[0] == 'O' && line[1] == 'S') {
+        VioState s;
+        int on = 0;
+        ok = std::sscanf(line + 2, "%lf %d %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %d",
+                         &s.t, &i, &on, &s.q.w, &s.q.x, &s.q.y, &s.q.z, &s.p.x, &s.p.y, &s.p.z, &s.v.x, &s.v.y, &s.v.z, &s.bg.x, &s.bg.y, &s.bg.z,
+                         &s.ba.x, &s.ba.y, &s.ba.z, &s.cam.w, &s.cam.x, &s.cam.y, &s.cam.z, &s.late, &s.sd_v, &s.sd_p, &s.points) == 27;
+        s.ok = on != 0;
+        s.placed = on == 2;
+        if (ok) vio(s, i);
+    } else if (line[0] == 'O' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
+        set_together(t, i == 2);
+        set_by_picture(t, i == 1);
     } else if (line[0] == 'F' && std::sscanf(line + 1, "%lf", &t) == 1) {
         if (frame_t) *frame_t = t;
     } else {

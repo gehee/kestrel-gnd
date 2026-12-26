@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ar/geom.hpp"
@@ -268,6 +269,11 @@ public:
     // How exact the fixes are now: times the figures in PoseConfig (1: as good as they get).
     void set_gps_noise(double k) { gps_noise_ = std::isfinite(k) ? std::min(std::max(k, 1.0), 10.0) : 1.0; }
     bool still() const { return still_; }
+    // The fixes and heights as taken here - repeats left out, their times worked out, the barometer
+    // from the ground - for the tracker that puts them together with the picture (ar/vio).
+    struct Told { double t; bool height; Vec3 p, v; double noise; };   // a height: p.z only (down)
+    void keep_told(bool on) { keep_told_ = on; if (!on) told_.clear(); }
+    std::vector<Told> take_told() { return std::exchange(told_, {}); }
     // The filter's estimates, for a log line.
     std::string ekf_debug() const;
     // The flight controller's accelerometer (MSP_RAW_IMU, in g, its own axes: forward, left,
@@ -342,6 +348,8 @@ private:
 
     PoseConfig cfg_;
     bool exact_ = false, stand_in_ = false;
+    bool keep_told_ = false;
+    std::vector<Told> told_;
     int level_off_n_ = 0;
     double gps_noise_ = 1;
     double fc_delay() const { return exact_ ? cfg_.fc_delay_exact_s : cfg_.fc_delay_s; }

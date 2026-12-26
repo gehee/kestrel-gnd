@@ -14,6 +14,9 @@ enum class Need {
     kBaro,         // no barometer: a height from the GPS wanders metres
     kGpsSlow,      // under 4 fixes a second
     kSats,         // no fix yet, or too few satellites
+    // By the picture, without a GPS (ar/vio):
+    kStill,        // it has not stood still before it was armed
+    kLost,         // it lost its way in the air
 };
 
 // What is known, as the goggles see it.
@@ -26,11 +29,17 @@ struct Facts {
     bool have_gps = false, fix = false;
     int sats = 0;
     double gps_period_s = 0;       // as learned (0: not known, or as often as asked)
+    // What is on can do without a GPS and a barometer, and follows the picture (by_picture):
+    // how that goes then, VioFlight::Word.
+    bool by_picture = false;
+    int word = 0;
 };
 
 constexpr int kMinSats = 6;
 constexpr double kSlowestGpsS = 0.26;
 
+// Whether this quad has to go by the picture: Betaflight says it has no GPS, or no barometer.
+inline bool no_gps(const Facts& f) { return f.have_sensors && (f.sensors & (8 | 2)) != (8 | 2); }
 // The first of them that stops the gates, in the order one would put them right.
 Need need_of(const Facts& f);
 // As the race's panel says it.

@@ -31,6 +31,11 @@ inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
 // best times kept, a file for each place (where the pilot stood is in it).
 inline constexpr Setting<bool> ar_popup{"ar_popup", false};
 inline constexpr Setting<bool> ar_runner{"ar_runner", false};
+// Those two in a room (ar::Room): gates a whoop flies through, close ahead, by the picture whatever
+// GPS there is. ar_room_m: the room's side in metres, the quad taking off in the middle of one with
+// its nose to the other, and no gate is put outside it; 0, not known.
+inline constexpr Setting<bool> ar_indoor{"ar_indoor", false};
+inline constexpr Setting<int> ar_room_m{"ar_room_m", 0};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
@@ -42,6 +47,10 @@ inline constexpr Setting<bool> ar_ceiling{"ar_ceiling", false};
 inline constexpr Setting<int> ar_ceiling_m{"ar_ceiling_m", 0};
 // HUD > Mini-map (ar/minimap).
 inline constexpr Setting<bool> ar_map{"ar_map", false};
+// The place found from the picture and Betaflight's gyro and accelerometer (ar/vio) instead of
+// GPS and barometer, for Pop-up Gates and Sky Runner: 0 never, 1 on a quad without them, 2 always
+// (to try it on a quad that has them).
+inline constexpr Setting<int> ar_no_gps{"ar_no_gps", 1};
 inline constexpr Setting<int> ar_fov_deg{"ar_fov_deg", 0};
 // What was learned of each quad, a file for each air unit: delete one to have it learned again.
 inline constexpr Setting<std::string> ar_quads_dir{"ar_quads_dir", "/etc/kestrel/ar_quads"};
@@ -66,10 +75,15 @@ inline constexpr Setting<bool> ar_ekf_accel{"ar_ekf_accel", true};
 // two middle processors at low priority, the HUD and the video at their full rates.
 inline constexpr Setting<bool> ar_vision{"ar_vision", true};
 inline constexpr Setting<int> ar_vision_hz{"ar_vision_hz", 10};
-// The gates held to the ground by the picture (ar/ground), and set right by printed markers
+// One tracker of the place from the picture, Betaflight's gyro and accelerometer, the GPS and the
+// barometer together (ar/vio). False: GPS and barometer first, the picture correcting them
+// (ar/ground), as before.
+inline constexpr Setting<bool> ar_together{"ar_together", true};
+// The place found with the picture (ar/vio), and set right by printed markers
 // (ar/marker): how many pictures a second, 0 to leave it off. ar_marker_mm: the side of the
 // markers' black square (670: on an A0 sheet).
-// On the VRX Pro's processor, 30 a second: about 7 ms each, and what reading the picture takes.
+// On the VRX Pro's processor, 30 a second: about 7 ms each the way before, and what
+// reading the picture takes.
 inline constexpr Setting<int> ar_ground_hz{"ar_ground_hz", 30};
 inline constexpr Setting<int> ar_marker_mm{"ar_marker_mm", 670};
 // Every sample of the camera's IMU recorded too (.kar I lines, 1000 a second): for

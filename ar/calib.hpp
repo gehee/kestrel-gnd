@@ -32,6 +32,8 @@ struct Learned {
     double gps_period_s = 0.1;
 
     bool ready() const { return acc_1g > 0 && mount && lens && gps; }
+    // Enough to go by the picture (ar/vio): how the camera sits is found on the way.
+    bool ready_by_picture() const { return acc_1g > 0 && lens; }
     Quat body_from_cam() const { return camera_mount(tilt_deg, yaw_deg, roll_deg); }
     // As a file keeps it: one line. parse: false (and nothing changed) if it is not one, or
     // says what no quad is.
@@ -71,7 +73,7 @@ public:
     // now() changed since the last call.
     bool take_change() { const bool c = changed_; changed_ = false; return c; }
     // How far along the learning is, 0 to 100.
-    int percent() const;
+    int percent(bool by_picture = false) const;
     std::string debug() const;
 
 private:

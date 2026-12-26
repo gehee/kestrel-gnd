@@ -178,10 +178,10 @@ kestrel_module(motion FOLDERS motion DEPS system
 # The AR gates: race gates anchored to GPS, drawn into the picture (no drawing here: a
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
-    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/ground.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/session.cpp
+    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/session.cpp
             ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
 # Loops over whole pictures, many times a second while flying.
-set_source_files_properties(ar/flow.cpp ar/ground.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
+set_source_files_properties(ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
 kestrel_module(msp FOLDERS msp DEPS motion
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
@@ -413,6 +413,9 @@ if(KESTREL_TESTS)
     kestrel_test(height_limits_test region)
     kestrel_test(ar_test ar)
     kestrel_test(ar_ground_test ar)
+    kestrel_test(ar_vio_test ar)
+    kestrel_test(ar_together_test ar)
+    kestrel_test(ar_indoor_test ar)
     kestrel_test(ar_signal_test ar)
     kestrel_test(ar_home_test ar)
     kestrel_test(ar_games_test ar)
@@ -420,6 +423,12 @@ if(KESTREL_TESTS)
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)
+    # The place without GPS (ar/vio) from a recorded flight and its video (not a ctest: see the source).
+    add_executable(ar_vio tools/ar_vio.cpp)
+    target_link_libraries(ar_vio kg_ar)
+    # Either way of finding the place, with a GPS, the same way (not a ctest: see the source).
+    add_executable(ar_score tools/ar_score.cpp)
+    target_link_libraries(ar_score kg_ar)
     # The AR drawn onto a recorded DVR video, with a horizon and a take-off marker to show
     # how right it is (not a ctest: see the source).
     add_executable(ar_overlay tools/ar_overlay.cpp)

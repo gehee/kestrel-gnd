@@ -697,6 +697,8 @@ class OSD : public display::VideoListener {
         int  ar_rabbit_ = 0;            // height (0: the country's), Mini-map: with any of them
         bool ar_ceiling_ = false, ar_map_ = false;
         int  ar_ceiling_m_ = 0;
+        bool ar_indoor_ = false;        // HUD > Indoor Mode, and the room's side (0: not known)
+        int  ar_room_m_ = 0;
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
         uint64_t ar_area_ask_us_ = 0;   // its deletion was asked for: once more does it
         bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu

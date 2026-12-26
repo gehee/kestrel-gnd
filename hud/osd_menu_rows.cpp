@@ -208,6 +208,7 @@ kestrel_ui::HudCaps OSD::hud_caps() const {
     caps.analog = analog_on();
     caps.ar_gates = true;   // the AR rows (osd_ar_menu.cpp)
     caps.ar_ceiling = ar_ceiling_;
+    caps.ar_indoor = ar_indoor_;
     caps.ar_area = ar_area_ != 0;
     return caps;
 }

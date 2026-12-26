@@ -45,6 +45,10 @@
 //   C t command                      a command (drop, clear, race, ghost, area ...)
 //   KA t [north east height]...      the play area's corners; none: there is none
 //   F t                              a picture was drawn at t
+//   O t 0|1|2                        by GPS and barometer (0), by the picture (1; ar/vio), by them all (2)
+//   OS t flight ok q(4) p(3) v(3) bg(3) ba(3) cam(4) late sd_v sd_p points
+//                                    and with 1 or 2: where the airframe was at t; with 1, metres from
+//                                    where it stood, ahead (its nose there), right and down. ok 2: placed
 // Positions are metres from the first fix, never latitude and longitude: a recording
 // can be shared without saying where it was flown.
 #include <cstdio>
@@ -67,6 +71,7 @@
 #include "ar/scene.hpp"
 #include "ar/signal_map.hpp"
 #include "ar/status.hpp"
+#include "ar/vio.hpp"
 
 namespace ar {
 
@@ -91,6 +96,8 @@ struct Extras {
     Ceiling ceiling;                 // known or set: the games stay under it, drawn or not
     bool map = false;
     double area_m = 120;             // the games stay this near to the take-off, with no play area
+    bool indoor = false;             // by the picture, in a room: the two games that can (ar::Room)
+    double room_m = 0;               // that room's side, 0: not known
     bool coin_files = false;         // the coins are kept: want_coins() is answered
     bool area_files = false;         // the play areas are: want_area() is
 };
@@ -216,9 +223,27 @@ public:
     // What is known of the quad is complete, and has changed since the last call: to be kept.
     bool take_quad(Learned* l);
     // Learning still: laps do not count. How far along, percent.
-    bool learning() const { return learned_mode_ && !known_.ready(); }
-    int learning_percent() const { return cal_.percent(); }
+    bool learning() const { return learned_mode_ && !enough(); }
+    int learning_percent() const { return cal_.percent(by_picture_); }
     std::string learning_debug() const { return known_.text() + ": " + cal_.debug(); }
+    // By the picture instead of GPS and barometer (ar/vio), for a quad without: the pose is then
+    // from where the quad stood when it was armed, its nose north. It wanders some metres a
+    // minute, so only what is put up ahead and soon flown through is drawn: Pop-up Gates and Sky
+    // Runner. Nothing that has a place on the map, or a height that counts.
+    void set_by_picture(double t, bool on);
+    bool by_picture() const { return by_picture_; }
+    static bool plays_by_picture(GameId g) { return g == GameId::kPopup || g == GameId::kRunner; }
+    // With a GPS and a barometer: that same tracker, given what they say as well, says where the camera
+    // is; without a picture to go by, until it is placed, or with no fix for kAloneS, they do by
+    // themselves (PoseFilter).
+    void set_together(double t, bool on);
+    bool together() const { return together_ && !by_picture_; }
+    bool placed(double t) const { return by_vio(t); }   // that tracker is the one that says
+    static constexpr double kAloneS = 10;      // (some 2 m off by then, twice that after 20 s)
+    // What came since the last picture, for VioFlight (t: the next one's); and its answer.
+    void take_feed(double t, VioFeed* f);
+    void vio(const VioState& s, int flight);
+    static constexpr double kUnsureMs = 1.5;   // its speed less sure than this: nothing is drawn
     // What is missing (ar/status): with anything, no gates and no race.
     void set_need(double t, Need n, int sats);
     // The GPS's own altitude, m (MSP_RAW_GPS: whole metres), after gps(): recorded from the
@@ -321,7 +346,7 @@ public:
     void fix_lens(double t, double hfov_deg);   // (0: to be learned again)
     // Everything known of where the camera is and points, forgotten: its times are on
     // another clock from now on. The course and the race stay.
-    void reset_pose() { pf_.reset(); start_over(); if (games_.game()) games_.game()->other_clock(); }
+    void reset_pose() { pf_.reset(); start_over(); forget_vio(); if (games_.game()) games_.game()->other_clock(); }
     const std::vector<RaceEvent>& events() const { return events_; }
 
     Pose pose(double t) const;
@@ -360,6 +385,9 @@ private:
     bool clock(double t);
     void apply(double t);                          // what the calibrator found since
     void set_learned(double t, const Learned& l);
+    bool enough() const { return by_picture_ ? known_.ready_by_picture() : known_.ready(); }
+    void forget_vio();
+    Pose vio_pose(double t) const;
     bool learns() const { return cfg_.learn; }
     void start_over(bool turn = true, bool height = true, bool place = true);
     void play_game(double t, const Pose& p);
@@ -447,6 +475,16 @@ private:
     std::string down_why_;
     MiniMap mini_;
     float map_x_ = 48, map_y_ = 120, map_size_ = 230;
+    // By the picture.
+    bool by_picture_ = false, together_ = false;
+    bool by_vio(double t) const { return together() && vio_.ok && vio_.placed && std::fabs(t - vio_.t) < 0.5 && t - fix_t_ < kAloneS; }
+    double fix_t_ = -1e18;           // the last fix
+    std::vector<ImuSample> imu_;     // the last seconds' samples
+    VioFeed feed_;
+    VioState vio_;
+    int vio_flight_ = -1;
+    double glide_t_ = -1e18;         // a new answer moved it by so much, then: let go of smoothly
+    Vec3 glide_p_, glide_r_;
     std::string best_id_;            // waiting for take_best()
     double best_wait_ = 0;
 };

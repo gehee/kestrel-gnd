@@ -151,9 +151,10 @@ struct SceneState {
 // A gate's circle.
 Hoop hoop_of(const GateNed& g);
 // A ring of light with its pane: light, how bright the ring; pane, the pane and the rings
-// sliding through it (0: none); flash, 0..1, just passed; rim: the dark under it at its darkest.
+// sliding through it (0: none); flash, 0..1, just passed; rim: the dark under it at its darkest;
+// thin: its lines this much of a big gate's.
 void draw_hoop(const Pen& pen, const Hoop& h, const Rgb& c, float light, float pane, float flash, bool rim, double t,
-               const SceneState& st);
+               const SceneState& st, double thin = 1);
 // Streaks rushing out from the middle of the picture, for a moment after a pass (since, seconds).
 void draw_streaks(const Pen& pen, double since, const SceneState& st);
 

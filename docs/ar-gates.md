@@ -32,7 +32,8 @@ HUD (`hud/osd_ar.cpp`, `hud/ar_vision.cpp`).
 ### Flight controller
 
 - **Betaflight**, linked to the air unit over MSP, its accelerometer on.
-- **A GPS**, 4 fixes a second or more. A 10 Hz M10 is best. Put the HUD's
+- **A GPS**, 4 fixes a second or more. (Pop-up Gates and Sky Runner do without one, and without a
+  barometer: see "Without a GPS" below.) A 10 Hz M10 is best. Put the HUD's
   GPS satellites figure in a spot (HUD layout): red under 8 or with no fix (not
   enough to take off), amber under 14 (enough to fly, not for the gates), plain
   from 14.
@@ -78,6 +79,8 @@ Nothing is drawn, rather than gates in the wrong place, and the panel says why:
 | NO ACCELEROMETER / GPS / BAROMETER IN BETAFLIGHT | not there, or turned off |
 | GPS TOO SLOW: SET IT TO 5 HZ OR MORE | under 4 fixes a second |
 | WAITING FOR GPS: n SATELLITES | no fix yet, or fewer than 6 |
+| LEAVE THE QUAD STILL FOR 2 SECONDS, THEN ARM | without a GPS: it was armed before it had stood still |
+| LOST TRACK OF WHERE IT IS: LAND, THEN ARM AGAIN | without a GPS: no picture for long, or nothing in it to follow |
 
 Without a course out it is said only on the ground.
 
@@ -215,6 +218,92 @@ The coins and the best time are kept for each place (within 20 m) in `ar_coins_d
 the signal maps do: do not pass them on. The other games' bests last until the game is
 turned off.
 
+## Without a GPS
+
+On a quad whose Betaflight has no GPS or no barometer, **Pop-up Gates and Sky Runner** find their
+place from the picture and Betaflight's gyro and accelerometer (`ar/vio`). It comes on by itself;
+there is nothing to set. **It has not been flown.**
+
+1. Put the quad down where you take off, and leave it still for 2 seconds before you arm. The place
+   it stands is then home, and the way its nose points is ahead.
+2. Fly. Each arming starts anew, so whatever it was off by is gone.
+
+- **It wanders**, as nothing tells it where it is, only how it moved. On three recorded flights of
+  a quad with a GPS (up to 14 m/s, 70 to 108 s), given the picture, gyro and accelerometer alone and
+  held against its GPS and barometer, themselves about a metre off:
+
+  | after | sideways, median (worst tenth) | height, median |
+  |---|---|---|
+  | 5 s | 1.5 to 2.3 m (3 to 6) | 1.2 to 1.5 m |
+  | 10 s | 1.9 to 3.5 m (4 to 8) | 1.4 to 1.5 m |
+  | 40 s | 7 to 9 m (9 to 15) | 0.8 to 2.9 m |
+
+  Distances were right to 3 %. These are the DVR's pictures, compressed again and smaller than what
+  the goggles have.
+- **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Dive Tower,
+  Play Area, Ghost Quad, Pace Rabbit, Signal Map, Home Point and the Mini-map need the GPS; so does
+  the **Ceiling**, which says so on the screen: a height some metres off is no use for it.
+- **The targets keep away from the ground and near home:** no edge lower than 5 m (3 with a GPS) and
+  within 80 m of the take-off (120). The height can still be metres off after a minute, more over
+  a slope. Look before you follow them.
+- **The video gone for a moment** is got over with Betaflight's attitude; nothing is drawn until the
+  speed is known again. Longer than 20 s, and it asks you to land. It also gives up, or is far off,
+  where there is little to follow: in the dark, in fog, close over water or snow.
+- `ar_no_gps`: 0 never, 1 on a quad without (the default), 2 always, to try it on a quad with a GPS.
+- **In a room:** see Indoor Mode below.
+- What it needs of the quad is less: the accelerometer's 1 g (a second standing) and the lens
+  (known for the Ascent Lite and Lite+, else learned in the first flight). How the camera sits, and
+  how late the pictures are, it finds as it flies.
+- **What it costs** has not been measured on the VRX Pro: it looks at 15 pictures a second, in place
+  of the 30 of following the ground. `ar place:` in the log says it every 10 s.
+- `tools/ar_vio` runs it over a recording and its video.
+
+## Indoor Mode
+
+Pop-up Gates and Sky Runner for a whoop in a room, with no GPS (`ar_indoor`, off by default). **Not
+flown yet, and no indoor flight has been recorded:** what is below was found with made-up ones.
+
+**The goggles cannot see walls, furniture or people.** A gate can stand in any of them, room size
+set or not. Fly the room you see and leave a gate that is not in the clear; nobody in the room but behind
+the take-off.
+
+1. **HUD > Indoor Mode**, ON, and Pop-up Gates or Sky Runner. **Room Size**, if you like: the side of a
+   square of clear floor (`ar_room_m`).
+2. Put the quad down in the middle of one side of that square, its nose to the other side, you behind
+   it. Leave it still for 2 seconds, then arm.
+3. The first flight of a quad whose lens is not known (all but the Ascent Lite and Lite+) learns it: fly about and
+   look **left and right**. In the made-up room that took 18 to 24 s; going round one way only, it was never done.
+
+- **Gates** are 1 m wide, their middle 1 to 1.7 m up, but no more than 0.4 m above or below the quad: its
+  own height is one that is free, whatever the height is off by. The game begins 0.4 m off the ground.
+- **Pop-up Gates:** 3 to 5 m ahead of where the camera looks, nearer (1.5 m) or to any side if the room
+  has no place there. **Sky Runner:** two rings, not six, the first 2.5 to 3 m ahead, the other 2 to 2.5 m after
+  it: all of a longer line would be through a wall, or up for long enough to have moved.
+- **With a room size** the middle of a gate is 1 m or more inside it. The place wanders, and the room with it; when
+  the quad seems to be outside, it is the room that is moved. Flown out of the door, it comes along.
+  **NOT SET:** ahead, wall or no wall, and 2 m or more from the take-off. One you cannot reach goes when its time is up
+  (in Sky Runner that is a miss).
+- It goes by the picture even on a quad with a GPS. Everything else about flying without one holds: see above.
+- **The tracker has settings of its own for it** (`VioConfig::indoors`), taken up when the quad next stands
+  still: no wind, pictures kept farther apart, each corner trusted less. With the outdoor ones it took one metre for two when
+  flown slowly round and round.
+- **How far a gate moves** in the 5 s after it is put up, 4 m ahead, median, in a made-up room 7 m square, the flight
+  controller's answers as few and as noisy as in recorded flights:
+
+  | | outdoor settings | indoor settings |
+  |---|---|---|
+  | round and round, 0.5 to 2 m/s (settings chosen on this) | 1.8 m | 0.3 m |
+  | the same, next to nothing on the walls | 2.7 m | 0.6 m |
+  | figures of eight with stops, looking about (not chosen on) | 0.2 m | 0.2 m |
+
+  The figures of eight went up to 5 m/s at their fastest. Flown twice as hard (9 m/s, 4 g, in a room 7 m wide) the
+  place was lost, with either settings: fly gently.
+
+  A made-up room has no blur, no dark, no flicker of lamps, nothing that moves, and its quad no knocks: a real one will be worse.
+- What was not measured: a real room, a whoop's own shaking and drag (0.1 to 0.8 of drag, and twice the
+  noise, were tried: 0.35 m), and what it costs on the VRX Pro. It looks at 15 pictures a second, half of what is looked
+  at with a GPS.
+
 ## Play Area
 
 Fly round the part of the field you want to use, and the four games keep everything they put
@@ -333,19 +422,28 @@ added; the coins are read and written on the file thread the courses use.
 - **North:** the compass or the course at first; then the lean against the
   velocity's change, and the picture's direction of travel (`ar/flow`, a few
   pictures a second, `ar_vision`).
-- **The ground, followed in the picture** (`ar/ground`, 30 pictures a second,
-  `ar_ground_hz`, 0: off). Up to 96 corners, most of them on the ground near by, and
-  where each stands in 3D, are worked out live with the last few pictures; from them
-  comes how far off the filter's pose is, and every pose drawn is moved by that. With
-  nothing to follow it fades, and the gates are where the filter has them. The way of
-  it, and the marker reader, are from [fr0gOS](https://github.com/fr0gzero/fr0gOS)'s
-  Live AR (MIT).
+- **One tracker puts it all together** (`ar/vio`, `ar_together`, 30 pictures a second, `ar_ground_hz`):
+  the corners followed in the picture and Betaflight's gyro and accelerometer say how the camera
+  moved; the GPS's place and speed, and the barometer's height, say where that is. It is the tracker
+  a quad without a GPS goes by (see above), given more to go on, so there is nothing to choose: a GPS
+  is used when there is one.
+- **The Kalman filter starts it**, once it knows north, on the ground or in the air, and is what the
+  gates go by when the tracker has nothing: in the dark, before it has begun, while the quad is
+  being learned.
+- **The GPS lost in flight:** the tracker goes on without for 10 s, 2 to 2.5 m off over that
+  stretch on two recorded flights (the worst tenth 3 to 4); after that nothing is drawn until there is a fix again.
+- `ar_together` false is the way before: the filter's pose, corrected by **the ground followed in the
+  picture** (`ar/ground`). Its way, and the marker reader, are from
+  [fr0gOS](https://github.com/fr0gzero/fr0gOS)'s Live AR (MIT).
 - **A printed marker**, if there is one: see below. Looked for four times a second at twice the
   size, and in every picture for a second after one is seen.
-- **What the pictures cost** (VRX Pro, a flight of 2026-12-24, before this was cut): the direction
+- **What the pictures cost** (VRX Pro, the way before, a flight of 2026-12-24, before this was cut): the direction
   of travel 87 % of one processor core and the ground 79 % of another, most of the second
   copying the picture out of the decoder's memory (28 ms each). `ar vision:` and `ar ground:`
-  in the log say it every 10 s.
+  in the log say it every 10 s. With the one tracker the
+  direction of travel is not read once it has begun. A recorded flight played through it on the
+  VRX Pro: 4.8 ms a picture, the ground 2.1, reading the picture not counted (`ar place:` has it, not
+  seen in flight yet). On a PC it is 0.2 ms, twice the ground's.
 - **At rest** on the ground, place and height hold still, so the gates do not
   wander with the GPS.
 - **The VRX Pro's screen** drops HUD pixels of zero alpha over the video (the
@@ -394,13 +492,49 @@ course.
   | flight 2, nearer | 153 (462) | 137 (345) |
 
   Most of it is the height. Sideways the picture did no better than the GPS.
+- The one tracker (`ar_together`), the same two flights and reference, by `tools/ar_score`, which
+  gives a picture's result 50 ms late as the goggles would (so the figures are not quite those above):
+
+  | | GPS and barometer | with the ground followed | one tracker |
+  |---|---|---|---|
+  | flight 1, gates 10 m or more away | 55 (122) | 41 (89) | 30 (79) |
+  | flight 1, nearer | 200 (398) | 157 (317) | 125 (307) |
+  | flight 2, gates 10 m or more away | 45 (93) | 36 (83) | 36 (82) |
+  | flight 2, nearer | 152 (436) | 152 (364) | 124 (319) |
+
+  Sideways it is as far off as the GPS, about 0.8 to 1 m. How much each sensor counts was chosen on
+  these same two flights; other choices near by gave 29 to 41 and 33 to 45 px for the far gates.
 - The marker, its corners put into the same two flights by calculation, not printed:
   the same day, flight 1 no better, flight 2 from 37 to 31 px; with the GPS moved by
   1.8 m as on another day, flight 1 no better (68 to 67 px), flight 2 from 63 to 43.
-- **Not flown since.** Following the ground, the marker, learning, the messages above and the timing of the answers by
+- **Not flown since.** The one tracker, following the ground, the marker, learning, the messages above and the timing of the answers by
   the air unit have been replayed and tested on made-up flights, not flown.
 - Not tried: another quad, another GPS or lens, other Betaflight versions, the Lite+
   and the P1 Air, other goggles.
+- **Flights nothing was tuned on** (24 December, weights left alone). The path flown was worked out from
+  the video, levelled by the accelerometer; stand-in gates every 15 m of it. Five flights (7 minutes)
+  whose path passed its checks (accelerations within 5 %, moved under 0.5 m by a GPS made 1.8 m wrong),
+  1080p pixels, median (worst tenth):
+
+  | | GPS alone | following the ground | the one tracker | as the goggles drew it live |
+  |---|---|---|---|---|
+  | gates 10 m or more away | 72 (182) | 60 (139) | 53 (127) | 51 (126) |
+  | nearer | 249 (591) | 188 (445) | 163 (398) | 160 (404) |
+  | shake, far gates | 3.0 (19) | 3.7 (16) | 3.7 (16) | 3.4 (15) |
+  | sideways, m | 0.83 | 0.84 | 0.80 | 0.81 |
+  | height, m | 1.81 | 1.37 | 0.99 | 1.03 |
+
+  The first three are replays from the DVR, whose picture has the HUD on it, masked; the last is the
+  corrections recorded in flight (following the ground, from the clean picture). In the same replay the
+  one tracker did better on the far gates in each flight, and shook no more; against what was drawn live
+  it is about even. A sixth flight narrowly missed the checks (50 against 71 far, 78 live); two failed them.
+- **The pictures' times matter.** An earlier count here had the one tracker shaking half as much again
+  (6.2 px) and a heading 17 degrees off for three seconds. Its pictures had been stamped 40 ms wrong in
+  the test, with a banner of the HUD left in: ffmpeg's `fps=10` hands over the picture of up to half a step later, and the path was timed by
+  those. Stamped right, the banner masked, both are gone.
+- Marks that stay put in the picture (a made-up banner and dirt on the lens, unmasked) cost it little:
+  far gates 51 to 58, 49 to 46 and 70 to 72 px on three flights. Leaving out corners that stay put did not
+  better that, nor did other noise for the corners (0.7 to 1.2 px): neither is done.
 
 ## Still the same for every quad
 

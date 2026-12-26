@@ -41,8 +41,7 @@ bool ArVision::idle() const {
     return !busy_ && !have_job_ && !off_;
 }
 
-bool ArVision::submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, const ar::Quat& q,
-                      double hfov_deg, const Ground* ground) {
+bool ArVision::submit(Job&& j) {
     {
         std::lock_guard<std::mutex> l(mu_);
         if (off_ || busy_ || have_job_) return false;
@@ -50,17 +49,44 @@ bool ArVision::submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<v
             started_ = true;
             th_ = std::thread([this] { run(); });
         }
-        job_.pic = pic;
-        job_.keep = std::move(keep);
-        job_.t = t;
-        job_.q = q;
-        job_.hfov = hfov_deg;
-        job_.ground = ground != nullptr;
-        if (ground) job_.g = *ground;
+        job_ = std::move(j);
         have_job_ = true;
     }
     cv_.notify_one();
     return true;
+}
+
+bool ArVision::submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, const ar::Quat& q,
+                      double hfov_deg, const Ground* ground) {
+    if (!idle()) return false;
+    Job j;
+    j.pic = pic;
+    j.keep = std::move(keep);
+    j.t = t;
+    j.q = q;
+    j.hfov = hfov_deg;
+    if (ground) {
+        j.what = Job::kGround;
+        j.g = *ground;
+        j.markers = true;
+    }
+    return submit(std::move(j));
+}
+
+bool ArVision::submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, double hfov_deg, ar::VioFeed&& feed,
+                      const Ground* markers) {
+    Job j;
+    j.pic = pic;
+    j.keep = std::move(keep);
+    j.t = t;
+    j.hfov = hfov_deg;
+    j.what = Job::kPlace;
+    j.feed = std::move(feed);
+    if (markers) {
+        j.g = *markers;
+        j.markers = true;
+    }
+    return submit(std::move(j));
 }
 
 void ArVision::drain(std::vector<Reading>* out) {
@@ -73,6 +99,12 @@ void ArVision::drain(std::vector<Found>* out) {
     std::lock_guard<std::mutex> l(mu_);
     out->swap(found_);
     found_.clear();
+}
+
+void ArVision::drain(std::vector<Place>* out) {
+    std::lock_guard<std::mutex> l(mu_);
+    out->swap(places_);
+    places_.clear();
 }
 
 void ArVision::follow_ground(const Job& j, const std::vector<uint8_t>* full, const std::vector<uint8_t>& grey, int w, int h) {
@@ -212,7 +244,7 @@ void ArVision::run() {
     std::vector<uint8_t> grey, full;
     std::vector<ar::TrackedPoint> pairs;
     uint64_t log_us = get_time_us(), work_us = 0, read_us = 0;
-    int n_pairs = 0, n_read = 0, sum_used = 0, n_ground = 0, n_held = 0;
+    int n_pairs = 0, n_read = 0, sum_used = 0, n_ground = 0, n_held = 0, n_place = 0;
     uint64_t ground_us = 0;
     for (;;) {
         Job j;
@@ -228,7 +260,8 @@ void ArVision::run() {
         const uint64_t t0 = get_time_us();
         int w = 0, h = 0;
         bool big = false;
-        if (j.ground && std::max(1, (int)j.pic->width / kTargetW) % 2 == 0) {
+        const bool ground = j.what == Job::kGround;
+        if (j.markers && std::max(1, (int)j.pic->width / kTargetW) % 2 == 0) {
             if (j.t < look_t_) look_t_ = marker_t_ = -1e18;   // the air clock started over
             big = j.t - look_t_ >= kLookS || j.t - marker_t_ < kSeenS;
             if (big) look_t_ = j.t;
@@ -237,14 +270,31 @@ void ArVision::run() {
         read_us += get_time_us() - t0;
         j.keep.reset();   // the buffer is free again
         j.pic.reset();
-        if (ok && j.ground) {
+        if (ok && ground) {
             const uint64_t g0 = get_time_us();
             follow_ground(j, big ? &full : nullptr, grey, w, h);
             ground_us += get_time_us() - g0;
             n_ground++;
             n_held += ground_.correction().ok && ground_.agreeing() >= 12;
         }
-        if (ok && !j.ground) {
+        if (ok && j.what == Job::kPlace) {
+            const uint64_t g0 = get_time_us();
+            const ar::Lens lens = ar::Lens::fisheye_hfov(w, h, j.hfov);
+            Place o;
+            if (j.markers) {
+                const ar::TagReader::Pic small{ grey.data(), w, h }, twice{ big ? full.data() : nullptr, 2 * w, 2 * h };
+                markers_.look(small, big ? &twice : nullptr, lens, j.t, j.g.markers, &o.seen, &j.feed.known);
+                if (!o.seen.empty()) marker_t_ = j.t;
+                j.feed.day_m = j.g.day_m;
+            }
+            o.at = flight_.step(j.feed, grey.data(), nullptr, w, h, lens, j.t);
+            ground_us += get_time_us() - g0;
+            n_place++;
+            n_held += o.at.s.ok;
+            std::lock_guard<std::mutex> l(mu_);
+            if (places_.size() < 64) places_.push_back(std::move(o));
+        }
+        if (ok && j.what == Job::kTravel) {
             const ar::Lens lens = ar::Lens::fisheye_hfov(w, h, j.hfov);
             const bool pair = have_prev_ && j.t > prev_t_ && j.t - prev_t_ < kMaxGapS;
             const ar::Quat turn0 = motion::qmul(motion::qconj(prev_q_), j.q);   // first-from-second camera
@@ -276,8 +326,12 @@ void ArVision::run() {
             if (n_ground)
                 printf("ar ground: %.1f pictures/s, %.1f ms each and %.1f reading it, held in %d of %d, %d of %d corners agreeing, a marker in %d\n",
                        n_ground / ((t1 - log_us) * 1e-6), ground_us * 1e-3 / n_ground, read_us * 1e-3 / n_ground, n_held, n_ground, ground_.agreeing(), ground_.followed(), ground_.marked());
+            if (n_place)
+                printf("ar place: %.1f pictures/s, %.1f ms each and %.1f reading it, known in %d of %d, %d corners followed, %d of %d fitting, a marker in %d\n",
+                       n_place / ((t1 - log_us) * 1e-6), ground_us * 1e-3 / n_place, read_us * 1e-3 / n_place, n_held, n_place,
+                       flight_.vio().followed(), flight_.vio().used(), flight_.vio().used() + flight_.vio().refused(), flight_.vio().marked());
             ground_us = 0;
-            n_ground = n_held = 0;
+            n_ground = n_held = n_place = 0;
             log_us = t1;
             work_us = read_us = 0;
             n_pairs = n_read = sum_used = 0;

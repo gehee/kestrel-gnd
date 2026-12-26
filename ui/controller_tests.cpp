@@ -322,6 +322,9 @@ int main() {
             check(!find(rows, "ar_area_delete"), "Delete Play Area only where there is one");
             m.menu.hud.ar_area = true;
             check(find(m.rows(monotonic_us()), "ar_area_delete"), "Delete Play Area with it");
+            check(find(rows, "ar_indoor") && !find(rows, "ar_room_m"), "Room Size only with Indoor Mode on");
+            m.menu.hud.ar_indoor = true;
+            check(find(m.rows(monotonic_us()), "ar_room_m"), "Room Size with it");
             check(!find(rows, "ar_ceiling_m"), "Ceiling Height only with the ceiling on");
             m.menu.hud.ar_ceiling = true;
             check(find(m.rows(monotonic_us()), "ar_ceiling_m"), "Ceiling Height with it");

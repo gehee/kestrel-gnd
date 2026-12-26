@@ -152,10 +152,12 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
             "Betaflight's USER1 drops a gate where you are, held 2 s it finishes the course."));
         rows.push_back(external("ar_popup", "Pop-up Gates",
             "No course: one gate at a time comes up ahead, for a few seconds. Gates in a row score more. "
-            "It cannot see trees, wires or people: look before you follow it.\nTurns the other AR games off."));
+            "It cannot see trees, wires or people: look before you follow it. Works without a GPS: then leave the quad "
+            "still for 2 s before you arm.\nTurns the other AR games off."));
         rows.push_back(external("ar_runner", "Sky Runner",
             "Rings without end along a gentle curve that stays near you. Three missed end the run. "
-            "It cannot see trees, wires or people: look before you follow it.\nTurns the other AR games off."));
+            "It cannot see trees, wires or people: look before you follow it. Works without a GPS: then leave the quad "
+            "still for 2 s before you arm.\nTurns the other AR games off."));
         rows.push_back(external("ar_coins", "Coin Run",
             "20 coins against the clock, in any order. In a Play Area they are spread over it; without one, fly round: "
             "they are left where you fly. Kept with your best time. Down starts again, twice sets new ones.\nTurns the other AR games off."));
@@ -171,6 +173,13 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
                 "The games then put things up round the take-off again, as they do without an area. While one is being "
                 "made: back to how it was before."));
         heading("AR: WITH ANY OF THEM");
+        rows.push_back(external("ar_indoor", "Indoor Mode",
+            "Pop-up Gates and Sky Runner for a whoop in a room, no GPS: gates 1 m wide, 3 to 5 m ahead. Leave the quad "
+            "still for 2 s before you arm. It cannot see walls or people: a gate can be in one."));
+        if (caps.ar_indoor)
+            rows.push_back(external("ar_room_m", "Room Size",
+                "The clear floor, a square: take off in the middle of one side, the nose to the other. Gates then stay "
+                "1 m inside it, as well as the goggles know where the quad is. NOT SET: ahead, walls or not."));
         rows.push_back(external("ar_ghost", "Ghost Quad",
             "Your best lap of the course, flown beside you as a small quad, with how far ahead or behind you are. "
             "It needs a lap flown since the goggles were turned on. Near you it fades."));

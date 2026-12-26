@@ -26,6 +26,8 @@ void OSD::ar_load() {
     ar_map_ = settings_.get(hud::setting::ar_map);
     ar_ceiling_ = settings_.get(hud::setting::ar_ceiling);
     ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
+    ar_indoor_ = settings_.get(hud::setting::ar_indoor);
+    ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
 }
 
 void OSD::ar_play(int which) {
@@ -62,6 +64,8 @@ void OSD::ar_controls(kestrel_ui::BackendState& b) {
     on_off("ar_gates", ar_gates_);
     static const char* const kIds[] = { "ar_popup", "ar_runner", "ar_coins", "ar_tower" };
     for (int i = 0; i < 4; i++) on_off(kIds[i], ar_game_ == i + 1);
+    on_off("ar_indoor", ar_indoor_);
+    setting("ar_room_m", ar_room_m_, {{0, "NOT SET"}, {4, "4 M"}, {5, "5 M"}, {6, "6 M"}, {8, "8 M"}, {10, "10 M"}, {15, "15 M"}, {20, "20 M"}, {30, "30 M"}});
     on_off("ar_signal", ar_signal_);
     on_off("ar_home", ar_home_);
     on_off("ar_ghost", ar_ghost_);
@@ -98,6 +102,8 @@ bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_runner") return game(2);
     if (id == "ar_coins") return game(3);
     if (id == "ar_tower") return game(4);
+    if (id == "ar_indoor") return flag(&ar_indoor_, hud::setting::ar_indoor);
+    if (id == "ar_room_m") { ar_room_m_ = value; settings_.set(hud::setting::ar_room_m, value); return true; }
     if (id == "ar_signal") return flag(&ar_signal_, hud::setting::ar_signal);
     if (id == "ar_home") return flag(&ar_home_, hud::setting::ar_home);
     if (id == "ar_ghost") return flag(&ar_ghost_, hud::setting::ar_ghost);

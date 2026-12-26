@@ -10,6 +10,9 @@
 //
 // With a play area (ar/area) all of it goes inside that, wherever in it there is room, and where
 // there is none for a game it says so and puts nothing up.
+//
+// Indoors (ar::Room) Pop-up Gates and Sky Runner have gates a whoop flies through, a few metres
+// ahead of where it looks, each put up when the one before it is done with: the place wanders.
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -77,6 +80,11 @@ protected:
     bool flying_ = false;       // since arming, it has been up
     double landed_t_ = -1e9;    // when it came down, if it flew
     double pass_t_ = -1e9;      // the last target reached
+    // Indoors: somewhere for a gate, near_m to far_m from a place, ahead or else to any side.
+    bool spot(const Field& f, const Vec3& from, double ahead, double near_m, double far_m, double spread, Vec3* at, double* facing);
+    double margin() const { return indoor_ ? Room::kMarginM : kMarginM; }
+    double thin() const { return indoor_ ? Room::kThin : 1; }
+    bool indoor_ = false;
     bool bounded_ = false;      // there is a play area,
     bool no_room_ = false;      // and nowhere in it for this: looked for again now and then
     double look_t_ = -1e9;
@@ -129,7 +137,7 @@ private:
 // the field. Three missed and the run is over.
 class SkyRunner : public Game {
 public:
-    static constexpr int kRings = 6, kMisses = 3;
+    static constexpr int kRings = 6, kMisses = 3, kIndoorRings = 2;
     static constexpr double kRadiusM = 3.0, kFirstM = 35.0;
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
@@ -162,6 +170,8 @@ private:
     bool lay_inside(const Step& s, const Field& f);   // in the play area
     bool grow(const Field& f);                    // one ring more; false: no room for one now
     bool grow_inside(const Field& f, double gap);
+    bool grow_indoors(const Field& f);
+    int rings() const { return indoor_ ? kIndoorRings : kRings; }
     void add_ring(const Field& f, double gap);
     void drop(int n, const Field& f);             // the first n are behind: as many more ahead
     bool missed(double t, int n);                 // true: the run is over

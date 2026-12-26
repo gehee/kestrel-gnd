@@ -93,6 +93,12 @@ struct ArState {
     // The ground is followed by an eye of its own: the direction of travel takes the other's
     // thread 70 to 100 ms at a time.
     ArVision ground_eye;
+    // That eye finds the place, without a GPS or with what one says besides (ar/vio).
+    bool together = true;            // ar_together
+    int no_gps = 1;                  // ar_no_gps
+    double place_t = -1e9;
+    int place_word = 0;              // ar::VioFlight::Word
+    std::vector<ArVision::Place> places;
     bool record_imu = false;
     std::vector<MspOsd::FcImuAnswer> fcq;
     std::vector<base::FcAnswer> seiq;
@@ -132,6 +138,8 @@ struct ArState {
 };
 
 namespace {
+
+constexpr double kPlaceS = 1.0 / 15;   // without a GPS: as often as a picture is looked at
 
 // A recording is a few MB a minute. One file stops here (most of an hour), and any before the
 // partition has less left than half of what the DVR keeps free for itself.
@@ -175,6 +183,8 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     ar->signal_dir = settings.get(hud::setting::ar_signal_dir);
     ar->coins_dir = settings.get(hud::setting::ar_coins_dir);
     ar->areas_dir = settings.get(hud::setting::ar_areas_dir);
+    ar->no_gps = settings.get(hud::setting::ar_no_gps);
+    ar->together = settings.get(hud::setting::ar_together) && ar->ground_period > 0;
     ar->area_m = settings.get(hud::setting::ar_area_m);
     ar::Library(c.library_dir).import(settings.get(hud::setting::ar_course), (int64_t)std::time(nullptr));
     // Recorded from the start, the course selected below included.
@@ -536,8 +546,9 @@ void OSD::draw_ar(Frame& f) {
             const bool whole = !pic->early && (!pic->slices || pic->slices->complete.load());
             if (t < a.vsent_t) a.vsent_t = -1e9;   // the air clock started over
             if (t < a.gsent_t) a.gsent_t = -1e9;
-            const bool travel = a.vision_on && t - a.vsent_t >= a.vision_period * 0.9;
-            bool ground = a.ground_period > 0 && t - a.gsent_t >= a.ground_period * 0.9 && a.ground_eye.idle() && !a.s.learning();
+            // (it is for north by the GPS alone, and for a lens not known yet)
+            const bool travel = a.vision_on && ((!a.s.by_picture() && !a.s.placed(t)) || a.s.learning()) && t - a.vsent_t >= a.vision_period * 0.9;
+            bool ground = a.ground_period > 0 && t - a.gsent_t >= a.ground_period * 0.9 && a.ground_eye.idle() && !a.s.learning() && !a.s.by_picture() && !a.s.together();
             if (ground) {
                 const ar::Pose p = a.s.filter_pose(t);
                 ground = p.pos && p.att && p.north;
@@ -596,6 +607,26 @@ void OSD::draw_ar(Frame& f) {
     // Armed or not, and a compass or not, before the height they change.
     if (m.have_arm) a.s.set_armed(t, m.armed);
     if (m.have_sensors) a.s.set_compass(t, m.compass);
+    // By the picture, with a GPS or without: with this picture's samples given above.
+    if ((a.s.by_picture() || a.s.together()) && air && !stale) {
+        a.ground_eye.drain(&a.places);
+        for (const ArVision::Place& p : a.places) {
+            a.place_word = p.at.word;
+            for (const ar::Sighting& s : p.seen) a.s.sighted(s);
+            a.s.vio(p.at.s, p.at.flight);
+        }
+        if (t < a.place_t) a.place_t = -1e9;
+        const bool whole = !pic->early && (!pic->slices || pic->slices->complete.load());
+        if (whole && !a.s.learning() && t - a.place_t >= (a.s.together() ? a.ground_period : kPlaceS) * 0.9 && a.ground_eye.idle()) {
+            ar::VioFeed feed;
+            a.ground.markers = a.s.markers();
+            a.ground.day_m = a.s.markers_day_m();
+            a.s.take_feed(t, &feed);
+            feed.lens_known = a.lens_set || a.lens_known > 0;
+            std::shared_ptr<void> held = pic->frame_ref ? pic->frame_ref : (pic->hold && pic->buf ? pic->hold(pic->buf) : nullptr);
+            if (a.ground_eye.submit(pic, std::move(held), t, a.s.hfov(), std::move(feed), a.s.together() ? &a.ground : nullptr)) a.place_t = t;
+        }
+    }
     if (came(MspTelem::G_ALT) && m.have_alt && !exact)
         a.s.height(at(us[bit(MspTelem::G_ALT)]), m.alt_m, m.vario_ms);
     if (a.rec && now - a.rec_flush_us > 1000000) {   // a second lost at most if the power goes
@@ -627,6 +658,18 @@ void OSD::draw_ar(Frame& f) {
         k.fix = m.fix != 0;
         k.sats = m.sats;
         if (a.s.quad().gps) k.gps_period_s = a.s.quad().gps_period_s;
+        // By the picture on a quad without a GPS, whatever is on: a game turned on later finds it going.
+        const bool can = ar::Session::plays_by_picture((ar::GameId)ar_game_) && ar_area_ != 2;
+        const bool by_picture = (a.no_gps == 2 || ar_indoor_) && can ? true : a.no_gps == 1 && (k.have_sensors ? ar::no_gps(k) : a.s.by_picture());
+        if (by_picture != a.s.by_picture()) {
+            a.s.set_by_picture(t, by_picture);
+            a.place_word = 0;
+            printf("ar: the place by %s\n", by_picture ? "the picture (no GPS)" : "GPS and barometer");
+        }
+        // (it goes by the flight controller's gyro: none coming, as before)
+        a.s.set_together(t, a.together && a.sei_imu_us && now - a.sei_imu_us < 3000000);
+        k.by_picture = by_picture && can;
+        k.word = a.place_word;
         a.s.set_need(t, ar::need_of(k), m.sats);
     }
 
@@ -642,6 +685,10 @@ void OSD::draw_ar(Frame& f) {
     a.extras.ceiling_on = ar_ceiling_;
     a.extras.map = ar_map_;
     a.extras.area_m = a.area_m;
+    if (a.extras.indoor != ar_indoor_ || a.extras.room_m != ar_room_m_)
+        printf("ar: indoor mode %s, room %d m\n", ar_indoor_ ? "on" : "off", ar_room_m_);
+    a.extras.indoor = ar_indoor_;
+    a.extras.room_m = ar_room_m_;
     a.extras.coin_files = a.extras.area_files = true;
     a.s.set_extras(a.extras);
     follow_area(a);
@@ -827,6 +874,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
         } else if (learning) {
             std::snprintf(lap, sizeof(lap), "LEARNING THIS QUAD  %d%%", r.learning);
             if (gates_on && ar_area_ != 2) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
+            else if (ar_indoor_ && a.s.by_picture()) std::snprintf(sub, sizeof(sub), "FLY AND LOOK LEFT AND RIGHT: %s STARTS BY ITSELF", name_on(false, false, ar_game_, ar_signal_, ar_home_));
             else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(ar_area_ == 2, false, ar_game_, ar_signal_, ar_home_));
         } else {
             if (r.in_lap) std::snprintf(lap, sizeof(lap), "LAP %d   %s", r.lap, ar::format_time(r.lap_s).c_str());

@@ -8,8 +8,9 @@ Need need_of(const Facts& f) {
     if (f.unit_known && !f.unit_takes_ar) return Need::kAirUnit;
     if (!f.fc_alive) return Need::kFc;
     if (f.variant[0] && std::strncmp(f.variant, "BTFL", 4) != 0) return Need::kBetaflight;
+    if (f.have_sensors && !(f.sensors & 1)) return Need::kAcc;
+    if (f.by_picture) return f.word == 1 ? Need::kStill : f.word == 2 ? Need::kLost : Need::kNone;
     if (f.have_sensors) {
-        if (!(f.sensors & 1)) return Need::kAcc;
         if (!(f.sensors & 8)) return Need::kGps;
         if (!(f.sensors & 2)) return Need::kBaro;
     }
@@ -29,6 +30,8 @@ std::string need_text(Need n, int sats) {
         case Need::kBaro: return "NO BAROMETER IN BETAFLIGHT";
         case Need::kGpsSlow: return "GPS TOO SLOW: SET IT TO 5 HZ OR MORE";
         case Need::kSats: return "WAITING FOR GPS: " + std::to_string(sats) + " SATELLITES";
+        case Need::kStill: return "LEAVE THE QUAD STILL FOR 2 SECONDS, THEN ARM";
+        case Need::kLost: return "LOST TRACK OF WHERE IT IS: LAND, THEN ARM AGAIN";
     }
     return "";
 }

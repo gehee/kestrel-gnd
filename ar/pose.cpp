@@ -676,6 +676,7 @@ void PoseFilter::fix(double t_rx, const Vec3& ne, double speed, double course_de
                  ? far_n_ + 1 : 0;
     const bool carried = far_n_ >= 5;
     if (repeat && !carried) return;   // (a repeat far away still counts towards carried)
+    if (keep_told_ && !repeat && told_.size() < 200) told_.push_back({ t, false, z, v, gps_noise_ });
     if (carried) {
         far_n_ = 0;
         still_ = false;
@@ -771,6 +772,7 @@ void PoseFilter::height(double t_rx, double alt_m, double vario) {
     if (!armed_ && still_) a = 0;
     if (armed_ && cfg_.baro_pitch_m_per_deg > 0)
         a -= cfg_.baro_pitch_m_per_deg * std::max(0.0, fc_nose_down_ - cfg_.baro_pitch_deg);
+    if (keep_told_ && told_.size() < 200) told_.push_back({ t, true, { 0, 0, -a }, {}, 1 });
     double h_alt = a, h_rate = vario;
     if (still_) {
         if (hold_ht0_ < 0) hold_ht0_ = t;

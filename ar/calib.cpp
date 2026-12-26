@@ -452,12 +452,13 @@ void Calibrator::fix(double t, const Vec3& ne, double speed, double course) {
     gaps_.clear();
 }
 
-int Calibrator::percent() const {
-    if (now_.ready()) return 100;
+int Calibrator::percent(bool by_picture) const {
+    if (by_picture ? now_.ready_by_picture() : now_.ready()) return 100;
     auto part = [](double x) { return std::min(1.0, std::max(0.0, x)); };
     const double acc = now_.acc_1g > 0 ? 1 : part(still_n_ / 25.0);
     const double mount = now_.mount ? 1 : 0.9 * std::min(part((double)pairs_.size() / kMinPairs), part((cam_live_ ? kMountSdDeg : kMountSeenSdDeg) / std::max(m_.sd_deg, 1e-6)));
     const double lens = now_.lens ? 1 : 0.9 * std::min(part((double)looks_.size() / kMinLooks), part(kLensSd / std::max(lens_sd_, 1e-6)));
+    if (by_picture) return std::min(99, (int)(100 * (0.2 * acc + 0.8 * lens)));
     const double gps = now_.gps ? 1 : 0.9 * part((double)gaps_.size() / kMinGaps);
     return std::min(99, (int)(100 * (0.1 * acc + 0.35 * mount + 0.4 * lens + 0.15 * gps)));
 }

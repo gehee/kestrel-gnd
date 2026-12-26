@@ -1283,7 +1283,13 @@ static void status() {
     CHECK(with([](Facts& x) { x.gps_period_s = 1.0; }) == Need::kGpsSlow);
     CHECK(with([](Facts& x) { x.gps_period_s = 0.2; }) == Need::kNone);
     CHECK(with([](Facts& x) { x.fix = false; }) == Need::kSats && with([](Facts& x) { x.sats = 5; }) == Need::kSats);
-    for (int n = 1; n <= (int)Need::kSats; n++) CHECK(!need_text((Need)n, 3).empty());
+    // By the picture (ar/vio): neither GPS nor barometer is asked for, the rest still is.
+    auto seen = [&](int word, auto change) { Facts x = k; x.by_picture = true; x.word = word; x.sensors &= ~(8u | 2u); x.fix = false; x.sats = 0; change(x); return need_of(x); };
+    CHECK(seen(0, [](Facts&) {}) == Need::kNone && seen(1, [](Facts&) {}) == Need::kStill && seen(2, [](Facts&) {}) == Need::kLost);
+    CHECK(seen(1, [](Facts& x) { x.sensors &= ~1u; }) == Need::kAcc && seen(1, [](Facts& x) { x.fc_alive = false; }) == Need::kFc);
+    CHECK(!no_gps(k));
+    for (unsigned bit : { 2u, 8u }) { Facts x = k; x.sensors &= ~bit; CHECK(no_gps(x)); x.have_sensors = false; CHECK(!no_gps(x)); }
+    for (int n = 1; n <= (int)Need::kLost; n++) CHECK(!need_text((Need)n, 3).empty());
     CHECK(need_text(Need::kSats, 3) == "WAITING FOR GPS: 3 SATELLITES");
 }
 

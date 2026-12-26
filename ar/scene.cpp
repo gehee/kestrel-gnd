@@ -61,7 +61,7 @@ std::string format_time(double s) {
 Hoop hoop_of(const GateNed& g) { return { g.c, g.right(), { 0, 0, -1 }, g.size / 2 }; }
 
 void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float pane_i, float flash, bool rim, double t,
-               const SceneState& st) {
+               const SceneState& st, double thin) {
     // the pane, its rings sliding inwards, a small ring at its centre (no posts: the
     // gates are where they are in the air, nothing holds them up)
     if (pane_i > 0) {
@@ -70,14 +70,14 @@ void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float p
             double ph = std::fmod(r / 3.0 - t * 0.25 * (1 + flash * 3), 1.0);
             if (ph < 0) ph += 1;
             if (ph < 0.12) continue;
-            pen.ring(g, ph * 0.95, 40, 0.05, 1.0f, 5, c, (float)(std::sin(ph * kPi) * 0.7) * pane_i * (1 + flash), Pen::kAdd);
+            pen.ring(g, ph * 0.95, 40, 0.05 * thin, 1.0f, 5, c, (float)(std::sin(ph * kPi) * 0.7) * pane_i * (1 + flash), Pen::kAdd);
         }
-        pen.ring(g, 0.12, 16, 0.04, 1.0f, 4, c, 0.9f * pane_i, Pen::kAdd);
+        pen.ring(g, 0.12, 16, 0.04 * thin, 1.0f, 4, c, 0.9f * pane_i, Pen::kAdd);
     }
     // the hoop of light: by day a dark rim under it, then the glow and the core
-    if (st.day) pen.ring(g, 1.0, kHoopSteps, 0.22, 3.0f, 22, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
-    pen.ring(g, 1.0, kHoopSteps, 0.38, 3.0f, 36, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
-    pen.ring(g, 1.0, kHoopSteps, 0.09, 1.2f, 8, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
+    if (st.day) pen.ring(g, 1.0, kHoopSteps, 0.22 * thin, 3.0f, 22, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
+    pen.ring(g, 1.0, kHoopSteps, 0.38 * thin, 3.0f, 36, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
+    pen.ring(g, 1.0, kHoopSteps, 0.09 * thin, 1.2f, 8, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
 }
 
 void draw_streaks(const Pen& pen, double since, const SceneState& st) {

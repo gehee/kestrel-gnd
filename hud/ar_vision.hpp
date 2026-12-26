@@ -5,8 +5,9 @@
 // shrinks the picture's luma, follows corners from the one before and fits the direction
 // of travel; the HUD collects the readings and gives them to the pose (PoseFilter::travel).
 // Another of them, given pictures more often, follows the ground (ar/ground) and reads
-// printed markers (ar/marker): how far off the pose of that picture was, given back to the
-// session (Session::correct).
+// printed markers (ar/marker), and finds the place itself, from the same pictures, the flight
+// controller's gyro and accelerometer, and the GPS and barometer if the quad has them (ar/vio;
+// Session::vio). (ar_together off: with those, only how far off their pose was; Session::correct.)
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -16,6 +17,7 @@
 
 #include "ar/flow.hpp"
 #include "ar/session.hpp"
+#include "ar/vio.hpp"
 
 struct DecodedUnit;
 
@@ -44,6 +46,9 @@ public:
     };
     bool submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, const ar::Quat& q,
                 double hfov_deg, const Ground* ground);
+    // Or the place itself (ar/vio). Given only when idle(): what it is fed is not given twice.
+    bool submit(const std::shared_ptr<DecodedUnit>& pic, std::shared_ptr<void> keep, double t, double hfov_deg, ar::VioFeed&& feed,
+                const Ground* markers = nullptr);   // with a GPS: the printed markers are read too
     bool idle() const;
     void drain(std::vector<Reading>* out);
     struct Found {
@@ -52,6 +57,8 @@ public:
         std::vector<ar::Sighting> seen;
     };
     void drain(std::vector<Found>* out);
+    struct Place { ar::VioFlight::Out at; std::vector<ar::Sighting> seen; };
+    void drain(std::vector<Place>* out);
     void stop();
 
 private:
@@ -61,9 +68,12 @@ private:
         double t = 0;
         ar::Quat q;
         double hfov = 134;
-        bool ground = false;
+        enum { kTravel, kGround, kPlace } what = kTravel;
         Ground g;
+        bool markers = false;        // to be looked for
+        ar::VioFeed feed;
     };
+    bool submit(Job&& j);
     void run();
     // full (or null): twice that size too.
     bool shrink(const Job& j, std::vector<uint8_t>* grey, int* w, int* h, std::vector<uint8_t>* full);
@@ -76,10 +86,12 @@ private:
     Job job_;
     std::vector<Reading> out_;
     std::vector<Found> found_;
+    std::vector<Place> places_;
     // the thread's own
     ar::FlowTracker tracker_;
     ar::GroundTracker ground_;
     ar::MarkerEye markers_;
+    ar::VioFlight flight_;
     ar::Session::Epoch epoch_;
     double look_t_ = -1e18, marker_t_ = -1e18;   // a picture last read whole for the markers, and one last seen
     bool have_prev_ = false;

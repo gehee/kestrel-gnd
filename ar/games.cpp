@@ -8,7 +8,7 @@
 namespace ar {
 
 namespace {
-constexpr double kMaxSpeed = 80.0, kSlackM = 2.0;   // as the race has it: farther than this is no path flown
+constexpr double kMaxSpeed = 80.0, kSlackM = 2.0, kRoomSlackM = 0.3;   // as the race has it: farther than this is no path flown
 
 Vec3 along(double heading) { return { std::cos(heading), std::sin(heading), 0 }; }
 
@@ -56,13 +56,14 @@ void Game::step(double t, const Pose& p, const Field& f) {
     s.height = -p.p.z;
     s.pose = p;
     bounded_ = f.bounded();
-    const bool joined = have_ && t - prev_t_ <= kGapS && norm(p.p - prev_) <= kMaxSpeed * (t - prev_t_) + kSlackM;
+    indoor_ = f.room.on;
+    const bool joined = have_ && t - prev_t_ <= kGapS && norm(p.p - prev_) <= kMaxSpeed * (t - prev_t_) + (indoor_ ? kRoomSlackM : kSlackM);
     s.a = joined ? prev_ : p.p;
     s.t0 = joined ? prev_t_ : t;
     have_ = true;
     prev_t_ = t;
     prev_ = p.p;
-    if (!flying_ && s.height > Field::kFlyingM) {
+    if (!flying_ && s.height > f.flying()) {
         flying_ = true;
         begin(t);
     }
@@ -83,9 +84,26 @@ void Game::again(double t) {
 
 void Game::moved(double t, const Field& f) {
     bounded_ = f.bounded();
+    indoor_ = f.room.on;
     no_room_ = false;
     look_t_ = -1e9;
     if (flying_) begin(t);
+}
+
+bool Game::spot(const Field& f, const Vec3& from, double ahead, double near_m, double far_m, double spread, Vec3* at, double* facing) {
+    const double wall = f.room.wall(), home = f.room.size > 0 ? 0 : Room::kHomeM;
+    // Ahead; nearer; and with no place there either, to any side.
+    for (int round = 0; round < 4; round++)
+        for (int i = 0; i < 40; i++) {
+            const double off = rng_.in(-1, 1) * (round < 2 ? spread : kPi), d = rng_.in(round % 2 ? Room::kLeastM : near_m, far_m);
+            Vec3 c = from + along(ahead + off) * d;
+            if (!f.inside(c, wall) || f.out(c) < home) continue;
+            c.z = -Room::height(rng_, -from.z);
+            *at = c;
+            *facing = ahead + off + rng_.in(-20, 20) * kDeg;
+            return true;
+        }
+    return false;
 }
 
 double Game::worth(const Step& s, const Field& f, const Vec3& c, double near_m, double far_m, const Vec3& last) {
@@ -177,15 +195,22 @@ void PopupGates::begin(double t) {
 void PopupGates::end(double) { up_ = false; }
 
 void PopupGates::raise(const Step& s, const Vec3& at, double facing) {
-    gate_ = standing(at, facing, kRadiusM);
+    gate_ = standing(at, facing, indoor_ ? Room::kRadiusM : kRadiusM);
     dist_ = norm(at - s.b);
     since_ = s.t;
-    // Time to turn and fly there at 7 m/s; shorter as the streak grows.
-    until_ = s.t + std::min(16.0, std::max(8.0, dist_ / 7 + 4)) * std::max(0.6, 1 - 0.04 * streak_);
+    // Time to turn and fly there at 7 m/s (1 in a room); shorter as the streak grows.
+    until_ = s.t + std::min(16.0, std::max(8.0, dist_ / (indoor_ ? 1 : 7) + 4)) * std::max(0.6, 1 - 0.04 * streak_);
     up_ = true;
 }
 
 bool PopupGates::put(const Step& s, const Field& f) {
+    if (indoor_) {
+        Vec3 c;
+        double to = 0;
+        if (!spot(f, s.b, way_of(s), Room::kNearM, Room::kFarM, 30 * kDeg, &c, &to)) return false;
+        raise(s, c, to);
+        return true;
+    }
     if (f.bounded()) {
         Vec3 spot[60], at;
         const int n = f.play.spots(rng_, kRadiusM + Area::kFenceM, f.home, kHomeM, spot, 60);
@@ -233,7 +258,7 @@ void PopupGates::fly(const Step& s, const Field& f) {
     if (up_) {
         double at = 0;
         dist_ = norm(gate_.c - s.b);
-        if (through(gate_.c, normal(gate_), kRadiusM + kMarginM, s.a, s.b, &at)) {
+        if (through(gate_.c, normal(gate_), gate_.r + margin(), s.a, s.b, &at)) {
             pass_t_ = s.t0 + (s.t - s.t0) * at;
             last_ = gate_;
             up_ = false;
@@ -258,12 +283,12 @@ void PopupGates::fly(const Step& s, const Field& f) {
 
 void PopupGates::draw(double t, const Pen& pen, const SceneState& st) const {
     const double since = t - pass_t_;
-    if (since >= 0 && since < 0.6) draw_hoop(pen, last_, st.pal.next, 1, 0.55f, (float)(1 - since / 0.6), true, t, st);
+    if (since >= 0 && since < 0.6) draw_hoop(pen, last_, st.pal.next, 1, 0.55f, (float)(1 - since / 0.6), true, t, st, thin());
     if (up_) {
         Hoop h = gate_;
         h.r *= std::min(1.0, std::max(0.05, (t - since_) / 0.25));   // popping up
         const Rgb c = left(t) < 3 ? kWarn : st.pal.next;
-        draw_hoop(pen, h, c, 1, 0.55f, 0, true, t, st);
+        draw_hoop(pen, h, c, 1, 0.55f, 0, true, t, st, thin());
         point_to(pen, gate_.c, c, st);
     }
     draw_streaks(pen, since, st);
@@ -352,6 +377,7 @@ bool SkyRunner::grow_inside(const Field& f, double gap) {
 }
 
 bool SkyRunner::grow(const Field& f) {
+    if (indoor_) return grow_indoors(f);
     const double gap = std::min(40.0, std::max(18.0, speed_ * 1.6)), r = turn_radius(f);
     if (f.bounded()) return grow_inside(f, gap);
     // The way on, of a few, that most leads where it has been flown.
@@ -365,6 +391,16 @@ bool SkyRunner::grow(const Field& f) {
     on(f, r, &end_, &bend_, gap);
     for (int i = 0; i < 40 && f.out(end_.p) < kHomeM; i++) on(f, r, &end_, &bend_, 1);   // not over the pilot
     add_ring(f, gap);
+    return true;
+}
+
+// In a room: from the last ring, the way it is flown through.
+bool SkyRunner::grow_indoors(const Field& f) {
+    Vec3 c;
+    double to = 0;
+    if (!spot(f, end_.p, end_.heading, Room::kOnM, Room::kOnFarM, 40 * kDeg, &c, &to)) return false;
+    end_ = { c, to };
+    ring_[n_++] = standing(c, to, Room::kRadiusM);
     return true;
 }
 
@@ -408,6 +444,18 @@ bool SkyRunner::lay_inside(const Step& s, const Field& f) {
 }
 
 bool SkyRunner::lay(const Step& s, const Field& f) {
+    if (indoor_) {
+        // (the first a little nearer than Pop-up Gates' may be: there is one behind it)
+        Vec3 c;
+        double to = 0;
+        n_ = 0;
+        due_ = s.t + 15;
+        if (!spot(f, s.b, way_of(s), Room::kNearM - 0.5, Room::kNearM, 30 * kDeg, &c, &to)) return false;
+        end_ = { c, to };
+        ring_[n_++] = standing(c, to, Room::kRadiusM);
+        grow(f);
+        return true;
+    }
     if (f.bounded()) return lay_inside(s, f);
     const double r = turn_radius(f.radius);
     end_ = { s.b, way_of(s) };
@@ -425,7 +473,7 @@ bool SkyRunner::lay(const Step& s, const Field& f) {
 void SkyRunner::drop(int n, const Field& f) {
     for (int i = n; i < n_; i++) ring_[i - n] = ring_[i];
     n_ -= n;
-    while (n_ < kRings && grow(f)) {}
+    while (n_ < rings() && grow(f)) {}
 }
 
 bool SkyRunner::missed(double t, int n) {
@@ -467,12 +515,12 @@ void SkyRunner::fly(const Step& s, const Field& f) {
     for (int i = 0; i < std::min(2, n_); i++) {
         const Vec3 n = normal(ring_[i]);
         double at = 0;
-        if (dot(s.b - s.a, n) <= 0 || !through(ring_[i].c, n, kRadiusM + kMarginM, s.a, s.b, &at)) continue;
+        if (dot(s.b - s.a, n) <= 0 || !through(ring_[i].c, n, ring_[i].r + margin(), s.a, s.b, &at)) continue;
         pass_t_ = s.t0 + (s.t - s.t0) * at;
         passed_++;
         best_ = std::max(best_, passed_);
         if (i && missed(s.t, i)) return;
-        due_ = s.t + (i + 1 < n_ ? std::min(15.0, std::max(8.0, norm(ring_[i + 1].c - s.b) / 4)) : 12);
+        due_ = s.t + (i + 1 < n_ ? std::min(15.0, std::max(indoor_ ? 12.0 : 8.0, norm(ring_[i + 1].c - s.b) / 4)) : 12);
         drop(i + 1, f);
         if (!n_) state_ = kReady;   // (no room for another from here: the string anew)
         return;
@@ -480,7 +528,7 @@ void SkyRunner::fly(const Step& s, const Field& f) {
     // Past it, by its side; or it was not flown to at all, and then the string starts anew.
     const Vec3 d = s.b - ring_[0].c;
     const double past = dot(d, normal(ring_[0]));
-    if (past > 2 && past < 15 && norm(d) < 30) {
+    if (indoor_ ? past > 0.7 && norm(d) < 2.5 : past > 2 && past < 15 && norm(d) < 30) {
         if (missed(s.t, 1)) return;
         due_ = s.t + 12;
         drop(1, f);
@@ -496,10 +544,10 @@ void SkyRunner::draw(double t, const Pen& pen, const SceneState& st) const {
         Vec3 c[kRings];
         float k[kRings];
         for (int i = 0; i < n_; i++) { c[i] = ring_[i].c; k[i] = 1.0f - 0.9f * i / kRings; }
-        pen.line(c, n_, false, 0.2, 1.2f, 10, st.pal.after, 0.4f, Pen::kAdd, k);
+        pen.line(c, n_, false, 0.2 * thin(), 1.2f, 10, st.pal.after, 0.4f, Pen::kAdd, k);
         for (int i = n_ - 1; i >= 0; i--) {
             const Rgb col = i == 0 ? st.pal.next : i == 1 ? st.pal.after : mix(st.pal.after, st.pal.other, 0.25f * i);
-            draw_hoop(pen, ring_[i], col, i == 0 ? 1.0f : 0.9f - 0.08f * i, i == 0 ? 0.45f : 0, 0, i < 2, t, st);
+            draw_hoop(pen, ring_[i], col, i == 0 ? 1.0f : 0.9f - 0.08f * i, i == 0 ? 0.45f : 0, 0, i < 2, t, st, thin());
         }
         point_to(pen, ring_[0].c, st.pal.next, st);
     }

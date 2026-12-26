@@ -26,6 +26,7 @@
 
 #include "ar/geom.hpp"
 #include "ar/lens.hpp"
+#include "ar/patch.hpp"
 
 namespace ar {
 
@@ -140,11 +141,7 @@ private:
         double c[6] = {};         // the correction: place, turn
         double turned[3] = {};    // how far the filter had turned the gyro's world since the start
     };
-    struct Img { int w = 0, h = 0; std::vector<uint8_t> px; };
-    using Pyr = Img[3];
 
-    void build(const uint8_t* grey, int w, int h, Pyr& out);
-    bool follow(const Pyr& a, const Pyr& b, int top, float u, float v, float* gu, float* gv) const;
     void corners(const uint8_t* mask);
     double walk(int i) const;     // of the correction's i-th number, per root second
     double keep(int i, double dt) const;   // what is left of it after dt
