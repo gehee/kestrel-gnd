@@ -1,5 +1,8 @@
 #include "ui/sim_scenes.hpp"
 
+#include <cstring>
+#include <cstdlib>
+#include <algorithm>
 #include <cstdio>
 #include <deque>
 #include <string>
@@ -413,6 +416,78 @@ std::vector<Scene> make() {
         s.shots_ms = {600, 1500, 3000};
         v.push_back(s);
     }
+#ifdef KESTREL_AR
+    // AR's strip and panel, the VRX Pro's.
+    {
+        auto pills = [](ArLauncher& a, const char* text, ArLauncher::State st) {
+            for (int i = 0; i < ArLauncher::kNone; i++) { a.cards[size_t(i)].pill = text; a.cards[size_t(i)].state = st; }
+        };
+        auto tile = [](ArLauncher& a, const char* id, const char* value, bool on, const char* note = "", bool off = false) {
+            for (auto& t : a.tiles) if (t.id == id) { t.value = value; t.on = on; t.note = note; t.off = off; }
+        };
+        auto rest = [tile](ArLauncher& a) {
+            tile(a, "ar_indoor", "OFF", false); tile(a, "ar_room_m", "NOT SET", false, "", true);
+            tile(a, "ar_courses", "NONE CHOSEN", false); tile(a, "ar_area", "NONE HERE", false);
+            tile(a, "ar_area_delete", "NONE HERE", false, "", true); tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false, "", true);
+            tile(a, "ar_ghost", "OFF", false, "NEEDS A COURSE"); tile(a, "ar_rabbit", "OFF", false, "NEEDS A COURSE");
+            for (const char* id : {"ar_signal", "ar_home", "ar_map", "ar_ceiling"}) tile(a, id, "OFF", false);
+        };
+        auto page = [&](const char* name, const char* title, int focus, std::function<void(ArLauncher&)> fill) {
+            Scene s = linked(name, title);
+            s.arm = 0;
+            s.launcher = [fill = std::move(fill)](ArLauncher& a) {
+                a.on = a.strip = true;
+                fill(a);
+                if (a.chosen == ArLauncher::kNone || !a.need.empty()) return;
+                a.need = a.cards[size_t(a.chosen)].pill;
+                a.need_state = a.cards[size_t(a.chosen)].state;
+            };
+            s.launcher_focus = focus;
+            v.push_back(s);
+        };
+        page("ar_panel", "AR panel: Sky Runner on, a quad with a GPS", 2, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 1; a.cards[1].best = "14 RINGS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   14 SATELLITES"; a.place = "GPS 14 SATS";
+            a.cards[0].pill = "NEEDS A COURSE"; a.cards[0].state = ArLauncher::State::Missing;
+            tile(a, "ar_home", "ON", true); tile(a, "ar_map", "ON", true); tile(a, "ar_ceiling", "ON", true);
+            tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false);
+        });
+        page("ar_panel_indoor", "AR panel: a whoop with no GPS, Indoor Mode on", 7, [=](ArLauncher& a) {
+            rest(a); pills(a, "NEEDS GPS", ArLauncher::State::Missing);
+            a.chosen = 2; a.quad = "P1 AIR   \xE2\x80\xA2   NO GPS"; a.place = "INDOOR";
+            for (int i : {1, 2}) { a.cards[size_t(i)].pill = "READY"; a.cards[size_t(i)].state = ArLauncher::State::Ready; }
+            tile(a, "ar_indoor", "ON", true); tile(a, "ar_room_m", "6 M", true);
+            tile(a, "ar_signal", "OFF", false, "NEEDS GPS"); tile(a, "ar_home", "OFF", false, "NEEDS GPS");
+        });
+        page("ar_panel_no_data", "AR panel: linked, nothing from the flight controller", 5, [=](ArLauncher& a) {
+            rest(a); pills(a, "NO FLIGHT CONTROLLER DATA", ArLauncher::State::Missing); a.quad = "P1 AIR";
+        });
+        page("ar_panel_gates", "AR panel: AR Gates on, still waiting for the GPS", 12, [=](ArLauncher& a) {
+            rest(a); pills(a, "WAITING FOR GPS: 4", ArLauncher::State::Soon);
+            a.chosen = 0; a.cards[0].best = "0:42.18"; a.quad = "ASCENT LITE   \xE2\x80\xA2   4 SATELLITES"; a.place = "GPS 4 SATS";
+            tile(a, "ar_courses", "THE BIG OAK", true); tile(a, "ar_area", "MADE HERE", true); tile(a, "ar_area_delete", "OK TWICE", false);
+            tile(a, "ar_ghost", "ON", true, "FLY ONE LAP FIRST"); tile(a, "ar_rabbit", "5 %", true, "FLY ONE LAP FIRST");
+        });
+        v.back().theme = 3;
+        page("ar_panel_playground", "AR panel: Freestyle Playground on, with a best", 4, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 4; a.cards[4].best = "310 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+        });
+        page("ar_strip", "AR's strip: Sky Runner and two extras, ready", -1, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready); a.chosen = 1; a.place = "GPS 17 SATS"; a.hints = true;
+            tile(a, "ar_ghost", "ON", true); tile(a, "ar_home", "ON", true);
+        });
+        page("ar_strip_vision", "AR's strip: by the picture alone, not stood still yet", -1, [=](ArLauncher& a) {
+            rest(a); a.chosen = 2; a.place = "VISION ONLY"; a.need = "LEAVE STILL 2 S, THEN ARM"; a.need_state = ArLauncher::State::Soon;
+            tile(a, "ar_map", "ON", true);
+        });
+        page("ar_strip_no_data", "AR's strip: everything on, nothing from the flight controller", -1, [=](ArLauncher& a) {
+            rest(a); pills(a, "NO FLIGHT CONTROLLER DATA", ArLauncher::State::Missing); a.chosen = 4;
+            for (auto& t : a.tiles) t.on = t.extra;
+        });
+        page("ar_strip_none", "AR's strip: on, nothing chosen yet", -1, [=](ArLauncher& a) { rest(a); a.place = "GPS 12 SATS"; });
+    }
+#endif
     // Each tab's rows, the cursor walked down them (the help text follows it).
     static const struct { int tab; const char* tname; int rows; } walk[] = {
         {0, "video", 12}, {1, "radio", 8}, {7, "serial", 6}, {6, "info", 6},
@@ -435,7 +510,13 @@ std::vector<Scene> make() {
 }  // namespace
 
 const std::vector<Scene>& scenes() {
-    static const std::vector<Scene> v = make();
+    // UI_SIM_ONLY: the scenes whose names start with it, for a quick look at one page.
+    static const std::vector<Scene> v = [] {
+        std::vector<Scene> all = make();
+        if (const char* only = std::getenv("UI_SIM_ONLY"))
+            all.erase(std::remove_if(all.begin(), all.end(), [&](const Scene& s) { return std::strncmp(s.name, only, std::strlen(only)) != 0; }), all.end());
+        return all;
+    }();
     return v;
 }
 

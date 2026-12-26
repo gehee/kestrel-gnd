@@ -90,7 +90,7 @@ enum CamField { CAM_EV = 1, CAM_SAT, CAM_CONTRAST, CAM_SHARPNESS,
                 // camlock=F. The value is not the payload: that is
                 // g_camera_lead (base/camera_lead.hpp) as it is when sent.
                 CAM_CAM_LOCK,
-                // Ours: the AR gates raced (HUD > AR Gates), sky cmd 0x47 - a
+                // Ours: the AR gates raced (AR panel > AR Gates), sky cmd 0x47 - a
                 // kestrel-air that says ar=1. The value is not the payload: that
                 // is g_ar_gates (base/ar_request.hpp) as it is when sent.
                 CAM_AR };

@@ -1,6 +1,6 @@
 #pragma once
-// The games flown over the picture without a recorded course (HUD > Pop-up Gates, Sky Runner,
-// Coin Run, Dive Tower): their rules, and what each puts in the scene. One is out at a time,
+// The games flown over the picture without a recorded course (AR panel > Pop-up Gates, Sky Runner,
+// Coin Run, Freestyle Playground): their rules, and what each puts in the scene. One is out at a time,
 // and it is all there is in memory of them. Nothing here has a clock, a file or a screen:
 // ar::Session steps the game with each picture's pose, and draws it.
 //
@@ -57,6 +57,8 @@ public:
     void text(double t, bool field, GameText* out) const;
     // Where its targets are, the one to fly to first (the mini-map's).
     virtual int targets(Vec3* out, int max) const = 0;
+    // The best so far, as it is read ("14 RINGS"); empty: none yet.
+    virtual std::string best_text() const = 0;
 
 protected:
     // One stretch of the way flown, from a to b, up to t.
@@ -109,6 +111,7 @@ public:
     static constexpr double kLeastM = 15.0;      // in a play area, from the quad: it may be a small one
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
+    std::string best_text() const override;
 
     bool up() const { return up_; }
     const Hoop& gate() const { return gate_; }
@@ -141,6 +144,7 @@ public:
     static constexpr double kRadiusM = 3.0, kFirstM = 35.0;
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
+    std::string best_text() const override;
 
     enum State { kReady, kRun, kOver };
     State state() const { return state_; }
@@ -206,6 +210,7 @@ public:
     };
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
+    std::string best_text() const override;
     // The run from the start; again soon after, the coins set anew.
     void restart(double t) override;
     void again(double t) override;
@@ -251,6 +256,7 @@ public:
     static constexpr double kFootM = 6;          // the floor's ring: the widest of it
     void draw(double t, const Pen& pen, const SceneState& st) const override;
     int targets(Vec3* out, int max) const override;
+    std::string best_text() const override;
 
     bool up() const { return up_; }
     const Hoop& ring(int i) const { return ring_[i]; }

@@ -1,4 +1,4 @@
-// How high a small drone may be flown for fun in each country, for HUD > Ceiling
+// How high a small drone may be flown for fun in each country, for AR panel > Ceiling
 // (zones.hpp). Kept by hand.
 //
 // One line per country, under its ISO 3166 code (as zones_data.cpp has it), each citing the

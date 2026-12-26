@@ -150,7 +150,7 @@ void* vrx_button_thread_func(void* arg) {
 		kestrel_ui::Key key;
 		if (!kestrel_ui::parse_key(bsp::ascent_panel::name(e.key), key)) return;
 		if (!e.repeat) beep(*panel, osd, kestrel_ui::kBeepKeys);
-		if (osd) osd->handle_key(key);   // no OSD (--no-osd): only REC and BIND
+		if (osd) osd->handle_key(key, e.repeat);   // no OSD (--no-osd): only REC and BIND
 	};
 	int bind_heard = -1;   // the bind state the beeper last followed
 	uint32_t radio_version = 0;
@@ -228,7 +228,7 @@ void* kb_thread_func(void* arg) {
     // The terminal's keys and the input devices', as every receiver reads
     // them (ui/keys.hpp).
     kestrel_ui::TerminalDecoder terminal;
-    const kestrel_ui::KeySink to_osd = [osd](kestrel_ui::Key k, bool) { osd->handle_key(k); };
+    const kestrel_ui::KeySink to_osd = [osd](kestrel_ui::Key k, bool repeat) { osd->handle_key(k, repeat); };
     int rescan_tick = 0;
 
     while (!signal_stop) {

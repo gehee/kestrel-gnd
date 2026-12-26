@@ -22,6 +22,9 @@
 #include <functional>
 #include "system/air/power.hpp"
 #include "utils/math_utils.hpp"
+#include "ui/ar_launcher.hpp"
+#include "ar/calib.hpp"
+#include "ar/status.hpp"
 #include "ui/idle_screen.hpp"
 #include "ui/prompt.hpp"
 #include "screen/refresh_sync_menu.hpp"
@@ -687,25 +690,27 @@ class OSD : public display::VideoListener {
 
         bool show_all_adapters = false; // Default OFF
         bool bg_video_enabled = true;   // Default ON — use background.mp4
-        // HUD > AR Gates (osd_ar.cpp). ar_mu_ guards the session: the keys' thread
+        // AR panel > AR Gates (osd_ar.cpp). ar_mu_ guards the session: the keys' thread
         // commands it, the HUD's draws it.
         bool ar_gates_ = false;
-        bool ar_signal_ = false;        // HUD > Signal Map, drawn with or without the gates
-        bool ar_home_ = false;          // HUD > Home Point, likewise
+        bool ar_signal_ = false;        // AR panel > Signal Map, drawn with or without the gates
+        bool ar_home_ = false;          // AR panel > Home Point, likewise
         int  ar_game_ = 0;              // the game out (ar::GameId): with none of the others, nor the gates
-        bool ar_ghost_ = false;         // HUD > Ghost Quad, Pace Rabbit (percent), Ceiling and its
+        bool ar_ghost_ = false;         // AR panel > Ghost Quad, Pace Rabbit (percent), Ceiling and its
         int  ar_rabbit_ = 0;            // height (0: the country's), Mini-map: with any of them
         bool ar_ceiling_ = false, ar_map_ = false;
         int  ar_ceiling_m_ = 0;
-        bool ar_indoor_ = false;        // HUD > Indoor Mode, and the room's side (0: not known)
+        bool ar_indoor_ = false;        // AR panel > Indoor Mode, and the room's side (0: not known)
         int  ar_room_m_ = 0;
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
         uint64_t ar_area_ask_us_ = 0;   // its deletion was asked for: once more does it
         bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu
-        bool ar_on() const { return ar_gates_ || ar_area_ >= 2 || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_ceiling_ || ar_map_; }
-        void ar_load();                 // from the settings, at start
-        void ar_controls(kestrel_ui::BackendState& b); // the AR rows' values
+        bool ar_power_ = false;         // AR as a whole (Up, Down): off, the rest of these are off, their settings kept
+        bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_ceiling_ || ar_map_; }
+        void ar_load();                 // from the settings: at start, and as AR goes on or off
+        void ar_controls(kestrel_ui::BackendState& b); // what the strip and the panel show
         bool ar_apply(const std::string& id, int value);   // one set in the menu; false: not one of them
+        void ar_switch(bool on);
         void ar_play(int which);        // the gates (0) or a game (1..4) on, and the others off
         void ar_stop(int which);
         std::mutex ar_mu_;
@@ -794,7 +799,7 @@ class OSD : public display::VideoListener {
         // take its CanopyIn for the panel matrices.)
         void draw_side_panel(int side, float x, float y, float w, float h, float u, const kestrel_ui::MenuView& v);
 
-        // ---- the AR courses (osd_ar.cpp): HUD > AR Courses, a page over the picture - the
+        // ---- the AR courses (osd_ar.cpp): AR panel > AR Courses, a page over the picture - the
         // courses near you to race, recording a new one, putting one away. Under osd_mutex. ----
         struct ArRow {
             enum Kind { kRecord, kFinish, kCancel, kNone, kCourse, kNote } kind = kNote;
@@ -811,6 +816,33 @@ class OSD : public display::VideoListener {
         void arp_refresh();                      // the rows again, from the library and the GPS
         void arp_key(int key);
         void draw_ar_page(int W, int H, float x, float y, float w, float h, float t);
+        // ---- AR's strip and panel (osd_ar_launcher.cpp), from the bottom edge of the picture. Their
+        // keys are the model's (Controller::key, launcher_*): these follow it (ui_to_osd).
+        std::atomic<bool> arl_open_{false};
+        float    ui_arl_ = 0.0f, ui_strip_ = 0.0f, ui_hints_ = 0.0f; // the panel, the strip and its second line, eased up and down
+        int      arl_arm_ = -2;                  // the strip's outline: the arm state it is in, and since when
+        uint64_t arl_arm_us_ = 0;
+        kestrel_ui::ArStrip ar_strip_;
+        uint64_t ar_strip_us_ = 0;               // what they show was last looked at
+        std::atomic<int> ar_word_{0};            // going by the picture: ar::VioFlight::Word
+        uint64_t arl_open_us_ = 0, arl_link_us_ = 0;
+        uint64_t arl_said_us_ = 0;
+        std::string arl_said_;                   // the last thing asked for there and not done: why
+        std::string arl_course_id_, arl_course_; // the course kept, while no session has it
+        std::atomic<uint64_t> ar_sei_us_{0};     // the flight controller's last answer in the video
+        struct ArNow {                           // the session, as the launcher tells of it
+            bool recording = false, lap = false;
+            std::string course, best;
+            ar::Learned quad;
+        };
+        ArNow ar_now(const char* mac);
+        std::string arl_quad_id_;                // whose file arl_quad_ was read from
+        ar::Learned arl_quad_;
+        void ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, ar::Facts* k) const;
+        void ar_launcher_fill(kestrel_ui::ArLauncher* out);
+        void ar_strip_tick(uint64_t now);
+        bool ar_strip_up() const { return ui_.backend.ar.on && ui_.backend.ar.strip; }
+        std::optional<kestrel_ui::ArLauncher> test_launcher_;
         // ---- the trick library (hud_trick_library.cpp): HUD > Trick Library, a page over the
         // picture - each trick, a quad flying it, how it is flown, how often it has landed.
         // Its keys are the model's (Controller::key, library_*): these follow it (ui_to_osd).
@@ -1088,6 +1120,7 @@ class OSD : public display::VideoListener {
         void draw_betaflight(Frame& f);          // hud_betaflight.cpp
         void draw_tricks(Frame& f);              // hud_tricks.cpp: the freestyle tricks' score
         void draw_ar(Frame& f);                  // osd_ar.cpp: the AR gates, under the panels
+        void draw_ar_panel(Frame& f);            // osd_ar_launcher.cpp: AR's strip and panel, over them
         void place_ar_map(Frame& f, ArState& a);
         void draw_ar_lost(Frame& f);             // the video gone: the mini-map alone
         void draw_ar_scene(Frame& f, ArState& a, bool armed);   // what the session gave, on the screen
@@ -1154,7 +1187,7 @@ class OSD : public display::VideoListener {
         void handle_key(int key);
         // A key as every receiver's UI takes it (the front panel's, via
         // platform::NativePanel).
-        void handle_key(kestrel_ui::Key k);
+        void handle_key(kestrel_ui::Key k, bool repeat = false);
         // The low-battery alarm, as every receiver sounds it
         // (ui/battery_alarm.hpp): this box's supply, calibrated and judged by
         // HUD > Battery Type and Cells, and the quad's (its FC's batt_alert).
@@ -1230,7 +1263,7 @@ class OSD : public display::VideoListener {
         std::string ui_selected_id();
         bool ui_player_start_ = false, ui_player_stop_ = false;
         // A key into the model (and the menu: lines the bench's menu walker reads).
-        void ui_key(kestrel_ui::Key k);
+        void ui_key(kestrel_ui::Key k, bool repeat = false);
         // The model's menu into the fields the canopy's motion and the rest of
         // the OSD read (menu_open, ui_stage_, ui_side_, menu_tab, menu_index,
         // menu_focus), and what the OSD changed itself back into the model
@@ -1341,6 +1374,14 @@ class OSD : public display::VideoListener {
         // The AR as a scene of a 1920x1080 picture made elsewhere (tools/test/hud_shot.cpp).
         void test_ar(std::function<void(ar::Scene*)> fn) { test_ar_ = std::move(fn); }
         std::function<void(ar::Scene*)> test_ar_;
+        // The AR launcher as given (nullptr: its own again).
+        void test_launcher(const kestrel_ui::ArLauncher* a, int focus = 0) {
+            pthread_mutex_lock(&osd_mutex);
+            if (a) test_launcher_ = *a; else test_launcher_.reset();
+            if (a) ui_.backend.ar = *a;
+            ui_.launcher_focus = focus;
+            pthread_mutex_unlock(&osd_mutex);
+        }
         // This box's own temperature and supply, in place of its readers'.
         void test_set_local(float temp_c, float volts) {
             test_local_ = true;

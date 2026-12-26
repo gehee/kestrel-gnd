@@ -10,6 +10,8 @@
 #   tools/ui_sim.sh --check    the test: not opened, exit 1 on any difference
 #                              tools/ui_sim_exceptions.txt does not excuse
 #
+# UI_SIM_ONLY=link_ tools/ui_sim.sh ...   only the scenes whose names start so
+#
 # Writes .local/ui-sim/<time>/index.html (.local/ui-sim/latest points at the
 # newest), keeping the last UI_SIM_KEEP runs (3); builds in .local/ui-sim/b-pc
 # and b-lv, kept between runs.
@@ -90,7 +92,7 @@ done
 STAMP=$(date +%Y%m%d-%H%M%S)
 REL=.local/ui-sim/$STAMP
 mkdir -p "$ROOT/$REL"
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp ${UI_SIM_ONLY:+-e "UI_SIM_ONLY=$UI_SIM_ONLY"} \
     -v "$ROOT:/src" -v "$ARLIBRE:/arlibre:ro" -v "$LVGL:/lvgl:ro" \
     -v "$UISRC/ChakraPetch-SemiBold.ttf:/ui-src/ChakraPetch-SemiBold.ttf:ro" \
     -v "$UISRC/OFL.txt:/ui-src/OFL.txt:ro" -v "$UISRC/background.png:/ui-src/background.png:ro" \

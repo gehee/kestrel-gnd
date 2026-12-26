@@ -15,6 +15,10 @@ public:
     void key(Key key, bool repeat = false);
     void open_menu();
     void set_scene(SceneMode scene);
+    // AR's panel, its cursor on the game that is on - or on the play area being made.
+#ifdef KESTREL_AR
+    void open_launcher();
+#endif
     // The gallery (ui/gallery_strip): the card listed again (backend.recordings
     // changed) - the selection stays on what it was on; Back - the live picture.
     void gallery_listed();
@@ -44,6 +48,9 @@ private:
     // A key's time: the last tick's, so the rows a key moves through are the
     // ones last drawn, on the clock the receiver ticks with (a sim's own too).
     uint64_t ticked_us_ = 0;
+#ifdef KESTREL_AR
+    void ar_set(const std::string& id, int value);
+#endif
     uint64_t key_now() const { return ticked_us_ ? ticked_us_ : monotonic_us(); }
     Model& model_;
     bool previous_ = false;

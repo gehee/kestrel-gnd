@@ -81,6 +81,11 @@ struct Scene {
     // The picker alone (menu_tab -1): the menu opened, this side picked
     // (0 GROUND UNIT, 1 AIR UNIT), no tab opened.
     int menu_pick = -1;    // a step setting it back to -1: BACK, the picker closed
+#ifdef KESTREL_AR
+    // AR on, as this fills it (ui/ar_launcher.hpp): the panel up, its cursor there; -1, the strip alone.
+    std::function<void(ArLauncher&)> launcher;
+    int launcher_focus = 0;
+#endif
     bool standby = false;  // the air unit radiating at standby power (STANDBY on the right blade)
     float vtx_c = 55.0f;   // the air unit's SoC (cmd 0x05 byte 1)
     bool camera_hot = false;   // its camera off for heat (cmd 0x05 byte 29 bit 3): no picture

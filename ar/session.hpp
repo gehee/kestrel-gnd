@@ -373,6 +373,7 @@ public:
     static constexpr double kSummaryS = 15.0;   // the race's summary, after landing
     const std::string& course_id() const { return course_id_; }      // "": none
     const std::string& course_name() const { return course_name_; }
+    double course_best() const { return course_best_ > 0 ? course_best_ : race_.has_best() ? race_.best() : 0; }   // 0: no lap yet
     const Library& library() const { return library_; }
 
 private:

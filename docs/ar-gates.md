@@ -1,16 +1,48 @@
 # AR race gates (prototype)
 
-HUD > AR Gates draws race gates into the picture, anchored to the world by the
+AR Gates (Up on the live picture) draws race gates into the picture, anchored to the world by the
 flight controller's GPS, and times laps through them. It is a prototype and OFF
 by default. The core is `ar/` (no HUD in it); the VRX Pro draws it in its OpenGL
 HUD (`hud/osd_ar.cpp`, `hud/ar_vision.cpp`).
+
+## Turning it on: Up, and Up again
+
+On the live picture, the menu closed and the quad disarmed, by the goggles' buttons or the radio's keys:
+
+1. **Up** turns AR on, with the game and extras that were last chosen, and a **strip** comes up at
+   the bottom, between the canopy's two blades and cut along their slant: what is on; how the quad knows where it is (GPS and its satellites, VISION ONLY,
+   INDOOR); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
+   What the buttons do is on a second line for its first 8 s. Its outline is the colour of the blades'
+   rails: slate disarmed, and arming draws the accent in from its ends as it does along them.
+2. **Up again** raises the **panel**: six cards - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
+   Freestyle Playground, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
+   last one off), or steps a setting to its next value. Greyed: no use as things are.
+3. **Down** past the last row, **Back**, or OK on the game that is on: back to the strip. **Down or
+   Back** on the strip: AR off, all of it. What was chosen is kept for the next Up, and over a restart
+   (`ar_on`). Each step takes a press of its own; a held button goes no further.
+
+- **On every card, what the quad still lacks for it,** before you choose: READY; amber for what
+  comes by itself (CHECKING, WAITING FOR GPS and the satellites so far, LEARNS THE QUAD FIRST: it is
+  learned in the first minutes of flight); an outline for what is to be put right (NEEDS GPS, NEEDS A
+  COURSE, NO FLIGHT CONTROLLER DATA, UPDATE THE AIR UNIT). READY says nothing of where you fly.
+- **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
+  place's; the others last until the game or the goggles are turned off.
+- **Where you fly:** Indoor Mode, Room Size, AR Courses, Play Area, Delete Area, Ceiling Height. **Extras,
+  with any game or none:** Ghost Quad, Pace Rabbit, Signal Map, Home Point, Mini-map, Ceiling.
+- **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
+  (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
+- **Armed, the arrows are the game's:** Down restarts the race or the game, Up drops a gate while a
+  course is recorded. **While a play area is made** Up and Down are its corners', armed or not, so
+  **OK** raises the panel instead, on Play Area, to finish or cancel it.
+- Up and Down do nothing of this in ANALOG, and nothing at all on receivers without AR.
+- While it is on and the quad disarmed, the air unit asks the flight controller as often as for a game, to know all this.
 
 ## What it needs
 
 ### Goggles
 
-- **A VRX Pro.** AR Gates and AR Courses are in the HUD tab only where the
-  receiver offers them (`HudCaps::ar_gates`); the AR9311 receivers do not.
+- **A VRX Pro.** Up brings AR on only where the receiver offers it
+  (`HudCaps::ar_gates`); the AR9311 receivers' build has none of it (`KESTREL_AR`).
 - Nothing to set: the quad's own values are learned as it flies, see "Learning a
   quad" below. `ar_fov_deg` gives the lens's horizontal field of view (the whole
   sensor's width) instead of having it learned; 0, the default, learns it.
@@ -115,14 +147,14 @@ Hold each press a moment (about 0.2 s) so it is not missed.
 
 ## Racing
 
-- **A course:** AR Courses > RECORD NEW COURSE, then fly it. Each USER1 press drops
+- **A course:** AR panel > AR Courses > RECORD NEW COURSE, then fly it. Each USER1 press drops
   a gate where the aircraft is; held 2 s, the course is finished, its gates turned
   to face along it. While a course is being raced a press does nothing. Courses are kept by place (`ar_courses_dir`), each with its
   best lap; the page lists the courses near you.
 - **The race:** a pass is the gate's plane crossed within a margin, with streaks
   across the picture. Laps from gate 1, the delta to the best, the lap counter top
   right, and the flight's summary (best, average, last) for 15 s after landing.
-  Menu closed, Down sends you back to gate 1. A lap is at least 2 s; with one gate,
+  Armed, the menu closed, Down sends you back to gate 1. A lap is at least 2 s; with one gate,
   the quad has to leave it before the next pass counts. The video out for up to 10 s
   does not end the lap.
 - **The recording:** every input goes to a `.kar` file beside the DVR (`ar_record`,
@@ -133,7 +165,7 @@ Hold each press a moment (about 0.2 s) so it is not missed.
 
 ## Signal Map
 
-HUD > Signal Map hangs small dots in the air over the whole field: green, amber or red
+AR panel > Signal Map hangs small dots in the air over the whole field: green, amber or red
 for how the video link was there, grey where that has not been measured. It
 works with AR Gates on or off, needs all that they need (above), and is off by default.
 
@@ -158,7 +190,7 @@ works with AR Gates on or off, needs all that they need (above), and is off by d
 
 ## Home Point
 
-HUD > Home Point marks where Betaflight has home: a ring on the ground, a post of light
+AR panel > Home Point marks where Betaflight has home: a ring on the ground, a post of light
 12 m high over it, and HOME with the distance along the ground. Out of the picture, an
 arrow points to it from inside the edge. It works with AR Gates and Signal Map on or off,
 needs all that they need (above), and is off by default. It has not been flown yet.
@@ -178,7 +210,7 @@ needs all that they need (above), and is off by default. It has not been flown y
 - **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
 - `ar_replay --home` draws it from a recording and lists where it was.
 
-## Games: Pop-up Gates, Sky Runner, Coin Run, Dive Tower
+## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground
 
 Four games that need no course. They need all that the gates need (above), work with AR
 Gates off, and are off by default. **None has been flown yet.**
@@ -188,14 +220,13 @@ quad's position says there is air, not where they have seen that it is clear. Fl
 an open field you know, with a spotter, and leave a target you do not like the look of.
 
 - **One at a time.** AR Gates and the four games each want the quad somewhere else, so turning
-  one on turns the others off (HUD > AR: ONE AT A TIME). What is under AR: WITH ANY OF THEM
-  goes with all of them, and with nothing else on.
+  one on turns the others off. The extras go with all of them, and with nothing else on.
 - **Where targets go:** inside the play area if there is one here (see "Play Area" below).
   Otherwise within 120 m of the take-off (`ar_area_m`). Either way no edge lower than 3 m or
   higher than 60 m over it, and 5 m or more under the height limit when one is known or set,
   the Ceiling on or off. Where the quad has already flown is preferred. All heights are over
   the take-off: on a slope the ground may be nearer than that.
-- **Menu closed, Down** starts the game again.
+- **Down**, armed and the menu closed, starts the game again.
 - **USER1, a short press,** puts the targets up anew, somewhere else, for when one stands
   where you do not want it. The run and its score start over; the best stays. In Coin Run the
   best goes too, as it was the best over those coins, and without a play area it takes a second
@@ -207,9 +238,9 @@ an open field you know, with a spotter, and leave a target you do not like the l
 | **Pop-up Gates** | One gate at a time, 40 to 80 m ahead, with an arrow to it when it is out of the picture and a bar for the time left. Through it, the next comes. A gate is worth as many points as there are in a row, 5 at most; the time gets shorter with the streak. |
 | **Sky Runner** | Six rings ahead along a line that curves gently and turns back before the area's edge. Three missed and the run is over; the next starts by itself after 8 s. |
 | **Coin Run** | 20 coins in any order against the clock, taken within 3 m; the nearest five are bright. The first time at a place, fly round: they are left where the quad flies, up to 4 m higher. Down twice within 4 s sets new ones. |
-| **Dive Tower** | Three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT comes before it. A lower ceiling makes the tower lower; too low, and there is none. |
+| **Freestyle Playground** | Three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT comes before it. A lower ceiling makes the tower lower; too low, and there is none. |
 
-**Dive Tower's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
+**Freestyle Playground's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
 flights measured, and counts from the take-off: 3 m can be 1.5 m, less where the ground is
 higher than there. Pull out by what you see, not by the ring.
 
@@ -240,7 +271,7 @@ there is nothing to set. **It has not been flown.**
 
   Distances were right to 3 %. These are the DVR's pictures, compressed again and smaller than what
   the goggles have.
-- **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Dive Tower,
+- **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Freestyle Playground,
   Play Area, Ghost Quad, Pace Rabbit, Signal Map, Home Point and the Mini-map need the GPS; so does
   the **Ceiling**, which says so on the screen: a height some metres off is no use for it.
 - **The targets keep away from the ground and near home:** no edge lower than 5 m (3 with a GPS) and
@@ -267,7 +298,7 @@ flown yet, and no indoor flight has been recorded:** what is below was found wit
 set or not. Fly the room you see and leave a gate that is not in the clear; nobody in the room but behind
 the take-off.
 
-1. **HUD > Indoor Mode**, ON, and Pop-up Gates or Sky Runner. **Room Size**, if you like: the side of a
+1. **AR panel > Indoor Mode**, ON, and Pop-up Gates or Sky Runner. **Room Size**, if you like: the side of a
    square of clear floor (`ar_room_m`).
 2. Put the quad down in the middle of one side of that square, its nose to the other side, you behind
    it. Leave it still for 2 seconds, then arm.
@@ -307,10 +338,10 @@ the take-off.
 ## Play Area
 
 Fly round the part of the field you want to use, and the four games keep everything they put
-up inside it: every coin, gate and ring, and the whole Dive Tower. Courses you recorded are not
+up inside it: every coin, gate and ring, and the whole Freestyle Playground. Courses you recorded are not
 moved. Not flown yet.
 
-1. **HUD > Play Area**, Enter. The menu closes and the HUD says PLAY AREA: FLY TO ITS FIRST
+1. **AR panel > Play Area**, OK. The menu closes and the HUD says PLAY AREA: FLY TO ITS FIRST
    CORNER. It needs what the gates need (above), and a learned quad.
 2. **Fly to each corner and press USER1 briefly.** A post of light stands there, joined to the
    last one, and the mini-map shows the outline (on while you do this, even if it is turned off).
@@ -318,8 +349,8 @@ moved. Not flown yet.
 3. **At the last corner hold USER1 for 2 s.** That closes the outline and adds no corner:
    press for the last corner first, then hold. PLAY AREA SET says how large it is.
 
-Without a USER1 button: menu closed, Up puts a corner and Down takes the last one back; Enter
-on Play Area again finishes. Down does so with a button too.
+Without a USER1 button: menu closed, Up puts a corner and Down takes the last one back; OK
+raises the panel on Play Area, and OK there finishes. Down does so with a button too.
 
 - **Not taken, and the HUD says why:** a corner within 5 m of another, one whose edge would
   cross another edge, one over 500 m from the take-off, a 17th; and any press while not armed
@@ -327,18 +358,18 @@ on Play Area again finishes. Down does so with a button too.
   cross another, or nowhere 10 m wide. The corners stay, to go on from.
 - **Landing halfway** keeps the corners while the goggles stay on. Races and games
   wait until the area is done.
-- **Cancel** with Delete Play Area while making it. An area there was before is only replaced
+- **Cancel** with Delete Area while making it. An area there was before is only replaced
   when the new one is finished.
 - **Any shape** will do, a bend or a narrow part too. Targets keep 2 m or more
   from the edge, by their widest part. The heights are as without an area; its corners' heights
   do not count.
-- **Too small** for a game, and it says so, with nothing put up outside instead. Dive Tower
+- **Too small** for a game, and it says so, with nothing put up outside instead. Freestyle Playground
   needs a place 16 m wide, 30 m or more from the take-off; Sky Runner 24 m of width, and shows
   as few as three rings where six do not fit.
 - **Coins** are spread over the area at once, with no first round to fly.
 - **Over 30 m outside it**, new targets wait: OUT OF THE PLAY AREA: FLY BACK.
-- **One for each field**, used again when the quad takes off in it or within 100 m of it. Enter
-  twice on Delete Play Area forgets it. The GPS differs by some metres from day to day, and
+- **One for each field**, used again when the quad takes off in it or within 100 m of it. OK
+  twice on Delete Area forgets it. The GPS differs by some metres from day to day, and
   the area with it: **keep the corners well clear of trees and wires.** It fences what is put
   up, not the quad.
 - Kept in `ar_areas_dir` (`/etc/kestrel/ar_areas`, the newest 20). **These files hold a
@@ -358,7 +389,7 @@ Both fade from 5 m and are gone at 2.5 m, so as not to hide what is ahead. Not f
 
 ## Ceiling
 
-HUD > Ceiling draws a net of light at the height limit from 25 m below it, with how much is
+AR panel > Ceiling draws a net of light at the height limit from 25 m below it, with how much is
 left: amber under 10 m, red above it. Not flown yet.
 
 - **It is an aid, not legal advice, and it does not stop the quad.**
@@ -373,7 +404,7 @@ left: amber under 10 m, red above it. Not flown yet.
 
 ## Mini-map
 
-HUD > Mini-map, top left: north up, home in the middle, the way flown (the last 192 points),
+AR panel > Mini-map, top left: north up, home in the middle, the way flown (the last 192 points),
 the targets of whatever is on, and the quad's heading. The figure is the distance to its edge.
 
 **When the video is lost** the map stays, with a cross where the quad was last seen and the
@@ -398,11 +429,11 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Pop-up Gates alone | 13 us | 1847 (5190) |
 | Sky Runner alone | 33 us | 5177 (13218) |
 | Coin Run alone | 5 us | 874 (1962) |
-| Dive Tower alone | 39 us | 4400 (13674) |
+| Freestyle Playground alone | 39 us | 4400 (13674) |
 | All off | 0.1 us | 0 |
 
 A play area changes a game's figure by what is then in view: on the recording measured from 6 us
-less (Pop-up Gates) to 12 us more (Dive Tower) a picture. Without one nothing changed.
+less (Pop-up Gates) to 12 us more (Freestyle Playground) a picture. Without one nothing changed.
 
 No game, nor the ceiling, map or Home Point, allocates memory while drawing. No thread was
 added; the coins are read and written on the file thread the courses use.

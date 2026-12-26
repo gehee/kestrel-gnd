@@ -228,6 +228,10 @@ kestrel_module(dvr FOLDERS dvr DEPS platform system
 # (ui_lvgl/, built by cmake/ascent.cmake; listed here so this build's layers
 # test keeps it off the VRX Pro's engine).
 include(ui/sources.cmake)
+# AR's strip and panel, this build's alone: the AR9311s' and the LVGL tools'
+# (kestrel_ui_library) are made without KESTREL_AR and have none of it.
+list(APPEND KESTREL_UI_SRC "${PROJECT_SOURCE_DIR}/ui/ar_launcher.cpp")
+add_compile_definitions(KESTREL_AR=1)
 kestrel_module(ui FOLDERS ui DEPS system region motion
     SOURCES ${KESTREL_UI_SRC})
 target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
@@ -237,7 +241,7 @@ kestrel_module(screen FOLDERS screen DEPS display ui)
 kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display platform dvr region system
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
-            hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
+            hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp hud/osd_ar_launcher.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})

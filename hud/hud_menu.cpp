@@ -339,7 +339,8 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
     px_begin(W, H, px + pw * 0.5f, py + ph * 0.5f, 1.0f, 1.0f);
     // Picking: each blade's name over it, slanted and in depth with it
     // (draw_canopy_pick), under anything unfolding.
-    const float pick = ui_wake_ * (1.0f - open_any) * (1.0f - ui_band_);
+    // (not behind AR's panel, which rises from the picture)
+    const float pick = ui_arl_ > 0.003f ? 0.0f : ui_wake_ * (1.0f - open_any) * (1.0f - ui_band_);
     if (pick > 0.003f) {
         px_flush();
         draw_canopy_pick(geo, pick);
@@ -392,12 +393,6 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
             phase_lock_.store(true, std::memory_order_relaxed);
             signal_render(prof::kWakeAnim);
         }
-        px_begin(W, H, px + pw * 0.5f, py + ph * 0.5f, 1.0f, 1.0f);
-    }
-    // HUD > AR Courses: a page over the picture.
-    if (ui_arp_ > 0.003f) {
-        draw_ar_page(W, H, (float)px, (float)py, (float)pw, (float)ph, ui_arp_);
-        if (ui_arp_ < 0.999f) signal_render(prof::kWakeAnim);
         px_begin(W, H, px + pw * 0.5f, py + ph * 0.5f, 1.0f, 1.0f);
     }
     // HUD > Trick Library: a page over the whole picture, animated for as long as it shows.

@@ -126,6 +126,11 @@ public:
     bool library_open = false;
     int library_selected = 0;
     uint64_t library_since_us = 0;
+#ifdef KESTREL_AR
+    // AR's panel (ui/ar_launcher.hpp): up, and its cursor. The strip under it is the receiver's (backend.ar).
+    bool launcher_open = false;
+    int launcher_focus = 0;
+#endif
     // HUD > Stats (view_stats.cpp): open, and its window (0..4: 2 s, 5 s, 10 s,
     // 1 min, 3 min - the VRX Pro's), 10 s at first.
     bool stats_open = false;

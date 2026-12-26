@@ -73,6 +73,9 @@ void Controller::tick(uint64_t now) {
             // retunes): it goes with the menu it was opened from.
             if (m.channel_open) { m.channel_open = false; m.feedback.clear(); ++m.menu_version; }
             if (m.library_open) { m.library_open = false; ++m.menu_version; }
+#ifdef KESTREL_AR
+            if (m.launcher_open) { m.launcher_open = false; ++m.menu_version; }
+#endif
             if (m.stats_open) { m.stats_open = false; ++m.menu_version; }
             // The gallery too: a recording playing holds the screen in place
             // of the live video.
@@ -149,7 +152,28 @@ int Controller::shown_arm_state() const {
     if (!f.stamp_us) return -1;
     return f.arm == 1 ? 1 : f.arm == 0 ? 0 : -1;
 }
-void Controller::open_menu() { model_.gallery_delete_name.clear(); model_.menu_open = true; model_.stage = MenuStage::Pick; model_.scene = SceneMode::Live; model_.feedback.clear(); ++model_.menu_version; }
+#ifdef KESTREL_AR
+void Controller::open_launcher() {
+    auto& m = model_;
+    open_menu();
+    m.launcher_open = true;
+    m.launcher_focus = std::clamp(m.backend.ar.chosen, 0, ArLauncher::kCards - 1);
+    if (m.backend.ar.making)
+        for (int i = 0; i < ArLauncher::kTiles; i++) if (m.backend.ar.tiles[size_t(i)].id == "ar_area") m.launcher_focus = ArLauncher::kCards + i;
+    ++m.menu_version;
+}
+void Controller::ar_set(const std::string& id, int value) {
+    try {
+        if (!apply_receiver) throw std::runtime_error("Receiver controls are not connected");
+        model_.feedback = apply_receiver(id, value);
+    } catch (const std::exception& e) { model_.feedback = e.what(); }
+}
+#endif
+void Controller::open_menu() {
+#ifdef KESTREL_AR
+    model_.launcher_open = false;
+#endif
+    model_.gallery_delete_name.clear(); model_.menu_open = true; model_.stage = MenuStage::Pick; model_.scene = SceneMode::Live; model_.feedback.clear(); ++model_.menu_version; }
 void Controller::set_scene(SceneMode scene) {
     // Into the gallery from anywhere but itself: the strip, on the live tile.
     const bool in_gallery=model_.scene==SceneMode::GalleryBrowse || model_.scene==SceneMode::GalleryPlayback;
@@ -303,6 +327,34 @@ void Controller::key(Key key, bool repeat) {
         else if (key == Key::Down) m.stats_window = std::min(4, m.stats_window + 1);
         return;
     }
+#ifdef KESTREL_AR
+    if (m.launcher_open) {
+        // AR's panel: the arrows walk the cards and the tiles, OK chooses a game or steps a tile on.
+        // Down past the last row, Back, or OK on the game that is on: back to the strip.
+        auto leave = [&] {
+            m.launcher_open = false; m.feedback.clear();
+            m.menu_open = false; m.stage = MenuStage::Pick; m.scene = SceneMode::Live;
+        };
+        if (key == Key::Back || key == Key::Menu) { leave(); return; }
+        if (key == Key::Up) m.launcher_focus = ar_launcher_move(m.launcher_focus, ArMove::Up);
+        else if (key == Key::Down) {
+            const int to = ar_launcher_move(m.launcher_focus, ArMove::Down);
+            if (to != m.launcher_focus) m.launcher_focus = to;
+            else if (!repeat) leave();
+        }
+        else if (key == Key::Left) m.launcher_focus = ar_launcher_move(m.launcher_focus, ArMove::Left);
+        else if (key == Key::Right) m.launcher_focus = ar_launcher_move(m.launcher_focus, ArMove::Right);
+        else if (key == Key::Enter) {
+            const auto& a = m.backend.ar;
+            const bool card = m.launcher_focus < ArLauncher::kCards;
+            if (card && m.launcher_focus == a.chosen) { leave(); return; }
+            const auto* tile = card ? nullptr : &a.tiles[size_t(m.launcher_focus - ArLauncher::kCards)];
+            if (tile && tile->off) return;
+            ar_set(card ? a.cards[size_t(m.launcher_focus)].id : tile->id, card ? 1 : tile->next);
+        }
+        return;
+    }
+#endif
     if (m.library_open) {
         // The trick library: up and down choose, OK flies it again, back or left close it.
         const int n = m.backend.trick_library ? int(m.backend.trick_library->size()) : 0;
@@ -362,6 +414,23 @@ void Controller::key(Key key, bool repeat) {
         return;
     }
     if (!m.menu_open) {
+#ifdef KESTREL_AR
+        // AR's strip (ui/ar_launcher.hpp), a press at a time: held, a button would run through it all.
+        if (m.menu.hud.ar_gates && !m.menu.analog.on) {
+            const auto& a = m.backend.ar;
+            const bool strip = a.on && a.strip && !a.armed;
+            if (key == Key::Up && !a.armed && !a.making) {
+                if (repeat) return;
+                if (strip) open_launcher(); else ar_set("ar_on", 1);
+                return;
+            }
+            if ((key == Key::Down || key == Key::Back) && strip && !a.making) {
+                if (!repeat) ar_set("ar_on", 0);
+                return;
+            }
+            if (key == Key::Enter && a.on && a.making) { open_launcher(); return; }   // (the arrows are the corners')
+        }
+#endif
         if(key==Key::Enter)open_menu();
         else if(key==Key::Back) {
             const auto gallery=m.backend.controls.find("gallery");

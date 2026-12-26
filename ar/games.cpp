@@ -40,7 +40,7 @@ const char* game_name(GameId g) {
     case GameId::kPopup: return "POP-UP GATES";
     case GameId::kRunner: return "SKY RUNNER";
     case GameId::kCoins: return "COIN RUN";
-    case GameId::kTower: return "DIVE TOWER";
+    case GameId::kTower: return "FREESTYLE PLAYGROUND";
     default: return "";
     }
 }
@@ -299,6 +299,11 @@ int PopupGates::targets(Vec3* out, int max) const {
     out[0] = gate_.c;
     return 1;
 }
+
+std::string PopupGates::best_text() const { return best_ ? std::to_string(best_) + (best_ == 1 ? " POINT" : " POINTS") : std::string(); }
+std::string SkyRunner::best_text() const { return best_ ? std::to_string(best_) + (best_ == 1 ? " RING" : " RINGS") : std::string(); }
+std::string CoinRun::best_text() const { return best_ > 0 ? format_time(best_) : std::string(); }
+std::string DiveTower::best_text() const { return best_ ? std::to_string(best_) + " POINTS" : std::string(); }
 
 void PopupGates::say(double t, GameText* o) const {
     if (!flying_) {
@@ -800,7 +805,7 @@ void CoinRun::say(double t, GameText* o) const {
     }
 }
 
-// ---- Dive Tower
+// ---- Freestyle Playground (DiveTower: three rings to dive)
 
 namespace {
 const Vec3 kDown{ 0, 0, 1 };
@@ -929,13 +934,13 @@ int DiveTower::targets(Vec3* out, int max) const {
 
 void DiveTower::say(double t, GameText* o) const {
     if (!flying_) {
-        std::snprintf(o->title, sizeof(o->title), summing(t) ? "%d DIVES" : "DIVE TOWER", dives_);
+        std::snprintf(o->title, sizeof(o->title), summing(t) ? "%d DIVES" : "FREESTYLE PLAYGROUND", dives_);
         if (summing(t)) std::snprintf(o->sub, sizeof(o->sub), "BEST %d", best_);
         else std::snprintf(o->sub, sizeof(o->sub), "TAKE OFF: THREE RINGS TO DIVE THROUGH COME UP AHEAD");
         return;
     }
     if (low_field_) {
-        std::snprintf(o->title, sizeof(o->title), "DIVE TOWER");
+        std::snprintf(o->title, sizeof(o->title), "FREESTYLE PLAYGROUND");
         std::snprintf(o->sub, sizeof(o->sub), "NO ROOM UNDER THE CEILING SET");
         o->warn = true;
         return;
@@ -948,7 +953,7 @@ void DiveTower::say(double t, GameText* o) const {
     } else if (last_) {
         std::snprintf(o->title, sizeof(o->title), "DIVE %d", last_);
     } else {
-        std::snprintf(o->title, sizeof(o->title), "DIVE TOWER");
+        std::snprintf(o->title, sizeof(o->title), "FREESTYLE PLAYGROUND");
     }
     if (far_) {
         say_flown_out(o);

@@ -1,4 +1,7 @@
 #pragma once
+#ifdef KESTREL_AR
+#include "ui/ar_launcher.hpp"
+#endif
 #include "system/flight_telemetry.hpp"
 #include "system/thumbnail.hpp"
 #include "ui/hud_data.hpp"
@@ -229,6 +232,10 @@ struct BackendState : ReceiverState {
     TrickState tricks;
     std::shared_ptr<const std::vector<TrickLibraryMove>> trick_library;
     std::vector<TrickLibraryStat> trick_library_stats;
+    // AR's panel, as the receiver fills it while the page is open (the VRX Pro alone).
+#ifdef KESTREL_AR
+    ArLauncher ar;
+#endif
     std::map<std::string, ReceiverControl> controls;
     std::map<std::string, std::string> air_info;
     // HUD > Stats (app/ascent_stats, view_stats.cpp): the window's numbers,

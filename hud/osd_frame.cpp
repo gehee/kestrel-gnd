@@ -35,6 +35,7 @@ void OSD::render_frame() {
     draw_link_edge(f);
     capture_overlay(f);   // the recording's HUD overlay track (hud/osd_overlay.cpp)
     draw_menu(f);
+    draw_ar_panel(f);
     draw_prompt(f.screen_w, f.screen_h);
     if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);   // before the swap
     present_frame();
@@ -221,6 +222,7 @@ void OSD::frame_timers() {
         menu_scan_open = false;
         achan_open_ = false;
         lib_open_ = false;
+        arl_open_ = false;
         arp_open_ = false;
         ui_stage_ = 0;
         menu_focus = 0;
@@ -455,15 +457,21 @@ void OSD::frame_take(Frame& f) {
             if (v != target) menu_moving = true;
         };
         const bool band = menu_open && (menu_scan_open || achan_open_);   // HD's page or the analog one
-        const bool lib = menu_open && (lib_open_ || arp_open_);
+        const bool lib = menu_open && (lib_open_ || arp_open_ || arl_open_);
         follow(ui_wake_, menu_open ? 1.0f : 0.0f, canopy::kWakeTau);
         for (int i = 0; i < 2; i++) {
-            const bool picking = menu_open && ui_stage_ == 0;
+            const bool picking = menu_open && ui_stage_ == 0 && !lib;
             follow(ui_lift_[i], canopy::pick_lift_target(picking, ui_side_ == i), canopy::kLiftTau);
             follow(ui_open_[i], (menu_open && ui_stage_ == 1 && ui_side_ == i && !(band && i == 1) && !lib) ? 1.0f : 0.0f, 0.09f);
         }
         follow(ui_band_, band ? 1.0f : 0.0f, 0.09f);
         follow(ui_lib_, menu_open && lib_open_ ? 1.0f : 0.0f, 0.09f);
+        ar_strip_tick(t_us);
+        follow(ui_arl_, menu_open && arl_open_ ? 1.0f : 0.0f, 0.09f);
+        follow(ui_strip_, (menu_open ? arl_open_.load() : ar_strip_up() && !analog_on()) ? 1.0f : 0.0f, 0.09f);
+        // (come up with the strip, not after it)
+        if (ui_strip_ < 0.01f) ui_hints_ = ui_.backend.ar.hints ? 1.0f : 0.0f;
+        follow(ui_hints_, ui_.backend.ar.hints ? 1.0f : 0.0f, 0.12f);
         follow(ui_arp_, menu_open && arp_open_ ? 1.0f : 0.0f, 0.09f);
     }
     // Drawn while it wakes or settles, not only while it has the keys.

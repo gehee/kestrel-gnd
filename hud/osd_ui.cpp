@@ -119,7 +119,7 @@ void OSD::ui_save(const kestrel_ui::UiPreferences& menu) {
     kestrel_ui::store_preferences(settings_, prefs_, hud_defaults());
 }
 
-void OSD::ui_key(kestrel_ui::Key k) {
+void OSD::ui_key(kestrel_ui::Key k, bool repeat) {
     using kestrel_ui::Key;
     using kestrel_ui::MenuStage;
     auto& m = ui_;
@@ -131,7 +131,7 @@ void OSD::ui_key(kestrel_ui::Key k) {
     const int was_tab = m.tab, was_sel = m.selected;
     const bool had_row = was_open && was_stage != MenuStage::Pick && was_sel >= 0 && was_sel < (int)before.size();
 
-    ui_ctl_.key(k);
+    ui_ctl_.key(k, repeat);
 
     // "menu: TAB > Row: value (how)": a setting opened to change it (edit), a
     // step on one that takes effect as it is stepped (live), OK on a value
@@ -198,6 +198,13 @@ void OSD::ui_to_osd() {
     lib_open_ = lib;
     lib_sel_ = m.library_selected;
     lib_t0_us_ = m.library_since_us;
+    // AR's panel, likewise.
+    const bool launcher = menu_open && m.launcher_open;
+    if (launcher && !arl_open_) {
+        printf("ar: panel open\n");
+        arl_said_us_ = 0;
+    }
+    arl_open_ = launcher;
 }
 
 void OSD::ui_from_osd() {
@@ -217,6 +224,7 @@ void OSD::ui_from_osd() {
         }
     }
     if (m.stage == kestrel_ui::MenuStage::Edit && menu_focus != 2) m.stage = kestrel_ui::MenuStage::Browse;
+    if (!arl_open_ && m.launcher_open) { m.launcher_open = false; ++m.menu_version; }
     if (!lib_open_ && m.library_open) { m.library_open = false; ++m.menu_version; }   // closed here
     if (!menu_scan_open && m.channel_open) { m.channel_open = false; ++m.menu_version; }
 }

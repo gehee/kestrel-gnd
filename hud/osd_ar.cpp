@@ -357,10 +357,6 @@ int bit(unsigned g) {
     return i;
 }
 
-std::string upper(std::string s) {
-    for (char& c : s) c = (char)std::toupper((unsigned char)c);
-    return s;
-}
 
 // The ceiling: the pilot's, or the country's where one is known - or why there is none.
 ar::Ceiling ceiling_of(int set_m) {
@@ -410,6 +406,57 @@ bool OSD::ar_command(const char* cmd) {
     return ok;
 }
 
+// What the flight controller says of itself, for ar::need_of.
+void OSD::ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, ar::Facts* k) const {
+    const uint64_t sei = ar_sei_us_;
+    std::memcpy(k->variant, m.variant, sizeof(k->variant));
+    k->fc_alive = sei && now - sei < 3000000;
+    for (int i = 0; i < MspOsd::kTelemGroups; i++) k->fc_alive |= us[i] && now - us[i] < 3000000;
+    k->have_sensors = m.have_sensors;
+    k->sensors = m.sensors;
+    k->have_gps = m.have_gps;
+    k->fix = m.fix != 0;
+    k->sats = m.sats;
+}
+
+// Under osd_mutex. The quad linked: from the session where it follows it, else from its file.
+OSD::ArNow OSD::ar_now(const char* mac) {
+    ArNow n;
+    const std::string id = quad_file(mac);
+    std::lock_guard<std::mutex> l(ar_mu_);
+    if (ar_gates_) ensure(ar_, settings_);   // (its course and best lap)
+    if (ar_) {
+        const ar::Session& s = ar_->s;
+        n.recording = s.recording();
+        n.lap = s.race().has_best();
+        n.course = s.course_id().empty() ? std::string() : s.course_name();
+        if (ar_gates_) {
+            if (s.course_best() > 0) n.best = ar::format_time(s.course_best());
+        } else if (ar_game_ && (int)s.games().id() == ar_game_ && s.games().game()) {
+            n.best = s.games().game()->best_text();
+        }
+    }
+    if (!ar_) {   // (none is made for this: with one a recording begins)
+        const std::string kept = settings_.get(hud::setting::ar_course_id);
+        if (kept != arl_course_id_) {
+            arl_course_id_ = kept;
+            arl_course_.clear();
+            if (!kept.empty())
+                for (const ar::CourseInfo& c : ar::Library(settings_.get(hud::setting::ar_courses_dir)).list())
+                    if (c.id == kept) arl_course_ = c.name;
+        }
+        n.course = arl_course_;
+    }
+    if (ar_ && !id.empty() && ar_->quad_id == id) n.quad = arl_quad_ = ar_->s.quad();
+    else if (id != arl_quad_id_) {
+        arl_quad_ = {};
+        if (!id.empty()) ar::load_quad(settings_.get(hud::setting::ar_quads_dir) + "/" + id + ".txt", &arl_quad_);
+    }
+    arl_quad_id_ = id;
+    n.quad = arl_quad_;
+    return n;
+}
+
 bool OSD::ar_recording() {
     std::lock_guard<std::mutex> l(ar_mu_);
     return ar_ && ar_->s.recording();
@@ -418,7 +465,14 @@ bool OSD::ar_recording() {
 void OSD::draw_ar(Frame& f) {
     const bool gates_on = ar_gates_, signal_on = ar_signal_, home_on = ar_home_;
     const bool any = ar_on();
-    g_ar_gates.store(any, std::memory_order_relaxed);   // the air unit polls for them (base/ar_request.hpp)
+    // The air unit polls for them (base/ar_request.hpp), and while the strip or the panel says what the quad lacks.
+    const bool said = ar_power_ && arm_seen_ != 1 && !analog_on();
+    g_ar_gates.store(any || said, std::memory_order_relaxed);
+    if (!any && said) {   // nobody else takes the answers
+        std::vector<base::FcAnswer> q;
+        base::fc_answers_take(&q);
+        if (!q.empty()) ar_sei_us_ = get_time_us();
+    }
     if (!any || analog_on() || !dev) return;
     if (test_ar_) {
         std::lock_guard<std::mutex> l(ar_mu_);
@@ -473,7 +527,7 @@ void OSD::draw_ar(Frame& f) {
     // The flight controller's answers as the air unit stamped them, from the video's SEI.
     base::fc_answers_take(&a.seiq);
     for (const base::FcAnswer& q : a.seiq) {
-        a.sei_us = now;
+        ar_sei_us_ = a.sei_us = now;
         if (q.cmd != 102 || q.n < 12) continue;
         a.sei_imu_us = now;
         const int16_t g[3] = { (int16_t)(q.p[6] | q.p[7] << 8), (int16_t)(q.p[8] | q.p[9] << 8), (int16_t)(q.p[10] | q.p[11] << 8) };
@@ -611,7 +665,7 @@ void OSD::draw_ar(Frame& f) {
     if ((a.s.by_picture() || a.s.together()) && air && !stale) {
         a.ground_eye.drain(&a.places);
         for (const ArVision::Place& p : a.places) {
-            a.place_word = p.at.word;
+            ar_word_ = a.place_word = p.at.word;
             for (const ar::Sighting& s : p.seen) a.s.sighted(s);
             a.s.vio(p.at.s, p.at.flight);
         }
@@ -649,21 +703,14 @@ void OSD::draw_ar(Frame& f) {
         else if (!a.no_ar_us) a.no_ar_us = now;
         k.unit_known = u.takes_ar || (a.no_ar_us && now - a.no_ar_us > 5000000);
         k.unit_takes_ar = u.takes_ar;
-        std::memcpy(k.variant, m.variant, sizeof(k.variant));
-        k.fc_alive = a.sei_us && now - a.sei_us < 3000000;
-        for (uint64_t v : us) k.fc_alive |= v && now - v < 3000000;
-        k.have_sensors = m.have_sensors;
-        k.sensors = m.sensors;
-        k.have_gps = m.have_gps;
-        k.fix = m.fix != 0;
-        k.sats = m.sats;
+        ar_fc_facts(m, us, now, &k);
         if (a.s.quad().gps) k.gps_period_s = a.s.quad().gps_period_s;
         // By the picture on a quad without a GPS, whatever is on: a game turned on later finds it going.
         const bool can = ar::Session::plays_by_picture((ar::GameId)ar_game_) && ar_area_ != 2;
         const bool by_picture = (a.no_gps == 2 || ar_indoor_) && can ? true : a.no_gps == 1 && (k.have_sensors ? ar::no_gps(k) : a.s.by_picture());
         if (by_picture != a.s.by_picture()) {
             a.s.set_by_picture(t, by_picture);
-            a.place_word = 0;
+            ar_word_ = a.place_word = 0;
             printf("ar: the place by %s\n", by_picture ? "the picture (no GPS)" : "GPS and barometer");
         }
         // (it goes by the flight controller's gyro: none coming, as before)
@@ -845,7 +892,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
     const float u = (float)ph / 1080.0f * f.s;
     const float cx = (float)px + pw * 0.5f;
     // Something missing, or the quad being learned: said with a course out, and without one on
-    // the ground (AR Gates left on is no reason to have it in every flight's picture).
+    // the ground where the strip does not say it already (AR Gates left on is no reason to have it in every flight's picture).
     struct Panel { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } panels[4];   // where they are drawn, for home's text
     const bool missing = !r.need.empty(), learning = !missing && r.learning >= 0;
     const ar::GameText& game = a.scene.game;
@@ -862,7 +909,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
             px_fill(cx - w * 0.5f, y0 + 82.0f * u, w, 4.0f * u, th.quiet, 0.35f);
             px_fill(cx - w * 0.5f, y0 + 82.0f * u, w * std::min(1.0f, game.bar), 4.0f * u, game.bar < 0.25f ? kBehind : th.accent, 1.0f);
         }
-    } else if ((r.show || game.show || ((missing || learning) && !armed)) && !r.summary.show) {
+    } else if ((r.show || game.show || ((missing || learning) && !armed && ui_strip_ < 0.5f)) && !r.summary.show) {
         char lap[48], sub[128], delta[16] = "";
         if (r.recording) {
             std::snprintf(lap, sizeof(lap), "RECORDING");
@@ -1046,7 +1093,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
     canvas_->set_fade(1.0f);
 }
 
-// ---- HUD > AR Courses: the page ----------------------------------------------------
+// ---- AR's panel > AR Courses: the page ----------------------------------------------------
 //
 // What to race, before taking off: record a new course (then USER1 drops the gates), the
 // courses near here - within 2 km, nearest first, by the GPS - to race, the one out put

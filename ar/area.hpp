@@ -1,5 +1,5 @@
 #pragma once
-// The play area (HUD > Play Area): a polygon the pilot has flown round, inside which the games
+// The play area (AR panel > Play Area): a polygon the pilot has flown round, inside which the games
 // (ar/games) put everything they put up. The goggles know nothing of trees, wires or people;
 // the pilot does, and says it once for a field with a button in the air.
 //

@@ -40,7 +40,7 @@ void OSD::handle_key(int key) {
     if (ui_key_of(key, k)) handle_key(k);
 }
 
-void OSD::handle_key(kestrel_ui::Key k) {
+void OSD::handle_key(kestrel_ui::Key k, bool repeat) {
     const int key = code_of(k);
     if (!key) return;
     // Flags set under the mutex; acted on AFTER unlock to avoid deadlock.
@@ -98,7 +98,7 @@ void OSD::handle_key(kestrel_ui::Key k) {
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
-    // HUD > AR Courses: its page, over the menu, has every key while it is open.
+    // AR's panel > AR Courses: its page, over the panel, has every key while it is open.
     if (menu_open && arp_open_) {
         arp_key(key);
         render_requested = true;
@@ -106,23 +106,26 @@ void OSD::handle_key(kestrel_ui::Key k) {
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
-    // With the AR gates on, Up drops a gate ahead while recording a course, and Down sends you
-    // back to gate 1, or starts the AR game anew: nothing else uses them over the live picture.
-    // While a play area is being made, Up puts a corner where the quad is and Down takes the last back.
-    if (!menu_open && ar_area_ == 2 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
+    // Armed, with AR on: Up drops a gate ahead while recording a course, and Down sends you back to
+    // gate 1, or starts the AR game anew. While a play area is being made, Up puts a corner where the
+    // quad is and Down takes the last back. On the ground they are the strip's and the panel's
+    // (ui/ar_launcher.hpp), below.
+    if (!menu_open && ar_power_ && ar_area_ == 2 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
         ar_command(k == kestrel_ui::Key::Up ? "area corner" : "area undo");
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
-    if (!menu_open && (ar_gates_ || ar_game_ || ar_ghost_ || ar_rabbit_) && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
-        if (k == kestrel_ui::Key::Down) ar_command("race");
-        else if (ar_gates_ && ar_recording()) ar_command("drop 15");
+    if (!menu_open && arm_seen_ == 1 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
+        if (k == kestrel_ui::Key::Down && (ar_gates_ || ar_game_ || ar_ghost_ || ar_rabbit_)) ar_command("race");
+        else if (k == kestrel_ui::Key::Up && ar_gates_ && ar_recording()) ar_command("drop 15");
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
     // Back on the live picture: the next frame copies the screen, then opens
     // the gallery on it (gallery_capture_frame).
-    if ((key == kKeyBack || key == 27) && !menu_open) {
+    // (with AR's strip up, on the ground, it is the strip's: AR off)
+    const bool strip = !menu_open && ar_strip_up() && arm_seen_ != 1 && ar_area_ != 2 && !analog_on();
+    if ((key == kKeyBack || key == 27) && !menu_open && !strip) {
         gallery_capture_ = true;
         render_requested = true;
         hud_wake_.poke();
@@ -136,17 +139,18 @@ void OSD::handle_key(kestrel_ui::Key k) {
     // setting starts changing it (Up/Down) and OK again applies it, OK on an
     // action does it; Back folds one step at a time.
     const uint64_t now = kestrel_ui::monotonic_us();
-    const bool opening = !menu_open && (k == kestrel_ui::Key::Menu || k == kestrel_ui::Key::Enter);
+    // Up and Down are AR's strip's and panel's, over the live picture on the ground (Controller::key).
+    const bool opening = !menu_open && (k == kestrel_ui::Key::Menu || k == kestrel_ui::Key::Enter || (strip && k == kestrel_ui::Key::Up));
     if (opening) menu_seed_on_open();
     ui_from_osd();
     ui_update(now);
-    ui_key(k);
+    ui_key(k, repeat);
     // Ticked at the time ui_key's own update stamped the link with, not the
     // earlier `now`: a stamp newer than the tick's time reads as no link,
     // and the tick then sends VIDEO back to RADIO under the cursor.
     ui_ctl_.tick(kestrel_ui::monotonic_us());
     ui_to_osd();
-    if (ar_leave_menu_) ar_leave_menu_ = menu_open = false;   // (HUD > Play Area: to fly)
+    if (ar_leave_menu_) ar_leave_menu_ = menu_open = false;   // (AR's panel > Play Area: to fly)
 
     render_requested = true;
     hud_wake_.poke();
@@ -176,6 +180,7 @@ void OSD::menu_seed_on_open() {
     menu_scan_open = false;
     achan_open_ = false;
     lib_open_ = false;
+    arl_open_ = false;
     arp_open_ = false;
     unknown_command(0xe, 0);
 }

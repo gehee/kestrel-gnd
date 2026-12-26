@@ -107,7 +107,7 @@ Verdict judge(int c, int centre_mhz, int bw_mhz, bool licensed);
 // keep, not a reason to leave a channel out. Never with no rules.
 bool usable(int c, int centre_mhz, int bw_mhz, bool licensed);
 
-// Country c's height limit; nullptr: not known. It is for HUD > Ceiling to show, an aid: the
+// Country c's height limit; nullptr: not known. It is for AR panel > Ceiling to show, an aid: the
 // rules hold more than a height, and it is counted there from take-off.
 const HeightLimit* height_limit(int c);
 

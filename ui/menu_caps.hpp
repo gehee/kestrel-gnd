@@ -28,10 +28,9 @@ struct HudCaps {
     // (analog_hud, the receiver's control) and only the clock is beside it -
     // the rest needs the flight controller's telemetry or the HD radio.
     bool analog = false;
-    bool ar_gates = false;           // the AR rows, AR Gates to Mini-map (the VRX Pro's own, hud/osd_ar.cpp)
-    bool ar_ceiling = false;         // Ceiling is on: its height is asked too
-    bool ar_indoor = false;          // Indoor Mode is on: the room's size is asked too
-    bool ar_area = false;            // there is a play area here, or one is being made: it can be deleted
+#ifdef KESTREL_AR
+    bool ar_gates = false;           // AR: Up on the live picture (the VRX Pro's own, ui/ar_launcher.hpp)
+#endif
 };
 
 // What a receiver's DISPLAY tab offers besides the rows every one has.

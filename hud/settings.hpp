@@ -10,24 +10,27 @@ namespace hud::setting {
 // hud_overlay): 0 OFF, 1 CANOPY (the signal and the channel in panels at the
 // bottom), 2 WINGS (at the sides, in the bars beside a 4:3 picture).
 inline constexpr Setting<int> hud_analog{"hud_analog", 1};
-// HUD > AR Gates: race gates drawn into the picture, anchored to the flight controller's GPS
+// AR panel > AR Gates: race gates drawn into the picture, anchored to the flight controller's GPS
 // (ar/, hud/osd_ar.cpp). ar_fov_deg: the lens's horizontal field of view, degrees, for the
 // whole width of the sensor; 0: learned from the picture as the quad flies (ar/calib).
+// AR on at all (Up and Down on the live picture, ui/ar_launcher.hpp): off, what is chosen below stays
+// chosen, and comes back with it.
+inline constexpr Setting<bool> ar_on{"ar_on", true};
 inline constexpr Setting<bool> ar_gates{"ar_gates", false};
-// HUD > Signal Map: the video link's strength over the field, as dots in the air
+// AR panel > Signal Map: the video link's strength over the field, as dots in the air
 // (ar/signal_map). ar_signal_dir: the maps kept, a file for each place a quad was flown
 // from (where the pilot stood is in it); delete one to have it made again.
 inline constexpr Setting<bool> ar_signal{"ar_signal", false};
 inline constexpr Setting<std::string> ar_signal_dir{"ar_signal_dir", "/etc/kestrel/ar_signal"};
-// HUD > Home Point: where Betaflight has home, marked in the picture (ar/home).
+// AR panel > Home Point: where Betaflight has home, marked in the picture (ar/home).
 inline constexpr Setting<bool> ar_home{"ar_home", false};
-// HUD > Ghost Quad and Pace Rabbit: the best lap of the course out flown again beside you, as it
+// AR panel > Ghost Quad and Pace Rabbit: the best lap of the course out flown again beside you, as it
 // was and that many percent faster (0: none) (ar/race's mate_at).
 inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
 inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
-// HUD > Pop-up Gates, Sky Runner, Coin Run, Dive Tower (ar/games): one of them or AR Gates at a
+// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (ar/games; its key is still ar_tower): one of them or AR Gates at a
 // time. ar_area_m: how far from the take-off they put anything, where no play area has been flown
-// round (HUD > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
+// round (AR panel > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
 // best times kept, a file for each place (where the pilot stood is in it).
 inline constexpr Setting<bool> ar_popup{"ar_popup", false};
 inline constexpr Setting<bool> ar_runner{"ar_runner", false};
@@ -41,11 +44,11 @@ inline constexpr Setting<bool> ar_tower{"ar_tower", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
 inline constexpr Setting<std::string> ar_areas_dir{"ar_areas_dir", "/etc/kestrel/ar_areas"};
 inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};
-// HUD > Ceiling (ar/ceiling), and its height, m above the take-off: 0 the country's
+// AR panel > Ceiling (ar/ceiling), and its height, m above the take-off: 0 the country's
 // (region/height_limits.cpp).
 inline constexpr Setting<bool> ar_ceiling{"ar_ceiling", false};
 inline constexpr Setting<int> ar_ceiling_m{"ar_ceiling_m", 0};
-// HUD > Mini-map (ar/minimap).
+// AR panel > Mini-map (ar/minimap).
 inline constexpr Setting<bool> ar_map{"ar_map", false};
 // The place found from the picture and Betaflight's gyro and accelerometer (ar/vio) instead of
 // GPS and barometer, for Pop-up Gates and Sky Runner: 0 never, 1 on a quad without them, 2 always

@@ -155,3 +155,7 @@ static inline int freq_to_channel(int freq) {
 
 // The Video tab's rows: OSD::video_row() (osd_menu_rows.cpp).
 
+inline std::string upper(std::string s) {
+    for (char& c : s) c = (char)std::toupper((unsigned char)c);
+    return s;
+}

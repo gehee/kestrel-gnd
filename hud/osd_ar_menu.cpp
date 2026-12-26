@@ -1,11 +1,8 @@
-// The AR rows of the HUD tab (ui/menu_rows.cpp): what each is set to, and what setting one
-// does. AR Gates and the games (ar/games) are one at a time - each puts up what the quad is to
+// What AR's panel sets (ui/ar_launcher.hpp, hud/osd_ar_launcher.cpp), and what setting it does. AR Gates and the games (ar/games) are one at a time - each puts up what the quad is to
 // fly to - and the others go with any of them, or alone. What they draw: hud/osd_ar.cpp.
-#include "ar/ceiling.hpp"
 #include "ar/games.hpp"
 #include "hud/osd_detail.hpp"
 #include "hud/settings.hpp"
-#include "region/zones.hpp"
 
 namespace {
 const Setting<bool>* const kGames[] = { &hud::setting::ar_gates, &hud::setting::ar_popup, &hud::setting::ar_runner,
@@ -17,6 +14,7 @@ constexpr int kPlay = 5;
 void OSD::ar_load() {
     ar_gates_ = settings_.get(hud::setting::ar_gates);
     ar_game_ = 0;
+    ar_power_ = settings_.get(hud::setting::ar_on);
     for (int i = 1; i < kPlay && !ar_gates_ && !ar_game_; i++)   // (more than one, by hand in the file: the first)
         if (settings_.get(*kGames[i])) ar_game_ = i;
     ar_signal_ = settings_.get(hud::setting::ar_signal);
@@ -28,6 +26,19 @@ void OSD::ar_load() {
     ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
     ar_indoor_ = settings_.get(hud::setting::ar_indoor);
     ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
+    if (ar_power_) return;
+    ar_gates_ = ar_signal_ = ar_home_ = ar_ghost_ = ar_map_ = ar_ceiling_ = ar_indoor_ = false;
+    ar_game_ = ar_rabbit_ = 0;
+}
+
+// Up and Down on the live picture: all of it, as it was last chosen.
+void OSD::ar_switch(bool on) {
+    ar_strip_.asked(get_time_us());
+    if (on == ar_power_) return;   // (Up with the strip out of the picture: only shown)
+    if (settings_.get(hud::setting::ar_on) != on) settings_.set(hud::setting::ar_on, on);
+    ar_load();
+    arl_open_us_ = get_time_us();   // (the flight controller is only now being asked)
+    printf("ar: %s\n", on ? "on" : "off");
 }
 
 void OSD::ar_play(int which) {
@@ -43,46 +54,14 @@ void OSD::ar_stop(int which) {
     settings_.set(*kGames[which], false);
 }
 
-void OSD::ar_controls(kestrel_ui::BackendState& b) {
-    using kestrel_ui::ReceiverControl;
-    struct Choice { int value; std::string label; };
-    auto setting = [&](const char* id, int value, std::initializer_list<Choice> choices) {
-        ReceiverControl& c = b.controls[id];
-        c = {};
-        c.known = c.enabled = c.live = true;
-        c.value = value;
-        for (const Choice& x : choices) {
-            c.choices.push_back({ x.value, x.label });
-            if (x.value == value) c.text = x.label;
-        }
-        if (c.text.empty()) {   // (set by hand in the file)
-            c.text = std::to_string(value);
-            c.choices.push_back({ value, c.text });
-        }
-    };
-    auto on_off = [&](const char* id, bool on) { setting(id, on ? 1 : 0, {{0, "OFF"}, {1, "ON"}}); };
-    on_off("ar_gates", ar_gates_);
-    static const char* const kIds[] = { "ar_popup", "ar_runner", "ar_coins", "ar_tower" };
-    for (int i = 0; i < 4; i++) on_off(kIds[i], ar_game_ == i + 1);
-    on_off("ar_indoor", ar_indoor_);
-    setting("ar_room_m", ar_room_m_, {{0, "NOT SET"}, {4, "4 M"}, {5, "5 M"}, {6, "6 M"}, {8, "8 M"}, {10, "10 M"}, {15, "15 M"}, {20, "20 M"}, {30, "30 M"}});
-    on_off("ar_signal", ar_signal_);
-    on_off("ar_home", ar_home_);
-    on_off("ar_ghost", ar_ghost_);
-    setting("ar_rabbit", ar_rabbit_, {{0, "OFF"}, {1, "1 % FASTER"}, {2, "2 % FASTER"}, {3, "3 % FASTER"}, {5, "5 % FASTER"}, {10, "10 % FASTER"}});
-    on_off("ar_map", ar_map_);
-    on_off("ar_ceiling", ar_ceiling_);
-    const int c = zones::selected_country();
-    const zones::HeightLimit* l = c >= 0 ? zones::height_limit(c) : nullptr;
-    const std::string here = c < 0 ? "BY COUNTRY: NONE SET" : l && l->metres > 0 ? "BY COUNTRY: " + std::to_string(l->metres) + " M" : "BY COUNTRY: NOT KNOWN";
-    setting("ar_ceiling_m", ar_ceiling_m_, {{0, here}, {30, "30 M"}, {40, "40 M"}, {50, "50 M"}, {60, "60 M"}, {80, "80 M"}, {90, "90 M"},
-                                            {100, "100 M"}, {120, "120 M"}, {150, "150 M"}});
-}
+void OSD::ar_controls(kestrel_ui::BackendState& b) { ar_launcher_fill(&b.ar); }
 
 bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_area") {
-        if (ar_area_ != 2) ar_leave_menu_ = ar_command("area new");
-        else ar_leave_menu_ = ar_command("area done");
+        ar_leave_menu_ = ar_command(ar_area_ != 2 ? "area new" : "area done");
+        std::lock_guard<std::mutex> l(ar_mu_);
+        arl_said_ = ar_reply_;
+        arl_said_us_ = ar_leave_menu_ ? 0 : get_time_us();   // (the page stays, and says why)
         return true;
     }
     if (id == "ar_area_delete") {
@@ -95,8 +74,14 @@ bool OSD::ar_apply(const std::string& id, int value) {
         return true;
     }
     const bool on = value != 0;
+    if (id == "ar_on") { ar_switch(on); return true; }
     auto game = [&](int which) { if (on) ar_play(which); else ar_stop(which); return true; };
     auto flag = [&](bool* now, const Setting<bool>& s) { *now = on; settings_.set(s, on); return true; };
+    if (id == "ar_none") {   // no game
+        if (ar_gates_) ar_stop(0);
+        if (ar_game_) ar_stop(ar_game_);
+        return true;
+    }
     if (id == "ar_gates") return game(0);
     if (id == "ar_popup") return game(1);
     if (id == "ar_runner") return game(2);

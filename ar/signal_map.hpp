@@ -1,7 +1,7 @@
 #pragma once
 // The video link's strength over the whole flying field, as a cloud of small dots hanging in
 // the air, at every height, near and far: green, amber and red where it was measured, grey
-// where it was not (HUD > Signal Map).
+// where it was not (AR panel > Signal Map).
 //
 // The colour is the HUD's link warning (ui/link_warning.hpp: the screen's edge, the VIDEO
 // track) where the quad was: where the edge flashed amber the dots are amber, where it flashed

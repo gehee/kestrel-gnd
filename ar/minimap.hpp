@@ -1,5 +1,5 @@
 #pragma once
-// The mini-map (HUD > Mini-map): from above, north up, home in the middle - the way flown,
+// The mini-map (AR panel > Mini-map): from above, north up, home in the middle - the way flown,
 // the gates or the game's targets, and the quad with its heading. Once the video is lost it
 // stays, with the place the quad was last seen and how far that is from home.
 #include <cstdint>

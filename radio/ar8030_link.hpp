@@ -645,7 +645,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // Its info says camlock=F (DISPLAY > Refresh Sync LEAD, sky 0x46): a
         // flag of its own: no mode or row is listed by it.
         std::atomic<bool> air_camlock_{false};
-        // Its info says ar=1 (HUD > AR Gates, sky 0x47), likewise; and what it was last
+        // Its info says ar=1 (AR panel > AR Gates, sky 0x47), likewise; and what it was last
         // told (-1: nothing since the link came up), sent again when g_ar_gates differs.
         std::atomic<bool> air_ar_{false};
         std::atomic<int> ar_said_{-1};

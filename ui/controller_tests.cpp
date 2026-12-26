@@ -3,6 +3,7 @@
 // VRX Pro's, MenuCaps::live_preferences, and a receiver control marked live),
 // and a receiver's control taking the place of a shared row's stand-in.
 #include "ui/controller.hpp"
+#include "ui/canopy.hpp"
 #include "ui/format_card_flow.hpp"
 #include "ui/usb_storage_flow.hpp"
 #include "ui/receiver_rows.hpp"
@@ -309,26 +310,163 @@ int main() {
                   landed.update(2100, 0, true, true, "f.mp4") == A::None && landed.update(9000, 0, true, true, "f.mp4") == A::None,
                   "Disarmed first: no repeat, and no later recording is its");
         }
-        // HUD > AR Gates and AR Courses: on the tab where the caps offer them, not elsewhere.
-        {
+        {   // no row of AR's in the menu; and where the build has no AR, Up on the live picture is nothing
             Model m; m.tab = 2;
-            check(!find(m.rows(monotonic_us()), "ar_gates"), "No AR rows without the caps");
-            m.menu.hud.ar_gates = true;
-            const auto rows = m.rows(monotonic_us());
-            bool all = true;
-            for (const char* id : {"ar_gates", "ar_courses", "ar_popup", "ar_runner", "ar_coins", "ar_tower", "ar_ghost", "ar_rabbit",
-                                   "ar_signal", "ar_home", "ar_map", "ar_ceiling", "ar_area"}) all = all && find(rows, id);
-            check(all, "Every AR row on the HUD tab");
-            check(!find(rows, "ar_area_delete"), "Delete Play Area only where there is one");
-            m.menu.hud.ar_area = true;
-            check(find(m.rows(monotonic_us()), "ar_area_delete"), "Delete Play Area with it");
-            check(find(rows, "ar_indoor") && !find(rows, "ar_room_m"), "Room Size only with Indoor Mode on");
-            m.menu.hud.ar_indoor = true;
-            check(find(m.rows(monotonic_us()), "ar_room_m"), "Room Size with it");
-            check(!find(rows, "ar_ceiling_m"), "Ceiling Height only with the ceiling on");
-            m.menu.hud.ar_ceiling = true;
-            check(find(m.rows(monotonic_us()), "ar_ceiling_m"), "Ceiling Height with it");
+            for (const auto& r : m.rows(monotonic_us())) check(r.id.compare(0, 3, "ar_") != 0, "No AR row in the menu");
+#ifndef KESTREL_AR
+            Controller c(m);
+            int asked = 0;
+            c.apply_receiver = [&](const std::string&, int) { asked++; return std::string(); };
+            c.key(Key::Up); c.key(Key::Up); c.key(Key::Down);
+            check(!asked && !m.menu_open, "Without AR, Up and Down on the live picture do nothing");
+#endif
         }
+#ifdef KESTREL_AR
+        // AR's strip and panel: their keys.
+        {
+            Model m; m.tab = 2; m.menu.hud.ar_gates = true;
+            for (const auto& r : m.rows(monotonic_us())) check(r.id.compare(0, 3, "ar_") != 0, "No AR row in the menu: it is the panel's");
+        }
+        {   // AR's strip and panel: Up, Up, and Down or Back a step at a time
+            Model m; Controller c(m);
+            auto& a = m.backend.ar;
+            a = ar_launcher_base();
+            a.chosen = 1;
+            std::string said; int with = -1;
+            c.apply_receiver = [&](const std::string& id, int v) { said = id; with = v; if (id == "ar_on") a.on = a.strip = v != 0; return std::string(); };
+            c.key(Key::Up); c.key(Key::Down);
+            check(said.empty() && !m.menu_open, "No AR here: Up and Down do nothing");
+            m.menu.hud.ar_gates = true;
+            c.key(Key::Down);
+            check(said.empty(), "AR off: Down does nothing");
+            c.key(Key::Up);
+            check(said == "ar_on" && with == 1 && !m.menu_open, "Up: AR on, the strip");
+            c.key(Key::Up, true);
+            check(!m.launcher_open, "Held, Up goes no further");
+            c.key(Key::Up);
+            check(m.launcher_open && m.menu_open && m.launcher_focus == 1, "Up again: the panel, on the game that is on");
+            c.key(Key::Right); c.key(Key::Enter);
+            check(said == "ar_popup" && with == 1 && m.launcher_open, "OK on another game chooses it, the panel stays");
+            c.key(Key::Down); c.key(Key::Down); c.key(Key::Right);
+            check(m.launcher_focus == ArLauncher::kCards + 5, "Down past the cards: the tiles under them");
+            a.tiles[5].off = true; said.clear();
+            c.key(Key::Enter);
+            check(said.empty(), "OK on a tile with no use does nothing");
+            c.key(Key::Down); a.tiles[11].next = 1;
+            c.key(Key::Enter);
+            check(said == "ar_ceiling" && with == 1, "OK on a tile sets it to its next");
+            c.key(Key::Down, true);
+            check(m.launcher_open, "Held, Down stops at the last row");
+            c.key(Key::Down);
+            check(!m.launcher_open && !m.menu_open && a.on, "Down past the last row: the strip");
+            c.key(Key::Down, true);
+            check(a.on, "Held, Down does not turn AR off");
+            c.key(Key::Down);
+            check(said == "ar_on" && with == 0 && !a.on, "Down on the strip: AR off");
+            c.key(Key::Up); c.key(Key::Up); c.key(Key::Back);
+            check(!m.launcher_open && !m.menu_open && a.on, "Back on the panel: the strip");
+            c.key(Key::Back);
+            check(!a.on && m.scene == SceneMode::Live, "Back on the strip: AR off, not the gallery");
+            c.key(Key::Up); c.key(Key::Up); c.key(Key::Enter);
+            check(!m.launcher_open && !m.menu_open && a.on, "OK on the game that is on: done, the strip");
+            a.strip = false; said.clear(); c.key(Key::Down);
+            check(said.empty(), "The strip out of the picture: Down is not its");
+            c.key(Key::Up);
+            check(said == "ar_on" && !m.launcher_open, "...and Up brings it back first");
+            a.armed = true; said.clear(); c.key(Key::Up); c.key(Key::Down); c.key(Key::Back);
+            check(said.empty() && !m.launcher_open, "Armed, none of it is the strip's");
+            a.armed = false; a.making = true; c.key(Key::Down); c.key(Key::Up);
+            check(a.on && !m.launcher_open, "Making a play area, the arrows are its");
+            c.key(Key::Enter);
+            check(m.launcher_open && a.tiles[size_t(m.launcher_focus - ArLauncher::kCards)].id == "ar_area", "...and OK opens the panel on it, to finish");
+            c.key(Key::Back);
+            a.making = false; m.menu.analog.on = true; c.key(Key::Up);
+            check(!m.launcher_open, "In ANALOG Up is not AR's");
+        }
+        {   // when the strip shows
+            ArStrip s; const uint64_t sec = 1000000; uint64_t t = 100 * sec;
+            check(!s.update(t, false, true, false, 0), "AR off: no strip");
+            check(s.update(t += sec, true, true, false, 0) && s.update(t += 60 * sec, true, true, false, 3), "On the ground it stays");
+            check(s.update(t += sec, true, true, true, 0) && s.update(t + 3 * sec, true, true, true, 0), "Armed, still there for a moment");
+            check(!s.update(t += 5 * sec, true, true, true, 0), "...then out of the picture");
+            check(s.update(t += sec, true, true, true, 11) && s.update(t + 7 * sec, true, true, true, 11), "Something wrong: back");
+            check(!s.update(t += 9 * sec, true, true, true, 11), "...not for the whole flight");
+            check(s.update(t += sec, true, true, true, 8), "Something else wrong: back again");
+            check(!s.update(t += 20 * sec, true, true, true, 0) && s.update(t += sec, true, true, false, 0), "Landed: back");
+            check(!s.update(t += 20 * sec, true, false, false, 0), "No quad: not over the idle screen for good");
+            s.asked(t);
+            check(s.update(t += sec, true, false, false, 0), "...but there when asked for");
+            ArStrip k;
+            check(k.update(t, true, true, false, 0) && k.hints(t), "Come up, it says what the buttons do");
+            k.update(t += 9 * sec, true, true, false, 0);
+            check(!k.hints(t), "...for a moment");
+            k.update(t += sec, true, true, true, 0); k.update(t += 9 * sec, true, true, true, 0);
+            check(k.update(t += sec, true, true, true, 5) && !k.hints(t), "...not in the air");
+            k.update(t += 9 * sec, true, true, true, 5); k.update(t += sec, true, true, false, 0);
+            check(k.hints(t), "...and again after a landing");
+        }
+        {   // every step of the cursor stays on the page, and every place is reached
+            const int n = ArLauncher::kCards + ArLauncher::kTiles;
+            std::vector<bool> seen(size_t(n), false);
+            std::vector<int> next{0};
+            while (!next.empty()) {
+                const int at = next.back(); next.pop_back();
+                if (seen[size_t(at)]) continue;
+                seen[size_t(at)] = true;
+                for (ArMove mv : {ArMove::Up, ArMove::Down, ArMove::Left, ArMove::Right}) {
+                    const int to = ar_launcher_move(at, mv);
+                    check(to >= 0 && to < n, "The launcher's cursor stays on it");
+                    next.push_back(to);
+                }
+            }
+            check(std::count(seen.begin(), seen.end(), true) == n, "Every card and tile is reached by the arrows");
+        }
+        {   // the strip's words, and all of them inside the picture at every UI Scaling
+            ArLauncher a = ar_launcher_base();
+            check(ar_launcher_line(a) == "NO GAME CHOSEN", "Nothing on");
+            a.tiles[10].on = true; a.tiles[11].on = true;
+            check(ar_launcher_line(a) == "MINI-MAP  \xE2\x80\xA2  CEILING", "Extras alone");
+            a.chosen = 4;
+            check(ar_launcher_line(a, 1) == "FREESTYLE PLAYGROUND  \xE2\x80\xA2  MINI-MAP  \xE2\x80\xA2  1 MORE", "The game, the extras, the rest counted");
+            a.on = a.strip = true; a.place = "GPS 17 SATS"; a.need = "NO FLIGHT CONTROLLER DATA";
+            for (auto& c : a.cards) { c.pill = "NO FLIGHT CONTROLLER DATA"; c.best = "1:02.40"; }
+            for (auto& t : a.tiles) { t.value = "OFF"; t.note = "FLY ONE LAP FIRST"; t.on = t.extra; }
+            const PageWidth wide = [](const std::string& s, float px) { return float(s.size()) * px * 0.62f; };
+            bool inside = true, apart = true, between = true;
+            float top = 0;
+            for (float scale : {0.5f, 0.8f, 1.0f, 1.3f, 2.0f})
+                for (int f = -1; f < ArLauncher::kCards + ArLauncher::kTiles; f++) {
+                    std::vector<std::pair<float, float>> strip;
+                    ArRise up; up.strip = up.hints = 1; up.panel = f >= 0 ? 1 : 0;
+                    const StripEnd end = ar_strip_end(1280, 720, scale);
+                    for (const auto& o : ar_panel_page(a, f, up, 0, 0, 1280, 720, scale, end, hud_theme_at(0), wide)) {
+                        if (o.kind == PageOp::Slab) top = o.y;
+                        if (o.kind != PageOp::Text) continue;
+                        const float w = wide(o.text, o.size), x0 = o.align == 1 ? o.x - w / 2 : o.align == 2 ? o.x - w : o.x;
+                        inside = inside && x0 >= 10 && x0 + w <= 1271 && o.y > 20 && o.y < 719 && o.size > 5;
+                        if (f < 0) between = between && x0 >= end.at + (720 - o.y) * end.lean && x0 + w <= 1280 - end.at - (720 - o.y) * end.lean;
+                        if (f < 0 ? o.y < top + 34 * std::min(1.0f, scale) : o.y > 720 - 34 * std::min(1.0f, scale)) strip.push_back({x0, x0 + w});
+                    }
+                    std::sort(strip.begin(), strip.end());
+                    for (size_t i = 1; i < strip.size(); i++) apart = apart && strip[i].first >= strip[i - 1].second - 1;
+                }
+            check(inside, "The panel's words stay in the picture");
+            check(apart, "The strip's words do not run into each other");
+            check(between, "...nor over its slanted ends");
+            check(ar_panel_page(a, 0, ArRise(), 0, 0, 1280, 720, 1, ar_strip_end(1280, 720, 1), hud_theme_at(0), wide).empty(), "Down: nothing drawn");
+            // Its ends: beside the blades at their own slant, at every size and place they can have.
+            const StripEnd e = ar_strip_end(1920, 1080, 1);
+            const auto tip = canopy::project(1920, 1080, true, 300, 526), foot = canopy::project(1920, 1080, true, 252, 590);
+            check(std::abs(e.lean - (tip.x - foot.x) / (foot.y - tip.y)) < 0.001f && std::abs(e.at + (1080 - foot.y) * e.lean - foot.x - 40) < 0.5f,
+                  "40 pixels off the blade, along it");
+            for (float scale : {0.5f, 1.0f, 1.5f, 2.0f})
+                for (int inset : {0, 10, 20}) for (int height : {-20, 0, 20}) {
+                    hud_place::Placement pl; pl.inset = inset; pl.height = height;
+                    const StripEnd s = ar_strip_end(1920, 1080, scale, hud_place::edges(pl));
+                    check(s.lean > 0 && s.lean < 2 && 960 - s.at >= 399.5f && s.at > 0, "The strip keeps a width its words fit in");
+                }
+        }
+#endif
         // HUD > Trick Library's page, as both receivers take its keys.
         {
             Model m; Controller c(m);

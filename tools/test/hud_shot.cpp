@@ -270,6 +270,17 @@ struct Rig {
         radio.publish();
         unit.publish();
     }
+    // One MSP v1 answer of the flight controller's.
+    void fc_answer(uint8_t cmd, const std::vector<uint8_t>& payload) {
+        std::vector<uint8_t> b = {'$', 'M', '>', (uint8_t)payload.size(), cmd};
+        uint8_t ck = (uint8_t)payload.size() ^ cmd;
+        for (uint8_t v : payload) { b.push_back(v); ck ^= v; }
+        b.push_back(ck);
+        air::FcChunk c;
+        c.n = (uint16_t)b.size();
+        memcpy(c.b, b.data(), b.size());
+        fc.push(c);
+    }
     // The flight controller's screen, as MSP DisplayPort frames (MSP v1,
     // function 182) on the FC channel: strings at rows and columns, then
     // the draw that shows them.
@@ -394,27 +405,62 @@ void ar_scenes(Rig& r) {
                scene.ceiling.text, scene.map.range, scene.map.line);
     }
     r.osd->test_ar(nullptr);
-    // The menu's AR rows: the top of the HUD tab, one game after another turned on, the end.
-    const int kDown = 0x102, kLeft = 0x104, kOk = 13;
-    for (int k : { kOk, kLeft, kOk }) r.key(k, 400);
-    for (int i = 0; i < 9; i++) r.key(kDown, 60);
-    for (int i = 0; i < 2; i++) { r.key(kDown, 60); r.key(kOk, 100); r.key(kDown, 100); r.key(kOk, 100); }
-    r.scene_shot("ar_menu", 600);
-    // Play Area: picked, it closes the menu and one is being made; there again, it can be cancelled.
-    for (int i = 0; i < 2; i++) r.key(kDown, 60);
-    r.scene_shot("ar_menu_area", 600);
-    r.key(kOk, 100);
-    r.scene_shot("ar_area_begun", 600);
-    for (int k : { kOk, kOk }) r.key(k, 400);
-    for (int i = 0; i < 14; i++) r.key(kDown, 60);   // (opened again, at its top)
-    r.scene_shot("ar_menu_area_making", 600);
-    r.key(kOk, 100);
-    r.scene_shot("ar_area_cancelled", 600);
-    for (int k : { kOk, kOk }) r.key(k, 400);
-    for (int i = 0; i < 18; i++) r.key(kDown, 60);
-    r.key(kOk, 100); r.key(kDown, 100); r.key(kOk, 100);
-    r.key(kDown, 100);
-    r.scene_shot("ar_menu_end", 600);
+    // AR as a pilot goes through it, on what this rig's receiver knows: off, Up, Up, and back down.
+    const int kUp = 0x101, kDown = 0x102, kLeft = 0x104, kRight = 0x103, kOk = 13;
+    telem.arm = false;
+    r.osd->test_set_telem(&telem);
+    r.video(600);
+    r.key(kDown, 600);   // (Home Point is on in this rig's settings)
+    r.scene_shot("ar_off", 0);
+    r.key(kUp, 600);
+    r.scene_shot("ar_strip_new", 0);
+    r.key(kUp, 40);
+    r.scene_shot("ar_panel", 600);
+    for (int k : { kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
+    r.scene_shot("ar_panel_runner", 600);
+    for (int k : { kDown, kDown, kLeft, kLeft, kOk, kRight, kOk, kOk }) r.key(k, 80);   // Indoor Mode, Room Size twice
+    r.scene_shot("ar_panel_indoor", 600);
+    for (int k : { kRight, kOk }) r.key(k, 300);
+    r.scene_shot("ar_panel_courses", 600);
+    r.key(OSD::kKeyBack, 300);
+    // Play Area refused (no quad learned): the panel stays and says why.
+    for (int k : { kRight, kOk }) r.key(k, 100);
+    r.scene_shot("ar_area_refused", 600);
+    r.key(kDown, 80);
+    r.key(kDown, 600);
+    r.scene_shot("ar_strip_back", 0);
+    r.key(kDown, 600);
+    r.scene_shot("ar_off_again", 0);
+    r.key(kUp, 600);   // as it was
+    r.key(kUp, 600);
+    // What it says of quads: a GPS and a barometer with satellites, then a whoop without, Indoor Mode still on.
+    r.air.takes_ar = r.air.info.kestrel = true;
+    r.publish();
+    auto heard = [&](unsigned sensors, int sats, const char* name) {
+        for (int i = 0; i < 6; i++) {
+            r.fc_answer(2, { 'B', 'T', 'F', 'L' });
+            std::vector<uint8_t> st(22, 0), gps(16, 0);
+            st[4] = (uint8_t)sensors;
+            r.fc_answer(101, st);
+            gps[0] = sats >= 6; gps[1] = (uint8_t)sats;
+            if (sats) r.fc_answer(106, gps);
+            r.video(100);
+        }
+        r.scene_shot(name, 0);
+    };
+    heard(1 | 2 | 8, 4, "ar_panel_gps_waiting");
+    heard(1 | 2 | 8, 14, "ar_panel_gps");
+    heard(1, 0, "ar_panel_whoop");
+    r.key(OSD::kKeyBack, 300);
+    heard(1, 0, "ar_strip_whoop");
+    telem.arm = true;   // the strip leaves some seconds after the arming, and is back on the ground
+    r.osd->test_set_telem(&telem);
+    r.scene_shot("ar_strip_arming", 450);   // its outline turning with the blades' rails
+    heard(1, 0, "ar_strip_armed");
+    for (int i = 0; i < 9; i++) heard(1, 0, i < 8 ? "ar_strip_flying" : "ar_strip_gone");
+    telem.arm = false;
+    r.osd->test_set_telem(&telem);
+    heard(1, 0, "ar_strip_landed");
 }
 
 }  // namespace
@@ -538,6 +584,7 @@ int main(int argc, char** argv) {
         for (const auto& sc : kestrel_ui::sim::scenes()) {
             // Back out of it: a tab, then the picker (the picker alone: once).
             if (menu_open) { r.key(kBack); if (!picker_only) r.key(kBack); menu_open = false; picker_only = false; }
+            osd.test_launcher(nullptr);
             // Arm state and recording let go for a frame (ui/sim_scenes.hpp).
             {
                 BfTelem t;
@@ -672,6 +719,17 @@ int main(int argc, char** argv) {
                 }
             };
             r.video(300);
+            if (sc.launcher) {   // on the live picture: the strip; Up, the panel
+                auto a = kestrel_ui::ar_launcher_base();
+                sc.launcher(a);
+                osd.test_launcher(&a);
+                r.video(600);
+                if (sc.launcher_focus >= 0) {
+                    r.key(0x101, 150);
+                    osd.test_launcher(&a, sc.launcher_focus);
+                    menu_open = picker_only = true;
+                }
+            }
             if (sc.menu_tab < 0 && sc.menu_pick >= 0) {
                 // The picker alone: OK, then the side.
                 r.key(kOk, 150);

@@ -1,5 +1,5 @@
 #pragma once
-// The ceiling (HUD > Ceiling): the height a drone may be flown to in the country set, or the
+// The ceiling (AR panel > Ceiling): the height a drone may be flown to in the country set, or the
 // one the pilot has set, as a soft net of light that fades in overhead when the quad comes near.
 //
 // It lies level, that far above the take-off - not above the ground under the quad, which the
