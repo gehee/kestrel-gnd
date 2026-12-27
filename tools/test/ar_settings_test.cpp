@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     CHECK(m["ar_air_race_level"] == "0" && m["ar_race_gap_pct"] == "100" && m["ar_walls_pct"] == "100");
     CHECK(m["ar_area_m"] == "120" && m["ar_glow_alpha"] == "50" && m["ar_ground_hz"] == "30" && m["ar_record"] == "on" && m["when.ar_record"] == "restart");
     // Not the page's: the sensors' weights, where things are, anything else.
-    for (const char* k : { "ekf_q_accel", "stand_x", "ar_course_id", "ar_areas_dir", "ar_quads_dir", "ar_on", "ar_indoor", "ar_room_m", "hud_height", "quad.", "quad.AB", "quad.AB.tilt" })
+    for (const char* k : { "ekf_q_accel", "stand_x", "ar_course_id", "ar_areas_dir", "ar_quads_dir", "ar_on", "ar_indoor", "ar_room_m", "hud_height", "quad.", "quad.AB", "quad.AB.model" })
         CHECK(page.check(k, "1", why) == Check::NotMine);
 
     // Set, and set back: the file keeps only what is not the default.
@@ -95,6 +95,11 @@ int main(int argc, char** argv) {
     CHECK(m["facts.quad." + a] == "Camera tilt=25 degrees|Lens width=141 degrees|GPS rate=10 fixes a second|Accelerometer=2048 counts at 1 g");
     CHECK(m["facts.quad." + b].find("Lens width=127 degrees, known for this air unit") != std::string::npos);
     CHECK(m["quad." + a + ".lens"] == "auto" && m["quad." + a + ".gps"] == "m10" && m["item.quad." + a + ".learn"] == "quad." + a + " action");
+    CHECK(m["quad." + a + ".tilt"] == "auto" && m["quad." + b + ".fc"] == "10" && m["special.quad." + a + ".tilt"] == "auto=As learned (25 degrees)");
+    CHECK(m["special.quad." + a + ".roll"] == "auto=As learned (0 degrees)" && m["choices.quad." + a + ".rate"].find("auto=As learned (10 a second)|5=") == 0);
+    // What is the same for each quad is said of the first alone, and the others point there.
+    CHECK(m["fold.quad." + b + ".yaw"] == "Fine tuning" && !m.count("fold.quad." + b + ".tilt") && !m.count("help.quad." + a + ".yaw"));
+    for (const auto& [k, v] : m) if (k.rfind("as.", 0) == 0) CHECK(m.count("label." + v) && m.count("help." + v) && m.count("default." + v));
     for (const char* secret : { "secret", "course_id", "areas_dir", "ekf", "stand_" }) CHECK(text.find(secret) == std::string::npos);
 
     if (argc > 1 && std::string(argv[1]) == "--text") {
@@ -115,6 +120,18 @@ int main(int argc, char** argv) {
     CHECK(taken("quad." + a + ".gps", "m8") && ar::load_own(quads + "/" + a + ".own").gps == ar::QuadOwn::kM8);
     CHECK(refused(("quad." + a + ".gps").c_str(), "205") && refused(("quad." + a + ".gps").c_str(), "15") && refused(("quad." + a + ".lens").c_str(), "60"));
     CHECK(page.check("quad.00AABBCCDD03.lens", "150", why) == Check::Bad && page.check("quad.../x.lens", "150", why) != Check::Ok);
+    const std::string of = "quad." + a + ".";
+    CHECK(taken(of + "tilt", "35") && taken(of + "yaw", "-10") && taken(of + "roll", "0") && taken(of + "rate", "0") && taken(of + "acc", "512") && taken(of + "fc", "25"));
+    o = ar::load_own(quads + "/" + a + ".own");
+    CHECK(o.tilt == 35 && o.yaw == -10 && o.roll == 0 && o.rate == 0 && o.acc == 512 && o.fc_ms == 25 && o.lens_deg == 150);
+    m = lines(page.text());
+    CHECK(m[of + "tilt"] == "35" && m[of + "yaw"] == "-10" && m[of + "rate"] == "0" && m[of + "acc"] == "512" && m[of + "fc"] == "25");
+    CHECK(m["facts.quad." + a].find("Camera tilt=25 degrees") == 0 && ar::load_quad(quads + "/" + a + ".txt", &l) && l.text() == line);
+    for (const auto& [k, v] : std::vector<std::pair<const char*, const char*>>{ { "tilt", "71" }, { "tilt", "-1" }, { "yaw", "11" }, { "yaw", "-11" }, { "yaw", "-" },
+             { "roll", "--1" }, { "rate", "1" }, { "rate", "7" }, { "acc", "2000" }, { "acc", "" }, { "fc", "65" }, { "fc", "12" }, { "fc", "auto" }, { "tilt", "3x" } })
+        CHECK(refused((of + k).c_str(), v));
+    for (const char* k : { "tilt", "yaw", "roll", "rate", "acc" }) CHECK(taken(of + k, "auto"));
+    CHECK(taken(of + "fc", "10") && !ar::load_own(quads + "/" + a + ".own").given().any() && ar::load_own(quads + "/" + a + ".own").fc_delay_s() < 0);
     // Learned again: only that, and only that quad.
     CHECK(refused(("quad." + a + ".learn").c_str(), "default") && taken("quad." + a + ".learn", "go"));
     CHECK(!ar::load_quad(quads + "/" + a + ".txt", &l) && ar::load_quad(quads + "/" + b + ".txt", &l) && ar::load_own(quads + "/" + a + ".own").lens_deg == 150);

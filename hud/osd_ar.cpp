@@ -274,6 +274,8 @@ void follow_quad(ArState& a, const char* mac, const std::string& model, double t
         else if (had) a.s.fix_lens(t, a.fov);
         a.lens_set = a.own.lens_deg > 0 || a.fov > 0;
         a.s.set_gps_delay(t, a.own.gps_delay_s());
+        a.s.set_fc_delay(t, a.own.fc_delay_s());
+        a.s.give(t, a.own.given());
         if (a.own.set()) printf("ar: set for this quad: %s\n", a.own.text().c_str());
     }
     if (!again && !a.lens_set && !a.quad_id.empty() && !other && lens != a.lens_known && lens > 0) {
@@ -508,7 +510,11 @@ OSD::ArNow OSD::ar_now(const char* mac) {
         arl_quad_ = {};
         const std::string file = settings_.get(hud::setting::ar_quads_dir) + "/" + id;
         if (!id.empty()) ar::load_quad(file + ".txt", &arl_quad_);
-        if (!id.empty() && ar::load_own(file + ".own").lens_deg > 0) arl_quad_.lens = true;
+        if (!id.empty()) {
+            const ar::QuadOwn own = ar::load_own(file + ".own");
+            arl_quad_ = own.given().over(arl_quad_);
+            arl_quad_.lens |= own.lens_deg > 0;
+        }
     }
     arl_quad_id_ = id;
     n.quad = arl_quad_;

@@ -42,6 +42,20 @@ struct Learned {
     bool parse(const std::string& line);
 };
 
+// Some of it given by the pilot for a quad, not learned (QuadOwn): laid over what was learned, which
+// goes on being learned underneath.
+struct Given {
+    static constexpr double kNone = -1000;
+    double acc_1g = kNone, tilt_deg = kNone, yaw_deg = kNone, roll_deg = kNone, gps_period_s = kNone;
+    bool any() const { return acc_1g != kNone || tilt_deg != kNone || yaw_deg != kNone || roll_deg != kNone || gps_period_s != kNone; }
+    // As it is used. With the tilt given the camera counts as known, straight ahead and upright until
+    // more is learned; with only its yaw or roll given it is still to be learned.
+    Learned over(Learned l) const;
+    bool operator==(const Given& o) const {
+        return acc_1g == o.acc_1g && tilt_deg == o.tilt_deg && yaw_deg == o.yaw_deg && roll_deg == o.roll_deg && gps_period_s == o.gps_period_s;
+    }
+};
+
 // A quad's file. Loading one that is not there, or is spoiled: false, nothing changed. Saving:
 // a new file beside it, on disk, then renamed over it.
 bool load_quad(const std::string& path, Learned* l);
@@ -54,14 +68,26 @@ struct QuadOwn {
     static constexpr int kDelayMin = 20, kDelayMax = 200;   // ms; a fix older than the tracker's pictures (vio.hpp:
                                                             // kClones of them) would not be taken at all
     static constexpr int kLensMin = 70, kLensMax = 190;     // degrees
+    static constexpr int kNone = -1000;             // not set: as learned
+    static constexpr int kTiltMax = 70, kSideMax = 10, kFcMax = 60;   // degrees, from 0; degrees either way; ms, from 0
     static constexpr int kM8Ms = 60;                        // an M8's: no measured figure, an M10's to start from
     int lens_deg = 0;                               // the whole sensor's width seen; 0: as known or learned
     enum Gps { kM10, kM8, kCustom } gps = kM10;     // the receiver, for how old a fix is when it is stamped
     int gps_ms = 0;                                 // kCustom's
+    // Instead of what was learned: the camera's tilt, yaw and roll on the airframe (degrees), the
+    // accelerometer's counts at 1 g, the GPS's fixes a second (0: more often than it is asked).
+    int tilt = kNone, yaw = kNone, roll = kNone, acc = kNone, rate = kNone;
+    int fc_ms = kNone;                              // how old Betaflight's attitude and height are when stamped (kNone: PoseConfig's)
     std::string model;                              // the air unit's, as it last said it: to know whose file this is
 
-    bool set() const { return lens_deg > 0 || gps != kM10; }
+    static bool acc_ok(int counts) { return counts == 256 || counts == 512 || counts == 1024 || counts == 2048 || counts == 4096; }
+    static bool rate_ok(int hz) { return hz == 0 || (hz >= 5 && hz <= 25); }
+    bool set() const { return lens_deg > 0 || gps != kM10 || fc_ms != kNone || given().any(); }
+    Given given() const;
+    double fc_delay_s() const { return fc_ms == kNone ? -1 : fc_ms / 1000.0; }   // <0: PoseConfig's
     double gps_delay_s() const { return gps == kCustom ? gps_ms / 1000.0 : gps == kM8 ? kM8Ms / 1000.0 : 0; }   // 0: PoseConfig's (an M10's)
+    // A line, and a second for what is set of the rest ("fine 1 tilt 30 rate 5"): goggles older than
+    // that read the first alone.
     std::string text() const;
     bool parse(const std::string& text);            // false (and nothing changed): not one, or out of its range
 };
@@ -80,6 +106,9 @@ public:
     void start(const Learned& known);
     // The picture's lens is given (hfov) and not to be learned; 0: it is to be learned again.
     void fix_lens(double hfov_deg);
+    // Given for this quad: used instead of what is learned, which is learned all the same.
+    void give(const Given& g) { if (!(g == given_)) { given_ = g; changed_ = true; } }
+    const Given& given() const { return given_; }
 
     void fc_imu(double t, const int16_t acc[3], const int16_t gyro[3]);
     // The camera's orientation by its own gyro at a picture.
@@ -93,8 +122,9 @@ public:
     // Armed: what this flight says is gathered from here. Disarmed: taken, if it says it well.
     void armed(bool on);
 
-    const Learned& now() const { return now_; }
-    // now() changed since the last call.
+    const Learned& now() const { return now_; }        // learned
+    Learned in_use() const { return given_.over(now_); }
+    // now() or what is given changed since the last call.
     bool take_change() { const bool c = changed_; changed_ = false; return c; }
     // How far along the learning is, 0 to 100.
     int percent(bool by_picture = false) const;
@@ -111,6 +141,7 @@ private:
     void gather_clear();
 
     Learned now_;
+    Given given_;
     bool changed_ = false, lens_given_ = false, armed_ = false;
     FcGyro fc_;
     int still_n_ = 0;

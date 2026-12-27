@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <mutex>
+#include <sstream>
 
 namespace ar {
 
@@ -123,6 +125,19 @@ bool Learned::parse(const std::string& s) {
     return true;
 }
 
+Learned Given::over(Learned l) const {
+    if (acc_1g != kNone) l.acc_1g = acc_1g;
+    if (tilt_deg != kNone) {
+        if (!l.mount) l.yaw_deg = l.roll_deg = 0;
+        l.mount = true;
+        l.tilt_deg = tilt_deg;
+    }
+    if (yaw_deg != kNone) l.yaw_deg = yaw_deg;
+    if (roll_deg != kNone) l.roll_deg = roll_deg;
+    if (gps_period_s != kNone) { l.gps = true; l.gps_period_s = gps_period_s; }
+    return l;
+}
+
 double known_lens(const std::string& model) {
     // Three videos of two flights of an Ascent Lite: 126 to 128 degrees each time. The Ascent
     // Lite+ has the same lens.
@@ -163,16 +178,58 @@ bool save_line(const std::string& path, const std::string& line) {
 
 bool save_quad(const std::string& path, const Learned& l) { return save_line(path, l.text()); }
 
+namespace {
+// The second line's: their names, where they go, and what they may be.
+struct Fine { const char* name; int QuadOwn::*at; bool (*ok)(int); };
+const Fine kFine[] = {
+    { "tilt", &QuadOwn::tilt, [](int v) { return v >= 0 && v <= QuadOwn::kTiltMax; } },
+    { "yaw", &QuadOwn::yaw, [](int v) { return std::abs(v) <= QuadOwn::kSideMax; } },
+    { "roll", &QuadOwn::roll, [](int v) { return std::abs(v) <= QuadOwn::kSideMax; } },
+    { "acc", &QuadOwn::acc, QuadOwn::acc_ok },
+    { "rate", &QuadOwn::rate, QuadOwn::rate_ok },
+    { "fc", &QuadOwn::fc_ms, [](int v) { return v >= 0 && v <= QuadOwn::kFcMax; } },
+};
+bool parse_fine(const std::string& line, QuadOwn* to) {
+    std::istringstream in(line);
+    std::string word;
+    int v = 0;
+    QuadOwn o = *to;
+    if (!(in >> word >> v) || word != "fine" || v != 1) return false;
+    while (in >> word) {
+        const Fine* f = std::find_if(std::begin(kFine), std::end(kFine), [&](const Fine& x) { return word == x.name; });
+        if (f == std::end(kFine) || !(in >> v) || !f->ok(v)) return false;
+        o.*f->at = v;
+    }
+    *to = o;
+    return true;
+}
+}  // namespace
+
+Given QuadOwn::given() const {
+    Given g;
+    if (tilt != kNone) g.tilt_deg = tilt;
+    if (yaw != kNone) g.yaw_deg = yaw;
+    if (roll != kNone) g.roll_deg = roll;
+    if (acc != kNone) g.acc_1g = acc;
+    if (rate != kNone) g.gps_period_s = rate > 0 ? 1.0 / rate : 0;
+    return g;
+}
+
 // "own 1 lens 0 gps m10 0 model Ascent Lite"
 std::string QuadOwn::text() const {
     static const char* const kGps[] = { "m10", "m8", "custom" };
     std::string m;
     for (char c : model) if (c >= 0x20 && c <= 0x7e && m.size() < 40) m += c;
-    return "own 1 lens " + std::to_string(lens_deg) + " gps " + kGps[gps] + " " + std::to_string(gps == kCustom ? gps_ms : 0) + " model " + m;
+    std::string fine;
+    for (const Fine& f : kFine) if (this->*f.at != kNone) fine += std::string(" ") + f.name + " " + std::to_string(this->*f.at);
+    return "own 1 lens " + std::to_string(lens_deg) + " gps " + kGps[gps] + " " + std::to_string(gps == kCustom ? gps_ms : 0) + " model " + m +
+           (fine.empty() ? "" : "\nfine 1" + fine);
 }
 
-bool QuadOwn::parse(const std::string& s) {
+bool QuadOwn::parse(const std::string& text) {
     QuadOwn o;
+    const size_t end = text.find('\n');
+    const std::string s = text.substr(0, end);
     char g[16] = "";
     int at = 0;
     if (std::sscanf(s.c_str(), "own 1 lens %d gps %15s %d model%n", &o.lens_deg, g, &o.gps_ms, &at) != 3 || !at) return false;
@@ -185,6 +242,8 @@ bool QuadOwn::parse(const std::string& s) {
     o.model = s.substr((size_t)at);
     o.model.erase(0, o.model.find_first_not_of(' ') == std::string::npos ? o.model.size() : o.model.find_first_not_of(' '));
     while (!o.model.empty() && (unsigned char)o.model.back() <= ' ') o.model.pop_back();
+    // (a second line that is spoiled: none of it, the first stands)
+    if (end != std::string::npos) parse_fine(text.substr(end + 1, text.find('\n', end + 1) - end - 1), &o);
     *this = o;
     return true;
 }
@@ -193,8 +252,9 @@ QuadOwn load_own(const std::string& path) {
     QuadOwn o;
     FILE* f = std::fopen(path.c_str(), "r");
     if (!f) return o;
-    char line[256];
-    if (std::fgets(line, sizeof(line), f)) o.parse(line);
+    char text[512];
+    text[std::fread(text, 1, sizeof(text) - 1, f)] = 0;
+    o.parse(text);
     std::fclose(f);
     return o;
 }
@@ -210,8 +270,10 @@ bool change_own(const std::string& path, const std::function<void(QuadOwn&)>& ch
 void Calibrator::start(const Learned& known) {
     const bool given = lens_given_;
     const double hfov = now_.hfov_deg;
+    const Given g = given_;
     *this = Calibrator();
     now_ = known;
+    given_ = g;
     if (given) fix_lens(hfov);
     changed_ = true;
 }
@@ -230,13 +292,14 @@ void Calibrator::armed(bool on) {
     armed_ = on;
     if (on) {
         // A quad already known: this flight on its own, in case its camera was turned since.
-        if (now_.ready()) gather_clear();
+        if (in_use().ready()) gather_clear();
         return;
     }
     // Landed: this flight's say, refined on the ground so that nothing moves in the air.
-    if (!now_.ready()) return;
+    if (!in_use().ready()) return;
     const Mount m = m_ = solve_mount();
     if (m.ok) {
+        now_.mount = true;
         now_.tilt_deg = m.tilt;
         now_.yaw_deg = m.yaw;
         now_.roll_deg = m.roll;
@@ -313,7 +376,7 @@ void Calibrator::seen(double t1, double t2, const Quat& turn, int used, double h
             }
         }
         // The turn the lens is judged by is Betaflight's gyro's, through the mount: only once that is known.
-        if (!now_.mount) return;
+        if (!in_use().mount) return;
     }
     if (!sw || lens_given_) return;
     Look l;
@@ -427,7 +490,7 @@ void Calibrator::solve(double t) {
     solved_t_ = t;
     if (cam_live_ && t - cam_seen_t_ > 5.0) cam_live_ = false;
     m_ = solve_mount();
-    const bool known = now_.ready();
+    const bool known = in_use().ready();
     if (m_.ok) {
         const double off = norm(rotvec(qmul(qconj(now_.body_from_cam()), m_.q))) / kDeg;
         if (!now_.mount || off > (known ? kMountMovedDeg : 0.3)) {
@@ -502,13 +565,14 @@ void Calibrator::fix(double t, const Vec3& ne, double speed, double course) {
 }
 
 int Calibrator::percent(bool by_picture) const {
-    if (by_picture ? now_.ready_by_picture() : now_.ready()) return 100;
+    const Learned use = in_use();
+    if (by_picture ? use.ready_by_picture() : use.ready()) return 100;
     auto part = [](double x) { return std::min(1.0, std::max(0.0, x)); };
-    const double acc = now_.acc_1g > 0 ? 1 : part(still_n_ / 25.0);
-    const double mount = now_.mount ? 1 : 0.9 * std::min(part((double)pairs_.size() / kMinPairs), part((cam_live_ ? kMountSdDeg : kMountSeenSdDeg) / std::max(m_.sd_deg, 1e-6)));
+    const double acc = use.acc_1g > 0 ? 1 : part(still_n_ / 25.0);
+    const double mount = use.mount ? 1 : 0.9 * std::min(part((double)pairs_.size() / kMinPairs), part((cam_live_ ? kMountSdDeg : kMountSeenSdDeg) / std::max(m_.sd_deg, 1e-6)));
     const double lens = now_.lens ? 1 : 0.9 * std::min(part((double)looks_.size() / kMinLooks), part(kLensSd / std::max(lens_sd_, 1e-6)));
     if (by_picture) return std::min(99, (int)(100 * (0.2 * acc + 0.8 * lens)));
-    const double gps = now_.gps ? 1 : 0.9 * part((double)gaps_.size() / kMinGaps);
+    const double gps = use.gps ? 1 : 0.9 * part((double)gaps_.size() / kMinGaps);
     return std::min(99, (int)(100 * (0.1 * acc + 0.35 * mount + 0.4 * lens + 0.15 * gps)));
 }
 

@@ -1370,7 +1370,83 @@ static void own_file() {
                              "own 1 lens 0 gps m9 0 model x", "own 1 lens nan gps m10 0 model x" })
         CHECK(!o.parse(bad) && o.text() == was);
     CHECK(o.parse("own 1 lens 0 gps m10 0 model") && o.model.empty());
+    // The rest is a line of its own, only once some of it is set: the first is as goggles before it read and wrote it.
+    CHECK(!o.set() && !o.given().any() && o.fc_delay_s() < 0 && o.text().find('\n') == std::string::npos);
+    CHECK(change_own(path, [](QuadOwn& x) { x = QuadOwn(); x.model = "Ascent Lite"; x.tilt = 0; x.yaw = -3; x.roll = 2; x.acc = 4096; x.rate = 5; x.fc_ms = 0; }));
+    o = load_own(path);
+    CHECK(o.text() == "own 1 lens 0 gps m10 0 model Ascent Lite\nfine 1 tilt 0 yaw -3 roll 2 acc 4096 rate 5 fc 0" && o.set() && o.fc_delay_s() == 0);
+    const Given g = o.given();
+    CHECK(g.any() && g.tilt_deg == 0 && g.yaw_deg == -3 && g.roll_deg == 2 && g.acc_1g == 4096 && near(g.gps_period_s, 0.2, 1e-9));
+    CHECK(change_own(path, [](QuadOwn& x) { x.yaw = x.roll = x.acc = x.fc_ms = QuadOwn::kNone; x.rate = 0; }));
+    CHECK(load_own(path).text() == "own 1 lens 0 gps m10 0 model Ascent Lite\nfine 1 tilt 0 rate 0" && load_own(path).given().gps_period_s == 0);
+    for (const char* bad : { "fine 2 tilt 30", "fine 1 tilt", "fine 1 tilt 71", "fine 1 tilt -1", "fine 1 yaw 11", "fine 1 roll -11", "fine 1 acc 2000", "fine 1 rate 1",
+                             "fine 1 fc 61", "fine 1 tilt 30 x 1", "fine 1 tilt nan", "tilt 30" })
+        CHECK(o.parse(std::string("own 1 lens 140 gps m10 0 model x\n") + bad) && o.lens_deg == 140 && !o.given().any() && o.fc_ms == QuadOwn::kNone);
     remove_dir(dir);
+}
+
+// Values given for a quad, over what is learned of it: used at once, enough to start on, not kept as
+// learned, and gone once taken away.
+static void given_values() {
+    SessionConfig sc;
+    sc.learn = true;
+    auto quad = [&](Session& s, const char* line) {
+        s.configure(sc);
+        Learned l;
+        CHECK(l.parse(line));
+        s.set_quad(0, l);
+    };
+    const char* const known = "quad 1 acc 2048 mount 1 24.00 1.00 -1.00 lens 1 140.00 gps 1 0.1000";
+    Session s;
+    quad(s, known);
+    CHECK(!s.learning());
+    QuadOwn own;
+    own.tilt = 40;
+    own.rate = 5;
+    s.give(1, own.given());
+    CHECK(!s.learning() && s.quad().tilt_deg == 40 && s.quad().yaw_deg == 1 && s.quad().roll_deg == -1 && near(s.quad().gps_period_s, 0.2, 1e-9));
+    CHECK(s.config().pose.tilt_deg == 40 && s.config().pose.yaw_deg == 1 && near(s.config().pose.gps_period_s, 0.2, 1e-9));
+    Learned l;
+    CHECK(s.take_quad(&l) && l.text() == known);        // its file: what was learned
+    s.give(2, Given());
+    CHECK(s.quad().text() == known && s.config().pose.tilt_deg == 24 && near(s.config().pose.gps_period_s, 0.1, 1e-9));
+    // One nothing is learned of, or not all: what is given counts as known.
+    const char* const none = "quad 1 acc 0 mount 0 25.00 0.00 0.00 lens 1 140.00 gps 0 0.1000";
+    Session n;
+    quad(n, none);
+    CHECK(n.learning());
+    own = QuadOwn();
+    own.yaw = 4;                                        // (which way it is turned says nothing of its tilt)
+    own.acc = 1024;
+    own.rate = 10;
+    n.give(1, own.given());
+    CHECK(n.learning() && !n.quad().mount && n.quad().yaw_deg == 4);
+    own.tilt = 30;
+    n.give(2, own.given());
+    CHECK(!n.learning() && n.quad().mount && n.quad().tilt_deg == 30 && n.quad().yaw_deg == 4 && n.quad().roll_deg == 0 && n.quad().acc_1g == 1024);
+    CHECK(n.take_quad(&l) && l.text() == none);
+    n.give(3, Given());
+    CHECK(n.learning() && n.config().pose.tilt_deg == 25);
+    // Another quad after it, with nothing given: nothing of this one's left.
+    n.give(4, own.given());
+    n.give(5, Given());
+    n.set_quad(5, Learned());
+    CHECK(n.learning() && n.quad().acc_1g == 0 && !n.quad().mount && n.config().pose.yaw_deg == 0);
+    // Betaflight's delay, and a recording says it.
+    FILE* f = tmpfile();
+    s.record(f);
+    s.set_fc_delay(3, 0.035);
+    CHECK(near(s.config().pose.fc_delay_exact_s, 0.035, 1e-9) && near(s.config().pose.fc_delay_s, 0.055, 1e-9));
+    s.record(nullptr);
+    Session back;
+    back.configure(SessionConfig());
+    std::rewind(f);
+    char line[512];
+    while (std::fgets(line, sizeof(line), f)) if (line[0] != '#') CHECK(back.play(line, nullptr));
+    std::fclose(f);
+    CHECK(near(back.config().pose.fc_delay_exact_s, 0.035, 1e-9));
+    s.set_fc_delay(4, -1);
+    CHECK(s.config().pose.fc_delay_exact_s == PoseConfig().fc_delay_exact_s && s.config().pose.fc_delay_s == PoseConfig().fc_delay_s);
 }
 
 // The GPS's delay set for a quad: a fix is taken that much earlier, 0 is as ever, and a recording says so.
@@ -1431,7 +1507,7 @@ static void gps_delay_set() {
 
 // A made-up quad unlike the one all this was tuned on: its camera, lens, accelerometer and GPS
 // found from nothing, with a gyro in the camera and without; kept; and not touched by a bad flight.
-static void learning(bool camera_gyro) {
+static void learning(bool camera_gyro, bool given = false) {
     const double tilt = 38, yaw = 3, roll = -2, hfov = 150, one_g = 4096, gps_s = 0.2;
     const Quat mount = camera_mount(tilt, yaw, roll);
     auto body = [](double t) {   // turns about every axis, once it flies
@@ -1443,6 +1519,14 @@ static void learning(bool camera_gyro) {
     sc.learn = true;
     s.configure(sc);
     s.set_picture(480, 270, 1.0);
+    // With wrong ones given, the right ones are learned underneath all the same.
+    Given wrong;
+    if (given) {
+        wrong.tilt_deg = 20;
+        wrong.yaw_deg = -5;
+        wrong.gps_period_s = 0.1;
+        s.give(0, wrong);
+    }
     s.set_quad(0, Learned());
     FILE* rec = tmpfile();
     s.record(rec);
@@ -1506,12 +1590,19 @@ static void learning(bool camera_gyro) {
         if (ready < 0 && !s.learning()) ready = t;
         kept |= s.take_quad(&l);
     }
+    if (given) {
+        const Learned use = s.quad();
+        CHECK(ready > 0 && use.tilt_deg == 20 && use.yaw_deg == -5 && use.gps_period_s == 0.1 && near(use.acc_1g, one_g, 30));
+        CHECK(kept && l.mount && near(l.tilt_deg, tilt, 1.5) && near(l.yaw_deg, yaw, 1.5) && near(l.gps_period_s, gps_s, 0.02));
+        s.give(121, Given());
+    }
     const Learned& q = s.quad();
     std::printf("learned with%s a gyro in the camera, after %.0f s flying: %s\n", camera_gyro ? "" : "out", ready - 10, q.text().c_str());
     CHECK(ready > 0 && ready < 100 && kept && l.ready() && s.learning_percent() == 100);
     CHECK(near(q.acc_1g, one_g, 30) && near(q.gps_period_s, gps_s, 0.02));
     CHECK(near(q.tilt_deg, tilt, 1.5) && near(q.yaw_deg, yaw, 1.5) && near(q.roll_deg, roll, 1.5));
     CHECK(near(q.hfov_deg, hfov, camera_gyro ? 3 : 6));
+    if (given) { std::fclose(rec); return; }
     // Played back: the same quad known at the same moment, or learned over again from the same lines.
     s.record(nullptr);
     for (bool again : { false, true }) {
@@ -1731,6 +1822,8 @@ int main() {
     lens_by_model();
     learning(true);
     learning(false);
+    learning(true, true);
+    given_values();
     nothing_wrong_drawn();
     far_course();
     video_out();

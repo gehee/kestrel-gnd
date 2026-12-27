@@ -324,7 +324,17 @@ void Session::place_seen(double t) {
 }
 
 void Session::apply(double t) {
-    if (learns() && cal_.take_change()) set_learned(t, cal_.now());
+    if (!learns() || !cal_.take_change()) return;
+    const Learned l = cal_.in_use();
+    // More learned of what is given: for the quad's file, and nothing starts over.
+    if (cal_.given().any() && l.text() == known_.text()) quad_changed_ = true;
+    else set_learned(t, l);
+}
+
+void Session::give(double t, const Given& g) {
+    if (g.tilt_deg == Given::kNone && cal_.given().tilt_deg != Given::kNone) cfg_.pose.tilt_deg = Learned().tilt_deg;   // (as before any was known)
+    cal_.give(g);
+    apply(t);
 }
 
 void Session::set_quad(double t, const Learned& known) {
@@ -335,15 +345,17 @@ void Session::set_quad(double t, const Learned& known) {
     if (!known.mount) cfg_.pose.yaw_deg = cfg_.pose.roll_deg = 0;   // (not the quad's before)
     if (!known.gps) cfg_.pose.gps_period_s = Learned().gps_period_s;
     cal_.start(known);
-    was_learning_ = !(by_picture_ ? known.ready_by_picture() : known.ready());
-    apply(t);
+    const Learned use = cal_.given().over(known);
+    was_learning_ = !(by_picture_ ? use.ready_by_picture() : use.ready());
+    cal_.take_change();
+    set_learned(t, cal_.in_use());
     quad_changed_ = false;   // as it is kept already
 }
 
 bool Session::take_quad(Learned* l) {
     if (!quad_changed_ || !enough()) return false;
     quad_changed_ = false;
-    *l = known_;
+    *l = learns() ? cal_.now() : known_;   // (what was learned, whatever is given instead)
     return true;
 }
 
@@ -360,6 +372,16 @@ void Session::set_gps_delay(double t, double exact_s) {
     cfg_.pose.gps_delay_s = as_ever.gps_delay_s + (s - as_ever.gps_delay_exact_s);
     pf_.configure(cfg_.pose);
     if (rec_ && !playing_) std::fprintf(rec_, "LG %.4f %.3f\n", t, s);
+}
+
+void Session::set_fc_delay(double t, double exact_s) {
+    const PoseConfig as_ever;
+    const double s = exact_s >= 0 ? std::min(exact_s, 0.2) : as_ever.fc_delay_exact_s;
+    if (s == cfg_.pose.fc_delay_exact_s) return;
+    cfg_.pose.fc_delay_exact_s = s;
+    cfg_.pose.fc_delay_s = as_ever.fc_delay_s + (s - as_ever.fc_delay_exact_s);
+    pf_.configure(cfg_.pose);
+    if (rec_ && !playing_) std::fprintf(rec_, "LF %.4f %.3f\n", t, s);
 }
 
 void Session::set_picture(int w, int h, double share) {
@@ -416,6 +438,7 @@ void Session::record(FILE* f) {
     std::fprintf(rec_, "# kar 1\n");
     if (learned_mode_) std::fprintf(rec_, "L 0 %s\n", known_.text().c_str());
     if (cfg_.pose.gps_delay_exact_s != PoseConfig().gps_delay_exact_s) std::fprintf(rec_, "LG 0 %.3f\n", cfg_.pose.gps_delay_exact_s);
+    if (cfg_.pose.fc_delay_exact_s != PoseConfig().fc_delay_exact_s) std::fprintf(rec_, "LF 0 %.3f\n", cfg_.pose.fc_delay_exact_s);
     if (exact_) std::fprintf(rec_, "E 0 1\n");
     if (stand_in_) std::fprintf(rec_, "T 0 1\n");
     if (by_picture_ || together_) std::fprintf(rec_, "O 0 %d\n", by_picture_ ? 1 : 2);
@@ -1558,6 +1581,9 @@ bool Session::play(const char* line, double* frame_t) {
     } else if (line[0] == 'L' && line[1] == 'G') {
         ok = std::sscanf(line + 2, "%lf %lf", &t, &a) == 2 && a > 0;
         if (ok) set_gps_delay(t, a);
+    } else if (line[0] == 'L' && line[1] == 'F') {
+        ok = std::sscanf(line + 2, "%lf %lf", &t, &a) == 2 && a >= 0;
+        if (ok) set_fc_delay(t, a);
     } else if (line[0] == 'L' && std::sscanf(line + 1, "%lf %n", &t, &i) >= 1) {
         Learned l;
         ok = l.parse(line + 1 + i);

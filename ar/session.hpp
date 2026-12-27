@@ -35,6 +35,7 @@
 //   Y t left [warn]                  the video link: dB it had left (gnd::link_left_db), the HUD's link warning
 //                                    (0 none, 1 amber, 2 red); "Y t lost": it went, or the picture froze
 //   LG t s                           how old a GPS fix is when it is stamped, set for this quad (not said: PoseConfig's)
+//   LF t s                           the same of Betaflight's attitude and height
 //   L t quad ...                     what is known of this quad (ar/calib: Learned::text)
 //   V t1 t2 w x y z used hfov n s..  the turn seen between two pictures, the lens taken this wide, and how each of
 //                                    n lenses swims (ar/flow; n 0: not said)
@@ -374,6 +375,10 @@ public:
     // How old a GPS fix is when the air unit stamps it (PoseConfig::gps_delay_exact_s; as it arrives, as
     // much later as ever), for this quad's receiver; 0: PoseConfig's own.
     void set_gps_delay(double t, double exact_s);
+    // The same of Betaflight's attitude and height (PoseConfig::fc_delay_exact_s); <0: PoseConfig's own.
+    void set_fc_delay(double t, double exact_s);
+    // What the pilot gave for this quad, instead of what is learned of it: before set_quad.
+    void give(double t, const Given& g);
     int armed() const { return armed_; }   // 1 armed, 0 not, -1 not known
     // Everything known of where the camera is and points, forgotten: its times are on
     // another clock from now on. The course and the race stay.

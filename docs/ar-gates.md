@@ -103,7 +103,7 @@ smaller differences at landing. Delete the file to have the quad learned from no
 ### A quad's own settings, and the Companion's AR page
 
 The fpvOS Companion's Configuration has an **AR** page (`hud/ar_settings`): the settings below, and for each
-air unit flown with AR what was learned of it, LEARN AGAIN (its file deleted), and two settings of its own. They
+air unit flown with AR what was learned of it, LEARN AGAIN (its file deleted), and settings of its own. They
 are in a second file beside the learned one, `<its address>.own`; with none, or nothing set in it, all is as
 without it, and a file from older goggles is read as it was. Changed while the quad is linked, they are taken at
 once, or once it is disarmed.
@@ -112,6 +112,17 @@ once, or once it is disarmed.
 |---|---|---|
 | Lens width | 70 to 190 degrees, or as known or learned | goes before `ar_fov_deg`, the known lens and the learned one, which the learned file keeps |
 | GPS delay | M10 (60 ms), M8, or 20 to 200 ms | `PoseConfig::gps_delay_exact_s` for this quad; where the air unit does not stamp the answers, 20 ms more, as ever |
+| Camera tilt | 0 to 70 degrees, or as learned | with it the camera counts as known |
+| GPS rate | 5, 8, 10, 15, 18, 20, 25 a second, faster than it is asked, or as learned | under 5 there is no AR (GPS TOO SLOW), so none is offered |
+| Fine tuning: camera turned sideways, camera leaning | 10 degrees either way, or as learned | right is above 0 |
+| Fine tuning: accelerometer scale | 256, 512, 1024, 2048, 4096, or as learned | counts at 1 g |
+| Fine tuning: Betaflight delay | 0 to 60 ms, 10 by default | `PoseConfig::fc_delay_exact_s`: its attitude and height only; the time of its gyro and accelerometer the tracker finds itself |
+
+What is set goes over what was learned (`ar::Given`, `ar/calib`): it is used in place of it, it counts as known,
+so that a quad that never finishes learning can be started on, and the learning goes on underneath. The quad's
+file keeps what was learned, and is what it goes back to. The tracker (`ar/vio`) starts from these and still
+corrects the camera's angles, the lens and the timing by a little in flight: they are for a start that is too far
+off, not to fight it. A recording has what was used (`L`, `LG`, `LF`).
 
 **No M8 has been measured.** Its choice starts from the M10's 60 ms. ArduPilot takes 120 ms for either
 (`AP_GPS_UBLOX::get_lag`: the M8's "based on flight logs", the newer ones' not verified), counted from another

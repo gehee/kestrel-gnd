@@ -19,6 +19,8 @@
 //   special.KEY: 0=Not set          a number's values that are words instead, chosen from a list whose
 //   custom.KEY: 6=Set the size      last entry opens the number (starting there)
 //   confirm.KEY: ...                an action asks this first
+//   fold.KEY: Fine tuning           shown under this heading within its group, folded away
+//   as.KEY: OTHER                   whatever is not said of it here is as said of OTHER
 //   when.KEY: restart               it is taken when the goggles start next (not said: at once)
 //
 // Not here, on purpose: how much the tracker trusts each sensor (ekf_*, stand_*), and anything of
@@ -50,7 +52,7 @@ public:
 private:
     std::string dir() const;
     std::vector<Quad> quads() const;
-    void quad_text(const Quad& q, bool now, std::string* out) const;
+    void quad_text(const Quad& q, bool now, const std::string& first, std::string* out) const;
     Settings& settings_;
     bool changed_ = false;
     std::set<std::string> quads_changed_;
