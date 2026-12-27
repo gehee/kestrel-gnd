@@ -187,6 +187,7 @@ private:
     std::vector<int> extra_ids_;     // the inbox's tracks, by handle
     uint64_t ticks_ = 0;             // the video's end so far
     uint64_t last_mono_ = 0, last_mono_ticks_ = 0;   // the newest picture's arrival and MP4 time
+    uint64_t clock_due_ = 0;         // MP4 time of the next "clock" pair
     std::vector<uint8_t> strip_buf_;
     // The newest HUD readings snapshot of its 100 ms, not yet compared.
     std::shared_ptr<const media::TelemetrySample> held_reading_;

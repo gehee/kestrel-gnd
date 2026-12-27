@@ -159,7 +159,8 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   does not end the lap.
 - **The recording:** every input goes to a `.kar` file beside the DVR (`ar_record`,
   on by default; only on the recordings partition, 200 MB a file at most), for `tools/ar_replay` and `tools/ar_overlay`, which draws a
-  flight's gates onto its DVR. Places in it are in metres from the first fix. Recordings
+  flight's gates onto its DVR. Its `# clock` lines give its time and the goggles' running clock at
+  one picture: the log's `[seconds]`, `.frames.csv` and the DVR's `clock` pairs are on that clock too. Places in it are in metres from the first fix. Recordings
   made before this version also hold the GPS answers as they came (their `S` lines, command 106),
   **with the latitude and longitude of the flight**: do not pass those on.
 

@@ -352,6 +352,7 @@ bool Session::take_best(std::string* id, double* best_s) {
 
 void Session::record(FILE* f) {
     rec_ = f;
+    clock_said_ = false;
     if (!rec_) return;
     std::fprintf(rec_, "# kar 1\n");
     if (learned_mode_) std::fprintf(rec_, "L 0 %s\n", known_.text().c_str());
@@ -364,6 +365,17 @@ void Session::record(FILE* f) {
     const std::vector<Marker> had = markers_;
     markers_.clear();
     for (const Marker& m : had) add_marker(m);
+}
+
+void Session::clock(double t, double goggles_s) {
+    if (!rec_ || playing_) return;
+    // Every 10 s, for the drift between the two; at once when they jump (another air unit, its restart).
+    const double diff = goggles_s - t;
+    if (clock_said_ && std::fabs(diff - clock_diff_) < 0.02 && std::fabs(t - clock_t_) < 10) return;
+    clock_t_ = t;
+    clock_diff_ = diff;
+    clock_said_ = true;
+    std::fprintf(rec_, "# clock %.4f %.4f\n", t, goggles_s);
 }
 
 void Session::set_look(const Palette& pal, bool day, bool line, bool ghost) {

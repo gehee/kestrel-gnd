@@ -44,6 +44,7 @@ struct State {
     std::string path;    // ... and its name
     std::string pending;
     size_t dropped = 0;
+    bool line_start = true;   // the card's log is at the start of a line (under m)
     std::mutex write_m;  // one writer on the card at a time (the thread, or turning off)
     std::atomic<bool> wanted{false};   // last asked on, a log on the card or not
 };
@@ -59,6 +60,7 @@ std::atomic<int>& file_fd = state.file_fd;
 std::string& pending = state.pending;
 std::string& path_now = state.path;
 size_t& dropped = state.dropped;
+bool& line_start = state.line_start;
 std::mutex& write_m = state.write_m;
 
 // A log's number, from the line it starts with (0: a log from before they
@@ -101,6 +103,27 @@ unsigned prune(const std::string& dir) {
     return next;
 }
 
+// Seconds on the running clock, as every recording's times (CLOCK_MONOTONIC).
+double running_s() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+// The text onto `pending`, "[seconds] " before each line (under m).
+void stamp_lines(const char* p, size_t n, double now) {
+    char at[32];
+    const int k = snprintf(at, sizeof at, "[%10.3f] ", now);
+    while (n) {
+        if (line_start && k > 0) pending.append(at, (size_t)k);
+        const char* e = static_cast<const char*>(memchr(p, '\n', n));
+        const size_t len = e ? (size_t)(e - p) + 1 : n;
+        pending.append(p, len);
+        line_start = e != nullptr;
+        p += len; n -= len;
+    }
+}
+
 void write_out(int fd, const std::string& chunk, size_t lost) {
     if (lost) {
         char note[96];
@@ -122,6 +145,7 @@ void reader(int pipe_fd) {
         const ssize_t n = read(pipe_fd, buf, sizeof buf);
         if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; }
         reader_busy = true;
+        const double now = running_s();                   // before the writes: they may wait
         for (ssize_t w = 0; w < n;) {                     // the service's log first, as before
             const ssize_t r = write(out_fd, buf + w, (size_t)(n - w));
             if (r <= 0) { if (r < 0 && errno == EINTR) continue; break; }
@@ -129,8 +153,12 @@ void reader(int pipe_fd) {
         }
         std::lock_guard<std::mutex> lk(m);
         if (file_fd >= 0) {                               // else off
-            if (pending.size() + (size_t)n <= kMaxPending) pending.append(buf, (size_t)n);
-            else dropped += (size_t)n;
+            if (pending.size() + (size_t)n <= kMaxPending) {
+                stamp_lines(buf, (size_t)n, now);
+            } else {
+                dropped += (size_t)n;
+                if (!line_start) { pending += '\n'; line_start = true; }   // what follows has its own time
+            }
         }
         reader_busy = false;
     }
@@ -184,6 +212,7 @@ void set_enabled(bool on) {
     state.wanted = on;
     if (!on) {
         // What is pending goes to the card, then the log is closed.
+        static const char kOff[] = "sd-log: off (HUD > Debug)\n";
         std::lock_guard<std::mutex> wl(write_m);
         int fd;
         std::string chunk;
@@ -192,11 +221,12 @@ void set_enabled(bool on) {
             std::lock_guard<std::mutex> lk(m);
             if (file_fd < 0) return;
             fd = file_fd; file_fd = -1;
+            if (!line_start) pending += '\n';
+            line_start = true;
+            stamp_lines(kOff, sizeof kOff - 1, running_s());
             chunk.swap(pending);
             lost = dropped; dropped = 0;
         }
-        static const char kOff[] = "sd-log: off (HUD > Debug)\n";
-        chunk += kOff;
         write_out(fd, chunk, lost);
         close(fd);
         printf("%s", kOff);
@@ -246,8 +276,17 @@ void set_enabled(bool on) {
     }
     if (fd < 0) { printf("sd-log: cannot open %s: %s\n", path.c_str(), strerror(errno)); return; }
     {
-        char head[64];
-        const int k = snprintf(head, sizeof head, "sd-log: log #%u on this card\n", number);
+        // The number first (log_number reads it), then the two clocks at one moment.
+        char head[192], utc[32];
+        struct timespec w;
+        const double at = running_s();
+        clock_gettime(CLOCK_REALTIME, &w);
+        struct tm gm;
+        gmtime_r(&w.tv_sec, &gm);
+        strftime(utc, sizeof utc, "%Y-%m-%dT%H:%M:%S", &gm);
+        const int k = snprintf(head, sizeof head, "sd-log: log #%u on this card\n"
+                               "sd-log: clock %.6f s is %s.%03ldZ; [seconds] on each line are this clock's\n",
+                               number, at, utc, w.tv_nsec / 1000000);
         if (k > 0 && write(fd, head, (size_t)k) < 0) {}
     }
     if (!redirect()) { close(fd); return; }
@@ -255,6 +294,7 @@ void set_enabled(bool on) {
         std::lock_guard<std::mutex> lk(m);
         file_fd = fd;
         path_now = path;
+        line_start = true;
     }
     printf("sd-log: this log is also in %s (HUD > Debug is on)\n", path.c_str());
 }

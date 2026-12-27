@@ -111,6 +111,8 @@ public:
     void readings(uint64_t t, const std::map<std::string, double>& values,
                   const std::map<std::string, std::string>& text);
     void msp(uint64_t t_us, uint16_t cmd, const uint8_t* p, size_t n);
+    // The video's time t_us is mono_us on the goggles' running clock: "clock":[t_us,mono_us].
+    void clock(uint64_t t_us, uint64_t mono_us);
     // A sample due before MP4 time now (readings at its own time are in
     // it): its JSON and its time - no later than
     // limit (the video's end, at close), however soon after the last.
@@ -127,6 +129,7 @@ private:
     std::string msp_;            // the "msp" array's entries, comma-separated
     size_t msp_n_ = 0;
     uint64_t msp_dropped_ = 0;
+    uint64_t clock_t_ = 0, clock_mono_ = 0;   // the pair to go out (mono 0: none)
     bool pending_ = false;
     uint64_t first_change_ = 0;
     uint64_t last_emit_ = 0;

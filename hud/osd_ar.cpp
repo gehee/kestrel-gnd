@@ -555,6 +555,7 @@ void OSD::draw_ar(Frame& f) {
     }
     const double t = stale ? held_t : air ? (double)acap * 1e-6 : (double)(gcap ? gcap : now) * 1e-6;
     a.last_t = t;
+    if (!stale) a.s.clock(t, (double)(gcap ? gcap : now) * 1e-6);
     follow_quad(a, f.link_copy.peer_mac, air_unit_.info.get("model"), t);
     if (air && !stale && stand_in != a.stand_in) {
         a.stand_in = stand_in;

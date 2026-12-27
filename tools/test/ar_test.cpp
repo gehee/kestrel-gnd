@@ -1503,9 +1503,36 @@ static void nothing_wrong_drawn() {
     }
 }
 
+// The recording says what the goggles' running clock is at its own time: at the first
+// picture, every 10 s, and at once when the two jump - and still plays back.
+static void two_clocks() {
+    FILE* f = tmpfile();
+    Session s;
+    s.configure(SessionConfig());
+    s.record(f);
+    for (int i = 0; i < 2500; i++) s.clock(100 + i * 0.01, 30 + i * 0.01 + (i % 2 ? 0.001 : 0));   // 25 s: 3 lines
+    s.clock(7, 55.01);          // the air unit started again: one more
+    s.clock(7.01, 55.02);
+    s.record(nullptr);
+    std::rewind(f);
+    char line[256];
+    std::vector<std::pair<double, double>> got;
+    while (std::fgets(line, sizeof line, f)) {
+        double t = 0, g = 0;
+        if (std::sscanf(line, "# clock %lf %lf", &t, &g) == 2) got.push_back({ t, g });
+    }
+    std::fclose(f);
+    CHECK(got.size() == 4);
+    if (got.size() != 4) return;
+    CHECK(got[0].first == 100 && got[0].second == 30);
+    CHECK(std::fabs(got[2].first - 120) < 0.05 && std::fabs(got[2].second - got[2].first + 70) < 0.002);
+    CHECK(got[3].first == 7 && got[3].second == 55.01);
+}
+
 int main() {
     hud_lead();
     drawn_ahead();
+    two_clocks();
     picture_clock();
     geometry();
     lens();

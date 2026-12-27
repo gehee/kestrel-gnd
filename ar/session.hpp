@@ -177,6 +177,9 @@ public:
     const SessionConfig& config() const { return cfg_; }
     // Every input is also written here (nullptr: none). The course is written at once.
     void record(FILE* f);
+    // The recording's time t is goggles_s on the goggles' running clock ("# clock t goggles"):
+    // called at every picture, written when it says something new.
+    void clock(double t, double goggles_s);
 
     // Inputs.
     void gyro(double t, const Quat& q);
@@ -422,6 +425,8 @@ private:
     std::vector<GateNed> gates_;
     std::vector<RaceEvent> events_;
     FILE* rec_ = nullptr;
+    double clock_t_ = 0, clock_diff_ = 0;    // the last "# clock" line's
+    bool clock_said_ = false;
     double flash_until_ = -1, flash_lap_ = 0;
     bool flash_best_ = false;
     bool ghost_on_ = true;

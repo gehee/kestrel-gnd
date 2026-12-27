@@ -345,6 +345,12 @@ void MetaJson::msp(uint64_t t_us, uint16_t cmd, const uint8_t* p, size_t n) {
     if (!pending_) { pending_ = true; first_change_ = (uint64_t)(t_us * 90000 / 1000000); }
 }
 
+void MetaJson::clock(uint64_t t_us, uint64_t mono_us) {
+    clock_t_ = t_us;
+    clock_mono_ = mono_us;
+    if (!pending_) { pending_ = true; first_change_ = t_us * 9 / 100; }
+}
+
 bool MetaJson::take(uint64_t now, std::string& out, uint64_t& t, uint64_t limit) {
     if (!pending_) return false;
     uint64_t at = first_change_;
@@ -358,6 +364,8 @@ bool MetaJson::take(uint64_t now, std::string& out, uint64_t& t, uint64_t limit)
         for (const auto& kv : changed_text_) tx[kv.first] = kv.second;
         j["text"] = tx;
     }
+    if (clock_mono_) j["clock"] = {clock_t_, clock_mono_};
+    clock_mono_ = 0;
     out = j.dump();
     if (msp_n_) {
         out.pop_back();          // the object's closing brace: the msp array goes in as it is

@@ -86,6 +86,9 @@ static void test_log_reaches_card(const std::string &dir) {
         sd_log::init(dir);
         sd_log::set_enabled(true);
         for (int i = 0; i < 50; i++) printf("sd_log_test line %d\n", i);
+        printf("half a line"); fflush(stdout);
+        usleep(50 * 1000);
+        printf(", and its end\n");
         fflush(stdout);
         usleep(2600 * 1000);                     // one 2 s sync
         sd_log::set_enabled(false);
@@ -98,6 +101,19 @@ static void test_log_reaches_card(const std::string &dir) {
     for (const std::string &n : made) {
         const std::string text = read_file(dir + "/" + n);
         CHECK(text.find("sd-log: this log is also in") != std::string::npos);
+        // Every line after the two head ones has its time, none earlier than the one before.
+        CHECK(text.find("\nsd-log: clock ") != std::string::npos);
+        size_t at = text.find('\n', text.find('\n') + 1) + 1;
+        double last = 0;
+        int lines = 0;
+        for (size_t e; (e = text.find('\n', at)) != std::string::npos; at = e + 1, lines++) {
+            double s = -1;
+            int k = 0;
+            CHECK(sscanf(text.c_str() + at, "[%lf] %n", &s, &k) == 1 && k >= 13 && s >= last);
+            last = s;
+        }
+        CHECK(lines == 53 && at == text.size());
+        CHECK(text.find("] half a line, and its end\n") != std::string::npos);
         CHECK(text.find("sd_log_test line 0\n") != std::string::npos);
         CHECK(text.find("sd_log_test line 49\n") != std::string::npos);
         CHECK(text.find("sd-log: off") != std::string::npos);

@@ -134,7 +134,7 @@ bool CameraTrack::open(DvrWriter* writer, int w, int h, bool fragmented, const s
         return false;
     }
     mux_ = std::move(m);
-    ticks_ = last_mono_ = last_mono_ticks_ = 0;
+    ticks_ = last_mono_ = last_mono_ticks_ = clock_due_ = 0;
     open_data_tracks();
     return true;
 }
@@ -193,6 +193,7 @@ void CameraTrack::open_data_tracks() {
         out["started"] = nullptr;
     }
     out["clock_valid"] = clock_valid;
+    out["started_mono_us"] = rec_now_us();   // the same moment on the running clock (the "clock" pairs')
     for (auto it = h.begin(); it != h.end(); ++it)
         if (!out.contains(it.key())) out[it.key()] = it.value();
     out["tracks"] = tracks;
@@ -335,6 +336,13 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
     if (!inbox_) return rc;
     if (gyro_ && !imu.empty()) gyro_->add(imu, ticks_);
     if (mono_us) { last_mono_ = mono_us; last_mono_ticks_ = ticks_; }
+    // Now and then what the goggles' running clock says at this picture: the log, the radio's
+    // frames and the AR recording are on it, and the MP4's own time drifts from it a little
+    // (pictures of the nominal length).
+    if (mono_us && meta_ && ticks_ >= clock_due_) {
+        meta_->clock(ticks_ * 100 / 9, mono_us);
+        clock_due_ = ticks_ + 5 * 90000;
+    }
     ticks_ += uint64_t(d > 0 ? d : nominal_);
     take_inbox();
     write_due(false);

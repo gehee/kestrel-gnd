@@ -403,7 +403,7 @@ void recording_checks(const std::string& dir) {
               j["tracks"]["gpmf"] == 2 && j["tracks"]["meta"] == 3 && j["build"] == "rec_unified_test" &&
               j.contains("clock_valid") && j["air"]["camera_angle"] == 180 && j["source"] == "camera" && j["hud_in_picture"] == false, "the header sample at 0");
         unsigned prev = 0;
-        bool spaced = true, msp = false, mode = false;
+        bool spaced = true, msp = false, mode = false, clock = false;
         for (unsigned i = 1; i < m.m.track[2].sample_count; i++) {
             unsigned ts = 0;
             const Bytes s = m.sample(2, i, &ts);
@@ -411,12 +411,14 @@ void recording_checks(const std::string& dir) {
             if (i > 1) spaced = spaced && ts - prev >= 9000;
             prev = ts;
             msp = msp || (r.contains("msp") && r["msp"][0][1] == 102);
+            if (r.contains("clock")) clock = r["clock"][0] == 0 && r["clock"][1] == 1000000000ull;
             if (r.contains("text") && r["text"].value("flight.mode", "") == "ACRO")
                 mode = std::abs((int)ts - 100 * 1500) <= 9000;
         }
         check(spaced && m.m.track[2].sample_count >= 6, "readings at most 10 a second");
         check(msp, "raw MSP responses in");
         check(mode, "a change lands at its picture's time");
+        check(clock && j["started_mono_us"].is_number(), "the running clock at the first picture");
     }
 }
 

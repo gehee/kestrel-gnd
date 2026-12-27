@@ -12,6 +12,11 @@
 // time. The newest kKeep logs are kept: each starts with its number
 // ("sd-log: log #N"), as the clock may not say which is newest.
 //
+// Each line on the card starts with when it was printed, "[seconds] " on the
+// running clock (CLOCK_MONOTONIC), the clock of .frames.csv, of the AR
+// recording's "# clock" lines and of the video's "clock" pairs: a flight's
+// files line up by it. The log's second line says what time of day it was.
+//
 // Only while HUD > Debug is on: each time it is turned on, a new log
 // from then on.
 namespace sd_log {
