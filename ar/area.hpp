@@ -100,6 +100,7 @@ private:
 
 // Posts and a line from corner to corner, at the heights the quad was there. open: it is being
 // made, and the edge that would close it is only hinted at - in amber if it would cross another.
-void draw_area(const Pen& pen, const Area& a, bool open, bool crossed, const SceneState& st);
+// foot: how high the ground is at each corner (NED z), where the posts stand; none: as the take-off.
+void draw_area(const Pen& pen, const Area& a, bool open, bool crossed, const SceneState& st, const double* foot = nullptr);
 
 }  // namespace ar

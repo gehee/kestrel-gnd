@@ -28,6 +28,8 @@ public:
 
     // New gates: the race starts over (the best lap with them).
     void set_gates(const std::vector<GateNed>& gates);
+    // One of them is this high from here on (NED z); nothing starts over.
+    void seat(int i, double z) { if (i >= 0 && i < (int)gates_.size()) gates_[i].c.z = z; }
     // Back to before gate 1; the best lap is kept.
     void restart();
 

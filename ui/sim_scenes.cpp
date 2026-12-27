@@ -452,17 +452,17 @@ std::vector<Scene> make() {
             tile(a, "ar_home", "ON", true); tile(a, "ar_map", "ON", true); tile(a, "ar_ceiling", "ON", true);
             tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false);
         });
-        page("ar_panel_indoor", "AR panel: a whoop with no GPS, Indoor Mode on", 7, [=](ArLauncher& a) {
+        page("ar_panel_indoor", "AR panel: a whoop with no GPS, Indoor Mode on", 8, [=](ArLauncher& a) {
             rest(a); pills(a, "NEEDS GPS", ArLauncher::State::Missing);
             a.chosen = 2; a.quad = "P1 AIR   \xE2\x80\xA2   NO GPS"; a.place = "INDOOR";
             for (int i : {1, 2}) { a.cards[size_t(i)].pill = "READY"; a.cards[size_t(i)].state = ArLauncher::State::Ready; }
             tile(a, "ar_indoor", "ON", true); tile(a, "ar_room_m", "6 M", true);
             tile(a, "ar_signal", "OFF", false, "NEEDS GPS"); tile(a, "ar_home", "OFF", false, "NEEDS GPS");
         });
-        page("ar_panel_no_data", "AR panel: linked, nothing from the flight controller", 5, [=](ArLauncher& a) {
+        page("ar_panel_no_data", "AR panel: linked, nothing from the flight controller", 6, [=](ArLauncher& a) {
             rest(a); pills(a, "NO FLIGHT CONTROLLER DATA", ArLauncher::State::Missing); a.quad = "P1 AIR";
         });
-        page("ar_panel_gates", "AR panel: AR Gates on, still waiting for the GPS", 12, [=](ArLauncher& a) {
+        page("ar_panel_gates", "AR panel: AR Gates on, still waiting for the GPS", 13, [=](ArLauncher& a) {
             rest(a); pills(a, "WAITING FOR GPS: 4", ArLauncher::State::Soon);
             a.chosen = 0; a.cards[0].best = "0:42.18"; a.quad = "ASCENT LITE   \xE2\x80\xA2   4 SATELLITES"; a.place = "GPS 4 SATS";
             tile(a, "ar_courses", "THE BIG OAK", true); tile(a, "ar_area", "MADE HERE", true); tile(a, "ar_area_delete", "OK TWICE", false);
@@ -472,6 +472,10 @@ std::vector<Scene> make() {
         page("ar_panel_playground", "AR panel: Freestyle Playground on, with a best", 4, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 4; a.cards[4].best = "310 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+        });
+        page("ar_panel_air_race", "AR panel: Air Race on, with a best", 5, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 5; a.cards[5].best = "1840 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
         });
         page("ar_strip", "AR's strip: Sky Runner and two extras, ready", -1, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready); a.chosen = 1; a.place = "GPS 17 SATS"; a.hints = true;

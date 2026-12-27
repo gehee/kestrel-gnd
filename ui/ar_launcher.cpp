@@ -21,6 +21,8 @@ ArLauncher ar_launcher_base() {
              "they are left where you fly. In the air, Down starts again, twice sets new ones."),
         card("ar_tower", "FREESTYLE PLAYGROUND", "Three rings one over the other, to dive through from 20 m, and a floor at 3 m to pull out above. "
              "It cannot see trees, wires or people."),
+        card("ar_air_race", "AIR RACE", "12 gates in the air. Fly each as the drawing in it shows: banked, sideways, backward or upside down. The nearer, the more points. "
+             "In Angle mode none is upside down. It cannot see trees, wires or people."),
         card("ar_none", "NONE", "No game in the picture. What is lit below stays on."),
     };
     auto tile = [](const char* id, const char* name, bool extra, const char* help) {
@@ -83,16 +85,17 @@ int ar_launcher_move(int focus, ArMove m) {
     const bool card = focus < A::kCards;
     const int cols = card ? A::kCardCols : A::kTileCols, i = card ? focus : focus - A::kCards;
     int row = i / cols, col = i % cols;
+    // (a card is as wide as a tile and a half; the last one as two cards)
     if (m == ArMove::Left) col = std::max(0, col - 1);
     else if (m == ArMove::Right) col = std::min(cols - 1, col + 1);
     else if (m == ArMove::Up) {
         if (row > 0) row--;
-        else return card ? focus : A::kCards - A::kCardCols + col / 2;   // (a card is as wide as two tiles)
+        else return card ? focus : std::min(A::kCards - 1, A::kCardCols + (2 * col + 1) / 3);
     } else {
         if (row == 0) row++;
-        else return card ? A::kCards + col * 2 : focus;
+        else return card ? A::kCards + (focus == A::kNone ? 4 : (6 * col + 3) / 4) : focus;
     }
-    return (card ? 0 : A::kCards) + row * cols + col;
+    return card ? std::min(A::kCards - 1, row * cols + col) : A::kCards + row * cols + col;
 }
 
 namespace {
@@ -228,6 +231,12 @@ void icon(Painter& p, int card, float x, float y, const float* near, const float
         p.line(x, y - 62, x, y + 58, 4, near);
         p.line(x - 14, y + 44, x, y + 60, 4, near);
         p.line(x + 14, y + 44, x, y + 60, 4, near);
+        break;
+    case 5:   // a quad banked in a gate
+        p.ring(x, y, 60, 60, 4, far);
+        p.line(x - 26, y + 22, x + 26, y - 22, 7, near);
+        p.line(x - 46, y + 20, x - 20, y - 2, 4, near); p.line(x + 6, y - 24, x + 32, y - 46, 4, near);
+        p.line(x - 26, y + 22, x - 33, y + 9, 5, near); p.line(x + 26, y - 22, x + 19, y - 35, 5, near);
         break;
     default:   // none
         p.ring(x, y, 40, 40, 5, far);
@@ -368,45 +377,52 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
         p.fill(x1 - l, y1 - t, l, t, T.text); p.fill(x1 - t, y1 - l, t, l, T.text);
     };
 
-    const float cw = 540, ch = 212, cgap = 20;
+    // Four in a row, the last one (NONE) as wide as two: its sign and name side by side, under them
+    // what it lacks and the best so far.
+    const float cw = 405, ch = 212, cgap = 20;
     for (int i = 0; i < ArLauncher::kCards; i++) {
         const auto& c = a.cards[size_t(i)];
-        const float cx = 130 + (i % 3) * (cw + cgap), cy = 140 + (i / 3) * (ch + cgap);
+        const float cx = 130 + (i % ArLauncher::kCardCols) * (cw + cgap), cy = 140 + (i / ArLauncher::kCardCols) * (ch + cgap);
+        const float wide = i == ArLauncher::kNone ? 2 * cw + cgap : cw;
         const bool on = i == a.chosen, here = i == focus;
-        p.fill(cx, cy, cw, ch, here ? lit : box);
+        p.fill(cx, cy, wide, ch, here ? lit : box);
         if (on) {
-            p.fill(cx, cy, cw, ch, T.accent, 0.10f);
-            p.frame(cx, cy, cw, ch, 4, T.accent);
-        } else p.frame(cx, cy, cw, ch, 1.5f, edge);
+            p.fill(cx, cy, wide, ch, T.accent, 0.10f);
+            p.frame(cx, cy, wide, ch, 4, T.accent);
+        } else p.frame(cx, cy, wide, ch, 1.5f, edge);
         const Rgb dim = mix(T.ground, T.text, 0.38f), bright = mix(T.ground, T.text, here ? 0.95f : 0.75f);
         const Rgb behind = mix(T.ground, T.accent, 0.55f);
-        icon(p, i, cx + 108, cy + ch / 2, on ? T.accent : bright.c, on ? behind : dim);
-        const float tx = cx + 212, room = cw - 212 - 24;
+        const float mid = c.pill.empty() ? cy + ch / 2 : cy + 68;
+        {   // (smaller than it is drawn)
+            constexpr float kSmall = 0.78f;
+            Painter q{{}, width, p.X(cx + 84), p.Y(mid), p.sx * kSmall, p.sy * kSmall, p.ts};
+            icon(q, i, 0, 0, on ? T.accent : bright.c, on ? behind : dim);
+            p.ops.insert(p.ops.end(), q.ops.begin(), q.ops.end());
+        }
+        const float tx = cx + 164, room = cx + wide - 20 - tx, x0 = cx + 24, all = wide - 48;
         const float* name = on ? T.accent : T.text;
-        const bool best = on && !c.best.empty();
         // A long name on two lines rather than small.
         const size_t gap = c.name.rfind(' ');
-        float pill = best ? 104.0f : 118.0f;
-        if (gap != std::string::npos && p.wide(c.name, 36 * p.sy) > room * p.sx) {
-            p.text(c.name.substr(0, gap), tx, cy + 58, 31, 0, name, room);
-            p.text(c.name.substr(gap + 1), tx, cy + 94, 31, 0, name, room);
-            pill = best ? 114.0f : 118.0f;
-        } else p.text(c.name, tx, cy + (c.pill.empty() ? 118 : best ? 80 : 92), 36, 0, name, room);
+        if (gap != std::string::npos && p.wide(c.name, 32 * p.sy) > room * p.sx) {
+            p.text(c.name.substr(0, gap), tx, mid - 3, 30, 0, name, room);
+            p.text(c.name.substr(gap + 1), tx, mid + 31, 30, 0, name, room);
+        } else p.text(c.name, tx, mid + 12, 32, 0, name, room);
         if (on) {
-            const float tw = 86;
-            p.fill(cx + cw - tw - 4, cy + 4, tw, 30, T.accent);
-            p.text("ON", cx + cw - 4 - tw / 2, cy + 26, 19, 1, kInk, tw - 12);
+            const float tw = 70;
+            p.fill(cx + wide - tw - 4, cy + 4, tw, 28, T.accent);
+            p.text("ON", cx + wide - 4 - tw / 2, cy + 25, 18, 1, kInk, tw - 12);
         }
         if (!c.pill.empty()) {   // full: ready; an outline: not yet
-            const float py = cy + pill, ph = 40, px = c.state == ArLauncher::State::Ready ? 21.0f : 19.0f;
-            const float pw = std::min(room, p.width(c.pill, px * p.sy * p.ts) / p.sx + 32);
+            const bool best = on && !c.best.empty();
+            const float py = cy + (best ? 122.0f : 138.0f), ph = 40, px = c.state == ArLauncher::State::Ready ? 21.0f : 19.0f;
+            const float pw = std::min(all, p.width(c.pill, px * p.sy * p.ts) / p.sx + 32);
             const float* col = c.state == ArLauncher::State::Ready ? T.data : c.state == ArLauncher::State::Soon ? kAmber : soft.c;
-            if (c.state == ArLauncher::State::Ready) p.fill(tx, py, pw, ph, col);
-            else p.frame(tx, py, pw, ph, 2, col);
-            p.text(c.pill, tx + pw / 2, py + 27, px, 1, c.state == ArLauncher::State::Ready ? kInk : col, pw - 24);
-            if (best) p.text("BEST  " + c.best, tx, py + 72, 20, 0, T.text, room);
+            if (c.state == ArLauncher::State::Ready) p.fill(x0, py, pw, ph, col);
+            else p.frame(x0, py, pw, ph, 2, col);
+            p.text(c.pill, x0 + pw / 2, py + 27, px, 1, c.state == ArLauncher::State::Ready ? kInk : col, pw - 24);
+            if (best) p.text("BEST  " + c.best, x0, py + 68, 20, 0, T.text, all);
         }
-        if (here) corners(cx, cy, cw, ch);
+        if (here) corners(cx, cy, wide, ch);
     }
 
     const float tw = 260, th = 86, tgap = 20;

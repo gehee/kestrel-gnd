@@ -111,7 +111,10 @@ struct Field {
     double low = kClearM;                     // the least under anything here (more where the height is not sure)
     double limit = 0;                         // the ceiling set or known, m; 0: none known
     Flown flown;
+    GroundPlane ground;                       // where the ground is, if it is known (else as high as the take-off)
     Room room;                                // on: this, and none of the above but home
+    Quat body_from_cam = camera_mount(25);    // how the camera sits on the quad: its own attitude, from the camera's
+    bool angle_mode = false;                  // Betaflight levels it: it banks no farther than its angle limit
 
     double flying() const { return room.on ? Room::kFlyingM : kFlyingM; }
     double top() const { return limit > 0 ? std::min(kTopM, limit - kUnderM) : kTopM; }
@@ -125,9 +128,12 @@ struct Field {
     // The quad is too far out for anything to be put up. (Out of an area by a little is no matter:
     // a turn after a gate near its edge.)
     bool far(const Vec3& p) const { return room.on ? false : bounded() ? !play.at_least(p, -kBeyondM) : !inside(p); }
-    // A height for the middle of something r high to each side.
-    double height(double h, double r) const {
-        const double lo = low + r, hi = std::max(lo, top() - r);
+    // How much higher than the take-off the ground is at p. Lower ground is not counted: nothing is put up
+    // nearer to it than with none known.
+    double rise(const Vec3& p) const { return ground.has(p) ? std::min(20.0, std::max(0.0, home.z - ground.at(p))) : 0; }
+    // A height (over the take-off) for the middle of something r high to each side, at p.
+    double height(double h, double r, const Vec3& p) const {
+        const double lo = rise(p) + low + r, hi = std::max(lo, top() - r);
         return std::min(hi, std::max(lo, h));
     }
 };

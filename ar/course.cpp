@@ -23,9 +23,10 @@ bool load_course(const std::string& path, std::vector<Gate>* gates, std::vector<
             markers->push_back(m);
         if (char* hash = std::strchr(line, '#')) *hash = 0;
         Gate g;
-        const int n = std::sscanf(line, "%lf %lf %lf %lf %lf", &g.lat, &g.lon, &g.height, &g.heading, &g.size);
+        const int n = std::sscanf(line, "%lf %lf %lf %lf %lf %lf", &g.lat, &g.lon, &g.height, &g.heading, &g.size, &g.over);
         if (n < 4) continue;
         if (n < 5 || g.size <= 0) g.size = 6;
+        if (n < 6 || !(g.over > 0 && g.over < 200)) g.over = 0;
         if (g.lat < -90 || g.lat > 90 || g.lon < -180 || g.lon > 180) continue;
         gates->push_back(g);
     }
@@ -41,9 +42,12 @@ bool save_course(const std::string& path, const std::vector<Gate>& gates, const 
     std::fputs(header.c_str(), f);
     for (const MarkerGeo& m : markers)
         std::fprintf(f, "# marker %d %.4f %.8f %.8f %.3f %.6f %.6f %.6f %.6f\n", m.id, m.size, m.lat, m.lon, m.height, m.q.w, m.q.x, m.q.y, m.q.z);
-    std::fprintf(f, "# lat lon height heading size (degrees, metres)\n");
-    for (const Gate& g : gates)
-        std::fprintf(f, "%.8f %.8f %.1f %.1f %.1f\n", g.lat, g.lon, g.height, g.heading, g.size);
+    std::fprintf(f, "# lat lon height heading size, and over the ground (degrees, metres)\n");
+    for (const Gate& g : gates) {
+        std::fprintf(f, "%.8f %.8f %.1f %.1f %.1f", g.lat, g.lon, g.height, g.heading, g.size);
+        if (g.over > 0) std::fprintf(f, " %.2f", g.over);
+        std::fprintf(f, "\n");
+    }
     const bool ok = std::fflush(f) == 0 && fsync(fileno(f)) == 0;
     std::fclose(f);
     if (!ok) { std::remove(tmp.c_str()); return false; }
@@ -55,19 +59,21 @@ GateNed to_ned(const Geo& geo, const Gate& g) {
     n.c = geo.to_ned(g.lat, g.lon, std::max(g.height, min_gate_centre(g.size)));
     n.heading = g.heading;
     n.size = g.size;
+    n.over = g.over;
     return n;
 }
 
 Gate to_gate(const Geo& geo, const GateNed& n) {
     Gate g;
     geo.to_latlon(n.c, &g.lat, &g.lon);
-    g.height = -n.c.z;
+    g.height = std::isfinite(n.stand) ? -n.stand : -n.c.z;
+    g.over = n.over;
     g.heading = n.heading;
     g.size = n.size;
     return g;
 }
 
-bool drop_gate(const Pose& pose, double dist_m, double size_m, int n_gates, GateNed* out, const char** why) {
+bool drop_gate(const Pose& pose, double dist_m, double size_m, int n_gates, GateNed* out, const char** why, const GroundPlane& ground) {
     if (n_gates >= kMaxGates) { *why = "course full"; return false; }
     if (!pose.pos) { *why = "no GPS"; return false; }
     // Here (0 m) needs no heading: the gate faces the way the aircraft is going (the course
@@ -85,11 +91,18 @@ bool drop_gate(const Pose& pose, double dist_m, double size_m, int n_gates, Gate
         const double h = std::hypot(pose.v.x, pose.v.y);
         dir = { pose.v.x / h, pose.v.y / h, 0 };
     }
-    const double height = std::max(-pose.p.z, min_gate_centre(size_m));
+    const Vec3 at{ pose.p.x + dir.x * dist_m, pose.p.y + dir.y * dist_m, 0 };
+    double height = std::max(-pose.p.z, min_gate_centre(size_m));
+    out->over = 0;
+    if (ground.has(at)) {
+        out->over = std::max(ground.at(at) - pose.p.z, min_gate_centre(size_m));
+        height = out->over - ground.at(at);
+    }
     if (height + size_m / 2 > kMaxGateTopM) { *why = "above 120 m"; return false; }
     double hd = std::atan2(dir.y, dir.x) / kDeg;
     if (hd < 0) hd += 360;
-    out->c = { pose.p.x + dir.x * dist_m, pose.p.y + dir.y * dist_m, -height };
+    out->c = { at.x, at.y, -height };
+    out->stand = -height;
     out->heading = hd;
     out->size = size_m;
     return true;

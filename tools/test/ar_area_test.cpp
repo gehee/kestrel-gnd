@@ -28,17 +28,17 @@ static Area shape(std::initializer_list<Vec3> c, double turn = 0, Vec3 at = {}) 
     return a;
 }
 
-struct Case { const char* name; Area a; bool popup, runner, coins, tower; };   // what there is room for
+struct Case { const char* name; Area a; bool popup, runner, coins, tower, race = true; };   // what there is room for
 static std::vector<Case> cases() {
     return {
         { "square 80 m", shape({ { -40, -40 }, { 40, -40 }, { 40, 40 }, { -40, 40 } }), true, true, true, true },
         { "five corners, the take-off outside", shape({ { 30, -50 }, { 110, -40 }, { 130, 30 }, { 70, 70 }, { 25, 40 } }), true, true, true, true },
         { "an L", shape({ { -10, -10 }, { 120, -10 }, { 120, 30 }, { 30, 30 }, { 30, 120 }, { -10, 120 } }, 0.4), true, true, true, true },
         { "a U", shape({ { 0, 0 }, { 100, 0 }, { 100, 100 }, { 70, 100 }, { 70, 30 }, { 30, 30 }, { 30, 100 }, { 0, 100 } }, -0.7, { -20, 10 }), true, true, true, true },
-        { "narrow, 26 m", shape({ { -60, -13 }, { 90, -13 }, { 90, 13 }, { -60, 13 } }, 1.1), true, true, true, true },
-        { "very narrow, 14 m", shape({ { -50, -7 }, { 100, -7 }, { 100, 7 }, { -50, 7 } }, 0.3), true, false, true, false },
+        { "narrow, 26 m", shape({ { -60, -13 }, { 90, -13 }, { 90, 13 }, { -60, 13 } }, 1.1), true, true, true, true, false },
+        { "very narrow, 14 m", shape({ { -50, -7 }, { 100, -7 }, { 100, 7 }, { -50, 7 } }, 0.3), true, false, true, false, false },
         { "a star's arms", shape({ { 60, 0 }, { 15, 15 }, { 0, 60 }, { -15, 15 }, { -60, 0 }, { -15, -15 }, { 0, -60 }, { 15, -15 } }), true, true, true, true },
-        { "tiny, 12 m", shape({ { 20, 20 }, { 32, 20 }, { 32, 32 }, { 20, 32 } }), false, false, false, false },
+        { "tiny, 12 m", shape({ { 20, 20 }, { 32, 20 }, { 32, 32 }, { 20, 32 } }), false, false, false, false, false },
     };
 }
 
@@ -202,6 +202,12 @@ static void check_in(GameId id, const Game& game, const Field& f, const char* na
             ok(g.coin(i), 1, 1, CoinRun::kHomeM);
             for (int j = 0; j < i; j++) CHECK(norm(g.coin(i) - g.coin(j)) >= CoinRun::kLeastApartM);
         }
+    } else if (id == GameId::kAirRace) {
+        const AirRace& g = static_cast<const AirRace&>(game);
+        for (int i = 0; i < g.count(); i++) {
+            ok(g.gate(i).c, AirRace::kRadiusM, AirRace::kRadiusM, AirRace::kHomeM);
+            for (int j = 0; j < i; j++) CHECK(norm(g.gate(i).c - g.gate(j).c) > 2.9 * AirRace::kRadiusM);
+        }
     } else {
         const DiveTower& g = static_cast<const DiveTower&>(game);
         if (g.up()) for (int i = 0; i < 3; i++) ok(g.ring(i).c, DiveTower::kFootM, 0, DiveTower::kHomeM);
@@ -211,8 +217,8 @@ static void check_in(GameId id, const Game& game, const Field& f, const char* na
 
 static void games() {
     for (const Case& c : cases())
-        for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kCoins, GameId::kTower }) {
-            const bool room = id == GameId::kPopup ? c.popup : id == GameId::kRunner ? c.runner : id == GameId::kCoins ? c.coins : c.tower;
+        for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kCoins, GameId::kTower, GameId::kAirRace }) {
+            const bool room = id == GameId::kPopup ? c.popup : id == GameId::kRunner ? c.runner : id == GameId::kCoins ? c.coins : id == GameId::kAirRace ? c.race : c.tower;
             int up = 0, other = 0, steps = 0, reached = 0, short_runs = 0;
             const int kSeeds = 24;
             for (int seed = 1; seed <= kSeeds; seed++) {
@@ -251,6 +257,7 @@ static void games() {
                 if (id == GameId::kPopup) reached += static_cast<PopupGates&>(g).score() > 0;
                 if (id == GameId::kRunner) { reached += static_cast<SkyRunner&>(g).best() >= 5; short_runs += static_cast<SkyRunner&>(g).best() < 5; }
                 if (id == GameId::kCoins) reached += static_cast<CoinRun&>(g).set() && static_cast<CoinRun&>(g).left() < CoinRun::kCoins;
+                if (id == GameId::kAirRace) reached += static_cast<AirRace&>(g).best() > 0;
                 if (!room) {
                     const GameText x = say(g, q.t);
                     CHECK(x.warn && std::strstr(x.sub, "PLAY AREA"));
@@ -258,7 +265,8 @@ static void games() {
             }
             std::printf("%-36s %-13s up %3d %% of the time, elsewhere again %d of %d, flown %d\n", c.name, game_name(id), 100 * up / steps, other, kSeeds, reached);
             CHECK(room ? up > steps * 7 / 10 : up == 0);
-            if (room) CHECK(other >= kSeeds * 2 / 3);
+            // (the take-off in the star's middle leaves the race one arm or two)
+            if (room) CHECK(other >= (id == GameId::kAirRace && !std::strcmp(c.name, "a star's arms") ? kSeeds / 3 : kSeeds * 2 / 3));
             if (room && id != GameId::kTower) CHECK(reached >= kSeeds * 3 / 4);
         }
     // The tower with room for it, but only near the pilot: that is what is said.
@@ -286,7 +294,7 @@ static void games() {
 static void any_shape() {
     Rng r;
     r.seed(20261224);
-    int up[5] = {}, none[5] = {};
+    int up[6] = {}, none[6] = {};
     for (int k = 0; k < 250; k++) {
         static Field f;
         f = Field();
@@ -301,7 +309,7 @@ static void any_shape() {
             a.c[a.n++] = { d * std::cos(an), d * std::sin(an), -8 };
         }
         f.play.set(a);
-        for (int id = 1; id <= 4; id++) {
+        for (int id = 1; id <= 5; id++) {
             Games gs;
             gs.set((GameId)id, k + 1);
             Game& g = *gs.game();
@@ -318,7 +326,7 @@ static void any_shape() {
             }
         }
     }
-    for (int id = 1; id <= 4; id++) std::printf("any shape: %-13s up %d, no room %d\n", game_name((GameId)id), up[id], none[id]);
+    for (int id = 1; id <= 5; id++) std::printf("any shape: %-13s up %d, no room %d\n", game_name((GameId)id), up[id], none[id]);
     for (int id = 1; id <= 4; id++) CHECK(up[id] > 500);
 }
 

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ar/air_race.hpp"
 #include "ar/session.hpp"
 
 namespace ar_pilot {
@@ -12,6 +13,8 @@ using namespace ar;
 
 struct Pilot {
     double t = 0, yaw = 0, pitch = 0, tilt = 25;   // degrees; pitch: nose up
+    double roll = 0, bank = 0;                     // right side down; and what it is rolling to
+    double nose = 0, spin = 0;                     // turned about its own upright from the way it flies; and what it is turning to
     Vec3 p, v;
     int k = 0;                                     // steps of 10 ms
 
@@ -33,11 +36,14 @@ struct Pilot {
         if (along > 1) yaw += std::max(-3.0, std::min(3.0, angle_diff(std::atan2(v.y, v.x) / kDeg, yaw)));
         const double want_pitch = v.z > 4 && along < v.z ? -75 : -std::min(35.0, along * 1.8);
         pitch += std::max(-2.0, std::min(2.0, want_pitch - pitch));
+        roll += std::max(-4.0, std::min(4.0, bank - roll));
+        nose += std::max(-6.0, std::min(6.0, spin - nose));
         t = ++k * dt;
     }
+    Quat body() const { return motion::qmul(from_euler(roll, pitch, yaw), axis_angle(0, 0, 1, nose * kDeg)); }
     Pose pose() const {
         Pose o;
-        o.q = motion::qmul(from_euler(0, pitch, yaw), camera_mount(tilt));
+        o.q = motion::qmul(body(), camera_mount(tilt));
         o.p = p;
         o.v = v;
         o.att = o.north = o.pos = true;
@@ -47,7 +53,10 @@ struct Pilot {
     // fixes and the height.
     void feed(Session& s) const {
         s.gyro(t, pose().q);
-        if (k % 20 == 0) s.fc_attitude(t + 0.03, 0, pitch, std::fmod(yaw + 720, 360));
+        if (k % 20 == 0) {   // as the flight controller has it: the body's own roll, pitch and heading
+            const Vec3 x = rotate(body(), { 1, 0, 0 }), y = rotate(body(), { 0, 1, 0 }), z = rotate(body(), { 0, 0, 1 });
+            s.fc_attitude(t + 0.03, std::atan2(y.z, z.z) / kDeg, -std::asin(std::max(-1.0, std::min(1.0, x.z))) / kDeg, std::fmod(std::atan2(x.y, x.x) / kDeg + 360, 360));
+        }
         if (k % 10 == 0) {
             const double c = std::atan2(v.y, v.x) / kDeg;
             s.gps_ned(t + 0.08, p - v * 0.0 + Vec3{ 0, 0, -p.z }, 2, 14, std::hypot(v.x, v.y), c < 0 ? c + 360 : c);
@@ -55,6 +64,14 @@ struct Pilot {
         if (k % 15 == 0) s.height(t + 0.03, -p.z, -v.z);
     }
 };
+
+// Into the race's next gate as it asks, off by so many degrees more.
+inline void bank_for(Pilot& q, const AirRace& g, double off = 0) {
+    q.bank = q.spin = 0;
+    if (!g.count()) return;
+    const double ahead = dot(g.gate(0).c - q.p, g.gate(0).normal());
+    if (ahead > -0.5 && norm(g.gate(0).c - q.p) < 6 + 0.25 * norm(q.v)) (g.gate(0).spun() ? q.spin : q.bank) = g.gate(0).ask() + off;
+}
 
 // Where to fly for the game that is out: to its first target and on through it.
 inline void fly_game(Pilot& q, const Session& s, double speed) {
@@ -76,6 +93,7 @@ inline void fly_game(Pilot& q, const Session& s, double speed) {
             return;
         }
     }
+    if (s.games().id() == GameId::kAirRace) bank_for(q, *static_cast<const AirRace*>(g));
     if (n) { q.to(to[0], speed); return; }
     const double a = q.t * speed / 40;                          // nothing to fly to: round the field
     q.to({ 45 * std::cos(a), 45 * std::sin(a), -10 - 6 * std::sin(a * 0.7) }, speed);

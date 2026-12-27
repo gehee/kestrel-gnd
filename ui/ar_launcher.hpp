@@ -1,7 +1,7 @@
 #pragma once
 // AR, from the bottom edge of the live picture. Up turns it on, with what was last chosen, and a
 // strip comes up along the edge: what is on, how the quad knows where it is, what is missing. Up
-// again and the panel rises from it: six cards, one of them the game that is on, each with what the
+// again and the panel rises from it: seven cards, one of them the game that is on, each with what the
 // quad still lacks for it, said before it is chosen; under them two rows of tiles, what is set
 // besides. Down or Back goes back a step, the last one turning AR off.
 //
@@ -21,7 +21,7 @@
 namespace kestrel_ui {
 
 struct ArLauncher {
-    static constexpr int kCards = 6, kCardCols = 3, kTiles = 12, kTileCols = 6, kNone = 5;
+    static constexpr int kCards = 7, kCardCols = 4, kTiles = 12, kTileCols = 6, kNone = 6;
     enum class State {
         Ready,     // choose it and fly
         Soon,      // it comes by itself, or in the air: satellites, the quad learned
@@ -79,7 +79,7 @@ private:
     int trouble_ = 0;
 };
 
-// The cursor: 0-5 the cards, 6-17 the tiles.
+// The cursor: 0-6 the cards, the last as wide as two; 7-18 the tiles.
 enum class ArMove { Up, Down, Left, Right };
 int ar_launcher_move(int focus, ArMove m);
 

@@ -6,9 +6,9 @@
 
 namespace {
 const Setting<bool>* const kGames[] = { &hud::setting::ar_gates, &hud::setting::ar_popup, &hud::setting::ar_runner,
-                                        &hud::setting::ar_coins, &hud::setting::ar_tower };
-static_assert((int)ar::GameId::kPopup == 1 && (int)ar::GameId::kRunner == 2 && (int)ar::GameId::kCoins == 3 && (int)ar::GameId::kTower == 4);
-constexpr int kPlay = 5;
+                                        &hud::setting::ar_coins, &hud::setting::ar_tower, &hud::setting::ar_air_race };
+static_assert((int)ar::GameId::kPopup == 1 && (int)ar::GameId::kRunner == 2 && (int)ar::GameId::kCoins == 3 && (int)ar::GameId::kTower == 4 && (int)ar::GameId::kAirRace == 5);
+constexpr int kPlay = 6;
 }  // namespace
 
 void OSD::ar_load() {
@@ -87,6 +87,7 @@ bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_runner") return game(2);
     if (id == "ar_coins") return game(3);
     if (id == "ar_tower") return game(4);
+    if (id == "ar_air_race") return game(5);
     if (id == "ar_indoor") return flag(&ar_indoor_, hud::setting::ar_indoor);
     if (id == "ar_room_m") { ar_room_m_ = value; settings_.set(hud::setting::ar_room_m, value); return true; }
     if (id == "ar_signal") return flag(&ar_signal_, hud::setting::ar_signal);

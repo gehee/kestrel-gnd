@@ -58,6 +58,8 @@ struct RaceText {
     double delta_s = 0;
     std::string course;            // its name ("COURSE 3")
     bool no_heading = false;       // north not known yet (no compass, not flown fast yet)
+    bool turning = false;          // its heading was off and is being put right: the world turns with it
+    bool waiting = false;     // no_heading, flying, and something would be drawn if it were known (home, the map, the ceiling)
     std::string need;              // what is missing (ar/status), nothing drawn meanwhile ("": nothing)
     int learning = -1;             // the quad being learned, percent; laps do not count yet (-1: known)
     std::vector<double> laps;      // this flight's laps so far, oldest first (the corner's counter)
@@ -87,6 +89,7 @@ struct Label {
     float x = 0, y = 0;          // the text's middle, picture pixels
     Rgb colour;
     float alpha = 1;
+    float size = 24;             // its height, pixels at 1080p
     char text[32] = "";
 };
 
@@ -114,7 +117,7 @@ struct MapText {                 // what goes on the mini-map
 };
 
 struct Scene {
-    static constexpr int kLabels = 4;
+    static constexpr int kLabels = 8;
     Mesh2D mesh;
     bool world = false;          // something in it hangs in the world, and moves with every picture
     std::vector<Plate> plates;

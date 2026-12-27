@@ -28,7 +28,7 @@ inline constexpr Setting<bool> ar_home{"ar_home", false};
 // was and that many percent faster (0: none) (ar/race's mate_at).
 inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
 inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
-// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (ar/games; its key is still ar_tower): one of them or AR Gates at a
+// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race (ar/games): one of them or AR Gates at a
 // time. ar_area_m: how far from the take-off they put anything, where no play area has been flown
 // round (AR panel > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
 // best times kept, a file for each place (where the pilot stood is in it).
@@ -41,6 +41,7 @@ inline constexpr Setting<bool> ar_indoor{"ar_indoor", false};
 inline constexpr Setting<int> ar_room_m{"ar_room_m", 0};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
+inline constexpr Setting<bool> ar_air_race{"ar_air_race", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
 inline constexpr Setting<std::string> ar_areas_dir{"ar_areas_dir", "/etc/kestrel/ar_areas"};
 inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};
@@ -82,6 +83,10 @@ inline constexpr Setting<int> ar_vision_hz{"ar_vision_hz", 10};
 // barometer together (ar/vio). False: GPS and barometer first, the picture correcting them
 // (ar/ground), as before.
 inline constexpr Setting<bool> ar_together{"ar_together", true};
+// That tracker finds the ground as one plane too, outdoors with a GPS (ar/vio): it holds the height and
+// the level better, and what stands on the ground is put there (Session::seat_all). False: the ground
+// is as high as the take-off everywhere, as before.
+inline constexpr Setting<bool> ar_ground_plane{"ar_ground_plane", true};
 // The place found with the picture (ar/vio), and set right by printed markers
 // (ar/marker): how many pictures a second, 0 to leave it off. ar_marker_mm: the side of the
 // markers' black square (670: on an A0 sheet).

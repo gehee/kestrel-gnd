@@ -1,6 +1,6 @@
 #pragma once
 // The games flown over the picture without a recorded course (AR panel > Pop-up Gates, Sky Runner,
-// Coin Run, Freestyle Playground): their rules, and what each puts in the scene. One is out at a time,
+// Coin Run, Freestyle Playground; Air Race is in ar/air_race): their rules, and what each puts in the scene. One is out at a time,
 // and it is all there is in memory of them. Nothing here has a clock, a file or a screen:
 // ar::Session steps the game with each picture's pose, and draws it.
 //
@@ -28,7 +28,7 @@ struct Scene;
 struct SceneState;
 struct GameText;
 
-enum class GameId { kNone = 0, kPopup, kRunner, kCoins, kTower };
+enum class GameId { kNone = 0, kPopup, kRunner, kCoins, kTower, kAirRace };
 const char* game_name(GameId g);   // "POP-UP GATES"
 
 class Game {
@@ -53,6 +53,8 @@ public:
     // The play area is another, or there is none any more.
     virtual void moved(double t, const Field& f);
     virtual void draw(double t, const Pen& pen, const SceneState& st) const = 0;
+    // Words beside what it has up.
+    virtual void labels(double, const Pen&, const SceneState&, Scene*) const {}
     // What it says; no field: where the take-off was is not known yet, and nothing is put up.
     void text(double t, bool field, GameText* out) const;
     // Where its targets are, the one to fly to first (the mini-map's).
@@ -278,6 +280,7 @@ private:
     Hoop ring_[kRings];
     int next_ = 0, dives_ = 0, best_ = 0, last_ = 0;
     double t0_ = 0, off_ = 0, pull_t_ = -1e9;
+    double rise_ = 0;            // how much higher than the take-off the ground under it is
     int points_ = 0;             // this dive's, once it is pulled out of
 };
 

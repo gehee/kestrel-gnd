@@ -14,7 +14,7 @@
 namespace {
 using kestrel_ui::ArLauncher;
 using State = ArLauncher::State;
-constexpr int kGameOf[ArLauncher::kCards] = { 0, 2, 1, 3, 4, -1 };   // a card's game, as ar_play numbers them
+constexpr int kGameOf[ArLauncher::kCards] = { 0, 2, 1, 3, 4, 5, -1 };   // a card's game, as ar_play numbers them
 
 struct Pill { std::string text; State state; };
 Pill pill_of(ar::Need n, int sats) {

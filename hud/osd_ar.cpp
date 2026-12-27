@@ -187,6 +187,11 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     ar->areas_dir = settings.get(hud::setting::ar_areas_dir);
     ar->no_gps = settings.get(hud::setting::ar_no_gps);
     ar->together = settings.get(hud::setting::ar_together) && ar->ground_period > 0;
+    {
+        ar::VioConfig v;
+        v.plane = settings.get(hud::setting::ar_ground_plane);
+        ar->ground_eye.configure(v);
+    }
     ar->area_m = settings.get(hud::setting::ar_area_m);
     ar::Library(c.library_dir).import(settings.get(hud::setting::ar_course), (int64_t)std::time(nullptr));
     // Recorded from the start, the course selected below included.
@@ -604,7 +609,7 @@ void OSD::draw_ar(Frame& f) {
             if (t < a.vsent_t) a.vsent_t = -1e9;   // the air clock started over
             if (t < a.gsent_t) a.gsent_t = -1e9;
             // (it is for north by the GPS alone, and for a lens not known yet)
-            const bool travel = a.vision_on && ((!a.s.by_picture() && !a.s.placed(t)) || a.s.learning()) && t - a.vsent_t >= a.vision_period * 0.9;
+            const bool travel = a.vision_on && ((!a.s.by_picture() && !a.s.placed(t) && !a.s.no_north(t)) || a.s.learning()) && t - a.vsent_t >= a.vision_period * 0.9;
             bool ground = a.ground_period > 0 && t - a.gsent_t >= a.ground_period * 0.9 && a.ground_eye.idle() && !a.s.learning() && !a.s.by_picture() && !a.s.together();
             if (ground) {
                 const ar::Pose p = a.s.filter_pose(t);
@@ -739,6 +744,7 @@ void OSD::draw_ar(Frame& f) {
         printf("ar: indoor mode %s, room %d m\n", ar_indoor_ ? "on" : "off", ar_room_m_);
     a.extras.indoor = ar_indoor_;
     a.extras.room_m = ar_room_m_;
+    a.extras.angle_mode = m.have_modes && !std::strcmp(m.mode, "ANGL");
     a.extras.coin_files = a.extras.area_files = true;
     a.s.set_extras(a.extras);
     follow_area(a);
@@ -909,7 +915,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
     const float cx = (float)px + pw * 0.5f;
     // Something missing, or the quad being learned: said with a course out, and without one on
     // the ground where the strip does not say it already (AR Gates left on is no reason to have it in every flight's picture).
-    struct Panel { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } panels[4];   // where they are drawn, for home's text
+    struct Panel { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } panels[5];   // where they are drawn, for home's text
     const bool missing = !r.need.empty(), learning = !missing && r.learning >= 0;
     const ar::GameText& game = a.scene.game;
     static const float kAhead[3] = { 0.35f, 1.0f, 0.45f }, kBehind[3] = { 1.0f, 0.72f, 0.15f }, kOver[3] = { 1.0f, 0.35f, 0.28f };
@@ -1055,11 +1061,23 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
         // (moving: the wake at the end, after ar_mu_ is let go, keeps it drawn)
     }
 
+    // Its heading being put right: whatever is on turns with it. Under the panels, over the ceiling.
+    float under = panels[0].x1 > 0 ? panels[0].y1 : top + 120.0f * u;
+    const bool waiting = r.waiting && !missing && !learning && !(panels[0].x1 > 0);   // (the panel says it itself)
+    if ((r.turning || waiting) && !r.summary.show) {
+        const char* say = waiting ? "NO HEADING YET: FLY FORWARD A FEW SECONDS" : "INACCURATE HEADING: FLY A BIT TO SETTLE IT";
+        const float size = 26.0f * u, w = px_text_w(say, size) + 48.0f * u, h = 46.0f * u, y0 = under + (panels[0].x1 > 0 ? 8.0f * u : 0.0f);
+        panels[4] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + h };
+        px_fill(cx - w * 0.5f, y0, w, h, th.ground, 0.72f);
+        px_text(say, cx, y0 + 32.0f * u, size, 1, kBehind, 1.0f);
+        under = y0 + h;
+    }
+
     // The ceiling's figure, under the panels.
     if (a.scene.ceiling.text[0] && !r.summary.show) {
         const ar::CeilingText& c = a.scene.ceiling;
         const float size = (c.level == 2 ? 32.0f : 24.0f) * u, w = px_text_w(c.text, size);
-        const float y = (panels[0].x1 > 0 ? panels[0].y1 : top + 120.0f * u) + size + 14.0f * u;
+        const float y = under + size + 14.0f * u;
         panels[3] = { cx - w * 0.5f, y - size, cx + w * 0.5f, y + 8.0f * u };
         px_text_fx(c.text, cx, y, size, 1, c.level == 2 ? kOver : c.level ? kBehind : th.text, 1.0f);
     }
@@ -1078,7 +1096,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
     for (int i = 0; i < a.scene.labels; i++) {
         const ar::Label& t = a.scene.label[i];
         const float c[3] = { t.colour.r, t.colour.g, t.colour.b };
-        px_text_fx(t.text, (float)px + t.x * sx, top + t.y * sy, 24.0f * u, 1, c, t.alpha);
+        px_text_fx(t.text, (float)px + t.x * sx, top + t.y * sy, t.size * u, 1, c, t.alpha);
     }
 
     // Home's distance, over its post or by its arrow; under the race's panels where it would

@@ -41,7 +41,8 @@
 //   R t 0|1                          disarmed, armed
 //   M t 0|1                          the flight controller has no compass, has one
 //   KC t                             the course changed; its gates follow:
-//   K north east height heading size
+//   K north east height heading size [over]
+//                                    height by the take-off's; over: over the ground under it, if that was known
 //   C t command                      a command (drop, clear, race, ghost, area ...)
 //   KA t [north east height]...      the play area's corners; none: there is none
 //   F t                              a picture was drawn at t
@@ -49,6 +50,8 @@
 //   OS t flight ok q(4) p(3) v(3) bg(3) ba(3) cam(4) late sd_v sd_p points
 //                                    and with 1 or 2: where the airframe was at t; with 1, metres from
 //                                    where it stood, ahead (its nose there), right and down. ok 2: placed
+//                                    then, if it knows the ground well enough to stand something on: z a b n e, the
+//                                    ground's height down at n, e, and its slopes north and east (geom.hpp: GroundPlane)
 // Positions are metres from the first fix, never latitude and longitude: a recording
 // can be shared without saying where it was flown.
 #include <cstdio>
@@ -83,6 +86,7 @@ struct SessionConfig {
     bool learn = false;              // learn the quad (ar/calib); off, the figures here are its
     bool defer_best = false;         // a new best lap is given to take_best(), not written at once
     bool cam_turn = true;            // what the tracker places turns on by the camera's own gyro (vio_pose)
+    bool seat = true;                // what stands on the ground stands on the plane found for it (ar/vio), when there is one
     double marker_m = 0.67;          // a printed marker's black square, across (ar/marker)
     std::string library_dir;         // where the courses are kept (ar/library); "": in memory only
 };
@@ -99,6 +103,7 @@ struct Extras {
     double area_m = 120;             // the games stay this near to the take-off, with no play area
     bool indoor = false;             // by the picture, in a room: the two games that can (ar::Room)
     double room_m = 0;               // that room's side, 0: not known
+    bool angle_mode = false;         // the quad flies in Betaflight's Angle mode
     bool coin_files = false;         // the coins are kept: want_coins() is answered
     bool area_files = false;         // the play areas are: want_area() is
 };
@@ -249,6 +254,9 @@ public:
     void set_together(double t, bool on);
     bool together() const { return together_ && !by_picture_; }
     bool placed(double t) const { return by_vio(t); }   // that tracker is the one that says
+    // It goes, but does not know north yet: the heading at take-off was a guess, and nothing is drawn till the way
+    // flown has told it (Vio::doubt_north).
+    bool no_north(double t) const { return together() && vio_.ok && vio_.placed && !vio_.north && std::fabs(t - vio_.t) < 2; }
     static constexpr double kAloneS = 10;      // (some 2 m off by then, twice that after 20 s)
     // What came since the last picture, for VioFlight (t: the next one's); and its answer.
     void take_feed(double t, VioFeed* f);
@@ -368,6 +376,9 @@ public:
     // One recorded line, played: false if it is not one. A frame line sets *frame_t.
     bool play(const char* line, double* frame_t);
 
+    // The ground, where the tracker has found it (nothing: as high as the take-off).
+    GroundPlane ground(double t) const { return cfg_.seat && by_vio(t) ? vio_.ground : GroundPlane(); }
+
     // The course, all at once (not saved to the course file). The race starts over.
     void set_gates(const std::vector<GateNed>& g, double t);
 
@@ -414,6 +425,17 @@ private:
     void area_text(GameText* out) const;
     void show_correction(double t);                // a step of shown_ towards fix_
     void place_seen(double t);
+    // What stands on the ground - gates, the home point, the play area's posts - put where the ground is.
+    // It moves only while it is not in the picture and not near, so nothing the pilot is flying at does.
+    static constexpr double kSeatNearM = 15.0, kSeatMs = 2.0, kSeatLeastM = 0.1, kSeatMostM = 20.0;
+    void seat_all(double t, const Pose& p);
+    void unseat();
+    bool in_sight(const Pose& p, const Vec3& c, double r) const;
+    double seat_gate(const GateNed& g, const GroundPlane& gr) const;
+    const Area& shown_area() const { return maker_.on() ? maker_.area() : area_; }
+    double seat_t_ = -1, home_z_ = 0, foot_[Area::kMax] = {};
+    Vec3 foot_of_[Area::kMax];       // the corner each is of
+    int feet_ = 0;
     void add_marker(const Marker& m);
 
     SessionConfig cfg_;
@@ -447,6 +469,8 @@ private:
     double notice_until_ = -1;
     bool playing_ = false;
     double last_t_ = -1;     // the latest time seen (-1: none yet)
+    static constexpr double kBackS = 0.5;
+    double back_t_ = -1;             // since when what comes is from long before that
     bool alt0_ok_ = false;   // the GPS altitude at the first fix
     double alt0_ = 0;
     // This flight's laps (since arming), the best before it, and its summary after landing.
@@ -494,7 +518,7 @@ private:
     float map_x_ = 48, map_y_ = 120, map_size_ = 230;
     // By the picture.
     bool by_picture_ = false, together_ = false;
-    bool by_vio(double t) const { return together() && vio_.ok && vio_.placed && std::fabs(t - vio_.t) < 0.5 && t - fix_t_ < kAloneS; }
+    bool by_vio(double t) const { return together() && vio_.ok && vio_.placed && vio_.north && std::fabs(t - vio_.t) < 0.5 && t - fix_t_ < kAloneS; }
     double fix_t_ = -1e18;           // the last fix
     std::vector<ImuSample> imu_;     // the last seconds' samples
     VioFeed feed_;
@@ -502,6 +526,18 @@ private:
     int vio_flight_ = -1;
     double glide_t_ = -1e18;         // a new answer moved it by so much, then: let go of smoothly
     Vec3 glide_p_, glide_r_;
+    // Its heading put right in the air: how far its answers turned that the camera's gyro did not.
+    struct Off { double t; Quat q; };   // its world from the gyro's, at each answer
+    std::vector<Off> off_;              // the last kTurnS
+    Quat off_g_;                        // the gyro's turn since the first of them
+    double turning_until_ = -1e18;
+    static constexpr double kTurnS = 2, kTurnDeg = 10, kTurnHoldS = 3;
+    void see_turning(double t);
+    // North kept from one flight to the next: what turns the camera's gyro's world to north, since the tracker last had it.
+    static constexpr double kKeptS = 600, kKeptFcS = 60;   // so long; with the flight controller's gyro for the camera's
+    static constexpr double kUnkeptS = 60;     // by themselves for longer, the GPS and barometer's own north is as good
+    Quat kept_;
+    double kept_t_ = -1e18;
     std::string best_id_;            // waiting for take_best()
     double best_wait_ = 0;
 };

@@ -67,6 +67,7 @@
 #include "hud/parts.hpp"
 #include "tools/test/fake_parts.hpp"
 #include "tools/test/ar_pilot.hpp"
+#include "ar/air_race.hpp"
 #include "motion/tricks.hpp"
 #include "hud/settings.hpp"
 #include "region/settings.hpp"
@@ -319,10 +320,10 @@ void ar_scenes(Rig& r) {
     BfTelem telem;
     telem.arm = true;
     r.osd->test_set_telem(&telem);
-    struct Case { const char* name; Extras x; bool gates; double height; std::function<bool(const Session&, const Scene&, double t)> when; bool lost = false;
-                  std::vector<std::pair<double, const char*>> does = {}; };
+    struct Case { std::string name; Extras x; bool gates; double height; std::function<bool(const Session&, const Scene&, double t)> when; bool lost = false;
+                  std::vector<std::pair<double, const char*>> does = {}; bool turning = false, waiting = false; };
     std::vector<Case> cases;
-    auto add = [&](const char* name, std::function<void(Extras&)> set, bool gates, double height, decltype(Case::when) when, bool lost = false) {
+    auto add = [&](const std::string& name, std::function<void(Extras&)> set, bool gates, double height, decltype(Case::when) when, bool lost = false) {
         Case c{ name, Extras(), gates, height, std::move(when), lost };
         set(c.x);
         cases.push_back(std::move(c));
@@ -337,6 +338,27 @@ void ar_scenes(Rig& r) {
     add("coins", [](Extras& x) { x.game = GameId::kCoins; }, false, 0, [](const Session&, const Scene& s, double) { return std::strncmp(s.game.sub, "6 OF 20", 7) == 0; });
     add("tower_top", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double t) { return t > 3 && t < 9 && -s.pose(t).p.z > 14; });
     add("tower_dive", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double) { return static_cast<const DiveTower*>(s.games().game())->next() == 1; });
+    // Air Race: a gate from afar, near, banked for it, just through it, and how it went.
+    auto race = [&](const char* name, std::function<bool(const AirRace&, double ahead, double t)> when) {
+        add(name, [](Extras& x) { x.game = GameId::kAirRace; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double t) {
+            const AirRace& g = *static_cast<const AirRace*>(s.games().game());
+            const Pose p = s.pose(t);
+            return t > 4 && when(g, g.count() ? dot(g.gate(0).c - p.p, g.gate(0).normal()) : 0, t);
+        });
+    };
+    race("race_level", [](const AirRace& g, double d, double) { return g.count() && g.gate(0).move == AirRace::kLevel && d < 24; });
+    // Once the last one's readout is gone, and as it is flown through.
+    auto to = [&](const std::string& name, AirRace::Move m, int side) {
+        race(name.c_str(), [=, n = -1, t0 = 0.0](const AirRace& g, double, double t) mutable { if (g.done() != n) { n = g.done(); t0 = t; } return g.count() && g.gate(0).move == m && (!side || g.gate(0).side == side) && t - t0 > 1.7; });
+        race((name + "_near").c_str(), [=](const AirRace& g, double d, double) { return g.count() && g.gate(0).move == m && (!side || g.gate(0).side == side) && d < 2.5; });
+    };
+    to("race_45", AirRace::kBank45, 0);
+    to("race_90", AirRace::kBank90, 0);
+    to("race_upside_down", AirRace::kUpsideDown, 0);
+    to("race_sideways", AirRace::kSideways, 0);
+    to("race_backward", AirRace::kBackward, 0);
+    race("race_pass", [](const AirRace& g, double, double t) { static double t0; if (g.done() < 3) t0 = t; return g.done() >= 3 && t - t0 > 0.35; });
+    race("race_over", [](const AirRace& g, double, double t) { static double t0; if (g.state() != AirRace::kOver) t0 = t; return g.state() == AirRace::kOver && t - t0 > 2; });
     add("ceiling_near", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 104, after(45));
     add("ceiling_over", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 127, after(50));
     add("ceiling_unknown", [&](Extras& x) { limit(x, 0, "NO LIMIT KNOWN FOR KENYA"); }, false, 0, after(2));
@@ -345,6 +367,12 @@ void ar_scenes(Rig& r) {
     add("ghost", [](Extras& x) { x.ghost = true; x.rabbit = 0.05; }, true, 12, after(75));
     add("all", [&](Extras& x) { x.ghost = x.map = true; x.rabbit = 0.05; limit(x, 30, "SET BY YOU"); }, true, 12, after(75));
     add("all_popup", [&](Extras& x) { x.game = GameId::kPopup; x.map = true; limit(x, 30, "SET BY YOU"); }, false, 0, [](const Session&, const Scene& s, double t) { return t > 40 && s.game.bar < 0.6; });
+    add("turning", [&](Extras& x) { x.map = true; limit(x, 122, "CANADA"); }, false, 12, after(20));
+    cases.back().turning = true;
+    add("waiting", [&](Extras& x) { x.map = true; limit(x, 122, "CANADA"); }, false, 12, after(20));
+    cases.back().waiting = true;
+    add("turning_race", [&](Extras& x) { x.map = true; limit(x, 122, "CANADA"); }, true, 12, after(45));
+    cases.back().turning = true;
     // The play area: flown round at 60 m, a corner now and then; and a game in it.
     add("area_first", [](Extras&) {}, false, 10, after(6));
     cases.back().does = { { 2.5, "area new" } };
@@ -357,8 +385,10 @@ void ar_scenes(Rig& r) {
     add("area_coins", [](Extras& x) { x.game = GameId::kCoins; x.map = true; }, false, 0, after(16));
     cases.back().does = { { 2.5, "KA 0 -50 -40 8 60 -50 8 70 40 8 0 60 8 -45 30 8" } };
     r.osd->test_ar([](Scene* out) { out->clear(); });
-    r.video(3000);   // out of the idle screen
+    r.video(6000);   // out of the idle screen
+    const char* only = getenv("UI_SIM_ONLY");
     for (const Case& c : cases) {
+        if (only && (std::string("ar_") + c.name).rfind(only, 0) != 0) continue;
         Session s;
         SessionConfig sc;
         sc.lens = Lens::fisheye_hfov(1920, 1080, 127);
@@ -399,12 +429,15 @@ void ar_scenes(Rig& r) {
             done = c.when(s, scene, q.t);
         }
         if (c.lost) s.lost_scene(&scene);
+        scene.race.turning = c.turning;
+        scene.race.waiting = scene.race.no_heading = c.waiting;
         r.osd->test_ar([&](Scene* out) { *out = scene; });
         r.scene_shot((std::string("ar_") + c.name).c_str(), 300);
         printf("  t %.1f  %d vertices  [%s | %s | %s] [%s] [%s %s]\n", q.t, scene.mesh.vertices(), scene.game.title, scene.game.sub, scene.game.flash,
                scene.ceiling.text, scene.map.range, scene.map.line);
     }
     r.osd->test_ar(nullptr);
+    if (only) return;
     // AR as a pilot goes through it, on what this rig's receiver knows: off, Up, Up, and back down.
     const int kUp = 0x101, kDown = 0x102, kLeft = 0x104, kRight = 0x103, kOk = 13;
     telem.arm = false;

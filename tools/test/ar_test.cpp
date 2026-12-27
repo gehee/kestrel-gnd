@@ -412,7 +412,7 @@ static void clock_restart() {
 
 // Landing after laps: the flight's race summed up for a while, gone at the next arming;
 // the lap in the air dropped (the next flight starts at gate 1).
-static void race_summary() {
+static void race_summary(bool again) {
     ar_synth::Flight fl;
     SessionConfig sc;
     sc.pose = trackers();
@@ -442,14 +442,16 @@ static void race_summary() {
     CHECK(near(m.best, lap, 0.2) && near(m.avg, lap, 0.2) && m.best <= m.avg && near(m.total, m.avg * m.laps.size(), 1e-9));
     CHECK(m.new_best && m.before == 0);   // (no course from the library: none kept)
     CHECK(!s.race().in_lap() && s.race().next_gate() == 0);
+    if (again) {   // Armed again: gone at once, and this flight's laps start from none.
+        s.set_armed(end + 3, true);
+        sc2.clear();
+        s.frame(end + 3.1, &sc2);
+        CHECK(!sc2.race.summary.show && sc2.race.laps.empty());
+        return;
+    }
     sc2.clear();
     s.frame(end + 1 + Session::kSummaryS, &sc2);
     CHECK(!sc2.race.summary.show);
-    // Armed again: gone at once, and this flight's laps start from none.
-    s.set_armed(end + 3, true);
-    sc2.clear();
-    s.frame(end + 3.1, &sc2);
-    CHECK(!sc2.race.summary.show && sc2.race.laps.empty());
 }
 
 // A recording plays back to the same poses and laps.
@@ -1573,7 +1575,8 @@ int main() {
     flight("course heading", off, pc, 50);
     recording();
     clock_restart();
-    race_summary();
+    race_summary(false);
+    race_summary(true);
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails != 0;
 }

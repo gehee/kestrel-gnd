@@ -133,4 +133,14 @@ private:
     bool set_ = false;
 };
 
+// The ground, as one plane for the whole field (ar/vio): how high it is (NED z) at x, y, and its slopes
+// from there. ok: known well enough to stand something on.
+struct GroundPlane {
+    static constexpr double kReachM = 60.0;   // from x, y (the quad): farther than this its slopes say too little
+    bool ok = false;
+    double z = 0, a = 0, b = 0, x = 0, y = 0;
+    double at(const Vec3& p) const { return z + a * (p.x - x) + b * (p.y - y); }
+    bool has(const Vec3& p) const { return ok && std::hypot(p.x - x, p.y - y) < kReachM; }
+};
+
 }  // namespace ar

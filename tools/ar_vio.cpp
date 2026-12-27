@@ -35,10 +35,11 @@ int main(int argc, char** argv) {
         else if (a == "--size") std::sscanf(v, "%dx%d", &w, &h);
         else if (a == "--every") every = std::max(1, atoi(v));
         else if (a == "--points") c.max_points = atoi(v);
+        else if (a == "--plane") c.plane = atoi(v);
         else {
             const struct { const char* n; double* d; } o[] = {
                 { "--t0", &t0 }, { "--fps", &fps }, { "--fov", &fov }, { "--tilt", &tilt }, { "--yaw", &yaw }, { "--roll", &roll },
-                { "--acc1g", &one }, { "--from", &from }, { "--until", &until }, { "--late", &late }, { "--k1", &k1 }, { "--k2", &k2 }, { "--px", &c.px },
+                { "--acc1g", &one }, { "--from", &from }, { "--until", &until }, { "--late", &late }, { "--k1", &k1 }, { "--k2", &k2 }, { "--px", &c.px }, { "--plane-m", &c.plane_m }, { "--plane-far", &c.plane_far }, { "--plane-walk", &c.plane_walk }, { "--plane-sure", &c.plane_sure }, { "--plane-lean", &c.plane_lean }, { "--plane-reach", &c.plane_reach },
                 { "--gyro", &c.gyro_dps }, { "--acc", &c.acc }, { "--gwalk", &c.gyro_walk_dps }, { "--awalk", &c.acc_walk }, { "--ascale", &c.acc_scale },
                 { "--drag", &c.drag }, { "--wind", &c.wind_sd }, { "--gate", &c.gate },
                 { "--msd", &c.mount_sd_deg }, { "--tsd", &c.tilt_sd_deg }, { "--lsd", &c.late_sd_s }, { "--fsd", &c.lens_sd },

@@ -62,7 +62,7 @@ static void flown() {
     CHECK(!through({ 10, 0, 0 }, { 1, 0, 0 }, 3, { 8, 1, 0 }, { 9, 1, 0 }));
     // The room: under the country's limit, and over the floor whatever it is.
     CHECK(field(120, 120).top() == 60 && field(120, 30).top() == 25 && field(120, 0).top() == 60);
-    CHECK(field(120, 0).height(0, 3) == 6 && field(120, 30).height(100, 3) == 22);
+    CHECK(field(120, 0).height(0, 3, {}) == 6 && field(120, 30).height(100, 3, {}) == 22);
 }
 
 static void popup() {
@@ -462,7 +462,7 @@ static void minimap() {
 
 // All through the session, as the goggles drive it.
 static void session() {
-    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins }) {
+    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins, GameId::kAirRace }) {
         Session s;
         SessionConfig c;
         c.lens = Lens::fisheye_hfov(1920, 1080, 150);
@@ -495,6 +495,7 @@ static void session() {
         if (id == GameId::kRunner) CHECK(static_cast<const SkyRunner*>(g)->best() > 20);
         if (id == GameId::kTower) CHECK(static_cast<const DiveTower*>(g)->dives() >= 2);
         if (id == GameId::kCoins) CHECK(static_cast<const CoinRun*>(g)->best() > 0);
+        if (id == GameId::kAirRace) CHECK(static_cast<const AirRace*>(g)->best() > 2000);
         CHECK(s.race().laps() == 0);
         // The video goes: the map stays, with where it was.
         CHECK(s.lost_scene(&scene) && scene.map.lost && !scene.world && std::strstr(scene.map.line, "LAST SEEN"));

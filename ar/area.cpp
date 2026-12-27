@@ -254,9 +254,10 @@ bool AreaFiles::save(const Kept& k, const Kept* instead, int64_t now_s) const {
 
 // ---- in the picture
 
-void draw_area(const Pen& pen, const Area& a, bool open, bool crossed, const SceneState& st) {
+void draw_area(const Pen& pen, const Area& a, bool open, bool crossed, const SceneState& st, const double* foot) {
     constexpr int kSteps = 12;   // an edge bends with the lens
-    auto top = [&](int i) { return Vec3{ a.c[i].x, a.c[i].y, std::min(a.c[i].z, -3.0) }; };
+    auto low = [&](int i) { return foot ? foot[i] : 0.0; };
+    auto top = [&](int i) { return Vec3{ a.c[i].x, a.c[i].y, std::min(a.c[i].z, low(i) - 3.0) }; };
     Vec3 l[kSteps + 1];
     for (int i = 0; i < a.n && a.n > 1; i++) {
         const bool last = i == a.n - 1, hint = open && last;
@@ -268,7 +269,7 @@ void draw_area(const Pen& pen, const Area& a, bool open, bool crossed, const Sce
         pen.line(l, kSteps + 1, false, 0.14, hint ? 1.4f : 2.2f, 8, c, hint ? 0.6f : 0.95f, Pen::kOver);
     }
     for (int i = 0; i < a.n; i++) {
-        const Vec3 t = top(i), post[2] = { { t.x, t.y, 0 }, t };
+        const Vec3 t = top(i), post[2] = { { t.x, t.y, low(i) }, t };
         const Rgb& c = open && i == a.n - 1 ? st.pal.next : st.pal.after;   // the newest stands out
         if (st.day) pen.line(post, 2, false, 0.3, 4.5f, 16, st.pal.ground, 0.45f, Pen::kOver);
         pen.line(post, 2, false, 0.18, 3.0f, 10, c, 1, Pen::kOver);

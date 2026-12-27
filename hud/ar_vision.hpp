@@ -35,6 +35,8 @@ public:
         float swim[ar::kSwimN];
     };
     ~ArVision();
+    // The tracker's figures. Before the first picture.
+    void configure(const ar::VioConfig& c) { flight_.configure(c); }
     // A complete picture to look at: taken only when the thread is idle (false: not taken).
     // keep holds the picture's buffer until it has been read.
     // ground: that is what is done with it, else (null) the direction of travel is read.

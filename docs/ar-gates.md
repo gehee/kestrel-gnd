@@ -14,8 +14,8 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
    INDOOR); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
    What the buttons do is on a second line for its first 8 s. Its outline is the colour of the blades'
    rails: slate disarmed, and arming draws the accent in from its ends as it does along them.
-2. **Up again** raises the **panel**: six cards - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
-   Freestyle Playground, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
+2. **Up again** raises the **panel**: seven cards - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
+   Freestyle Playground, Air Race, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
    last one off), or steps a setting to its next value. Greyed: no use as things are.
 3. **Down** past the last row, **Back**, or OK on the game that is on: back to the strip. **Down or
    Back** on the strip: AR off, all of it. What was chosen is kept for the next Up, and over a restart
@@ -74,9 +74,10 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
 - **A compass is optional.** Without one, north comes from the course flown, from
   how the quad leans against its velocity's change, and from the direction of
   travel seen in the picture; until then the gates are not drawn (NO HEADING YET:
-  FLY FORWARD A FEW SECONDS). A compass that is wrong is worse than none: check
-  its alignment and calibration in Betaflight (one test quad's read 180 degrees off
-  at take-off).
+  FLY FORWARD A FEW SECONDS). What a compass says is not believed either, until the
+  way flown bears it out: see "The heading at take-off" below. (One test quad's read
+  180 degrees off at take-off: check its alignment and calibration in Betaflight, or
+  turn it off.)
 - **A button on Betaflight's USER1 mode**, to record courses, fly round a play area and
   have a game's targets put up anew: see "USER1: the course button" below.
 
@@ -116,6 +117,26 @@ Nothing is drawn, rather than gates in the wrong place, and the panel says why:
 
 Without a course out it is said only on the ground.
 
+### The heading at take-off
+
+The heading a flight begins with is only a guess: a compass near a quad's motors and battery can be
+anything off, and drawn by it the gates swung round for a quarter of a minute. So nothing is drawn by it
+(NO HEADING YET: FLY FORWARD A FEW SECONDS; with only home, the map or the ceiling on, on a plate of
+its own). The tracker follows the way flown by the picture and the gyro, which is right in shape
+whichever way it is turned, keeps its distances right by the GPS's speed, and lays it on the way the GPS
+went. The angle between the two is how far off the heading was. Once that is known to 5 degrees it is put
+right in one go, and the gates come up where they belong. That took 4 seconds of flying in a made-up
+flight; hovering tells it nothing, so hover first and it takes that much longer.
+
+Landed and armed again the heading is still known, by the camera's gyro (under 0.1 degrees in 10 s on the
+ground), for 10 minutes: the gates are there at once. Not after the air unit was off or its samples were
+missed; and for a minute only when the gyro is the flight controller's.
+
+INACCURATE HEADING: FLY A BIT TO SETTLE IT is said in the air, whatever is on: the heading was
+wrong for all that, and the GPS and the picture are putting it right, so everything drawn turns in the
+picture meanwhile. It goes 3 seconds after
+the turning stops.
+
 ## USER1: the course button
 
 One button on the radio. What it does goes by what is on, the first of these that is:
@@ -125,7 +146,7 @@ One button on the radio. What it does goes by what is on, the first of these tha
 | A play area being made | a corner where the quad is | the area is done |
 | AR Gates, a course being recorded | a gate where the quad is | the course is finished |
 | AR Gates, racing | nothing | nothing |
-| One of the four games | its targets put up anew, somewhere else | nothing |
+| One of the five games | its targets put up anew, somewhere else | nothing |
 | None of them | nothing | nothing |
 
 A press counts when the button is let go, so that a hold is never also a press.
@@ -157,6 +178,11 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   Armed, the menu closed, Down sends you back to gate 1. A lap is at least 2 s; with one gate,
   the quad has to leave it before the next pass counts. The video out for up to 10 s
   does not end the lap.
+- **On a slope:** once the goggles have found the ground (see "How the gates are placed"), a gate stands as high
+  over the ground as it was dropped, not over the take-off. That is kept with the course, so it holds from
+  another take-off spot too. Courses recorded before that stay at their height over the take-off, and are only
+  lifted where their bottom would be in the ground. A gate is put there while it is out of the picture and more
+  than 15 m away, never while you look or fly at it.
 - **The recording:** every input goes to a `.kar` file beside the DVR (`ar_record`,
   on by default; only on the recordings partition, 200 MB a file at most), for `tools/ar_replay` and `tools/ar_overlay`, which draws a
   flight's gates onto its DVR. Its `# clock` lines give its time and the goggles' running clock at
@@ -200,7 +226,8 @@ needs all that they need (above), and is off by default. It has not been flown y
   or first armed with `gps_set_home_point_once`. If Betaflight's distance and direction
   (MSP_COMP_GPS) go on saying it is elsewhere, for about a second, it is put there.
 - **It is as good as the GPS**: a few metres off at worst with a good fix. The height is
-  the ground where the quad was armed.
+  the ground where the quad was armed, set right later where the goggles have found the ground, while it is out
+  of the picture.
 - **The distance is Betaflight's**, by the GPS. The canopy's distance is another: the
   radio's, from the goggles to the quad.
 - **NO RESCUE HOME**, all in amber: Betaflight has no home (armed with too few satellites:
@@ -211,22 +238,24 @@ needs all that they need (above), and is off by default. It has not been flown y
 - **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
 - `ar_replay --home` draws it from a recording and lists where it was.
 
-## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground
+## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground, Air Race
 
-Four games that need no course. They need all that the gates need (above), work with AR
+Five games that need no course. They need all that the gates need (above), work with AR
 Gates off, and are off by default. **None has been flown yet.**
 
 **The goggles cannot see trees, wires, buildings or people.** They put targets where the
 quad's position says there is air, not where they have seen that it is clear. Fly them over
 an open field you know, with a spotter, and leave a target you do not like the look of.
 
-- **One at a time.** AR Gates and the four games each want the quad somewhere else, so turning
+- **One at a time.** AR Gates and the five games each want the quad somewhere else, so turning
   one on turns the others off. The extras go with all of them, and with nothing else on.
 - **Where targets go:** inside the play area if there is one here (see "Play Area" below).
   Otherwise within 120 m of the take-off (`ar_area_m`). Either way no edge lower than 3 m or
   higher than 60 m over it, and 5 m or more under the height limit when one is known or set,
-  the Ceiling on or off. Where the quad has already flown is preferred. All heights are over
-  the take-off: on a slope the ground may be nearer than that.
+  the Ceiling on or off. Where the quad has already flown is preferred. Heights are over
+  the take-off, and over the ground where the goggles have found it higher than that (Freestyle Playground
+  is lifted as a whole). Where it is lower, they stay over the take-off. Until it is found, the ground
+  on a slope may be nearer than that.
 - **Down**, armed and the menu closed, starts the game again.
 - **USER1, a short press,** puts the targets up anew, somewhere else, for when one stands
   where you do not want it. The run and its score start over; the best stays. In Coin Run the
@@ -240,15 +269,68 @@ an open field you know, with a spotter, and leave a target you do not like the l
 | **Sky Runner** | Six rings ahead along a line that curves gently and turns back before the area's edge. Three missed and the run is over; the next starts by itself after 8 s. |
 | **Coin Run** | 20 coins in any order against the clock, taken within 3 m; the nearest five are bright. The first time at a place, fly round: they are left where the quad flies, up to 4 m higher. Down twice within 4 s sets new ones. |
 | **Freestyle Playground** | Three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT comes before it. A lower ceiling makes the tower lower; too low, and there is none. |
+| **Air Race** | Twelve gates, each to be flown through as it shows: level, banked 45 or 90 degrees, sideways, backward or upside down. The nearer to it, the more points. See below. |
 
 **Freestyle Playground's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
-flights measured, and counts from the take-off: 3 m can be 1.5 m, less where the ground is
-higher than there. Pull out by what you see, not by the ring.
+flights measured (0.7 to 1.0 since, in replays), and counts from the take-off, or from the ground where that was
+found to be higher: 3 m can be 1.5 m, less where the ground is higher and that was not known yet. Pull out by what you see, not by the ring.
 
 The coins and the best time are kept for each place (within 20 m) in `ar_coins_dir`
 (`/etc/kestrel/ar_coins`, the newest 20). **These files hold a latitude and longitude**, as
 the signal maps do: do not pass them on. The other games' bests last until the game is
 turned off.
+
+### Air Race
+
+The gates are AR Gates' own: the same hoops, 6 m across, hung in the air, with their number and the
+racing line. Each also shows:
+
+- **its points,** and in words what it asks for: LEFT 90°, SIDEWAYS, NOSE LEFT, BACKWARD, UPSIDE DOWN;
+- **a quad drawn in the hoop as yours is to be,** and an arrow round it from level, or from nose ahead, to
+  there; two where either way round will do. Banks and upside down are seen from behind, with the aerial on top.
+  Sideways and backward are seen from above, up being the way you fly, the nose in colour. Once yours is held
+  well enough for all the points the drawing lights up in the accent. In the picture of a quad banked just so,
+  the drawing of a bank is level: the picture leans as much as it does.
+
+| Asked for | Points | In a race | All of them within | None from |
+|---|---|---|---|---|
+| level | 100 | 2 | 10° | 45° off |
+| 45° left or right | 150 | 4 | 10° | 45° |
+| 90° left or right | 250 | 2 | 10° | 45° |
+| sideways, the nose 90° left or right | 250 | 2 | 20° | 60° |
+| upside down | 400 | 1 | 10° | 45° |
+| backward | 400 | 1 | 20° | 60° |
+
+- **In between they fall evenly,** in steps of 5. Held to the wrong side is nothing.
+- **2600 is the most** of a race. The sides, the order and the place are new each time, the first gate level and
+  never two of the last four kinds in a row. The course turns next to the side each gate leans or looks to.
+- **Sideways and backward** go by where the nose points against the way the quad flies. Leaned over more than 55
+  degrees counts against it, so that a flip through is not flying backward. The gate goes out of sight as you
+  turn: from 25 m off a small drawing at the top then shows how the nose is, over how it is to be. They are
+  wider to hit (3 m of margin, not 1.5), backward is lined up for beforehand, and the next gate is 12 m farther.
+- **Upside down,** by a roll to either side or by half a flip: it goes by which way is up.
+- **Passed as AR Gates' are:** from the front, 1.5 m of margin but for those two. Where in the hoop does not count. A gate gone
+  by beside it, or not reached in 20 s, gives nothing, and the next is on. It is how it is flown that is scored, not the time.
+- **Then for 1.6 s:** the points won, the quad as it was over the quad as asked for, and how far off:
+  FULL POINTS, 17° SHORT, 12° TOO FAR, 15° OFF LEVEL, WRONG SIDE.
+- **At the end, or landed before it,** the score, the gates, the time and the best, and a column for each gate, filled
+  as far as its points were won. The next race starts by itself after 8 s.
+- **High up:** no hoop lower than 10 m over the take-off, or over the ground where that was found to be higher, less only under a ceiling with no room for it. What a 90
+  degree gate costs in height, with nothing holding the quad up, is about 1 m at 8 to 18 m/s (calculated).
+- **Upside down costs far more:** 4 m rolled over and back at 800 degrees a second, 6 m at 600, 11 m at 400, with the
+  throttle all but shut (calculated); more with it open. So there are 15 m or more under such a gate, and the next is
+  lower or as low as any. Where a ceiling leaves no room for that, 45 degrees is asked for instead.
+- **Gates 35 to 55 m apart,** by the speed flown, nearer in a small area (from 20 m). They are put up around
+  the quad, inside the Play Area if there is one, and not on a recorded course: those have no banks, and their turns
+  would ask for others.
+- **It is the quad that counts, not the camera,** and against the way it flies, so how far the nose is down makes no
+  difference to a bank, nor does 90 degrees. It is taken where the quad crosses the gate, between the pictures before and after.
+- **For Acro or Horizon.** In Betaflight's Angle mode, which holds the quad under an angle limit, 90 degrees and
+  upside down are not asked for but 45, and the most is less. Sideways and backward stay.
+- **Without a compass,** north is found by flying forward, which a race's first gate has you do. In a made-up flight 5 s
+  backward after 8 s forward moved it nowhere; backward straight from the take-off put it the wrong way round.
+- What a flown gate gives with the tracker's own error in it has not been measured: a made-up pilot, flown as asked
+  through it, gets 2600; 20 degrees off, 2125; never doing any of it, 215.
 
 ## Without a GPS
 
@@ -273,7 +355,7 @@ there is nothing to set. **It has not been flown.**
   Distances were right to 3 %. These are the DVR's pictures, compressed again and smaller than what
   the goggles have.
 - **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Freestyle Playground,
-  Play Area, Ghost Quad, Pace Rabbit, Signal Map, Home Point and the Mini-map need the GPS; so does
+  Air Race, Play Area, Ghost Quad, Pace Rabbit, Signal Map, Home Point and the Mini-map need the GPS; so does
   the **Ceiling**, which says so on the screen: a height some metres off is no use for it.
 - **The targets keep away from the ground and near home:** no edge lower than 5 m (3 with a GPS) and
   within 80 m of the take-off (120). The height can still be metres off after a minute, more over
@@ -338,7 +420,7 @@ the take-off.
 
 ## Play Area
 
-Fly round the part of the field you want to use, and the four games keep everything they put
+Fly round the part of the field you want to use, and the five games keep everything they put
 up inside it: every coin, gate and ring, and the whole Freestyle Playground. Courses you recorded are not
 moved. Not flown yet.
 
@@ -366,7 +448,7 @@ raises the panel on Play Area, and OK there finishes. Down does so with a button
   do not count.
 - **Too small** for a game, and it says so, with nothing put up outside instead. Freestyle Playground
   needs a place 16 m wide, 30 m or more from the take-off; Sky Runner 24 m of width, and shows
-  as few as three rings where six do not fit.
+  as few as three rings where six do not fit; Air Race over 26 m of width, and 15 m or more from the take-off.
 - **Coins** are spread over the area at once, with no first round to fly.
 - **Over 30 m outside it**, new targets wait: OUT OF THE PLAY AREA: FLY BACK.
 - **One for each field**, used again when the quad takes off in it or within 100 m of it. OK
@@ -431,6 +513,7 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Sky Runner alone | 33 us | 5177 (13218) |
 | Coin Run alone | 5 us | 874 (1962) |
 | Freestyle Playground alone | 39 us | 4400 (13674) |
+| Air Race alone, on another flight, where Freestyle Playground took 35 us and 5353 (15882) | 32 us | 4992 (16512) |
 | All off | 0.1 us | 0 |
 
 A play area changes a game's figure by what is then in view: on the recording measured from 6 us
@@ -462,6 +545,19 @@ added; the coins are read and written on the file thread the courses use.
 - **The Kalman filter starts it**, once it knows north, on the ground or in the air, and is what the
   gates go by when the tracker has nothing: in the dark, before it has begun, while the quad is
   being learned.
+- **The ground is one plane** (`ar/vio`, `ar_ground_plane`, on by default), outdoors and with a GPS: its height and its
+  two slopes are found from the corners that lie on it, and those are then held to it, loosely (1 m). It
+  holds the height and the level, so the barometer counts for a little less with it (6 m, not 4). It is one
+  plane for the whole field: a bank, a roof or trees are not on it, and are left as they are.
+  - It takes a few seconds in the air until it is trusted (4 to 8 on the flights measured). Until then, and with it lost for a while,
+    what was put up stays where it is.
+  - Gates, the home point and the play area's posts stand on it. They are moved to it only out of the picture and more
+    than 15 m away, by 2 m a second at most. The Ceiling, the height on the HUD and the play area's own
+    heights stay over the take-off.
+  - North found to be wrong, and the world turned for it, the plane is found anew.
+  - Indoor Mode and flights without a GPS do not have it: there it made the place worse.
+  - `ar_ground_plane` false is the ground at the take-off's height, as before. In a `.kar` it is the last five figures of an
+    `OS` line, and a gate's height over it the sixth of a `K` line. `ar_replay --no-seat` plays one without.
 - **The GPS lost in flight:** the tracker goes on without for 10 s, 2 to 2.5 m off over that
   stretch on two recorded flights (the worst tenth 3 to 4); after that nothing is drawn until there is a fix again.
 - `ar_together` false is the way before: the filter's pose, corrected by **the ground followed in the
@@ -560,6 +656,20 @@ course.
   corrections recorded in flight (following the ground, from the clean picture). In the same replay the
   one tracker did better on the far gates in each flight, and shook no more; against what was drawn live
   it is about even. A sixth flight narrowly missed the checks (50 against 71 far, 78 live); two failed them.
+- **The ground as a plane**, replayed (`tools/ar_score`, `tools/ground-study`), not flown. Its figures were chosen on six
+  flights of 24 December; two of 26 December were kept aside. Median (worst tenth), 1080p pixels:
+
+  | | 24 December, without | with | 26 December, without | with |
+  |---|---|---|---|---|
+  | height, m | 0.99 (2.75) | 0.73 (2.17) | 1.01 (2.55) | 0.72 (2.25) |
+  | level, degrees | 1.28 (3.21) | 1.01 (2.23) | 1.44 (3.05) | 0.99 (2.93) |
+  | gates 10 m or more away | 52 (125) | 45 (105) | 51 (116) | 40 (99) |
+  | the ground's slide, px a second | 26 (71) | 21 (60) | 21 (59) | 17 (51) |
+  | sideways, m | 0.83 (1.78) | 0.84 (1.78) | 0.59 (1.17) | 0.61 (1.22) |
+  | a gate's height when seen again, against where it was dropped, m | 1.68 (4.15) | 0.87 (2.30) | 1.40 (2.75) | 0.87 (2.03) |
+
+  No gate was moved while in the picture. On a flight whose compass was about 120 degrees off for its first 20 s
+  the plane was trusted from 33 s, after north had been put right.
 - **The pictures' times matter.** An earlier count here had the one tracker shaking half as much again
   (6.2 px) and a heading 17 degrees off for three seconds. Its pictures had been stamped 40 ms wrong in
   the test, with a banner of the HUD left in: ffmpeg's `fps=10` hands over the picture of up to half a step later, and the path was timed by

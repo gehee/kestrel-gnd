@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "ar/air_race.hpp"
 #include "ar/scene.hpp"
 
 namespace ar {
@@ -41,6 +42,7 @@ const char* game_name(GameId g) {
     case GameId::kRunner: return "SKY RUNNER";
     case GameId::kCoins: return "COIN RUN";
     case GameId::kTower: return "FREESTYLE PLAYGROUND";
+    case GameId::kAirRace: return "AIR RACE";
     default: return "";
     }
 }
@@ -177,6 +179,7 @@ bool Games::set(GameId g, uint32_t seed) {
     case GameId::kRunner: g_.reset(new SkyRunner); break;
     case GameId::kCoins: g_.reset(new CoinRun); break;
     case GameId::kTower: g_.reset(new DiveTower); break;
+    case GameId::kAirRace: g_.reset(new AirRace); break;
     default: g_.reset(); return true;
     }
     g_->rng_.seed(seed);
@@ -225,7 +228,7 @@ bool PopupGates::put(const Step& s, const Field& f) {
             if (q > best) { best = q; at = spot[i]; }
         }
         if (best < -1e8) return false;
-        at.z = -f.height(f.flown.at(at, &lo, &hi) ? rng_.in(lo, hi) : s.height + rng_.in(-6, 6), kRadiusM);
+        at.z = -f.height(f.flown.at(at, &lo, &hi) ? rng_.in(lo, hi) : s.height + rng_.in(-6, 6), kRadiusM, at);
         raise(s, at, way(s.b, at) + rng_.in(-25, 25) * kDeg);
         return true;
     }
@@ -241,7 +244,7 @@ bool PopupGates::put(const Step& s, const Field& f) {
             if (!f.inside(c, kRadiusM) || f.out(c) < kHomeM) continue;
             double lo = 0, hi = 0, l2, h2;
             const bool flown = f.flown.at(c, &lo, &hi);
-            c.z = -f.height(flown ? rng_.in(lo, hi) : s.height + rng_.in(-6, 6), kRadiusM);
+            c.z = -f.height(flown ? rng_.in(lo, hi) : s.height + rng_.in(-6, 6), kRadiusM, c);
             const double q = (flown ? 2 : 0) + (f.flown.at(lerp(s.b, c, 0.5), &l2, &h2) ? 1 : 0) - std::fabs(off) + rng_.unit();
             if (q <= best) continue;
             best = q;
@@ -415,7 +418,7 @@ void SkyRunner::add_ring(const Field& f, double gap) {
     double lo, hi, h = h0 + rng_.in(-4, 4);
     if (f.flown.at(end_.p, &lo, &hi)) h = rng_.in(lo, hi);
     h = std::min(h0 + 0.12 * gap, std::max(h0 - 0.12 * gap, h));
-    end_.p.z = -f.height(h, kRadiusM);
+    end_.p.z = -f.height(h, kRadiusM, end_.p);
     ring_[n_++] = standing(end_.p, end_.heading, kRadiusM);
 }
 
@@ -437,7 +440,7 @@ bool SkyRunner::lay_inside(const Step& s, const Field& f) {
         if (best < -1e8) continue;
         bend_ = 0;
         n_ = 0;
-        end_.p.z = -f.height(s.height, kRadiusM);
+        end_.p.z = -f.height(s.height, kRadiusM, end_.p);
         ring_[n_++] = standing(end_.p, end_.heading, kRadiusM);
         while (n_ < kRings && grow(f)) {}
         if (n_ >= kLeastRings) break;
@@ -464,7 +467,7 @@ bool SkyRunner::lay(const Step& s, const Field& f) {
     if (f.bounded()) return lay_inside(s, f);
     const double r = turn_radius(f.radius);
     end_ = { s.b, way_of(s) };
-    end_.p.z = -f.height(s.height, kRadiusM);
+    end_.p.z = -f.height(s.height, kRadiusM, end_.p);
     // No room to turn that way from here: towards the take-off instead.
     if (!turn_fits(end_.p, end_.heading, 1, f, r) && !turn_fits(end_.p, end_.heading, -1, f, r)) end_.heading = way(s.b, f.home);
     bend_ = 0;
@@ -638,7 +641,7 @@ bool CoinRun::spread(const Step& s, const Field& f) {
     for (int i = 0; i < n; i++) {
         double lo, hi;
         const bool flown = f.flown.at(spot[i], &lo, &hi);
-        spot[i].z = -f.height(flown ? rng_.in(lo, hi + 4) : rng_.in(kLowM, kHighM), kEdgeM);
+        spot[i].z = -f.height(flown ? rng_.in(lo, hi + 4) : rng_.in(kLowM, kHighM), kEdgeM, spot[i]);
     }
     // Each, of a few, the one farthest from those that are out: all over the area, and yet no pattern.
     for (int k = 0; k < kCoins; k++) {
@@ -701,7 +704,7 @@ void CoinRun::fly(const Step& s, const Field& f) {
         if (!f.inside(s.b) || f.out(s.b) < kHomeM || s.height < Field::kFlyingM) return;
         Vec3 c = s.b;
         for (int i = 0; i < n_; i++) if (std::hypot(coin_[i].x - c.x, coin_[i].y - c.y) < apart) return;
-        c.z = -f.height(s.height + rng_.in(0, 4), 1);
+        c.z = -f.height(s.height + rng_.in(0, 4), 1, c);
         coin_[n_++] = c;
         if (n_ < kCoins) return;
         changed_ = true;
@@ -845,7 +848,9 @@ bool DiveTower::put(const Step& s, const Field& f) {
         if (q > best) { best = q; at = c; }
     }
     if (best < -1e8) return false;
-    const double h[kRings] = { kTopM * k, kMidM * k, kLowM * k };
+    // (over ground higher than the take-off all of it is as much higher, as far as there is room)
+    rise_ = std::max(0.0, std::min(f.rise(at), f.top() - kTopM * k));
+    const double h[kRings] = { kTopM * k + rise_, kMidM * k + rise_, kLowM * k + rise_ };
     for (int i = 0; i < kRings; i++) ring_[i] = { { at.x, at.y, -h[i] }, { 1, 0, 0 }, { 0, 1, 0 }, kRadiusM };
     last_at_ = at;
     next_ = 0;
@@ -862,7 +867,7 @@ void DiveTower::fly(const Step& s, const Field& f) {
     }
     const double sink = s.v.z;   // m/s, down
     if (pulling_) {   // through the last: the dive counts once it is level again above the floor
-        if (s.height < kFloorM) {
+        if (s.height < kFloorM + rise_) {
             pulling_ = false;
             last_ = 0;
             flash(s.t, false, "BELOW THE FLOOR: NO POINTS");
@@ -899,12 +904,12 @@ void DiveTower::fly(const Step& s, const Field& f) {
         }
     }
     // Falling so fast that levelling out (half a second to start, then 1.5 g) ends under the floor.
-    if ((next_ || pulling_) && sink > 4 && s.height - sink * 0.5 - sink * sink / (2 * 1.5 * 9.81) < kFloorM) pull_t_ = s.t;
+    if ((next_ || pulling_) && sink > 4 && s.height - sink * 0.5 - sink * sink / (2 * 1.5 * 9.81) < kFloorM + rise_) pull_t_ = s.t;
 }
 
 void DiveTower::draw(double t, const Pen& pen, const SceneState& st) const {
     if (up_) {
-        const Vec3 foot{ ring_[0].c.x, ring_[0].c.y, -kFloorM };
+        const Vec3 foot{ ring_[0].c.x, ring_[0].c.y, -kFloorM - rise_ };
         // The floor: amber rings lying at its height. The way down: a thin line.
         const Hoop floor{ foot, { 1, 0, 0 }, { 0, 1, 0 }, kFootM };
         const bool now = t - pull_t_ < 0.5;

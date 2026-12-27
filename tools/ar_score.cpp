@@ -23,6 +23,9 @@ int main(int argc, char** argv) {
     double t0 = 0, fps = 30, from = 0, until = 1e18, fov = 127, tilt = 17.8, late = 0.05, hz = 0, no_from = 1e18, no_for = 0, no_every = 1e18;
     VioConfig vc;
     bool ahead = true;
+    std::string dump, seats;
+    bool seat = true;
+    double alone = 1e18;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         const char* v = argv[i + 1];
@@ -46,6 +49,20 @@ int main(int argc, char** argv) {
         else if (a == "--baro") vc.baro_m = atof(v);
         else if (a == "--px") vc.px = atof(v);
         else if (a == "--drag") vc.drag = atof(v);
+        else if (a == "--north") vc.find_north = atoi(v) != 0;   // 0: the heading at take-off believed, as before
+        else if (a == "--plane") vc.plane = atoi(v);
+        else if (a == "--plane-m") vc.plane_m = atof(v);
+        else if (a == "--plane-baro") vc.plane_baro_m = atof(v);
+        else if (a == "--plane-far") vc.plane_far = atof(v);
+        else if (a == "--plane-walk") vc.plane_walk = atof(v);
+        else if (a == "--plane-lean") vc.plane_lean = atof(v);
+        else if (a == "--plane-sure") vc.plane_sure = atof(v);
+        else if (a == "--plane-reach") vc.plane_reach = atof(v);
+        else if (a == "--plane-down") vc.plane_down = atof(v);
+        else if (a == "--alone") alone = atof(v);              // from here on the tracker is told of no fix and no height
+        else if (a == "--dump") dump = v;                    // the plane and the corners placed, a line each
+        else if (a == "--seats") seats = v;                  // a gate dropped every 40 m: when it goes up (D), is moved (M), comes in sight (V)
+        else if (a == "--seat") seat = atoi(v) != 0;
         else if (a == "--ahead") ahead = atoi(v) != 0;       // 0: as before the camera's samples turned what is drawn
         else { std::fprintf(stderr, "ar_score: %s?\n", argv[i]); return 1; }
     }
@@ -55,6 +72,7 @@ int main(int argc, char** argv) {
     sc.pose.tilt_deg = tilt;
     sc.lens = Lens::fisheye_hfov(1920, 1080, fov);
     sc.cam_turn = ahead;
+    sc.seat = seat;
     const Lens small = Lens::fisheye_hfov(kW, kH, fov);
     Session s;
     s.configure(sc);
@@ -64,6 +82,11 @@ int main(int argc, char** argv) {
     fl.configure(vc);
     FILE* f = std::fopen(kar.c_str(), "r");
     if (!f) { std::perror(kar.c_str()); return 1; }
+    FILE* df = dump.empty() ? nullptr : std::fopen(dump.c_str(), "w");
+    FILE* sf = seats.empty() ? nullptr : std::fopen(seats.c_str(), "w");
+    std::vector<GateNed> was;
+    std::vector<double> gone;   // since when each gate is out of sight
+    Vec3 dropped{ 1e9, 0, 0 };
     GroundTracker g;
     Session::Epoch ep;
     struct Late { double t; Correction c; Session::Epoch e; VioFlight::Out v; };
@@ -82,6 +105,7 @@ int main(int argc, char** argv) {
         if (take_sample(l, &cam)) continue;
         if (l[0] == 'G' && l[1] == ' ') std::sscanf(l + 1, "%lf", &pic);
         if (l[0] == 'G' && l[1] == 'A') continue;
+        if (l[0] == 'O' && l[1] == 'S') continue;   // (what the tracker answered in that flight: here it is this one that answers)
         if (l[0] == 'P' && std::sscanf(l + 1, "%lf", &at) == 1 && at >= no_from && std::fmod(at - no_from, no_every) < no_for) continue;
         s.play(l, &t);
         if (t < 0) continue;
@@ -103,11 +127,18 @@ int main(int argc, char** argv) {
                 VioFeed feed;
                 s.take_feed(t, &feed);
                 feed.mount = camera_mount(tilt);
+                if (t >= alone) { feed.told.clear(); feed.have_pose = false; }
                 feed.mount_known = feed.lens_known = true;
                 const auto a = std::chrono::steady_clock::now();
                 const VioFlight::Out o = fl.step(feed, px.data(), mask.data(), kW, kH, small, t);
                 ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
                 n++;
+                if (df && o.s.ok) {
+                    const Vio::Plane pl = fl.vio().plane();
+                    const Quat cq = motion::qmul(o.s.q, o.s.cam);
+                    std::fprintf(df, "P %.4f %.3f %.3f %.3f %.3f %.4f %.4f %.3f %d %d %d %.6f %.6f %.6f %.6f %d\n", o.s.t - o.s.late, o.s.p.x, o.s.p.y, o.s.p.z, pl.z, pl.a, pl.b, pl.sd, pl.on, pl.off, o.flight, cq.w, cq.x, cq.y, cq.z, o.s.ground.ok);
+                    for (const Vio::Placed& c : fl.vio().corners_placed()) std::fprintf(df, "C %.4f %.3f %.3f %.3f %.3f %.2f %d\n", o.s.t - o.s.late, c.x.x, c.x.y, c.x.z, c.sd, c.dist, c.on);
+                }
                 known += o.s.ok && o.s.placed;
                 begun = o.flight;
                 out.push_back({ t, {}, {}, o });
@@ -129,6 +160,25 @@ int main(int argc, char** argv) {
         // (after the tracker has been given its picture: on the goggles that is the one shown, not the one drawn for)
         if (ahead && t > pic && t - pic < 0.05 && !cam.empty() && cam.back().t > pic - 0.02) s.ahead(pic, t, turn(cam, cam.size(), pic, t));
         s.frame(t, nullptr);
+        const Pose now = s.pose(t);
+        if (sf && t >= from && t <= until && now.pos && now.att && now.north && s.placed(t)) {
+            std::string why;
+            if (std::hypot(now.p.x - dropped.x, now.p.y - dropped.y) > 40 && s.command(t, "drop 0", &why)) dropped = now.p;
+            const std::vector<GateNed>& gs = s.gates();
+            for (size_t i = 0; i < gs.size(); i++) {
+                bool sees = false;
+                for (int k = 0; k < 16; k++) {
+                    double u, w;
+                    const Vec3 at = hoop_of(gs[i]).at(std::cos(k * kPi / 8), std::sin(k * kPi / 8));
+                    sees |= sc.lens.project(rotate(motion::qconj(now.q), at - now.p), &u, &w) && sc.lens.inside(u, w);
+                }
+                const char* what = i >= was.size() ? "D" : gs[i].c.z != was[i].c.z ? "M" : sees && t - gone[i] < 0.1 && gone[i] > 0 ? "V" : nullptr;
+                if (what) std::fprintf(sf, "%s %.4f %zu %.3f %.3f %.4f %.3f %d %.2f\n", what, t, i, gs[i].c.x, gs[i].c.y, gs[i].c.z, gs[i].over, sees, norm(gs[i].c - now.p));
+                if (i >= gone.size()) gone.push_back(-1);
+                gone[i] = sees ? -1 : t;
+            }
+            was = gs;
+        }
         if (t < from || t > until || t - last < 0.008) continue;
         last = t;
         const Pose p = s.pose(t);
@@ -136,6 +186,7 @@ int main(int argc, char** argv) {
                     p.p.x, p.p.y, p.p.z, p.v.x, p.v.y, p.v.z, p.att, p.north, p.pos);
     }
     std::fclose(f);
+    if (sf) std::fclose(sf);
     std::fprintf(stderr, "ar_score: %d pictures, %.2f ms each, known in %d, begun %d\n", n, n ? ms / n : 0, known, begun);
     const Vio::Cost& c = fl.vio().cost();
     if (one && c.pictures)

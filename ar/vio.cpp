@@ -148,6 +148,7 @@ void Vio::reset() {
     t_ = -1e18;
     followed_ = used_ = refused_ = bad_ = astray_ = 0;
     placed_ = false;
+    trust_north();
     told_.clear();
     next_.clear();
     marked_ = 0;
@@ -167,6 +168,79 @@ void Vio::sds(double yaw_sd) {
     P(kWind, kWind) = P(kWind + 1, kWind + 1) = cfg_.wind_sd * cfg_.wind_sd;
     P(kDrag, kDrag) = cfg_.drag_sd * cfg_.drag_sd;
     P(2, 2) = yaw_sd * yaw_sd;
+    // (standing on it; begun in the air it is taken for as high as the take-off, more or less)
+    P(kPlane, kPlane) = yaw_sd < 0.01 ? 0.1 * 0.1 : 4.0 * 4.0;
+    P(kPlane + 1, kPlane + 1) = P(kPlane + 2, kPlane + 2) = 0.05 * 0.05;
+    gz_ = 0;
+    ga_ = gb_ = 0;
+    gat_ = p_;
+    lost_plane_ = 0;
+    turned_ = on_lately_ = off_lately_ = 0;
+    on_since_ = 0;
+    new_t_ = on_t_ = -1e18;
+    trust_ = false;
+}
+
+// How sure of the ground's height it is, from the quad's own: that of both is the barometer's.
+double Vio::plane_sd() const {
+    const int at[4] = { kPlane, 5, 0, 1 };
+    const double c[4] = { 1, -1, -p_.y, p_.x };      // (a place's error turns with the turn's)
+    double v = 0;
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) v += c[i] * c[j] * P_[(size_t)at[i] * kMax + at[j]];
+    return std::sqrt(std::max(0.0, v));
+}
+
+// Found anew: at z under the quad, known by sd from there, and level for all that is known.
+void Vio::new_plane(double z, double sd) {
+    const int D = dim(), at[3] = { 5, 0, 1 };
+    const double c[3] = { 1, p_.y, -p_.x };
+    double row[kMax];
+    for (int i = 0; i < 3; i++) for (int j = 0; j < D; j++) P(kPlane + i, j) = P(j, kPlane + i) = 0;
+    double v = sd * sd;
+    for (int j = 0; j < D; j++) { row[j] = 0; for (int i = 0; i < 3; i++) row[j] += c[i] * P(at[i], j); }
+    for (int i = 0; i < 3; i++) v += c[i] * row[at[i]];
+    for (int j = 0; j < D; j++) P(kPlane, j) = P(j, kPlane) = row[j];
+    P(kPlane, kPlane) = v;
+    P(kPlane + 1, kPlane + 1) = P(kPlane + 2, kPlane + 2) = 0.05 * 0.05;
+    gz_ = z;
+    ga_ = gb_ = 0;
+    gat_ = p_;
+    lost_plane_ = 0;
+    on_since_ = 0;
+    on_lately_ = off_lately_ = 0;
+    new_t_ = t_;
+    trust_ = false;
+}
+
+// Whether something can be stood on it: enough corners agree, and lately; it is sure of its height and
+// its slopes; and the heading is not being put right. Once it can, a little less will do.
+void Vio::see_plane(int on, int off, double dt) {
+    const double k = std::exp(-dt / 1.0);
+    on_lately_ = on_lately_ * k + on;
+    off_lately_ = off_lately_ * k + off;
+    on_since_ += on;
+    if (on) on_t_ = t_;
+    const double lean = std::sqrt(std::max(P(kPlane + 1, kPlane + 1), P(kPlane + 2, kPlane + 2)));
+    const double share = on_lately_ / std::max(1e-9, on_lately_ + off_lately_);
+    const bool now = plane_on() && cfg_.plane == 1 && flown_ && on_since_ >= 40 && t_ - new_t_ > 2 && t_ - on_t_ < 5 &&
+                     std::fabs(turned_) < 0.6 * kTurnedDeg * kDeg;
+    trust_ = now && plane_sd() < (trust_ ? 0.8 : 0.5) && lean < (trust_ ? 2.5 : 1.8) * kDeg && (on + off == 0 && trust_ ? true : share > (trust_ ? 0.4 : 0.6));
+}
+
+// The plane told from where the quad is now, and known less by as far as it came.
+void Vio::move_plane() {
+    const double dx = p_.x - gat_.x, dy = p_.y - gat_.y, way = std::hypot(dx, dy);
+    if (!(way > 0)) return;
+    const int D = dim();
+    gz_ += ga_ * dx + gb_ * dy;
+    for (int j = 0; j < D; j++) P(kPlane, j) += dx * P(kPlane + 1, j) + dy * P(kPlane + 2, j);
+    for (int j = 0; j < D; j++) P(j, kPlane) += dx * P(j, kPlane + 1) + dy * P(j, kPlane + 2);
+    P(kPlane, kPlane) += cfg_.plane_walk * cfg_.plane_walk * way;
+    for (int i = 1; i < 3; i++) {
+        P(kPlane + i, kPlane + i) += cfg_.plane_lean * cfg_.plane_lean * way;
+        if (P(kPlane + i, kPlane + i) > 0.15 * 0.15) P(kPlane + i, kPlane + i) = 0.15 * 0.15;
+    }
+    gat_ = p_;
 }
 
 // The errors of a place and a speed are counted from the world's zero, and turn with the turn's: with
@@ -197,12 +271,15 @@ void Vio::unsure(double yaw_sd, double sd) {
         for (int i = 0; i < 3; i++) g[1 + i][p + i] = sd;
     };
     one(0, 3);
+    // (the ground with it: under the quad as it is, and its slopes turned)
+    g[0][kPlane + 1] = -gb_ * yaw_sd; g[0][kPlane + 2] = ga_ * yaw_sd;
+    g[1][kPlane] = -ga_ * sd; g[2][kPlane] = -gb_ * sd; g[3][kPlane] = sd;
     for (int k = 0; k < (int)cl_.size(); k++) one(kCore + 6 * k, kCore + 6 * k + 3);
     for (const auto& a : g)
         for (int i = 0; i < D; i++) if (a[i] != 0) for (int j = 0; j < D; j++) P(i, j) += a[i] * a[j];
 }
 
-bool Vio::begin(double t, const Quat& q, const Vec3& p, const Vec3& v) {
+bool Vio::begin(double t, const Quat& q, const Vec3& p, const Vec3& v, bool north) {
     if (imu_.empty() || imu_.front().t > t || imu_.back().t < t - 0.1) return false;
     lose();
     // How it sits, how late and wide it is, are kept from before, if there was one.
@@ -214,12 +291,15 @@ bool Vio::begin(double t, const Quat& q, const Vec3& p, const Vec3& v) {
     sds(8 * kDeg);
     P(0, 0) = P(1, 1) = 3 * kDeg * 3 * kDeg;
     for (int i = 0; i < 3; i++) { P(3 + i, 3 + i) = 1.5 * 1.5; P(6 + i, 6 + i) = 1; P(9 + i, 9 + i) = 1 * kDeg * kDeg; }
+    if (!north) P(6, 6) = P(7, 7) = std::max(1.0, v.x * v.x + v.y * v.y);   // (which way it flies, as it is turned, is not known then)
     const double th[3] = { P(0, 0), P(1, 1), P(2, 2) };
     lever(th);
     t_ = t;
     ok_ = flown_ = placed_ = true;
+    if (north) trust_north(); else doubt_north();
     have_ = false;
     bad_ = astray_ = 0;
+    fix_t_ = t;
     return true;
 }
 
@@ -233,6 +313,9 @@ void Vio::place(double yaw, const Vec3& off, double yaw_sd, double sd) {
     turn(v_);
     turn(wind_);
     turn(stood_); stood_ = stood_ + off;
+    gz_ += off.z;
+    turn(gat_); gat_ = gat_ + off;
+    { const double x = c * ga_ - s * gb_, y = s * ga_ + c * gb_; ga_ = x; gb_ = y; }
     for (Clone& k : cl_) {
         mul(Z, k.R, R);
         std::copy(R, R + 9, k.R);
@@ -257,7 +340,7 @@ void Vio::place(double yaw, const Vec3& off, double yaw_sd, double sd) {
             for (int j = 0; j < D; j++)
                 for (int i = 0; i < 3; i++) at(p + i, j) += X[i * 3] * at(th, j) + X[i * 3 + 1] * at(th + 1, j) + X[i * 3 + 2] * at(th + 2, j);
         };
-        for (int o : { 0, 3, 6, (int)kWind }) spin(o, 2);
+        for (int o : { 0, 3, 6, (int)kWind, kPlane + 1 }) spin(o, 2);
         lean(0, 3);
         for (int k = 0; k < (int)cl_.size(); k++) {
             const int o = kCore + 6 * k;
@@ -272,6 +355,7 @@ void Vio::place(double yaw, const Vec3& off, double yaw_sd, double sd) {
     off_ += yaw / kDeg;
     placed_ = true;
     astray_ = 0;
+    fix_t_ = t_;
 }
 
 void Vio::told(const Told& x) {
@@ -324,13 +408,27 @@ void Vio::use_told() {
         day_t_[x.height] = x.t;
         x.p = x.p + day_;
         if (x.height) {
-            const double sd = cfg_.baro_m;
+            const double sd = plane_on() ? cfg_.plane_baro_m : cfg_.baro_m;
             row(0, 2, 1 - f, f, sd);
             r[0] = (x.p.z - at.z) / sd;
             if (fuse(1, H, r, 1.0, 0, dx)) apply(dx);
             continue;
         }
+        fix_t_ = std::max(fix_t_, x.t);
         const Vec3 go = (b.p - a.p) * (1 / dt);
+        if (!north_) {
+            // How fast it goes is the same whichever way north is: that keeps its distances right meanwhile.
+            const double is = std::hypot(go.x, go.y), told = std::hypot(x.v.x, x.v.y), sd = cfg_.gps_ms * x.noise;
+            if (is > 1 && told > 1) {
+                row(0, 0, -1 / dt, 1 / dt, sd);
+                row(1, 1, -1 / dt, 1 / dt, sd);
+                for (int k = 0; k < kMax; k++) H[k] = (H[k] * go.x + H[kMax + k] * go.y) / is;
+                r[0] = (told - is) / sd;
+                if (fuse(1, H, r, 1.0, 0, dx)) apply(dx);
+            }
+            find_north(x, a.p * (1 - f) + b.p * f, (b.p - a.p) * (1 / dt));
+            continue;
+        }
         const double off = std::hypot(x.p.x - at.x, x.p.y - at.y);
         astray_ = off > 10 * x.noise ? astray_ + 1 : 0;
         const double sp = cfg_.gps_m * x.noise, sv = cfg_.gps_ms * x.noise;
@@ -347,9 +445,54 @@ void Vio::use_told() {
     told_.resize(kept);
 }
 
+// The way flown, as the picture and the samples have it (at, go: place and speed at a fix), laid on the fixes'.
+void Vio::find_north(const Told& x, const Vec3& at, const Vec3& go) {
+    if (!way_.empty() && x.t <= way_.back().t) return;
+    if (!flown_) { way_.clear(); return; }
+    // A receiver is off for seconds on end: a place counts once in swing_s, a speed once a second.
+    const double dt = way_.empty() ? 0.1 : std::min(0.5, x.t - way_.back().t);
+    const double sp = std::max(0.5, x.noise) * cfg_.gps_m, sv = std::max(0.5, x.noise) * cfg_.gps_ms;
+    way_.push_back({ x.t, dt / cfg_.swing_s / (sp * sp), dt / (sv * sv), at, x.p, go, x.v });
+    size_t old = 0;
+    while (way_[old].t < x.t - kWayS) old++;
+    way_.erase(way_.begin(), way_.begin() + old);
+    double w = 0, ux = 0, uy = 0, gx = 0, gy = 0;
+    for (const Way& a : way_) { w += a.wp; ux += a.wp * a.u.x; uy += a.wp * a.u.y; gx += a.wp * a.g.x; gy += a.wp * a.g.y; }
+    ux /= w; uy /= w; gx /= w; gy /= w;
+    double c = 0, s = 0, uu = 0, gg = 0;
+    auto pair = [&](double k, double ax, double ay, double bx, double by) {
+        c += k * (ax * bx + ay * by);
+        s += k * (ax * by - ay * bx);
+        uu += k * (ax * ax + ay * ay);
+        gg += k * (bx * bx + by * by);
+    };
+    for (const Way& a : way_) {
+        pair(a.wp, a.u.x - ux, a.u.y - uy, a.g.x - gx, a.g.y - gy);
+        pair(a.wv, a.uv.x, a.uv.y, a.gv.x, a.gv.y);
+    }
+    const double both = std::hypot(c, s), sd = 1 / std::sqrt(std::max(both, 1e-9)), like = both / std::sqrt(std::max(uu * gg, 1e-12)), ratio = std::sqrt(gg / std::max(uu, 1e-12));
+    if (way_.size() < 8 || sd > kNorthDeg * kDeg) return;
+    if (like < 0.9 || ratio < 0.6 || ratio > 1.6) {
+        // Two ways that do not lie on each other, and long ones: its own is no good. Begun from the fixes' (VioFlight).
+        if (sd < 0.3 * kNorthDeg * kDeg && x.t - way_.front().t > 0.8 * kWayS) astray_ = 10;
+        return;
+    }
+    const double yaw = std::atan2(s, c), cy = std::cos(yaw), sy = std::sin(yaw);
+    // Where it is by the newest of them.
+    double n = 0, ox = 0, oy = 0;
+    for (const Way& a : way_) {
+        if (a.t < x.t - 3) continue;
+        n++;
+        ox += a.g.x - (cy * a.u.x - sy * a.u.y);
+        oy += a.g.y - (sy * a.u.x + cy * a.u.y);
+    }
+    place(yaw, { ox / n, oy / n, 0 }, std::max(3 * kDeg, sd), sp);
+    trust_north();
+}
+
 // The corners of something whose place is known, in the newest picture.
 void Vio::use_known(double t) {
-    if (next_.empty() || !placed_ || next_.size() > 16) return;
+    if (next_.empty() || !placed_ || !north_ || next_.size() > 16) return;
     // The first of it for a while: by now the place is a day's GPS off, and its swing.
     if (t - mark_t_ > 1.0) unsure(0, std::hypot(marked_ ? 0.5 : day_m_, cfg_.swing_m));
     const int k = (int)cl_.size() - 1, D = dim();
@@ -426,6 +569,7 @@ bool Vio::start(double t) {
     wind_ = {};
     stood_ = p_;
     placed_ = false;
+    trust_north();
     told_.clear();
     off_ = 0;
     astray_ = 0;
@@ -707,46 +851,112 @@ bool Vio::fuse(int m, double* H, double* r, double var, double bound, double* dx
     return true;
 }
 
+// Whether a corner at x, seen as those rows of it say, lies on the ground's plane; and how closely it can be held to it, m.
+bool Vio::on_ground(const Vec3& x, const double (*Hf)[3], int m, double* sp) {
+    double A[9] = {}, b[3] = { 0, 0, 1 };
+    for (int i = 0; i < m; i++) for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++) A[p * 3 + q] += Hf[i][p] * Hf[i][q];
+    for (int i = 0; i < 3; i++) A[i * 4] += 1e-9;
+    const Vec3 y = x - cl_.back().p;
+    const double dist = norm(y);
+    if (!solve_sym(A, b, 3) || !(b[2] > 0)) return false;
+    const double sdz = std::sqrt(b[2]), lx = x.x - gat_.x, ly = x.y - gat_.y, at = gz_ + ga_ * lx + gb_ * ly;
+    *sp = std::hypot(cfg_.plane_m, cfg_.plane_far * dist);
+    const double pv = P(kPlane, kPlane) + lx * lx * P(kPlane + 1, kPlane + 1) + ly * ly * P(kPlane + 2, kPlane + 2);
+    const bool may = sdz < cfg_.plane_sure && dist < cfg_.plane_reach && y.z > cfg_.plane_down * dist;
+    const bool on = may && std::fabs(x.z - at) < 2.0 * std::sqrt(*sp * *sp + sdz * sdz + pv);
+    if (may) (on ? on_ : not_on_)++;
+    seen_.push_back({ x, sdz, dist, on });
+    return on;
+}
+
+// A corner's place by its pictures and the plane together, from where the pictures had it.
+void Vio::settle(const Track& a, double sig, double sp, Vec3* at) const {
+    Vec3& x = *at;
+    for (int it = 0; it < 4; it++) {
+        double N[9] = {}, g[3] = {};
+        for (int i = 0; i < a.n; i++) {
+            const Clone& c = cl_[a.at[i]];
+            const Vec3 yi = x - c.p, h = yi * (1 / norm(yi)), e = h - mat_mul(c.R, a.ray[i]);
+            const double hh[3] = { h.x, h.y, h.z }, ee[3] = { e.x, e.y, e.z }, d = norm(yi);
+            for (int r = 0; r < 3; r++)
+                for (int s = 0; s < 3; s++) {
+                    const double k = ((r == s) - hh[r] * hh[s]) / d;
+                    N[r * 3 + s] += k / d;
+                    g[r] -= k * ee[s];
+                }
+        }
+        const double w = sig * sig / (sp * sp), n[3] = { -ga_, -gb_, 1 }, off = gz_ + ga_ * (x.x - gat_.x) + gb_ * (x.y - gat_.y) - x.z;
+        for (int r = 0; r < 3; r++) {
+            for (int s = 0; s < 3; s++) N[r * 3 + s] += w * n[r] * n[s];
+            g[r] += w * n[r] * off;
+            N[r * 4] += 1e-12;
+        }
+        if (!solve_sym(N, g, 3)) break;
+        x = x + Vec3{ g[0], g[1], g[2] };
+        if (std::fabs(g[0]) + std::fabs(g[1]) + std::fabs(g[2]) < 1e-3) break;
+    }
+}
+
 bool Vio::use(Track& a, double* dx) {
     Vec3 x;
     if (!triangulate(a, &x)) return false;
     a.depth = norm(x - cl_.back().p);
-    static constexpr int kRows = 2 * kClones;
+    static constexpr int kRows = 2 * kClones + 1;
     double H[kRows * kMax], Hf[kRows][3], r[kRows];
     const int D = dim();
     const double sig = cfg_.px / lens_.f;
     int m = 0;
-    for (int i = 0; i < a.n; i++) {
-        const Clone& c = cl_[a.at[i]];
-        const Vec3 y = x - c.p, z = mat_mul(c.R, a.ray[i]);
-        const double inv = 1 / norm(y);
-        const Vec3 h = y * inv;
-        const Vec3 axis = col(c.R, 2);
-        // two directions across the ray
-        const Vec3 s = std::fabs(z.z) < 0.9 ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
-        Vec3 e1 = cross(z, s);
-        e1 = e1 * (1 / norm(e1));
-        const Vec3 e2 = cross(z, e1);
-        for (const Vec3& e : { e1, e2 }) {
-            double* o = H + m * kMax;
-            std::fill(o, o + D, 0.0);
-            // seen where it should be: z - h across e, over the noise
-            const Vec3 g = (e - h * dot(e, h)) * (inv / sig);   // how h moves with the point
-            r[m] = (dot(e, z) - dot(e, h)) / sig;
-            Hf[m][0] = g.x; Hf[m][1] = g.y; Hf[m][2] = g.z;
-            // the camera's turn th turns the world seen from it: as the point moving by x cross th
-            const Vec3 th = cross(g, x);
-            const int k = kCore + 6 * a.at[i];
-            o[k] = th.x; o[k + 1] = th.y; o[k + 2] = th.z;
-            o[k + 3] = -g.x; o[k + 4] = -g.y; o[k + 5] = -g.z;
-            // a wider lens: the ray farther off the axis, by a share of its angle
-            const double off = std::acos(std::min(1.0, std::max(-1.0, dot(z, axis))));
-            const Vec3 out = z * std::cos(off) - axis;
-            const double l = norm(out);
-            o[kWide] = l > 1e-6 ? -dot(e, out) / l * off / sig : 0;
-            m++;
+    auto rows = [&] {
+        m = 0;
+        for (int i = 0; i < a.n; i++) {
+            const Clone& c = cl_[a.at[i]];
+            const Vec3 y = x - c.p, z = mat_mul(c.R, a.ray[i]);
+            const double inv = 1 / norm(y);
+            const Vec3 h = y * inv;
+            const Vec3 axis = col(c.R, 2);
+            // two directions across the ray
+            const Vec3 s = std::fabs(z.z) < 0.9 ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+            Vec3 e1 = cross(z, s);
+            e1 = e1 * (1 / norm(e1));
+            const Vec3 e2 = cross(z, e1);
+            for (const Vec3& e : { e1, e2 }) {
+                double* o = H + m * kMax;
+                std::fill(o, o + D, 0.0);
+                // seen where it should be: z - h across e, over the noise
+                const Vec3 g = (e - h * dot(e, h)) * (inv / sig);   // how h moves with the point
+                r[m] = (dot(e, z) - dot(e, h)) / sig;
+                Hf[m][0] = g.x; Hf[m][1] = g.y; Hf[m][2] = g.z;
+                // the camera's turn th turns the world seen from it: as the point moving by x cross th
+                const Vec3 th = cross(g, x);
+                const int k = kCore + 6 * a.at[i];
+                o[k] = th.x; o[k + 1] = th.y; o[k + 2] = th.z;
+                o[k + 3] = -g.x; o[k + 4] = -g.y; o[k + 5] = -g.z;
+                // a wider lens: the ray farther off the axis, by a share of its angle
+                const double off = std::acos(std::min(1.0, std::max(-1.0, dot(z, axis))));
+                const Vec3 out = z * std::cos(off) - axis;
+                const double l = norm(out);
+                o[kWide] = l > 1e-6 ? -dot(e, out) / l * off / sig : 0;
+                m++;
+            }
         }
-    }
+    };
+    rows();
+    // On the ground (its height known well by the pictures alone, and as high as the plane there): then
+    // the plane has a word on it too, and all is taken about where the pictures and that have it.
+    double sp = 1;
+    bool on = plane_on() && on_ground(x, Hf, m, &sp);
+    if (on && cfg_.plane == 1) {
+        const Vec3 y = x - cl_.back().p;
+        settle(a, sig, sp, &x);
+        if (!finite(x) || dot(x - cl_.back().p, y) < 0) return false;
+        rows();
+        const double lx = x.x - gat_.x, ly = x.y - gat_.y;
+        double* o = H + m * kMax;
+        std::fill(o, o + D, 0.0);
+        Hf[m][0] = -ga_ / sp; Hf[m][1] = -gb_ / sp; Hf[m][2] = 1 / sp;
+        o[kPlane] = -1 / sp; o[kPlane + 1] = -lx / sp; o[kPlane + 2] = -ly / sp;
+        r[m++] = (gz_ + ga_ * lx + gb_ * ly - x.z) / sp;
+    } else on = false;
     // The point itself out of it: turned (Givens) so that three rows have all there is of it.
     const int lo = kCore + 6 * a.at[0], hi = kCore + 6 * (a.at[a.n - 1] + 1);
     for (int c = 0; c < 3; c++)
@@ -765,9 +975,12 @@ bool Vio::use(Track& a, double* dx) {
                 u[j] = cs * s + sn * t;
                 w[j] = cs * t - sn * s;
             }
-            const double wu = u[kWide], ww = w[kWide];
-            u[kWide] = cs * wu + sn * ww;
-            w[kWide] = cs * ww - sn * wu;
+            for (int j : { (int)kWide, (int)kPlane, kPlane + 1, kPlane + 2 }) {
+                if (j != kWide && !on) break;
+                const double wu = u[j], ww = w[j];
+                u[j] = cs * wu + sn * ww;
+                w[j] = cs * ww - sn * wu;
+            }
             const double s = r[i - 1], t = r[i];
             r[i - 1] = cs * s + sn * t;
             r[i] = cs * t - sn * s;
@@ -793,6 +1006,10 @@ void Vio::apply(const double* dx) {
     wind_ = mat_mul(T, wind_) + Vec3{ dx[kWind], dx[kWind + 1], 0 };
     wind_.z = 0;
     drag_ += dx[kDrag];
+    gz_ += dx[kPlane];
+    ga_ += dx[kPlane + 1];
+    gb_ += dx[kPlane + 2];
+    turned_ += dx[2];
     for (size_t k = 0; k < cl_.size(); k++) {
         const double* d = dx + kCore + 6 * k;
         motion::qmat(motion::qexp(d), T);
@@ -906,6 +1123,7 @@ bool Vio::resume(double t) {
     t_ = t;
     have_ = false;
     bad_ = 0;
+    way_.clear();
     return true;
 }
 
@@ -949,11 +1167,13 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
     };
     propagate(t + late_);
     if (!ok_) { lose(); return false; }
+    if (cfg_.plane) move_plane();
+    seen_.clear();
     lap(&cost_.imu);
     mul(R_, M, Rb);
     build_pyramid(grey, w, h, now_);
     lap(&cost_.pyramid);
-    const int used0 = used_, refused0 = refused_;
+    const int used0 = used_, refused0 = refused_, on0 = on_, off0 = not_on_;
     // The corners on from the last picture: looked for where each should be by now.
     followed_ = 0;
     std::vector<float> moved;
@@ -1054,6 +1274,28 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
     // (while it hardly turns: its attitude is some way behind)
     if (std::fabs(t_ - lv_t_) < 0.1 && !imu_.empty() && norm(imu_.back().w - bg_) < 40 * kDeg)
         off_ = angle_diff(heading_of(from_matrix(R_)), lv_h_);
+    if (cfg_.plane) {
+        const int on = on_ - on0, off = not_on_ - off0;
+        // Most of what is below is elsewhere for a while (a bank, a roof): the ground is where that is.
+        if (on + off >= 3) lost_plane_ = off > 2 * on ? lost_plane_ + 1 : 0;
+        if (lost_plane_ >= 6) {
+            std::vector<double> z;
+            for (const Placed& a : seen_) if (a.sd < cfg_.plane_sure && a.dist < cfg_.plane_reach) z.push_back(a.x.z);
+            if (z.size() >= 3) {
+                std::nth_element(z.begin(), z.begin() + z.size() / 2, z.end());
+                new_plane(z[z.size() / 2], 2);
+            }
+        }
+        // The heading was wrong (a compass out of line at take-off) and is being put right, all of the world
+        // turning with it: the slopes were those of another way round. As high under the quad as it was.
+        turned_ *= std::exp(-(t_ - before) / kTurnedS);
+        if (std::fabs(turned_) > kTurnedDeg * kDeg) {
+            move_plane();
+            new_plane(gz_, std::hypot(0.5, plane_sd()));
+            turned_ = 0;
+        }
+        see_plane(on, off, t_ - before);
+    }
     lap(&cost_.fit);
     find_corners(mask);
     lap(&cost_.corners);
@@ -1078,8 +1320,11 @@ VioState Vio::state() const {
     s.sd_v = std::sqrt((P[6 * kMax + 6] + P[7 * kMax + 7] + P[8 * kMax + 8]) / 3);
     s.points = followed_;
     s.placed = placed_;
+    s.north = north_;
+    s.sure = sure_;
     s.cam = mount_;
     s.late = late_;
+    s.ground = { trust_, gz_, ga_, gb_, gat_.x, gat_.y };
     return s;
 }
 
@@ -1122,11 +1367,16 @@ VioFlight::Out VioFlight::step(const VioFeed& f, const uint8_t* grey, const uint
         if (v_.running() && (!v_.placed() || (!v_.flown() && std::hypot(f.p.x - s.p.x, f.p.y - s.p.y) > 1.0))) {
             const double yaw = angle_diff(heading_of(motion::qmul(f.q, motion::qconj(s.cam))), heading_of(s.q)) * kDeg;
             const double z[3] = { 0, 0, yaw };
-            v_.place(yaw, f.p - rotate(motion::qexp(z), s.p), 8 * kDeg, 1.5);
-        } else if (f.armed && (!v_.running() || v_.astray() >= 10)) {
+            v_.place(yaw, f.p - rotate(motion::qexp(z), s.p), (f.sure ? 5 : 8) * kDeg, 1.5);
+            if (f.sure || !cfg_.find_north) v_.trust_north(); else v_.doubt_north();
+        } else if (f.armed && (f.north || cfg_.find_north) && (!v_.running() || v_.astray() >= 10)) {
             v_.configure(c);
             if (!v_.running() && !v_.flown()) v_.set_mount(f.mount);
-            if (v_.begin(t, f.q, f.p, f.v)) { flight_++; why_ = kOk; kept_.have = false; }
+            if (v_.begin(t, f.q, f.p, f.v, f.sure || !cfg_.find_north)) {
+                flight_++;
+                why_ = kOk;
+                kept_.have = false;
+            }
         }
     }
     if (f.armed && !armed_ && !v_.placed()) why_ = v_.running() && !v_.flown() ? kOk : kStill;   // armed before it could begin
