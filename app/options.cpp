@@ -273,12 +273,12 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 		(int)(settings.get(radio::setting::air_floor_ms) * 1000.0f);
 	// 0 = off. See drain_msp_socket(): an unserved port wedges bring-up.
 	ar_cfg.msp_bb_port = settings.get(radio::setting::msp_bb_port);
-	// Standby is dictated by the air unit, not the ground: fpv_sky_standby_mode_thread
-	// auto-parks the air to low power when it is disarmed/idle and forces itself out
-	// of standby while flying. So the ground does not command it - standby_mode stays
-	// -1 (leave alone), connect_bb() skips CAM_STANDBY, and the menu just reflects the
-	// air's reported state (osd air_standby). --debug-standby still overrides for
-	// experiments.
+	// Standby itself is the air unit's doing: with Auto Standby on,
+	// fpv_sky_standby_mode_thread parks it at low power when it is disarmed/idle and
+	// brings it out while flying. Auto Standby is the pilot's (RADIO > Auto Standby),
+	// kept per air unit (sky_<MAC>_standby) and sent in every handshake, so
+	// standby_mode stays -1 here. --debug-standby still overrides it for experiments,
+	// without being kept.
 	// bb_bandwidth_e gear: 0=1.25M 1=2.5M 2=5M 3=10M 4=20M 5=40M.
 	ar_cfg.bandwidth = settings.get(radio::setting::ar8030_bw);
 	// Stock's values; -1 on either disables the PRJ_DISPATCH call entirely.

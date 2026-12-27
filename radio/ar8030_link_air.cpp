@@ -139,12 +139,21 @@ void Ar8030Link::load_sky_config() {
     sky_cfg.angle       = (uint8_t) st.get(radio::setting::air_camera(sky_cfg_key, "flip", sky_cfg.angle));
     sky_cfg.dnr_3d      = (uint8_t) st.get(radio::setting::air_camera(sky_cfg_key, "dnr3d", sky_cfg.dnr_3d));
     sky_cfg.focus_en    = (uint8_t) st.get(radio::setting::air_camera(sky_cfg_key, "focus", sky_cfg.focus_en));
+    // Auto Standby as chosen for this air unit (on until it is): the capture's
+    // byte, sent as it was, turned it back on at every link-up.
+    sky_cfg.auto_standby = st.get(radio::setting::air_auto_standby(sky_cfg_key)) ? 1 : 0;
     printf("ar8030: [%s] restored camera cfg: ch0=%ux%u@%u ev=%d sat=%u sharp=%u "
-           "contrast=%u scene=%u awb=%u flicker=%u angle=%u focus=%u\n",
+           "contrast=%u scene=%u awb=%u flicker=%u angle=%u focus=%u standby=%u\n",
            sky_cfg_key.c_str(), sky_cfg.ch0_w, sky_cfg.ch0_h, sky_cfg.ch0_fps,
            sky_cfg.ev_x10, sky_cfg.saturation, sky_cfg.sharpness, sky_cfg.contrast,
            sky_cfg.scenes, sky_cfg.awb_cct, sky_cfg.anti_flicker, sky_cfg.angle,
-           sky_cfg.focus_en);
+           sky_cfg.focus_en, sky_cfg.auto_standby);
+    // In the menu's row as this handshake sets it, once: the air unit's own
+    // report (TLV 0x12) follows, and is what the row shows from then on.
+    {
+        const int sb = handshake_standby();
+        if (sb != hs_standby_) { hs_standby_ = sb; show_air_standby(sb != 0, "the handshake's"); }
+    }
     // The video mode is this air unit's too: the one the handshake asks for,
     // so nothing asks for another after it (a mode picked for the last unit
     // switched this one's encoder twice at every link-up).
@@ -193,6 +202,24 @@ void Ar8030Link::save_sky_config() {
     st.set(radio::setting::air_camera(sky_cfg_key, "flip"),    (int)sky_cfg.angle);     // read back as "flip" (load_sky_config)
     st.set(radio::setting::air_camera(sky_cfg_key, "dnr3d"),   (int)sky_cfg.dnr_3d);
     st.set(radio::setting::air_camera(sky_cfg_key, "focus"),   (int)sky_cfg.focus_en);
+    st.set(radio::setting::air_auto_standby(sky_cfg_key),      (int)sky_cfg.auto_standby);
+}
+
+// Auto Standby as the handshake's SET_CONFIG frames carry it: the one chosen
+// for this air unit, or --debug-standby's while it is given.
+int Ar8030Link::handshake_standby() const {
+    return standby_mode >= 0 ? (standby_mode ? 1 : 0) : sky_cfg.auto_standby;
+}
+
+// The air unit's Auto Standby in the model, for the menu's row: as a
+// handshake sets it, as the unit acknowledged it, as it reports it.
+void Ar8030Link::show_air_standby(bool on, const char *from) {
+    if (air_status_seen && on == air_standby) return;
+    printf("ar8030: air unit standby/low-power = %s%s%s%s\n", on ? "ON" : "OFF",
+           *from ? " (" : "", from, *from ? ")" : "");
+    air_standby = on;
+    air_status_seen = true;
+    model_.update_unit([&](air::UnitState& u) { u.standby = on; u.standby_n++; });
 }
 
 int Ar8030Link::known_prj() {
@@ -238,26 +265,14 @@ void Ar8030Link::save_sky_link() {
     settings_.set(radio::setting::air_tx_power_mw(sky_cfg_key, 0), tx_power_want_mw);
 }
 
-// Rebuild one captured SET_CONFIG frame around our live settings. The stock
-// body is the template, so the bytes we have not identified keep stock values;
-// only the known fields and the timestamp change.
-// Note for anyone re-sending a config frame outside the handshake: give it a
-// fresh sequence number. Replaying the captured seq makes the air treat the
-// frame as a duplicate and drop it silently - it is not acked and has no
-// effect. Proved while chasing 3D DNR (references/sky-commands.md).
+// Rebuild one captured SET_CONFIG frame around our live settings
+// (sky::build_config_frame): the stock body is the template, so the bytes we
+// have not identified keep stock values; only the known fields, the TX power
+// and the timestamp change.
 std::vector<uint8_t> Ar8030Link::build_config_frame(const uint8_t *tmpl, size_t len) {
-    unsigned lf = tmpl[4] | (tmpl[5] << 8);
-    size_t bodylen = (lf >> 4) - 1;
-    std::vector<uint8_t> body(tmpl + 7, tmpl + 7 + bodylen);
-    sky::patch_config_payload(body.data(), body.size(), sky_cfg);
-    // Body offset 45 (u16 LE) is the TX power, mW, which the air unit applies
-    // after the power frame. Left as captured it was stock's 500mW Auto (501):
-    // every handshake - each link-up, each 2.5 s of quiet video - undid the
-    // chosen power, and asked an Ascent Lite (100 mW) for 26 dBm.
-    const int mw = sky_pwr_mw(kArPwrLevels[ar_pwr_index(tx_power_mw)]);
-    if (body.size() >= 47) { body[45] = (uint8_t)(mw & 0xFF); body[46] = (uint8_t)((mw >> 8) & 0xFF); }
-    sky_proto.set_seq(tmpl[3]);                       // replaying stock's handshake
-    return sky_proto.build(tmpl[6], body.data(), body.size());
+    sky::SkyConfig cfg = sky_cfg;
+    cfg.auto_standby = (uint8_t)handshake_standby();
+    return sky::build_config_frame(sky_proto, tmpl, len, cfg, sky_pwr_mw(kArPwrLevels[ar_pwr_index(tx_power_mw)]));
 }
 
 // The air unit stays silent until the ground unit sends these frames on the
@@ -585,12 +600,16 @@ void Ar8030Link::sky_ack_done(int status) {
             // sends it): the menu's own ask for the mode it runs is not sent.
             case CAM_ANGLE:     sky_cfg.angle        = (uint8_t)v;  remode_after_angle_ = true; break;
             case CAM_FOCUS:     sky_cfg.focus_en     = (uint8_t)v;  break;
-            // CAM_STANDBY deliberately absent: its offset inside the
-            // SET_CONFIG body is not known, so writing it there would
-            // corrupt a field we do not understand.
+            // Auto Standby is body byte 48 of SET_CONFIG (sky::SkyConfig):
+            // kept, so the next handshake does not turn it back on. Not while
+            // --debug-standby is given: its value went out at the connect,
+            // and is no one's choice to keep.
+            case CAM_STANDBY:   if (standby_mode < 0) sky_cfg.auto_standby = v ? 1 : 0; break;
             default: break;
         }
         save_sky_config();
+        // The row shows it as accepted, ahead of the unit's next report.
+        if (sky_ack_.field == CAM_STANDBY) show_air_standby(v != 0, "accepted");
         // What the camera runs now, in the model too: a reader of its state
         // (the Ascent menu) shows it, and the next report of the whole config
         // (camera_n, the EV/WB readback) carries it - not the handshake's
@@ -807,15 +826,7 @@ void Ar8030Link::scan_air_status(const uint8_t *buf, int n) {
         note_air_prj(sky::Proto::find_tlv(pl, pl_len, sky::Proto::TLV_SKY_PRJ_NAME), "settings");
 
         int sb = sky::Proto::find_tlv(pl, pl_len, sky::Proto::TLV_STANDBY_MODE);
-        if (sb >= 0) {
-            bool now = (sb != 0);
-            if (!air_status_seen || now != air_standby) {
-                printf("ar8030: air unit standby/low-power = %s\n", now ? "ON" : "OFF");
-                air_standby = now;
-                air_status_seen = true;
-                model_.update_unit([&](air::UnitState& u) { u.standby = now; u.standby_n++; });
-            }
-        }
+        if (sb >= 0) show_air_standby(sb != 0);
 
         i += len - 1;
     }

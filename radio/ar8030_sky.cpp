@@ -120,7 +120,9 @@ enum : size_t {
     OFF_3DNR     = 35,  // read-only: the air's echo of the 3D DNR level it was
                         // given via cmd 0x1B. Writing it here is acked and ignored.
     OFF_FLICKER  = 44,
+    OFF_TX_MW    = 45,  // LE16: the TX power, mW in stock's encoding (build_config_frame)
     OFF_STRAT_CON= 47,  // low nibble = video_strategy, high nibble = contrast
+    OFF_STANDBY  = 48,  // bit 0 = Auto Standby (kestrel-air: sys_standby_mode = body[0x30] & 1)
     CONFIG_LEN   = 59,
 };
 inline void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -152,6 +154,9 @@ bool patch_config_payload(uint8_t *payload, size_t len, const SkyConfig &c) {
     payload[OFF_CH1_FPS] = c.ch1_fps;
     payload[OFF_FLICKER] = c.anti_flicker;
     payload[OFF_STRAT_CON] = (uint8_t)((c.video_strategy & 0x0F) | ((c.contrast & 0x0F) << 4));
+    // Bit 0 alone: the air app reads no other bit of it, and the rest stays
+    // the capture's.
+    payload[OFF_STANDBY] = (uint8_t)((payload[OFF_STANDBY] & ~1u) | (c.auto_standby & 1u));
     return true;
 }
 
@@ -175,7 +180,28 @@ bool read_config_payload(const uint8_t *payload, size_t len, SkyConfig *o) {
     o->anti_flicker = payload[OFF_FLICKER];
     o->video_strategy = (uint8_t)(payload[OFF_STRAT_CON] & 0x0F);
     o->contrast       = (uint8_t)(payload[OFF_STRAT_CON] >> 4);
+    o->auto_standby   = (uint8_t)(payload[OFF_STANDBY] & 1);
     return true;
+}
+
+// Note for anyone re-sending a config frame outside the handshake: give it a
+// fresh sequence number. Replaying the captured seq makes the air treat the
+// frame as a duplicate and drop it silently - it is not acked and has no
+// effect. Proved while chasing 3D DNR (references/sky-commands.md).
+std::vector<uint8_t> build_config_frame(Proto &proto, const uint8_t *tmpl, size_t len,
+                                        const SkyConfig &cfg, int air_mw) {
+    // The header's length counts the command byte and the body.
+    const size_t msg = len >= 6 ? (size_t)((tmpl[4] | (tmpl[5] << 8)) >> 4) : 0;
+    if (msg < 1 || len < 6 + msg) return std::vector<uint8_t>(tmpl, tmpl + len);   // not a whole frame: as it is
+    std::vector<uint8_t> body(tmpl + 7, tmpl + 6 + msg);
+    patch_config_payload(body.data(), body.size(), cfg);
+    // Body offset 45 (u16 LE) is the TX power, mW, which the air unit applies
+    // after the power frame. Left as captured it was stock's 500mW Auto (501):
+    // every handshake - each link-up, each 2.5 s of quiet video - undid the
+    // chosen power, and asked an Ascent Lite (100 mW) for 26 dBm.
+    if (body.size() >= OFF_TX_MW + 2) put16(body.data() + OFF_TX_MW, (uint16_t)air_mw);
+    proto.set_seq(tmpl[3]);                           // replaying stock's handshake
+    return proto.build(tmpl[6], body.data(), body.size());
 }
 
 uint32_t Proto::crc32c(const uint8_t* d, size_t n) {

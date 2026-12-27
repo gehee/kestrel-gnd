@@ -46,8 +46,8 @@ VOLATILE = re.compile(r"^(camera_period_us_|ar8030_last_peer|screen_clock|frame_
 # row moves with what the air unit has; DVR's are actions (record, gallery, format).
 ACTIONS = {"DISPLAY": {0}, "VIDEO": {0, 1, 2, 3}, "RADIO": {0}, "DVR": {1, 2, 5}}
 TABS = {"ground": ["HUD", "DISPLAY", "DVR", "SYSTEM"], "air": ["VIDEO", "RADIO", "SERIAL", "INFO"]}
-# Rows not saved anywhere (only a log line): walked this many values, which
-# brings them back. Auto Standby: OFF/ON, momentary.
+# Rows walked by their log line, this many values, which brings them back.
+# Auto Standby: OFF/ON (kept per air unit, sky_<MAC>_standby, since 2026-12).
 LOG_ONLY = {"set standby": 2}
 # Keys only the area/country/timezone rows change: the menu cannot bring one
 # back alone (Area resets Country, Country the zone), so the walk stops when

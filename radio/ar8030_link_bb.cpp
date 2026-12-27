@@ -788,8 +788,10 @@ bool Ar8030Link::connect_bb() {
     // bitrate gap against stock came from.
     if (bandwidth >= 0) apply_bandwidth();
 
-    // After the handshake, not before: the handshake's SET_CONFIG replay would
-    // otherwise overwrite whatever we just asked for.
+    // --debug-standby, by its own command too (0x23): the handshake's
+    // SET_CONFIG frames carry it already (build_config_frame), but not with
+    // the handshake skipped. The Auto Standby kept for the air unit needs no
+    // such push: every handshake carries it.
     if (standby_mode >= 0) request_setting(CAM_STANDBY, standby_mode);
 
     // Power was applied to our own radio in configure_link(), before the

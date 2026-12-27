@@ -179,6 +179,11 @@ struct SkyConfig {
     // switching stock to High moved exactly this byte 0 -> 4 in the air
     // unit's cmd 0x03 report.
     uint8_t  dnr_3d        = 0;
+    // Auto Standby, body[48] bit 0: the air unit goes to low power while
+    // disarmed (1, stock's capture and the default) or stays at full power
+    // (0). The air app takes it from every SET_CONFIG, as it takes sky
+    // command 0x23, and reports it back at the same byte and as TLV 0x12.
+    uint8_t  auto_standby  = 1;
 };
 
 // Overwrite the known fields of a 59-byte SET_CONFIG body in place, and stamp it
@@ -189,6 +194,14 @@ bool patch_config_payload(uint8_t *payload, size_t len, const SkyConfig &cfg);
 // Read the known fields back out of a 59-byte body (used to seed defaults from
 // the stock capture).
 bool read_config_payload(const uint8_t *payload, size_t len, SkyConfig *out);
+
+class Proto;
+// One captured SET_CONFIG frame (tmpl, len bytes: a handshake frame of
+// ar8030_handshake.h) built again around cfg and the air unit's TX power
+// (air_mw, stock's encoding: body bytes 45-46), under the capture's own
+// sequence number. The bytes not identified keep the capture's values.
+std::vector<uint8_t> build_config_frame(Proto &proto, const uint8_t *tmpl, size_t len,
+                                        const SkyConfig &cfg, int air_mw);
 
 // Frame builder / parser. Owns the outgoing sequence counter, which the air
 // unit tracks: it starts at 1 and must increase monotonically per frame.

@@ -79,9 +79,9 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
         signal_render();
     };
 
-    // Standby is not persisted or commanded: the air unit dictates it (auto-parks
-    // to low power when disarmed/idle). The menu row reflects the air's reported
-    // air_standby state, read-only.
+    // Auto Standby is not kept here: the radio keeps it per air unit and sends
+    // it in every handshake (radio::setting::air_auto_standby). The menu's row
+    // shows it from the air unit's state (ui/receiver_controls).
     // The OSD keeps its own copy of dvr_screen for the menu row. It was never
     // loaded from settings, so the menu could read OFF while DvrRecorder (which
     // main() does initialise from the same key) was in screen mode - two views

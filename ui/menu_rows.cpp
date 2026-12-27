@@ -469,7 +469,8 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
             "BITRATE follows the signal and lets resends repair what is lost: the most picture, more of them "
             "late. BALANCED, the default: as BITRATE, at most MCS 8 at 40 MHz. The range is the same for all three. "
             "Applied at once, no restart."));
-    rows.push_back(external("standby", "Auto Standby", "Force the air unit's low-power standby on or off for now."));
+    rows.push_back(external("standby", "Auto Standby",
+        "ON: the air unit drops to low power while disarmed. OFF keeps it at full power. Kept for this air unit."));
     return rows;
 }
 

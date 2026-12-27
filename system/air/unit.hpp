@@ -141,8 +141,9 @@ struct UnitState {
     bool vtx_camera_hot = false; // its camera off for heat (cmd 0x05 byte 29 bit 3)
     float vtx_cpu_c = 0;       // its SoC, cmd 0x05 byte 1
     uint64_t handshake_sent_us = 0;   // the last air handshake sent (0: none)
-    // Its standby mode (TLV 0x12) as it reports it, with how many times it has:
-    // whether it goes to standby disarmed.
+    // Its Auto Standby setting (whether it goes to standby disarmed): as the
+    // handshake set it, then as it acknowledges and reports it (TLV 0x12),
+    // with how many times that was said.
     uint32_t standby_n = 0;
     bool standby = false;
 };

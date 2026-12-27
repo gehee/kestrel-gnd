@@ -271,10 +271,10 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // Our radio's own power by the level: its board's (gnd::uplink_dbm).
         const gnd::UplinkLevels uplink_;
         bool skip_handshake;
-        // Air-unit standby / low RF power: -1 leaves it alone, 0/1 is pushed
-        // once after every handshake. Re-sending matters because our
-        // SET_CONFIG is a byte-copy of a stock capture, so whatever standby
-        // state that capture held is replayed at each link-up.
+        // --debug-standby: -1 (not given) leaves the air unit's Auto Standby
+        // to the setting kept for it (sky_cfg.auto_standby, the menu's row);
+        // 0/1 is sent in its place, in every handshake's SET_CONFIG frames
+        // (body byte 48) and once more after the connect's, and is not kept.
         int  standby_mode;
         // BB_SET_PRJ_DISPATCH cmd 138. Stock sends this at link bring-up and we
         // never did; see send_prj_rf_config(). -1 on either disables the call.
@@ -845,6 +845,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         void  load_sky_link();
         void  save_sky_link();
         std::vector<uint8_t> build_config_frame(const uint8_t *tmpl, size_t len);
+        int  handshake_standby() const;   // Auto Standby as the handshake sends it
         void apply_pending_settings();
         void apply_pending_rf();
         // A camera setting sent and not acknowledged yet. Its ack is picked
@@ -896,8 +897,13 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // beside us, so we poll BB_GET_CHAN_INFO in-process instead.
         void publish_chan_scan();
         void scan_air_status(const uint8_t *buf, int n);  // inbound cmd 0x03
-        bool air_standby = false;      // VTX in low-power/standby mode
-        bool air_status_seen = false;  // have we decoded one status frame yet
+        // The air unit's Auto Standby setting as the menu's row shows it: what
+        // the handshake set, the unit acknowledged or (TLV 0x12) reports, the
+        // latest of them. Not whether it is in standby now (model_.low_power).
+        bool air_standby = false;
+        bool air_status_seen = false;  // shown once already
+        int  hs_standby_ = -1;         // what the last handshake's SET_CONFIG frames carried (-1: none yet)
+        void show_air_standby(bool on, const char *from = "");
 
         // Move the RF link to freq_khz, both ends. Mirrors stock's
         // fpv_bb_set_freq() plus the sky 0x21 it pairs with.

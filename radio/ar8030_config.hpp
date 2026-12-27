@@ -54,7 +54,7 @@ struct Ar8030Config {
     int air_floor_us = 20500;
 
     bool skip_handshake = false;
-    int standby_mode = -1;           // -1 leaves the air unit's standby alone, 0/1 pushed after every handshake
+    int standby_mode = -1;           // --debug-standby: -1 the Auto Standby kept for the air unit, 0/1 sent in its place (not kept)
     int prj_rf_bw = -1;              // BB_SET_PRJ_DISPATCH cmd 138 (stock: 4); -1 on either disables it
     int prj_rf_pwr_mw = -1;          // (stock: 500)
     int air_bw = -1;                 // air-side bandwidth, sky cmd 0x24, UNVERIFIED units; -1 disables

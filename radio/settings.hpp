@@ -62,13 +62,18 @@ inline constexpr Setting<int> stream_decode{"stream_decode", 1};
 
 // An air unit's own, under the key its MAC names (sky_<MAC>): each of its
 // camera's settings as it last reported them (def: what it says now), the TX
-// power chosen for it, and what it is (its features, 0x100 set once known).
+// power and the Auto Standby chosen for it, and what it is (its features,
+// 0x100 set once known).
 inline MadeSetting<int> air_camera(const std::string& air, const char* what, int def = 0) {
     return {air + "_" + what, def};
 }
 inline MadeSetting<int> air_tx_power_mw(const std::string& air, int def) {
     return {air + "_tx_power_mw", def};
 }
+// Auto Standby as chosen for it (RADIO > Auto Standby): low power while
+// disarmed, 1, as stock has it and the default; 0 full power. Every
+// handshake's SET_CONFIG frames carry it (sky::SkyConfig::auto_standby).
+inline MadeSetting<int> air_auto_standby(const std::string& air) { return {air + "_standby", 1}; }
 inline MadeSetting<int> air_features(const std::string& air) { return {air + "_air", 0}; }
 // What it is (its project number, system/air/power.hpp): its power levels, before it has said so
 // on a link that was lost and reopened.
