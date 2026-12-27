@@ -177,6 +177,7 @@ bool OSD::frame_begin(Frame& f) {
 void OSD::frame_timers() {
     // A layout from the fpvOS configurator: the canopy's spots, taken at once.
     if (configurator_ && configurator_->poll(get_time_us())) {
+        ar_page_taken();
         try {
             // What the configurator sets: the canopy's spots, its place and its
             // size (UI Scaling, taken as the menu takes it: osd_ui.cpp ui_save).

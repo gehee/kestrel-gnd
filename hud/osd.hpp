@@ -36,6 +36,7 @@
 #include "ui/stick_keys.hpp"
 #include "ui/canopy.hpp"
 #include "ui/remote_config.hpp"
+#include "hud/ar_settings.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
 #include "hud/gallery.hpp"
@@ -716,6 +717,9 @@ class OSD : public display::VideoListener {
         bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu
         bool ar_power_ = false;         // AR as a whole (Up, Down): off, the rest of these are off, their settings kept
         bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_lines_ || ar_ceiling_ || ar_map_; }
+        std::unique_ptr<ArSettings> ar_page_;   // the Companion's AR page (hud/ar_settings.hpp)
+        void ar_page_start();
+        void ar_page_taken();           // it changed something
         void ar_load();                 // from the settings: at start, and as AR goes on or off
         void ar_controls(kestrel_ui::BackendState& b); // what the strip and the panel show
         bool ar_apply(const std::string& id, int value);   // one set in the menu; false: not one of them

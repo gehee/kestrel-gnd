@@ -66,7 +66,7 @@ bool write_file(const std::string& path, const std::string& text) {
 }
 }  // namespace
 
-bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error) {
+bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error, Page* page) {
     out.clear();
     if (text.size() > kMaxRequest) { error = "request too long"; return false; }
     std::istringstream in(text);
@@ -84,8 +84,12 @@ bool parse(const std::string& text, std::vector<std::pair<std::string, std::stri
         }
         canopy::Slot slot;
         const Place* place = place_of(key);
-        if (!place && !spot_of(key, slot)) { error = "not a setting the configurator can change: " + key; return false; }
+        const bool ours = place || spot_of(key, slot);
+        const Page::Check theirs = !ours && page ? page->check(key, value, error) : Page::Check::NotMine;
+        if (theirs == Page::Check::Bad) return false;
+        if (!ours && theirs == Page::Check::NotMine) { error = "not a setting the configurator can change: " + key; return false; }
         if (!seen.insert(key).second) { error = "given twice: " + key; return false; }
+        if (!ours) { out.emplace_back(key, value); continue; }
         bool ok = value == "default";
         if (!ok && place) ok = place_value(*place, value);
         else if (!ok) canopy::field_from_id(value, canopy::slot_kind(slot), &ok);
@@ -121,6 +125,17 @@ std::string snapshot(const UiPreferences& p) {
     return s;
 }
 
+std::vector<std::string> split(const std::string& text, size_t most) {
+    std::vector<std::string> parts(1);
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!parts.back().empty() && parts.back().size() + line.size() + 1 > most) parts.emplace_back();
+        parts.back() += line + "\n";
+    }
+    return parts;
+}
+
 Watcher::Watcher(Settings& settings, std::string dir) : settings_(settings), dir_(std::move(dir)) {
     mkdir(dir_.c_str(), 0755);   // the updater makes it too, whichever starts first
 }
@@ -130,9 +145,41 @@ void Watcher::answer(const std::string& text) {
         std::fprintf(stderr, "configurator: cannot answer in %s: %s\n", dir_.c_str(), std::strerror(errno));
 }
 
+void Watcher::write_current(const std::string& text) {
+    if (!write_file(dir_ + "/current", text))
+        std::fprintf(stderr, "configurator: cannot write %s/current: %s\n", dir_.c_str(), std::strerror(errno));
+}
+
+bool Watcher::show(const std::string& text, uint64_t now_us) {
+    if (trim(text).rfind("show:", 0) != 0) return false;
+    std::istringstream in(trim(text).substr(5));
+    std::string id, more;
+    int part = 1;
+    in >> id;
+    if (id == "hud" && !(in >> more)) {
+        shown_until_ = 0; parts_.clear();
+        write_current(current_);
+        answer("ok");
+        return true;
+    }
+    in >> part;
+    if (!page_ || id != page_->id() || in.fail() || in >> more) { answer("error: no such page"); return true; }
+    if (part == 1) parts_ = split(page_->text());
+    if (part < 1 || part > int(parts_.size())) { answer("error: no such part of it"); return true; }
+    write_current("format: " + std::to_string(kFormat) + "\npage: " + id + " " + std::to_string(part) + " " +
+                  std::to_string(parts_.size()) + "\n" + parts_[size_t(part - 1)]);
+    shown_until_ = now_us + kShowUs;
+    answer("ok");
+    return true;
+}
+
 bool Watcher::poll(uint64_t now_us) {
     if (looked_ && now_us - last_us_ < 250000) return false;
     looked_ = true; last_us_ = now_us;
+    if (shown_until_ && now_us > shown_until_) {   // left there: the next to read expects the usual one
+        shown_until_ = 0; parts_.clear();
+        write_current(current_);
+    }
     const std::string path = dir_ + "/set";
     struct stat st;
     if (stat(path.c_str(), &st)) return false;
@@ -143,15 +190,21 @@ bool Watcher::poll(uint64_t now_us) {
         text = all.str();
     }
     unlink(path.c_str());
+    if (st.st_size <= off_t(kMaxRequest) && show(text, now_us)) return false;
     std::vector<std::pair<std::string, std::string>> changes;
     std::string error;
-    if (st.st_size > off_t(kMaxRequest) || !parse(text, changes, error)) {
+    if (st.st_size > off_t(kMaxRequest) || !parse(text, changes, error, page_)) {
         if (error.empty()) error = "request too long";
         std::fprintf(stderr, "configurator: refused: %s\n", error.c_str());
         answer("error: " + error);
         return false;
     }
     for (const auto& [key, value] : changes) {
+        std::string why;
+        if (page_ && page_->check(key, value, why) != Page::Check::NotMine) {
+            if (!page_->take(key, value)) not_kept_ = true;
+            continue;
+        }
         const auto setting = setting_of(key);
         if (value == "default") settings_.remove(setting);
         else settings_.set(setting, stored(key, value));
@@ -163,9 +216,11 @@ bool Watcher::poll(uint64_t now_us) {
 }
 
 void Watcher::publish(const UiPreferences& p) {
-    if (!write_file(dir_ + "/current", snapshot(p)))
-        std::fprintf(stderr, "configurator: cannot write %s/current: %s\n", dir_.c_str(), std::strerror(errno));
-    if (answer_pending_) { answer_pending_ = false; answer("ok"); }
+    current_ = snapshot(p) + (page_ ? "pages: " + page_->id() + "\n" : "");
+    shown_until_ = 0; parts_.clear();
+    write_current(current_);
+    if (answer_pending_) { answer_pending_ = false; answer(not_kept_ ? "error: not all of it could be written on the goggles" : "ok"); }
+    not_kept_ = false;
 }
 
 }  // namespace kestrel_ui::remote_config

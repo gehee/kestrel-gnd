@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 
 namespace ar {
 
@@ -148,14 +149,62 @@ bool load_quad(const std::string& path, Learned* l) {
     return ok;
 }
 
-bool save_quad(const std::string& path, const Learned& l) {
+namespace {
+bool save_line(const std::string& path, const std::string& line) {
     const std::string tmp = path + ".tmp";
     FILE* f = std::fopen(tmp.c_str(), "w");
     if (!f) return false;
-    const bool ok = std::fprintf(f, "%s\n", l.text().c_str()) > 0 && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+    const bool ok = std::fprintf(f, "%s\n", line.c_str()) > 0 && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
     std::fclose(f);
     if (!ok) { std::remove(tmp.c_str()); return false; }
     return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+}  // namespace
+
+bool save_quad(const std::string& path, const Learned& l) { return save_line(path, l.text()); }
+
+// "own 1 lens 0 gps m10 0 model Ascent Lite"
+std::string QuadOwn::text() const {
+    static const char* const kGps[] = { "m10", "m8", "custom" };
+    std::string m;
+    for (char c : model) if (c >= 0x20 && c <= 0x7e && m.size() < 40) m += c;
+    return "own 1 lens " + std::to_string(lens_deg) + " gps " + kGps[gps] + " " + std::to_string(gps == kCustom ? gps_ms : 0) + " model " + m;
+}
+
+bool QuadOwn::parse(const std::string& s) {
+    QuadOwn o;
+    char g[16] = "";
+    int at = 0;
+    if (std::sscanf(s.c_str(), "own 1 lens %d gps %15s %d model%n", &o.lens_deg, g, &o.gps_ms, &at) != 3 || !at) return false;
+    const std::string gps = g;
+    if (gps == "m8") o.gps = kM8;
+    else if (gps == "custom") o.gps = kCustom;
+    else if (gps != "m10") return false;
+    if (o.lens_deg != 0 && (o.lens_deg < kLensMin || o.lens_deg > kLensMax)) return false;
+    if (o.gps == kCustom ? o.gps_ms < kDelayMin || o.gps_ms > kDelayMax : o.gps_ms != 0) return false;
+    o.model = s.substr((size_t)at);
+    o.model.erase(0, o.model.find_first_not_of(' ') == std::string::npos ? o.model.size() : o.model.find_first_not_of(' '));
+    while (!o.model.empty() && (unsigned char)o.model.back() <= ' ') o.model.pop_back();
+    *this = o;
+    return true;
+}
+
+QuadOwn load_own(const std::string& path) {
+    QuadOwn o;
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return o;
+    char line[256];
+    if (std::fgets(line, sizeof(line), f)) o.parse(line);
+    std::fclose(f);
+    return o;
+}
+
+bool change_own(const std::string& path, const std::function<void(QuadOwn&)>& change) {
+    static std::mutex one;
+    std::lock_guard<std::mutex> l(one);
+    QuadOwn o = load_own(path);
+    change(o);
+    return save_line(path, o.text());
 }
 
 void Calibrator::start(const Learned& known) {

@@ -8,11 +8,12 @@
 //     camera, the pictures and Betaflight's) make of the same moment differ by the mount;
 //   - with the lens taken too wide or too narrow, the world swims in the picture as it turns;
 //   - a fix is new when what it says has changed.
-// Not learned, because the flights replayed could not say: the GPS's delay, the drag, and how
+// Not learned, because the flights replayed could not say: the GPS's delay (the pilot can set it, QuadOwn), the drag, and how
 // far off the barometer reads in a fast pitched-down pass.
 //
 // No clocks and no HUD here: ar/session feeds it and applies what it finds.
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,29 @@ struct Learned {
 // a new file beside it, on disk, then renamed over it.
 bool load_quad(const std::string& path, Learned* l);
 bool save_quad(const std::string& path, const Learned& l);
+
+// What the pilot has set for a quad (the Companion's AR page), beside what was learned of it, in a
+// file of its own, "<the air unit's address>.own": learning the quad again leaves it, and what was
+// learned does not change with it. Nothing set, no file: all as without it.
+struct QuadOwn {
+    static constexpr int kDelayMin = 20, kDelayMax = 200;   // ms; a fix older than the tracker's pictures (vio.hpp:
+                                                            // kClones of them) would not be taken at all
+    static constexpr int kLensMin = 70, kLensMax = 190;     // degrees
+    static constexpr int kM8Ms = 60;                        // an M8's: no measured figure, an M10's to start from
+    int lens_deg = 0;                               // the whole sensor's width seen; 0: as known or learned
+    enum Gps { kM10, kM8, kCustom } gps = kM10;     // the receiver, for how old a fix is when it is stamped
+    int gps_ms = 0;                                 // kCustom's
+    std::string model;                              // the air unit's, as it last said it: to know whose file this is
+
+    bool set() const { return lens_deg > 0 || gps != kM10; }
+    double gps_delay_s() const { return gps == kCustom ? gps_ms / 1000.0 : gps == kM8 ? kM8Ms / 1000.0 : 0; }   // 0: PoseConfig's (an M10's)
+    std::string text() const;
+    bool parse(const std::string& text);            // false (and nothing changed): not one, or out of its range
+};
+// The file as it is ({}: none, or spoiled). change_own: read, changed and written again, one at a time
+// whichever threads ask (the HUD's, its files' and the Companion's); false: not written.
+QuadOwn load_own(const std::string& path);
+bool change_own(const std::string& path, const std::function<void(QuadOwn&)>& change);
 
 // How wide the whole sensor sees on an air unit whose lens is known, by the model it says it is
 // (degrees); 0: not known, to be learned. The lens comes with the air unit, whatever quad it is on.

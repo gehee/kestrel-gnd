@@ -570,6 +570,32 @@ static void long_backward() {
         }
 }
 
+// The distance set in the Companion: nearer or farther, still all twelve and inside, and no race started over for it.
+static void spread() {
+    double mean[3];
+    const double set[3] = { 0.7, 1, 1.6 };
+    for (int s = 0; s < 3; s++) {
+        double sum = 0;
+        int n = 0;
+        for (uint32_t seed = 1; seed <= 60; seed++) {
+            Fly w(seed, seed % 2 ? 120 : 200, (AirRace::Level)(seed % AirRace::kLevels));
+            AirRace& g = w.g();
+            g.set_spread(set[s]);
+            w.start();
+            for (int k = 0; k < AirRace::kGates && g.count(); k++) {
+                for (int i = 0; i < g.count(); i++) CHECK(w.f.inside(g.gate(i).c, AirRace::kRadiusM));
+                if (g.count() > 1) { sum += std::hypot(g.gate(1).c.x - g.gate(0).c.x, g.gate(1).c.y - g.gate(0).c.y); n++; }
+                w.as_asked(0);
+                if (k == 4) { const int done = g.done(); g.set_spread(set[s]); CHECK(g.done() == done && g.state() == AirRace::kRun); }
+            }
+            CHECK(g.done() == AirRace::kGates);
+        }
+        mean[s] = sum / std::max(1, n);
+    }
+    std::printf("gates apart at 70, 100, 160 %%: %.0f, %.0f, %.0f m\n", mean[0], mean[1], mean[2]);
+    CHECK(mean[0] < 0.85 * mean[1] && mean[2] > 1.25 * mean[1]);
+}
+
 int main() {
     bank();
     points();
@@ -578,6 +604,7 @@ int main() {
     where();
     levels();
     spaced();
+    spread();
     uphill();
     flyable();
     session();

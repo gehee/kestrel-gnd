@@ -491,8 +491,8 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
         const bool fore[4] = { ey < 0, ey > D, ex < 0, ex > L };
         const double off = std::hypot(std::max({ 0.0, -ex, ex - L }), std::max({ 0.0, -ey, ey - D }), std::max({ 0.0, -eh, eh - H }));
         const float in = (float)std::max(0.0, 1 - off / kEaseM);
-        const float near = kNearWall + (kInWall - kNearWall) * in;
-        const float back = kBackWall + (kInWall - kBackWall) * in, floor = kFloorOut + (kFloorIn - kFloorOut) * in, dim = 0.5f + 0.5f * in;
+        const float near = st.covers(kNearWall + (kInWall - kNearWall) * in);
+        const float back = st.covers(kBackWall + (kInWall - kBackWall) * in), floor = st.covers(kFloorOut + (kFloorIn - kFloorOut) * in), dim = 0.5f + 0.5f * in;
         // Nearly the dark under the HUD's light, each way round a little different, as the day has it.
         const Rgb front = mix(st.pal.ground, line, 0.07f), side = mix(st.pal.ground, line, 0.01f), flat = mix(st.pal.ground, line, 0.12f);
         auto struck = [&](int face, int level, int i, int j) { return hit > 0 && hit_ == Gap{ (int8_t)face, (int8_t)level, (int8_t)i, (int8_t)j } ? hit : 0.0f; };

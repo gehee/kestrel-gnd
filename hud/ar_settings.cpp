@@ -1,0 +1,278 @@
+#include "hud/ar_settings.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "ar/calib.hpp"
+#include "ar/pose.hpp"
+#include "hud/settings.hpp"
+
+namespace {
+using ar::QuadOwn;
+constexpr int kM10Ms = 60;   // ar::PoseConfig::gps_delay_exact_s
+static_assert(kM10Ms == int(ar::PoseConfig().gps_delay_exact_s * 1000 + 0.5));
+
+struct Range { int lo, hi, step; };
+struct Item {
+    const char* group;
+    const Setting<int>* number;            // one or the other
+    const Setting<bool>* flag;
+    const char* label;
+    const char* help;
+    const char* unit;
+    Range range;                           // step 0: none
+    const char* special;                   // "0=Not set": allowed besides the range
+    const char* custom;
+    const char* choices;
+    bool restart;
+    const char* key() const { return number ? number->key : flag->key; }
+};
+
+namespace s = hud::setting;
+constexpr Item kItems[] = {
+    { "games", &s::ar_area_m, nullptr, "Distance from the take-off",
+      "How far from the take-off the games put anything. In a field with a Play Area, that area is used instead.",
+      "m", { 60, 300, 10 }, nullptr, nullptr, nullptr, false },
+    { "games", &s::ar_air_race_level, nullptr, "Air Race level",
+      "Easy: level and 45 degree banks. Medium: 90 degrees too. Hard: upside down and backward as well. Each level keeps its own best score.",
+      nullptr, {}, nullptr, nullptr, "0=Easy|1=Medium|2=Hard", false },
+    { "games", &s::ar_race_gap_pct, nullptr, "Distance between Air Race gates",
+      "100 is the level's own: about 8 seconds of flying on Easy, 5.5 to 7.5 on Medium and Hard. Higher gives more time to get ready for the next gate. "
+      "A small field or Play Area can keep them closer.",
+      "%", { 70, 160, 10 }, nullptr, nullptr, nullptr, false },
+    { "games", &s::ar_room_m, nullptr, "Room size",
+      "For Indoor Mode: the side of the clear floor, a square. Gates stay 1 m inside it. Not set: they are put ahead of you, walls or not.",
+      "m", { 4, 30, 1 }, "0=Not set", "6=Set the size", nullptr, false },
+    { "games", &s::ar_ceiling_m, nullptr, "Ceiling height",
+      "The height of the Ceiling, counted from the take-off. The games stay under it. By country: the limit for flying for fun in the country set on "
+      "the goggles, where one is known. Check the rules where you fly.",
+      "m", { 30, 150, 5 }, "0=By country", "120=Set the height", nullptr, false },
+    { "look", &s::ar_glow_alpha, nullptr, "Brightness of the AR lines",
+      "How strongly the lines and rings cover the picture. Lower lets more of the picture through; higher is easier to see in sunlight.",
+      "%", { 20, 100, 5 }, nullptr, nullptr, nullptr, false },
+    { "look", &s::ar_walls_pct, nullptr, "Solid walls",
+      "How much the walls of Bando and Floating Island hide of the picture behind them. 100 is as they come. Lower lets you see more of what is really there.",
+      "%", { 50, 140, 10 }, nullptr, nullptr, nullptr, false },
+    { "quads", &s::ar_gyro, nullptr, "Gyro",
+      "Which gyro turns the AR view, on every quad. Auto: the camera's, or Betaflight's where the camera has none. One that is not there: the other is used.",
+      nullptr, {}, nullptr, nullptr, "0=Auto|1=Camera|2=Betaflight", false },
+    { "advanced", nullptr, &s::ar_together, "Track with the picture",
+      "Finds where the quad is from the picture together with its sensors. Off: GPS and barometer first, corrected by the picture.",
+      nullptr, {}, nullptr, nullptr, nullptr, false },
+    { "advanced", nullptr, &s::ar_vision, "North from the picture",
+      "Puts the heading right by the way the ground moves in the picture, while the GPS alone gives it. Also used to learn a new quad's lens.",
+      nullptr, {}, nullptr, nullptr, nullptr, false },
+    { "advanced", &s::ar_ground_hz, nullptr, "Pictures used for tracking",
+      "How many pictures a second are looked at. Fewer is less work for the goggles and less steady. Off: the quad's place "
+      "comes from GPS and barometer alone, and the games cannot be played without a GPS.",
+      nullptr, {}, nullptr, nullptr, "0=Off|15=15 a second|20=20 a second|30=30 a second", false },
+    { "advanced", nullptr, &s::ar_ground_plane, "Follow the ground",
+      "Finds the slope and height of the ground, and stands the gates on it. Off: the ground is taken as level with the take-off everywhere.",
+      nullptr, {}, nullptr, nullptr, nullptr, true },
+    { "advanced", nullptr, &s::ar_record, "Record flights",
+      "Saves what the AR was drawn from next to the DVR recordings, a few MB a minute, to look into a flight later. No latitude or longitude is in it.",
+      nullptr, {}, nullptr, nullptr, nullptr, true },
+};
+
+const Item* item_of(const std::string& key) {
+    for (const Item& i : kItems) if (key == i.key()) return &i;
+    return nullptr;
+}
+
+bool whole(const std::string& v, int* out) {
+    if (v.empty() || v.size() > 4 || !std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isdigit(c); })) return false;
+    *out = std::atoi(v.c_str());
+    return true;
+}
+bool in(const Range& r, int v) { return r.step > 0 && v >= r.lo && v <= r.hi && (v - r.lo) % r.step == 0; }
+// Whether "0=Auto|1=Camera" has v.
+bool lists(const char* words, const std::string& v) { return words && ("|" + std::string(words)).find("|" + v + "=") != std::string::npos; }
+
+// Under a quad's heading: quad.<its file's name>.<which>
+constexpr Range kLens{ QuadOwn::kLensMin, QuadOwn::kLensMax, 1 }, kDelay{ QuadOwn::kDelayMin, QuadOwn::kDelayMax, 5 };
+bool quad_key(const std::string& key, std::string* id, std::string* what) {
+    if (key.rfind("quad.", 0) != 0) return false;
+    const size_t dot = key.find('.', 5);
+    if (dot == std::string::npos) return false;
+    *id = key.substr(5, dot - 5);
+    *what = key.substr(dot + 1);
+    return true;
+}
+bool quad_id(const std::string& s) {
+    return !s.empty() && s.size() <= 32 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c) || (c >= 'A' && c <= 'F'); });
+}
+bool ends(const std::string& s, const char* e, std::string* stem) {
+    const std::string x = e;
+    if (s.size() <= x.size() || s.compare(s.size() - x.size(), x.size(), x)) return false;
+    *stem = s.substr(0, s.size() - x.size());
+    return true;
+}
+std::string number(double v, int places) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.*f", places, v);
+    return b;
+}
+void range_line(const std::string& key, const Range& r, std::string* o) {
+    *o += "range." + key + ": " + std::to_string(r.lo) + "," + std::to_string(r.hi) + "," + std::to_string(r.step) + "\n";
+}
+}  // namespace
+
+std::string ArSettings::dir() const { return settings_.get(s::ar_quads_dir); }
+
+// The quads there is a file of, the ones flown or set last first, and the one linked before them all.
+std::vector<ArSettings::Quad> ArSettings::quads() const {
+    std::vector<std::pair<time_t, std::string>> found;
+    if (DIR* d = opendir(dir().c_str())) {
+        while (const dirent* e = readdir(d)) {
+            std::string id;
+            if ((!ends(e->d_name, ".txt", &id) && !ends(e->d_name, ".own", &id)) || !quad_id(id)) continue;
+            struct stat st{};
+            if (stat((dir() + "/" + e->d_name).c_str(), &st)) continue;
+            const auto had = std::find_if(found.begin(), found.end(), [&](const auto& f) { return f.second == id; });
+            if (had == found.end()) found.push_back({ st.st_mtime, id });
+            else had->first = std::max(had->first, st.st_mtime);
+        }
+        closedir(d);
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    std::vector<Quad> out;
+    const Quad now = linked ? linked() : Quad{};
+    if (quad_id(now.id)) out.push_back(now);
+    for (const auto& f : found) if (f.second != now.id && out.size() < kMostQuads) out.push_back({ f.second, "" });
+    return out;
+}
+
+void ArSettings::quad_text(const Quad& q, bool now, std::string* out) const {
+    std::string& o = *out;
+    const std::string path = dir() + "/" + q.id, g = "quad." + q.id;
+    const QuadOwn own = ar::load_own(path + ".own");
+    ar::Learned l;
+    const bool learned = ar::load_quad(path + ".txt", &l);
+    // (its name as one line of plain text: it comes from the air unit)
+    std::string name;
+    for (char c : q.model.empty() ? own.model : q.model) if (c >= 0x20 && c <= 0x7e && name.size() < 40) name += c;
+    const double known = ar::known_lens(name);
+    o += "group." + g + ": " + (name.empty() ? "Air unit" : name) + " " + q.id.substr(q.id.size() > 4 ? q.id.size() - 4 : 0) + "\n";
+    if (now) o += "badge." + g + ": Linked now\n";
+    const std::string none = "not learned yet";
+    o += "facts." + g + ": Camera tilt=" + (l.mount ? number(l.tilt_deg, 0) + " degrees" : none) +
+         "|Lens width=" + (known > 0 ? number(known, 0) + " degrees, known for this air unit" : l.lens ? number(l.hfov_deg, 0) + " degrees" : none) +
+         "|GPS rate=" + (!l.gps ? none : l.gps_period_s > 0 ? number(1 / l.gps_period_s, 0) + " fixes a second" : "faster than it is asked") +
+         "|Accelerometer=" + (l.acc_1g > 0 ? number(l.acc_1g, 0) + " counts at 1 g" : none) + "\n";
+
+    std::string k = g + ".lens";
+    o += "item." + k + ": " + g + " number\n" + k + ": " + (own.lens_deg ? std::to_string(own.lens_deg) : "auto") + "\n";
+    o += "label." + k + ": Lens width\nunit." + k + ": degrees\ndefault." + k + ": auto\n";
+    range_line(k, kLens, &o);
+    o += "special." + k + ": auto=As learned\ncustom." + k + ": " + number(known > 0 ? known : l.lens ? std::clamp(l.hfov_deg, 70.0, 190.0) : 127, 0) + "=Set your own\n";
+    o += "help." + k + ": How wide the camera sees from left to right, over its whole sensor. Set your own if the gates swim against the ground as you turn.\n";
+
+    k = g + ".gps";
+    o += "item." + k + ": " + g + " number\n" + k + ": " +
+         (own.gps == QuadOwn::kCustom ? std::to_string(own.gps_ms) : own.gps == QuadOwn::kM8 ? "m8" : "m10") + "\n";
+    o += "label." + k + ": GPS delay\nunit." + k + ": ms\ndefault." + k + ": m10\n";
+    range_line(k, kDelay, &o);
+    o += "special." + k + ": m10=M10 (" + std::to_string(kM10Ms) + " ms)|m8=M8 (" + std::to_string(QuadOwn::kM8Ms) + " ms, a starting point)\n";
+    o += "custom." + k + ": " + std::to_string(kM10Ms) + "=Custom\n";
+    o += "help." + k + ": How old a GPS position is when it reaches the air unit. M10 was measured in flight; no M8 has been, so its choice starts from the same figure. "
+         "If the gates slide ahead the faster you fly, choose Custom and raise it; if they fall behind, lower it.\n";
+
+    if (learned) {
+        k = g + ".learn";
+        o += "item." + k + ": " + g + " action\n" + k + ": go\nlabel." + k + ": Learn again\n";
+        o += "help." + k + ": Forgets what was learned of this quad. Do it after changing its camera, flight controller or GPS.\n";
+        o += "confirm." + k + ": Forget what was learned of this quad? It is learned again on its next flight: half a minute to a minute of flying and turning before AR is shown.\n";
+    }
+}
+
+std::string ArSettings::text() {
+    if (settle) settle();
+    const std::vector<Quad> all = quads();
+    const Quad now = linked ? linked() : Quad{};
+    std::string o;
+    auto items = [&](const char* group) {
+        for (const Item& i : kItems) {
+            if (std::string(group) != i.group) continue;
+            const std::string k = i.key();
+            const char* kind = i.flag ? "switch" : i.choices ? "choice" : "number";
+            o += "item." + k + ": " + group + " " + kind + "\n";
+            if (i.flag) o += k + ": " + (settings_.get(*i.flag) ? "on" : "off") + "\ndefault." + k + ": " + (i.flag->def ? "on" : "off") + "\n";
+            else o += k + ": " + std::to_string(settings_.get(*i.number)) + "\ndefault." + k + ": " + std::to_string(i.number->def) + "\n";
+            o += "label." + k + ": " + i.label + "\nhelp." + k + ": " + i.help + "\n";
+            if (i.unit) o += "unit." + k + ": " + i.unit + "\n";
+            if (i.range.step) range_line(k, i.range, &o);
+            if (i.special) o += "special." + k + ": " + i.special + "\n";
+            if (i.custom) o += "custom." + k + ": " + i.custom + "\n";
+            if (i.choices) o += "choices." + k + ": " + i.choices + "\n";
+            if (i.restart) o += "when." + k + ": restart\n";
+        }
+    };
+    o += "group.games: Games\n";
+    items("games");
+    o += "group.look: Look\n";
+    items("look");
+    o += "group.quads: Quads\n";
+    o += all.empty() ? "about.quads: No quad has been flown with AR yet. What the goggles learn of one, and its own settings, are shown here once it has been linked.\n"
+                     : "about.quads: What the goggles learned of each air unit from flying it, and settings kept for that one alone. A change made while it is armed waits until it is disarmed.\n";
+    items("quads");
+    for (const Quad& q : all) quad_text(q, q.id == now.id, &o);
+    o += "group.advanced: Advanced\nabout.advanced: How the goggles keep track of the quad. The defaults are what AR was flown with; change one at a time.\n";
+    items("advanced");
+    return o;
+}
+
+ArSettings::Check ArSettings::check(const std::string& key, const std::string& value, std::string& error) {
+    const bool def = value == "default";
+    int v = 0;
+    bool ok = false;
+    std::string id, what;
+    if (const Item* i = item_of(key)) {
+        if (i->flag) ok = def || value == "on" || value == "off";
+        else ok = def || lists(i->choices, value) || lists(i->special, value) || (whole(value, &v) && in(i->range, v));
+    } else if (quad_key(key, &id, &what) && (what == "lens" || what == "gps" || what == "learn")) {
+        const std::vector<Quad> all = quads();
+        if (std::none_of(all.begin(), all.end(), [&](const Quad& q) { return q.id == id; })) { error = "that quad is not known here"; return Check::Bad; }
+        if (what == "learn") ok = value == "go";
+        else if (what == "lens") ok = def || value == "auto" || (whole(value, &v) && in(kLens, v));
+        else ok = def || value == "m10" || value == "m8" || (whole(value, &v) && in(kDelay, v));
+    } else return Check::NotMine;
+    if (!ok) error = key + " does not take " + value;
+    return ok ? Check::Ok : Check::Bad;
+}
+
+bool ArSettings::take(const std::string& key, const std::string& value) {
+    changed_ = true;
+    if (const Item* i = item_of(key)) {
+        if (value == "default") { if (i->flag) settings_.remove(*i->flag); else settings_.remove(*i->number); }
+        else if (i->flag) settings_.set(*i->flag, value == "on");
+        else settings_.set(*i->number, std::atoi(value.c_str()));
+        return true;
+    }
+    std::string id, what;
+    if (!quad_key(key, &id, &what)) return false;
+    if (settle) settle();
+    const std::string path = dir() + "/" + id;
+    quads_changed_.insert(id);
+    if (what == "learn") return unlink((path + ".txt").c_str()) == 0 || errno == ENOENT;
+    mkdir(dir().c_str(), 0755);
+    return ar::change_own(path + ".own", [&](QuadOwn& o) {
+        if (what == "lens") { o.lens_deg = value == "default" || value == "auto" ? 0 : std::atoi(value.c_str()); return; }
+        o.gps = value == "default" || value == "m10" ? QuadOwn::kM10 : value == "m8" ? QuadOwn::kM8 : QuadOwn::kCustom;
+        o.gps_ms = o.gps == QuadOwn::kCustom ? std::atoi(value.c_str()) : 0;
+    });
+}
+
+bool ArSettings::changed(std::set<std::string>* quads) {
+    const bool c = changed_;
+    changed_ = false;
+    quads->clear();
+    quads->swap(quads_changed_);
+    return c;
+}

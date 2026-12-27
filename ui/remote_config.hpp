@@ -18,6 +18,14 @@
 // 100 is 1.0x): each a number of percent in the range `current` gives as
 // "range.<key>: min,max,step". A configurator that finds no hud_height (or
 // ui_scale) in `current` talks to a receiver from before them.
+//
+// Pages (Page, below): settings a part of the app describes itself, for the
+// configurator to draw. `current` then names them ("pages: ar"), and nothing
+// more: a reply is 4000 bytes at most (receiver.c CONFIG_MAX). A request of one
+// line, "show: ar 1", puts the first part of a page in `current` instead,
+// headed "page: ar 1 3" (which, and of how many), "show: ar 2" the next, all
+// of them as things were at the first; "show: hud", a change, or kShowUs
+// without another "show" puts the usual `current` back.
 #include "base/settings.hpp"
 #include "ui/model.hpp"
 #include <cstdint>
@@ -33,19 +41,41 @@ inline constexpr const char* kDir = "/run/kestrel-config";
 inline constexpr int kFormat = 1;
 // The longest request taken, bytes: every spot of both blades with room to spare.
 inline constexpr size_t kMaxRequest = 4096;
+// The most of a page in one part, under the updater's 4000 with its heading.
+inline constexpr size_t kMaxPart = 3800;
+inline constexpr uint64_t kShowUs = 5000000;
+
+// Settings described by the part of the app that keeps them (AR's: hud/ar_settings.hpp).
+class Page {
+public:
+    enum class Check { NotMine, Ok, Bad };
+    virtual ~Page() = default;
+    virtual std::string id() const = 0;
+    // Everything the configurator needs to draw them: "key: value" lines, none longer than kMaxPart.
+    virtual std::string text() = 0;
+    // Whether `key` is one of them and takes `value` ("default" too); Bad: why, in error.
+    virtual Check check(const std::string& key, const std::string& value, std::string& error) = 0;
+    // One change of a request that was checked whole. False: it could not be kept.
+    virtual bool take(const std::string& key, const std::string& value) = 0;
+};
 
 // "key: value" lines, checked: each key one the configurator may set, given
 // once, with a value it takes ("default": the receiver's own). False and why
 // on the first that is not.
-bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error);
+// The page's keys too, where there is one.
+bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error, Page* page = nullptr);
 // The configurator's view of `p`: the format, each key and its value, the
 // HUD place's ranges, then the fields each kind of spot takes
 // ("fields.figure: voltage,current,...").
 std::string snapshot(const UiPreferences& p);
+// A page's text in parts of whole lines, each kMaxPart at most.
+std::vector<std::string> split(const std::string& text, size_t most = kMaxPart);
 
 class Watcher {
 public:
     explicit Watcher(Settings& settings, std::string dir = kDir);
+    // A page besides the HUD's settings; outlives this. Before the first publish().
+    void add_page(Page* page) { page_ = page; }
     // A request waiting? Takes it, applies it to the settings (written to the
     // file at once) and answers it. True when the settings changed: the caller
     // reloads its preferences, then publishes them. Looks at most every 250 ms.
@@ -55,10 +85,16 @@ public:
     void publish(const UiPreferences& p);
 private:
     void answer(const std::string& text);
+    bool show(const std::string& text, uint64_t now_us);   // a "show" request: answered; false: not one
+    void write_current(const std::string& text);
     Settings& settings_;
+    Page* page_ = nullptr;
+    std::string current_;                // as publish() last had it
+    std::vector<std::string> parts_;     // the page being read
+    uint64_t shown_until_ = 0;           // a part of it is in `current` until then; 0: none is
     std::string dir_;
     uint64_t last_us_ = 0;
-    bool looked_ = false, answer_pending_ = false;
+    bool looked_ = false, answer_pending_ = false, not_kept_ = false;
 };
 
 }  // namespace kestrel_ui::remote_config

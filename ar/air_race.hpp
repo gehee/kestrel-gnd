@@ -15,6 +15,7 @@
 //
 // How the quad was held is its own attitude, not the camera's (Field::body_from_cam), at the moment it
 // crossed the gate's plane, and against the way it was flying (held).
+#include <algorithm>
 #include "ar/games.hpp"
 
 namespace ar {
@@ -80,6 +81,8 @@ public:
     std::string best_text() const override;
 
     void set_level(double t, Level l);                   // another than now: a race of it, from the start
+    // How far apart the gates are, times the level's own: for those put up from now on.
+    void set_spread(double k) { spread_ = std::min(2.0, std::max(0.5, k)); }
     Level level() const { return level_; }
     State state() const { return state_; }
     int count() const { return n_; }
@@ -115,6 +118,7 @@ private:
     void over(double t);
 
     Level level_ = kEasy;
+    double spread_ = 1;
     State state_ = kReady;
     bool far_ = false;
     Move plan_[kGates] = {};     // this race's moves, in order

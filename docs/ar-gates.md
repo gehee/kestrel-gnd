@@ -14,8 +14,8 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
    INDOOR); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
    What the buttons do is on a second line for its first 8 s. Its outline is the colour of the blades'
    rails: slate disarmed, and arming draws the accent in from its ends as it does along them.
-2. **Up again** raises the **panel**: nine cards, five in a row - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
-   Freestyle Playground, Air Race, Bando, Snake, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
+2. **Up again** raises the **panel**: ten cards, five in a row - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
+   Freestyle Playground, Air Race, Bando, Snake, Floating Island, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
    last one off), or steps a setting to its next value. Greyed: no use as things are.
 3. **Down** past the last row, **Back**, or OK on the game that is on: back to the strip. **Down or
    Back** on the strip: AR off, all of it. What was chosen is kept for the next Up, and over a restart
@@ -99,6 +99,44 @@ for each air unit (`ar_quads_dir`, `/etc/kestrel/ar_quads/<its address>.txt`), s
 next flight starts with it. It goes on being checked: a camera tilted differently
 since is corrected in flight once it is over 2 degrees off, a learned lens over 4 %, and
 smaller differences at landing. Delete the file to have the quad learned from nothing.
+
+### A quad's own settings, and the Companion's AR page
+
+The fpvOS Companion's Configuration has an **AR** page (`hud/ar_settings`): the settings below, and for each
+air unit flown with AR what was learned of it, LEARN AGAIN (its file deleted), and two settings of its own. They
+are in a second file beside the learned one, `<its address>.own`; with none, or nothing set in it, all is as
+without it, and a file from older goggles is read as it was. Changed while the quad is linked, they are taken at
+once, or once it is disarmed.
+
+| For one quad | Takes | |
+|---|---|---|
+| Lens width | 70 to 190 degrees, or as known or learned | goes before `ar_fov_deg`, the known lens and the learned one, which the learned file keeps |
+| GPS delay | M10 (60 ms), M8, or 20 to 200 ms | `PoseConfig::gps_delay_exact_s` for this quad; where the air unit does not stamp the answers, 20 ms more, as ever |
+
+**No M8 has been measured.** Its choice starts from the M10's 60 ms. ArduPilot takes 120 ms for either
+(`AP_GPS_UBLOX::get_lag`: the M8's "based on flight logs", the newer ones' not verified), counted from another
+moment than ours. A study of public PX4 logs has the M8 later than the M9, by an amount that changes with PX4's
+version, and no figure for the M10. Neither gives a difference to put here. To adjust it: fly straight and
+fast past something the gate stands beside. The gate slid ahead, the way you fly, means the fixes are older than set: raise it.
+
+| For all | Default | Takes |
+|---|---|---|
+| `ar_area_m` | 120 m | 60 to 300 |
+| `ar_air_race_level` | easy | medium, hard |
+| `ar_race_gap_pct` | 100 % of the level's own | 70 to 160; for the gates put up from then on |
+| `ar_room_m` | 0, not set | 4 to 30 m |
+| `ar_ceiling_m` | 0, by country | 30 to 150 m |
+| `ar_glow_alpha` | 50 % | 20 to 100 |
+| `ar_walls_pct` | 100 % of what Bando's and Floating Island's walls cover | 50 to 140, never over 95 % of the picture |
+| `ar_gyro` | auto | camera, Betaflight |
+| `ar_together`, `ar_vision` | on | off |
+| `ar_ground_hz` | 30 | off, 15, 20 |
+| `ar_ground_plane`, `ar_record` | on | off, from the goggles' next start |
+
+To add one: a line in `hud/ar_settings.cpp`'s `kItems`. The page draws what the goggles describe, so the Companion needs
+no change; if it is not read each frame, take it up in `take_live` (`hud/osd_ar.cpp`) or say `restart`. How much the
+tracker trusts each sensor is not there, nor anything of where the quad flies. The path is
+`ui/remote_config.hpp`'s, as the HUD layout's: the updater carries the text, and the goggles check every value.
 
 ## What it says when something is missing
 
@@ -270,16 +308,16 @@ needs all that they need (above), and is off by default. It has not been flown y
 - **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
 - `ar_replay --home` draws it from a recording and lists where it was.
 
-## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground, Bando, Air Race, Snake
+## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground, Bando, Air Race, Snake, Floating Island
 
-Six games that need no course. They need all that the gates need (above), work with AR
+Eight games that need no course. They need all that the gates need (above), work with AR
 Gates off, and are off by default. **None has been flown yet.**
 
 **The goggles cannot see trees, wires, buildings or people.** They put targets where the
 quad's position says there is air, not where they have seen that it is clear. Fly them over
 an open field you know, with a spotter, and leave a target you do not like the look of.
 
-- **One at a time.** AR Gates and the six games each want the quad somewhere else, so turning
+- **One at a time.** AR Gates and the eight games each want the quad somewhere else, so turning
   one on turns the others off. The extras go with all of them, and with nothing else on.
 - **Where targets go:** inside the play area if there is one here (see "Play Area" below).
   Otherwise within 120 m of the take-off (`ar_area_m`). Either way no edge lower than 3 m or
@@ -304,6 +342,7 @@ an open field you know, with a spotter, and leave a target you do not like the l
 | **Bando** | A building of light to fly into: windows, blown-out bays, holes in its floors and roof, one gap lit at a time. See below. |
 | **Air Race** | Twelve gates, each to be flown through as it shows: level, banked 45 or 90 degrees, backward or upside down. The nearer to it, the more points. See below. |
 | **Snake** | Three pellets in the air, taken within 3 m. The way you flew stays behind you as a snake's body, 15 m longer with each pellet. Fly into it and the run is over; over or under it is fair. The score is the pellets of one run. See below. |
+| **Floating Island** | An island of stone hanging in the air, up to 76 m across, with two to four tunnels through it, one entrance lit at a time. In there and out at the other end scores. See below. |
 
 ### Freestyle Playground
 
@@ -487,6 +526,36 @@ in the colour of the racing line. **Not flown yet.**
 - In made-up flights a pilot who goes for the nearest pellet and climbs over the body where it is in the
   way takes 44 to 110 pellets in four minutes. What it costs is in "What they cost" below.
 
+### Floating Island
+
+A broad island of dark cut stone in the air: flat on top, its sides cliffs of columns broken off each at a depth
+of its own, ragged underneath. Another shape each time. **Not flown yet.**
+
+- **Its size:** 76 m across and 28 m from top to bottom with four tunnels, where there is room; else 60 x 26,
+  46 x 24, 35 x 20 or 30 x 16 m, the smaller ones with two or three. Its nearest side is 30 m or more from the
+  take-off, and it does not come up within 10 m of the quad: FLY CLEAR is said while the only place is where you are.
+- **It hangs in the air:** its lowest point is 4 m over the ground (1 m over the least the field asks for,
+  higher over ground known to be higher), its tunnels well over that. Nothing asks for low flying.
+- **Tunnels** are 6 m wide, the shaft 7 m, with 2 m of stone or more between two of them. At least one of them
+  slopes or bends. In the three bigger sizes, with 5 m over the rock under the ceiling, one can be a **shaft**: down
+  through the top, and out of the side round a bend. PULL OUT is said when the quad falls too fast for the bend.
+- **The lit entrance** has a frame in the accent, and an arrow to it when it is out of the picture. Rings in the
+  tunnel show the way on. In there and out at the other end: 100 points for a straight tunnel, 150 for a
+  sloping, 200 for a curved one, 250 for the shaft. Then another is lit.
+- **The chain:** out of the next lit one within 30 s counts twice, then three times, up to five.
+- **Any other tunnel,** or a lit one the other way: 25 points; the same again within 3 s, nothing. Turned round
+  inside and out where you came in: nothing.
+- **Into the stone:** no points, INTO THE ROCK, an amber flash there, and the chain is over. Up to 1.5 m into a
+  tunnel's wall, or beside its mouth, does not count: the GPS is not exact.
+- **It is dark, not solid:** the stone hides about six sevenths of what is behind it, so that a bright edge or a
+  light still shows through. That is little to see a real tree by: leave it if you are not sure what is behind it.
+- The flight's total, tunnels and hits are said after landing; the best is on the card until the game or the
+  goggles are turned off. **Down** starts over, and USER1 puts up another island, elsewhere where there is room.
+- Not indoors. It cannot see trees, wires or people, and the island is as far off its true place as the GPS
+  is: 2 to 4 m in the flights measured.
+- Tested with made-up flights: 60 fields, every tunnel flown both ways without touching. How long the VRX Pro
+  takes to draw it has not been measured; it covers the whole picture from inside, as Bando does.
+
 ## Without a GPS
 
 On a quad whose Betaflight has no GPS or no barometer, **Pop-up Gates and Sky Runner** find their
@@ -510,7 +579,7 @@ there is nothing to set. **It has not been flown.**
   Distances were right to 3 %. These are the DVR's pictures, compressed again and smaller than what
   the goggles have.
 - **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Freestyle Playground,
-  Air Race, Snake, Play Area, Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point and the Mini-map need the GPS; so does
+  Air Race, Snake, Floating Island, Play Area, Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point and the Mini-map need the GPS; so does
   the **Ceiling**, which says so on the screen: a height some metres off is no use for it.
 - **The targets keep away from the ground and near home:** no edge lower than 5 m (3 with a GPS) and
   within 80 m of the take-off (120). The height can still be metres off after a minute, more over
@@ -605,6 +674,7 @@ raises the panel on Play Area, and OK there finishes. Down does so with a button
   needs a place 16 m wide, 30 m or more from the take-off; Sky Runner 24 m of width, and shows
   as few as three rings where six do not fit; Air Race over 26 m of width, and 15 m or more from the take-off;
   Snake two places for a pellet more than 15 m apart. Its body is not fenced: it is where you flew.
+  Floating Island needs a place 40 m wide, 30 m or more from the take-off, for the smallest, and 86 m for the biggest.
 - **Coins** are spread over the area at once, with no first round to fly.
 - **Over 30 m outside it**, new targets wait: OUT OF THE PLAY AREA: FLY BACK.
 - **One for each field**, used again when the quad takes off in it or within 100 m of it. OK
@@ -692,6 +762,8 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Snake in eight made-up flights that take them (4 minutes each, 44 to 110 pellets; its own drawing only) | 14 us | 1866 (10320) |
 | Bando alone, on the flight of 2026-12-26, floating and pale | 19.5 us | 1198 (6894) |
 | Bando alone, on that flight, on the ground and dark | 21.2 us | 1216 (7110) |
+| Floating Island in eight made-up flights through its tunnels (90 s each; its own drawing only) | 82 us | 2256 (8145) |
+| Bando in the same eight, for its lit gaps (its own drawing only) | 98 us | 8156 (15084) |
 | All off | 0.1 us | 0 |
 
 A play area changes a game's figure by what is then in view: on the recording measured from 6 us
@@ -699,6 +771,11 @@ less (Pop-up Gates) to 12 us more (Freestyle Playground) a picture. Without one 
 
 Snake's two rows were timed with other work running on the Mac: the lowest of five runs, which gave 14 to 45 us.
 Its body is at most 300 points of six corners each, the ones behind the camera left out before they are worked out.
+
+Floating Island's and Bando's were timed together, with other work running on the Mac. From outside the island is at
+most 6900 vertices, from inside at most 8600. Finding a shape and its tunnels is spread over the pictures before it
+comes up (13 on average with room for the biggest, 54 at most), about 1 ms of work in each on the Mac. All of it is the
+CPU's work on one picture: no memory is asked for while drawing.
 
 Ghost Lines came later and are not in the table: at most 600 points a picture, some 14000 vertices, by day.
 On a real second flight they had about a thousand. Not timed on the VRX Pro.
@@ -871,7 +948,7 @@ What the recorded flights could not tell apart, so it is not learned:
 
 | | Value | Where | When wrong |
 |---|---|---|---|
-| The GPS's delay | 60 ms from the air unit's stamp (an M10) | `PoseConfig::gps_delay_exact_s` | the gates run ahead of or behind the quad: 1 m at 36 km/h for each 100 ms |
+| The GPS's delay | 60 ms from the air unit's stamp (an M10); a quad's own can be set | `PoseConfig::gps_delay_exact_s` | the gates run ahead of or behind the quad: 1 m at 36 km/h for each 100 ms |
 | Drag | 0.43 /s | `thrust_drag` | north from the lean a few degrees off, until the picture's direction of travel corrects it |
 | How much the filter trusts each sensor | | `ekf_*`, `stand_*` | more wobble, or slower to follow |
 

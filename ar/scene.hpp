@@ -16,6 +16,7 @@
 // its data colour, the rest its quiet grey. A pass flares the pane and the hoop, and streaks rush out from the middle of the picture (the gate is behind the camera by then). A racing line runs
 // on to the next gates, a little below their centres; an arrow at the edge points to the
 // next gate when it is out of the picture; the best lap's ghost is a ring.
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -149,6 +150,8 @@ struct SceneState {
     std::vector<double> pass_t;      // when each gate was last passed (bursts its bubble)
     std::vector<Vec3> pass_p;        // where the aircraft was then
     float add_alpha = 0.5f;          // light added also covers this much of its brightness (0: added alone)
+    float cover = 1;                 // how much of the picture walls cover (Bando, Floating Island), times what they do by themselves
+    float covers(float a) const { return std::min(0.95f, a * cover); }
 };
 
 // A gate's circle.

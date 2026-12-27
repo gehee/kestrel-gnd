@@ -502,6 +502,10 @@ std::vector<Scene> make() {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 7; a.cards[7].best = "23 PELLETS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
         });
+        page("ar_panel_sky_rock", "AR panel: Floating Island on, with a best", 8, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 8; a.cards[8].best = "1850 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+        });
         page("ar_strip", "AR's strip: Sky Runner and two extras, ready", -1, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready); a.chosen = 1; a.place = "GPS 17 SATS"; a.hints = true;
             tile(a, "ar_ghost", "ON", true); tile(a, "ar_home", "ON", true);

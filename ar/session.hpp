@@ -34,6 +34,7 @@
 //   T t 0|1                          the G lines are the camera's gyro's, the flight controller's (ar/fc_gyro)
 //   Y t left [warn]                  the video link: dB it had left (gnd::link_left_db), the HUD's link warning
 //                                    (0 none, 1 amber, 2 red); "Y t lost": it went, or the picture froze
+//   LG t s                           how old a GPS fix is when it is stamped, set for this quad (not said: PoseConfig's)
 //   L t quad ...                     what is known of this quad (ar/calib: Learned::text)
 //   V t1 t2 w x y z used hfov n s..  the turn seen between two pictures, the lens taken this wide, and how each of
 //                                    n lenses swims (ar/flow; n 0: not said)
@@ -97,6 +98,7 @@ struct SessionConfig {
 struct Extras {
     GameId game = GameId::kNone;     // one at a time: they would each want the quad elsewhere
     int race_level = 0;              // Air Race's: 0 easy, 1 medium, 2 hard (AirRace::Level)
+    double race_gap = 1;             // how far apart its gates are, times the level's own
     bool ghost = false;              // the best lap as a quad, with the gap to it (else a ring, with the gates)
     int lines = 0;                   // the last flights' ways as lines in the air, so many (GhostLines)
     double rabbit = 0;               // and again, so much faster (0.03: 3 %; 0: none)
@@ -357,6 +359,7 @@ public:
     // How it looks: the HUD theme's colours, the dark rim by day, the racing line, the ghost.
     void set_look(const Palette& pal, bool day, bool line, bool ghost);
     void set_add_alpha(float a) { scene_.add_alpha = a; }
+    void set_cover(float k) { scene_.cover = k; }
     // The camera's uptilt (when it is learned again) and the lens (the picture's size).
     void set_tilt(double deg);
     void set_lens(const Lens& lens) { cfg_.lens = lens; pic_w_ = 0; }
@@ -368,6 +371,10 @@ public:
     double whole_hfov() const { return known_.hfov_deg; }
     // The lens is given, not learned.
     void fix_lens(double t, double hfov_deg);   // (0: to be learned again)
+    // How old a GPS fix is when the air unit stamps it (PoseConfig::gps_delay_exact_s; as it arrives, as
+    // much later as ever), for this quad's receiver; 0: PoseConfig's own.
+    void set_gps_delay(double t, double exact_s);
+    int armed() const { return armed_; }   // 1 armed, 0 not, -1 not known
     // Everything known of where the camera is and points, forgotten: its times are on
     // another clock from now on. The course and the race stay.
     void reset_pose() { pf_.reset(); start_over(); forget_vio(); if (games_.game()) games_.game()->other_clock(); }

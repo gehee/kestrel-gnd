@@ -1351,6 +1351,84 @@ static void quad_file() {
     remove_dir(dir);
 }
 
+// What the pilot set for a quad, in its own file: nothing in it is as without one, what is out of range is not taken.
+static void own_file() {
+    const std::string dir = temp_dir(), path = dir + "/q.own";
+    CHECK(!load_own(path).set() && load_own(path).gps_delay_s() == 0);
+    CHECK(change_own(path, [](QuadOwn& o) { o.model = "Ascent Lite+"; }));
+    QuadOwn o = load_own(path);
+    CHECK(!o.set() && o.model == "Ascent Lite+" && o.gps_delay_s() == 0);
+    CHECK(change_own(path, [](QuadOwn& x) { x.lens_deg = 140; x.gps = QuadOwn::kCustom; x.gps_ms = 95; }));
+    o = load_own(path);
+    CHECK(o.set() && o.lens_deg == 140 && near(o.gps_delay_s(), 0.095, 1e-9) && o.model == "Ascent Lite+");
+    CHECK(change_own(path, [](QuadOwn& x) { x.gps = QuadOwn::kM8; x.model = "a\nb"; }));
+    o = load_own(path);
+    CHECK(o.gps == QuadOwn::kM8 && near(o.gps_delay_s(), QuadOwn::kM8Ms / 1000.0, 1e-9) && o.model == "ab");
+    const std::string was = o.text();
+    for (const char* bad : { "", "own 1", "own 2 lens 0 gps m10 0 model x", "own 1 lens 60 gps m10 0 model x", "own 1 lens 200 gps m10 0 model x",
+                             "own 1 lens 0 gps custom 10 model x", "own 1 lens 0 gps custom 900 model x", "own 1 lens 0 gps m10 60 model x",
+                             "own 1 lens 0 gps m9 0 model x", "own 1 lens nan gps m10 0 model x" })
+        CHECK(!o.parse(bad) && o.text() == was);
+    CHECK(o.parse("own 1 lens 0 gps m10 0 model") && o.model.empty());
+    remove_dir(dir);
+}
+
+// The GPS's delay set for a quad: a fix is taken that much earlier, 0 is as ever, and a recording says so.
+static void gps_delay_set() {
+    auto at_1s = [](Session& s) {   // north at 10 m/s, stamped 0.1 s after each fix
+        s.set_exact_times(0, true);
+        for (int i = 0; i <= 30; i++) {
+            const double t = i * 0.1;
+            s.gyro(t, Quat{ 1, 0, 0, 0 });
+            s.fc_attitude(t, 0, 0, 0);
+            s.height(t, 5, 0);
+            s.gps_ned(t, Vec3{ 10 * (t - 0.1), 0, 0 }, 2, 12, 10, 0);
+        }
+        s.gyro(3.05, Quat{ 1, 0, 0, 0 });
+        return s.pose(3.05).p.x;
+    };
+    SessionConfig sc;
+    sc.pose = trackers();
+    sc.pose.gps_delay_s = PoseConfig().gps_delay_s;
+    Session as_ever, set0, set100;
+    for (Session* s : { &as_ever, &set0, &set100 }) s->configure(sc);
+    set0.set_gps_delay(0, 0);
+    const std::string dir = temp_dir(), path = dir + "/f.kar";
+    FILE* f = std::fopen(path.c_str(), "w");
+    set100.record(f);
+    set100.set_gps_delay(0, 0.1);
+    CHECK(near(set100.config().pose.gps_delay_exact_s, 0.1, 1e-9) && near(set100.config().pose.gps_delay_s, 0.12, 1e-9));
+    const double a = at_1s(as_ever), b = at_1s(set0), c = at_1s(set100);
+    CHECK(a == b);
+    CHECK(near(c - a, 0.4, 0.1));      // 40 ms more at 10 m/s
+    CHECK(near(c, 30.5, 0.3));         // and with the true delay, where it is
+    set100.record(nullptr);
+    std::fclose(f);
+    Session back;
+    back.configure(sc);
+    char line[512];
+    int said = 0;
+    f = std::fopen(path.c_str(), "r");
+    while (std::fgets(line, sizeof(line), f)) {
+        said += !std::strncmp(line, "LG ", 3);
+        if (line[0] != '#') CHECK(back.play(line, nullptr));
+    }
+    std::fclose(f);
+    CHECK(said == 1 && near(back.config().pose.gps_delay_exact_s, 0.1, 1e-9));
+    // a recording begun later says it too; back to 0, as ever
+    f = std::fopen(path.c_str(), "w");
+    set100.record(f);
+    set100.record(nullptr);
+    set100.set_gps_delay(4, 0);
+    std::fclose(f);
+    f = std::fopen(path.c_str(), "r");
+    bool first = false;
+    while (std::fgets(line, sizeof(line), f)) first |= !std::strcmp(line, "LG 0 0.100\n");
+    std::fclose(f);
+    CHECK(first && set100.config().pose.gps_delay_exact_s == PoseConfig().gps_delay_exact_s && set100.config().pose.gps_delay_s == PoseConfig().gps_delay_s);
+    remove_dir(dir);
+}
+
 // A made-up quad unlike the one all this was tuned on: its camera, lens, accelerometer and GPS
 // found from nothing, with a gyro in the camera and without; kept; and not touched by a bad flight.
 static void learning(bool camera_gyro) {
@@ -1648,6 +1726,8 @@ int main() {
     answers();
     status();
     quad_file();
+    own_file();
+    gps_delay_set();
     lens_by_model();
     learning(true);
     learning(false);

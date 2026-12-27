@@ -30,7 +30,7 @@ inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
 inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
 // AR panel > Ghost Lines: the way the last flights went, so many of them (0: none, 3 at most) (ar/ghost_lines).
 inline constexpr Setting<int> ar_lines{"ar_lines", 0};
-// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race, Bando, Snake (ar/games): one of them or AR Gates at a
+// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race, Bando, Snake, Floating Island (ar/games): one of them or AR Gates at a
 // time. ar_area_m: how far from the take-off they put anything, where no play area has been flown
 // round (AR panel > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
 // best times kept, a file for each place (where the pilot stood is in it).
@@ -45,8 +45,10 @@ inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
 inline constexpr Setting<bool> ar_air_race{"ar_air_race", false};
 inline constexpr Setting<int> ar_air_race_level{"ar_air_race_level", 0};   // 0 easy, 1 medium, 2 hard (ar::AirRace::Level)
+inline constexpr Setting<int> ar_race_gap_pct{"ar_race_gap_pct", 100};   // how far apart its gates are, % of the level's own
 inline constexpr Setting<bool> ar_bando{"ar_bando", false};
 inline constexpr Setting<bool> ar_snake{"ar_snake", false};
+inline constexpr Setting<bool> ar_sky_rock{"ar_sky_rock", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
 inline constexpr Setting<std::string> ar_areas_dir{"ar_areas_dir", "/etc/kestrel/ar_areas"};
 inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};
@@ -109,6 +111,8 @@ inline constexpr Setting<bool> ar_record_imu{"ar_record_imu", true};
 // (alpha 0, premultiplied), which the VRX Pro's display dropped though its DVR showed it - the
 // racing line, the gates' inner rings, the pass's streaks were not seen in the goggles.
 inline constexpr Setting<int> ar_glow_alpha{"ar_glow_alpha", 50};
+// How much of the picture the walls of Bando and Floating Island cover, % of what they do by themselves (SceneState::cover).
+inline constexpr Setting<int> ar_walls_pct{"ar_walls_pct", 100};
 // Four patches over the picture to see which of them the screen shows: 1 light added alone,
 // 2 light with half its alpha, 3 covering, 4 the racing line's colour added alone.
 inline constexpr Setting<bool> ar_test_patches{"ar_test_patches", false};

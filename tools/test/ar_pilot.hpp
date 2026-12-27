@@ -6,6 +6,7 @@
 
 #include "ar/air_race.hpp"
 #include "ar/session.hpp"
+#include "ar/sky_rock.hpp"
 #include "ar/snake.hpp"
 
 namespace ar_pilot {
@@ -90,6 +91,58 @@ inline void fly_snake(Pilot& q, const Snake& g, double speed) {
     else q.to(goal, speed);
 }
 
+// Round the rock to before one mouth of a tunnel, in at it and out at the other.
+inline void fly_tunnel(Pilot& q, const SkyRock& g, int which, int end, double speed) {
+    const bool in = g.running() == which;
+    const SkyRock::Tunnel& u = g.tunnel(which);
+    const Vec3 m = u.mouth(end), out = u.out[end], off = q.p - m;
+    const double ahead = dot(off, out), aside = norm(off - out * ahead);
+    const double slow = std::min(speed, 9.0);
+    if (in || (ahead > -1 && ahead < 16 && aside < 1.3)) {      // along its middle, a little ahead of where it is
+        const int n = u.n;
+        auto at = [&](int i) { return u.at[end ? n - 1 - i : i]; };
+        int near = 0;
+        double best = 1e9, along = 0;
+        for (int i = 0; i + 1 < n; i++) {
+            const Vec3 d = at(i + 1) - at(i);
+            const double k = std::max(0.0, std::min(1.0, dot(q.p - at(i), d) / dot(d, d))), o = norm(at(i) + d * k - q.p);
+            if (o < best) { best = o; near = i; along = k * norm(d); }
+        }
+        double go = 3.0 + (ahead > 0 ? 0 : along);
+        Vec3 to = m - out * 2.0;
+        if (ahead <= 1) {
+            int i = near;
+            while (i + 1 < n && go > norm(at(i + 1) - at(i))) { go -= norm(at(i + 1) - at(i)); i++; }
+            to = i + 1 < n ? at(i) + (at(i + 1) - at(i)) * (go / norm(at(i + 1) - at(i))) : at(n - 1) + u.out[1 - end] * (go + 1);
+        }
+        q.to(to, slow);
+        return;
+    }
+    for (int i = 0; i < g.tunnels(); i++)                       // just out of a mouth: on, away from the rock, first
+        for (int e = 0; e < 2; e++) {
+            const Vec3 w = g.tunnel(i).out[e], o = q.p - g.tunnel(i).mouth(e);
+            const double on = dot(o, w);
+            if (on > -1 && on < 9 && norm(o - w * on) < 3) { q.to(g.tunnel(i).mouth(e) + w * 14, slow); return; }
+        }
+    const Vec3 s = m + out * 11.0, c = g.middle();
+    const double r = g.half() + 7, dx = q.p.x - c.x, dy = q.p.y - c.y, d = std::hypot(dx, dy), here = std::atan2(dy, dx);
+    if (u.kind == SkyRock::kShaft && end == 0) {
+        if (-q.p.z > -s.z - 3) q.to(s, speed, true);                        // over it: across to it
+        else if (d < g.half() + 3) q.to({ c.x + std::cos(here) * (r + 4), c.y + std::sin(here) * (r + 4), q.p.z }, slow);
+        else q.to({ c.x + std::cos(here) * r, c.y + std::sin(here) * r, s.z }, speed);
+        return;
+    }
+    const double turn = std::remainder(std::atan2(s.y - c.y, s.x - c.x) - here, 2 * kPi);
+    if (d < g.half() + 1 && std::fabs(turn) > 0.15) q.to({ c.x + std::cos(here) * r, c.y + std::sin(here) * r, q.p.z }, slow);
+    else if (std::fabs(turn) > 0.25) q.to({ c.x + std::cos(here + (turn > 0 ? 0.35 : -0.35)) * r, c.y + std::sin(here + (turn > 0 ? 0.35 : -0.35)) * r, s.z }, speed);
+    else q.to(s, speed, true);
+}
+inline void fly_rock(Pilot& q, const SkyRock& g, double speed) {
+    if (!g.up() || g.lit() < 0) q.to({ 0, 0, -12 }, std::min(speed, 6.0));
+    else if (g.running() >= 0) fly_tunnel(q, g, g.running(), g.run_end(), speed);
+    else fly_tunnel(q, g, g.lit(), g.lit_end(), speed);
+}
+
 // Where to fly for the game that is out: to its first target and on through it.
 inline void fly_game(Pilot& q, const Session& s, double speed) {
     const Game* g = s.games().game();
@@ -111,6 +164,7 @@ inline void fly_game(Pilot& q, const Session& s, double speed) {
         }
     }
     if (s.games().id() == GameId::kSnake) { fly_snake(q, *static_cast<const Snake*>(g), speed); return; }
+    if (s.games().id() == GameId::kSkyRock && static_cast<const SkyRock*>(g)->up()) { fly_rock(q, *static_cast<const SkyRock*>(g), speed); return; }
     if (s.games().id() == GameId::kAirRace) bank_for(q, *static_cast<const AirRace*>(g));
     if (n) { q.to(to[0], speed); return; }
     const double a = q.t * speed / 40;                          // nothing to fly to: round the field

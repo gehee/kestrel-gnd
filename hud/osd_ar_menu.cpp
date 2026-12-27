@@ -9,10 +9,10 @@
 namespace {
 const Setting<bool>* const kGames[] = { &hud::setting::ar_gates, &hud::setting::ar_popup, &hud::setting::ar_runner,
                                         &hud::setting::ar_coins, &hud::setting::ar_tower, &hud::setting::ar_air_race, &hud::setting::ar_bando,
-                                        &hud::setting::ar_snake };
+                                        &hud::setting::ar_snake, &hud::setting::ar_sky_rock };
 static_assert((int)ar::GameId::kPopup == 1 && (int)ar::GameId::kRunner == 2 && (int)ar::GameId::kCoins == 3 && (int)ar::GameId::kTower == 4 && (int)ar::GameId::kAirRace == 5 &&
-              (int)ar::GameId::kBando == 6 && (int)ar::GameId::kSnake == 7);
-constexpr int kPlay = 8;
+              (int)ar::GameId::kBando == 6 && (int)ar::GameId::kSnake == 7 && (int)ar::GameId::kSkyRock == 8);
+constexpr int kPlay = 9;
 constexpr int kPlayground = (int)ar::GameId::kTower;   // its trick box has the tricks read, whatever HUD > Trick Score says
 }  // namespace
 
@@ -101,6 +101,7 @@ bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_air_race") return game(5);
     if (id == "ar_bando") return game(6);
     if (id == "ar_snake") return game(7);
+    if (id == "ar_sky_rock") return game(8);
     if (id == "ar_indoor") return flag(&ar_indoor_, hud::setting::ar_indoor);
     if (id == "ar_room_m") { ar_room_m_ = value; settings_.set(hud::setting::ar_room_m, value); return true; }
     if (id == "ar_air_race_level") { ar_race_level_ = std::clamp(value, 0, 2); settings_.set(hud::setting::ar_air_race_level, ar_race_level_); return true; }

@@ -7,6 +7,7 @@
 
 #include "ar/air_race.hpp"
 #include "ar/scene.hpp"
+#include "ar/sky_rock.hpp"
 #include "ar/snake.hpp"
 
 namespace ar {
@@ -48,6 +49,7 @@ const char* game_name(GameId g) {
     case GameId::kAirRace: return "AIR RACE";
     case GameId::kBando: return "BANDO";
     case GameId::kSnake: return "SNAKE";
+    case GameId::kSkyRock: return "FLOATING ISLAND";
     default: return "";
     }
 }
@@ -187,6 +189,7 @@ bool Games::set(GameId g, uint32_t seed) {
     case GameId::kAirRace: g_.reset(new AirRace); break;
     case GameId::kBando: g_.reset(new Bando); break;
     case GameId::kSnake: g_.reset(new Snake); break;
+    case GameId::kSkyRock: g_.reset(new SkyRock); break;
     default: g_.reset(); return true;
     }
     g_->rng_.seed(seed);

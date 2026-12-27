@@ -328,7 +328,7 @@ double AirRace::gap_s(Level l, Move from, Move to) {
 }
 
 double AirRace::gap_to(Move to, const Field& f) const {
-    const double gap = std::min(kFastMs, std::max(kSlowMs, speed_)) * gap_s(level_, from_.move, to);
+    const double gap = std::min(kFastMs, std::max(kSlowMs, speed_)) * gap_s(level_, from_.move, to) * spread_;
     return f.bounded() ? gap : std::min(gap, 0.9 * f.radius);
 }
 

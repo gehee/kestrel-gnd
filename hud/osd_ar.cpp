@@ -67,8 +67,12 @@ struct ArState {
     int lens_w = 0, lens_h = 0;
     double share = 0;                // of the sensor's width in the picture
     // The quad: whose file (the air unit's address), and where they are.
-    std::string quads_dir, quad_id;
-    bool lens_set = false;           // the lens as set (ar_fov_deg)
+    std::string quads_dir, quad_id, model;
+    bool lens_set = false;           // the lens as set (this quad's own, or ar_fov_deg)
+    int fov = 0;                     // ar_fov_deg (0: not set)
+    ar::QuadOwn own;                 // what is set for this quad alone (the Companion's AR page)
+    ar::Learned kept;                // its file as it was read: the lens learned, while its own is used instead
+    bool quad_again = false;         // its files were changed from outside: to be read again, on the ground
     double lens_known = 0;           // or as the air unit's model has it (0: learned)
     // The flight controller's gyro, for a camera without one, or chosen.
     ar::CameraFromFc stand;
@@ -80,6 +84,8 @@ struct ArState {
     uint64_t sei_us = 0, sei_imu_us = 0;      // an answer in the video last came; one with the gyro
     uint64_t no_ar_us = 0;           // since when the air unit is known but does not say ar=1
     float glow_alpha = 0.5f;         // ar_glow_alpha
+    float cover = 1;                 // ar_walls_pct
+    double race_gap = 1;             // ar_race_gap_pct
     bool patches = false;            // ar_test_patches
     std::vector<float> buf;
     ar::UserButton user1;            // the pilot's button (Betaflight's USER1 mode)
@@ -155,6 +161,18 @@ bool room_to_record(const std::string& dir) {
     return statvfs(dir.c_str(), &v) == 0 && (uint64_t)v.f_bavail * v.f_frsize >= kRecMinFree;
 }
 
+// What of the settings may change while it runs: at its start, and when the Companion's AR page changed one.
+void take_live(ArState& a, Settings& settings) {
+    a.glow_alpha = std::min(100, std::max(0, settings.get(hud::setting::ar_glow_alpha))) / 100.0f;
+    a.cover = std::clamp(settings.get(hud::setting::ar_walls_pct), 50, 140) / 100.0f;
+    a.race_gap = std::clamp(settings.get(hud::setting::ar_race_gap_pct), 70, 160) / 100.0;
+    a.area_m = settings.get(hud::setting::ar_area_m);
+    a.vision_on = settings.get(hud::setting::ar_vision);
+    const int hz = settings.get(hud::setting::ar_ground_hz);
+    a.ground_period = hz >= 1 ? 1.0 / std::min(hz, 60) : 0;
+    a.together = settings.get(hud::setting::ar_together) && a.ground_period > 0;
+}
+
 // The session, made the first time it is needed: the courses' folder (the older single
 // course file brought into it, once), and the course last raced, selected again.
 void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
@@ -162,21 +180,18 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     ar = std::make_shared<ArState>();
     const int fov = settings.get(hud::setting::ar_fov_deg);
     ar->lens_set = fov >= 60 && fov <= 200;
-    ar->glow_alpha = std::min(100, std::max(0, settings.get(hud::setting::ar_glow_alpha))) / 100.0f;
+    ar->fov = ar->lens_set ? fov : 0;
     ar->patches = settings.get(hud::setting::ar_test_patches);
     ar::SessionConfig c;
     c.library_dir = settings.get(hud::setting::ar_courses_dir);
     c.learn = true;
     c.defer_best = true;
     c.pose.ekf = settings.get(hud::setting::ar_ekf);
-    ar->vision_on = settings.get(hud::setting::ar_vision);
     {
         const int hz = settings.get(hud::setting::ar_vision_hz);
         ar->vision_period = 1.0 / (hz >= 1 && hz <= 60 ? hz : 10);
     }
     {
-        const int hz = settings.get(hud::setting::ar_ground_hz);
-        ar->ground_period = hz >= 1 ? 1.0 / std::min(hz, 60) : 0;
         const int mm = settings.get(hud::setting::ar_marker_mm);
         if (mm >= 50 && mm <= 5000) c.marker_m = mm / 1000.0;
     }
@@ -188,13 +203,12 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     ar->coins_dir = settings.get(hud::setting::ar_coins_dir);
     ar->areas_dir = settings.get(hud::setting::ar_areas_dir);
     ar->no_gps = settings.get(hud::setting::ar_no_gps);
-    ar->together = settings.get(hud::setting::ar_together) && ar->ground_period > 0;
     {
         ar::VioConfig v;
         v.plane = settings.get(hud::setting::ar_ground_plane);
         ar->ground_eye.configure(v);
     }
-    ar->area_m = settings.get(hud::setting::ar_area_m);
+    take_live(*ar, settings);
     ar::Library(c.library_dir).import(settings.get(hud::setting::ar_course), (int64_t)std::time(nullptr));
     // Recorded from the start, the course selected below included.
     // Only on the recordings partition, as the DVR: without it that folder is the root file
@@ -249,22 +263,53 @@ void follow_quad(ArState& a, const char* mac, const std::string& model, double t
     // quad's lens is not left in what is known of this one.
     const double lens = model.empty() ? a.lens_known : ar::known_lens(model);
     const bool other = !id.empty() && id != a.quad_id;
-    if (!a.lens_set && !a.quad_id.empty() && !other && lens != a.lens_known && lens > 0) {
+    // Its files changed from outside: read again as if it had just come, but not in the air.
+    const bool again = !other && a.quad_again && !a.quad_id.empty() && a.s.armed() != 1;
+    if (other || again) {
+        a.quad_again = false;
+        a.files.wait();   // (its file could be on its way)
+        const bool had = a.own.lens_deg > 0;
+        a.own = ar::load_own(a.quads_dir + "/" + (other ? id : a.quad_id) + ".own");
+        if (a.own.lens_deg > 0) a.s.fix_lens(t, a.own.lens_deg);
+        else if (had) a.s.fix_lens(t, a.fov);
+        a.lens_set = a.own.lens_deg > 0 || a.fov > 0;
+        a.s.set_gps_delay(t, a.own.gps_delay_s());
+        if (a.own.set()) printf("ar: set for this quad: %s\n", a.own.text().c_str());
+    }
+    if (!again && !a.lens_set && !a.quad_id.empty() && !other && lens != a.lens_known && lens > 0) {
         a.s.fix_lens(t, a.lens_known = lens);
         printf("ar: the lens of the %s: %.0f degrees\n", model.c_str(), lens);
-    } else if (other || (!a.lens_set && lens != a.lens_known && !a.quad_id.empty())) {
-        if (other) a.quad_id = id;
+    } else if (other || again || (!a.lens_set && lens != a.lens_known && !a.quad_id.empty())) {
+        if (other) { a.quad_id = id; a.model.clear(); }
         if (!a.lens_set) a.s.fix_lens(t, a.lens_known = 0);
         a.files.wait();   // (its file could be on its way)
         ar::Learned l;
         const bool known = ar::load_quad(a.quads_dir + "/" + a.quad_id + ".txt", &l);
+        a.kept = l;
         a.s.set_quad(t, l);
-        a.s.clear_signal();   // (another quad's antennas and power: its own map)
-        a.loading.reset();
+        if (!again) {
+            a.s.clear_signal();   // (another quad's antennas and power: its own map)
+            a.loading.reset();
+        }
         printf("ar: quad %s: %s\n", a.quad_id.c_str(), known ? l.text().c_str() : "not flown with the gates before, to be learned");
     }
+    // Whose files these are, for the Companion to name them (a wrong one just after the link is put right the same way).
+    if (!model.empty() && !a.quad_id.empty() && model != a.model) {
+        a.model = model;
+        if (model != a.own.model) {
+            a.own.model = model;
+            a.files.run([dir = a.quads_dir, path = a.quads_dir + "/" + a.quad_id + ".own", model] {
+                mkdir(dir.c_str(), 0755);
+                ar::change_own(path, [&](ar::QuadOwn& o) { o.model = model; });
+            });
+        }
+    }
     ar::Learned l;
-    if (a.quad_id.empty() || !a.s.take_quad(&l)) return;
+    if (a.quad_id.empty() || a.quad_again || !a.s.take_quad(&l)) return;
+    if (a.own.lens_deg > 0) {   // (set, not learned: the file keeps what was)
+        l.lens = a.kept.lens;
+        l.hfov_deg = a.kept.hfov_deg;
+    }
     printf("ar: quad %s learned: %s\n", a.quad_id.c_str(), l.text().c_str());
     a.files.run([dir = a.quads_dir, path = a.quads_dir + "/" + a.quad_id + ".txt", l] {
         mkdir(dir.c_str(), 0755);
@@ -461,11 +506,50 @@ OSD::ArNow OSD::ar_now(const char* mac) {
     if (ar_ && !id.empty() && ar_->quad_id == id) n.quad = arl_quad_ = ar_->s.quad();
     else if (id != arl_quad_id_) {
         arl_quad_ = {};
-        if (!id.empty()) ar::load_quad(settings_.get(hud::setting::ar_quads_dir) + "/" + id + ".txt", &arl_quad_);
+        const std::string file = settings_.get(hud::setting::ar_quads_dir) + "/" + id;
+        if (!id.empty()) ar::load_quad(file + ".txt", &arl_quad_);
+        if (!id.empty() && ar::load_own(file + ".own").lens_deg > 0) arl_quad_.lens = true;
     }
     arl_quad_id_ = id;
     n.quad = arl_quad_;
     return n;
+}
+
+// The Companion's AR page (hud/ar_settings): the quad linked, and what is on its way to the files.
+void OSD::ar_page_start() {
+    ar_page_ = std::make_unique<ArSettings>(settings_);
+    ar_page_->linked = [this] {
+        ArSettings::Quad q;
+        pthread_mutex_lock(&osd_mutex);
+        if (osd_vars.radio_link.state == gnd::kLinkUp && !analog_on()) q = { quad_file(osd_vars.radio_link.peer_mac), air_unit_.info.get("model") };
+        pthread_mutex_unlock(&osd_mutex);
+        return q;
+    };
+    ar_page_->settle = [this] {
+        std::lock_guard<std::mutex> l(ar_mu_);
+        if (ar_) ar_->files.wait();
+    };
+    configurator_->add_page(ar_page_.get());
+}
+
+// It changed something: taken now, but for what says it waits for the next start.
+void OSD::ar_page_taken() {
+    std::set<std::string> quads;
+    if (!ar_page_ || !ar_page_->changed(&quads)) return;
+    pthread_mutex_lock(&osd_mutex);
+    ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
+    ar_gyro_ = std::clamp(settings_.get(hud::setting::ar_gyro), 0, 2);
+    ar_race_level_ = std::clamp(settings_.get(hud::setting::ar_air_race_level), 0, 2);
+    ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
+    if (!quads.empty()) arl_quad_id_ = "?";   // (read again)
+    {
+        std::lock_guard<std::mutex> l(ar_mu_);
+        if (ar_) {
+            take_live(*ar_, settings_);
+            if (quads.count(ar_->quad_id)) ar_->quad_again = true;
+        }
+    }
+    pthread_mutex_unlock(&osd_mutex);
 }
 
 bool OSD::ar_recording() {
@@ -742,6 +826,7 @@ void OSD::draw_ar(Frame& f) {
     }
     a.extras.game = (ar::GameId)ar_game_;
     a.extras.race_level = ar_race_level_;
+    a.extras.race_gap = a.race_gap;
     a.extras.ghost = ar_ghost_;
     a.extras.rabbit = ar_rabbit_ / 100.0;
     a.extras.ceiling_on = ar_ceiling_;
@@ -795,6 +880,7 @@ void OSD::draw_ar(Frame& f) {
     pal.text = rgb(th.text);
     a.s.set_look(pal, true, true, true);
     a.s.set_add_alpha(a.glow_alpha);
+    a.s.set_cover(a.cover);
     // Drawn for the picture this frame will go up with, not the one shown now (HudLead).
     double lead = 0;
     if (air && !stale) {

@@ -12,6 +12,7 @@
 #include "ar/bando.hpp"
 #include "ar/playground.hpp"
 #include "ar/session.hpp"
+#include "ar/sky_rock.hpp"
 #include "tools/test/ar_pilot.hpp"
 #include "tools/test/ar_synth.hpp"
 
@@ -688,7 +689,7 @@ static void snake() {
 
 // All through the session, as the goggles drive it.
 static void session() {
-    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins, GameId::kAirRace, GameId::kSnake }) {
+    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins, GameId::kAirRace, GameId::kSnake, GameId::kSkyRock }) {
         Session s;
         SessionConfig c;
         c.lens = Lens::fisheye_hfov(1920, 1080, 150);
@@ -724,6 +725,7 @@ static void session() {
         if (id == GameId::kCoins) CHECK(static_cast<const CoinRun*>(g)->best() > 0);
         if (id == GameId::kAirRace) CHECK(static_cast<const AirRace*>(g)->best() > 2000);
         if (id == GameId::kSnake) CHECK(static_cast<const Snake*>(g)->best() >= 10);
+        if (id == GameId::kSkyRock) CHECK(static_cast<const SkyRock*>(g)->lit_passed() >= 5 && static_cast<const SkyRock*>(g)->hits() == 0);
         CHECK(s.race().laps() == 0);
         // The video goes: the map stays, with where it was.
         CHECK(s.lost_scene(&scene) && scene.map.lost && !scene.world && std::strstr(scene.map.line, "LAST SEEN"));
@@ -1414,6 +1416,300 @@ static void bando_ground() {
     CHECK(r.g().base() + r.g().height() <= r.f.top() + 1e-9);
 }
 
+// The Companion's "Solid walls": what the walls of both cover, less and more, and never all of the picture.
+static void solid_walls() {
+    for (const GameId id : { GameId::kBando, GameId::kSkyRock }) {
+        Field f = field(200);
+        Games gs;
+        Pilot q;
+        gs.set(id, 3);
+        Game& g = *gs.game();
+        take_off(q, g, f, 10);
+        for (int i = 0; i < 1500; i++) { q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f); }
+        Vec3 at[2];
+        CHECK(g.targets(at, 1) == 1);
+        Pose p;
+        p.att = p.north = p.pos = true;
+        p.p = { 0, 0, -10 };
+        const Vec3 to = at[0] - p.p;
+        p.q = motion::qmul(from_euler(0, 0, std::atan2(to.y, to.x) / kDeg), camera_mount(0));
+        const Lens lens = Lens::fisheye_hfov(1920, 1080, 127);
+        double sum[3];
+        size_t size[3];
+        const float k[3] = { 0.5f, 1, 1.4f };
+        for (int i = 0; i < 3; i++) {
+            Scene s;
+            SceneState st;
+            st.cover = k[i];
+            CHECK(st.covers(0.9f) <= 0.95f);
+            g.draw(q.t, Pen(lens, p, 0.5f, &s.mesh), st);
+            sum[i] = 0;
+            size[i] = s.mesh.v.size();
+            for (size_t n = 5; n < s.mesh.v.size(); n += 6) { sum[i] += s.mesh.v[n]; CHECK(s.mesh.v[n] <= 1); }
+        }
+        CHECK(size[0] > 600 && size[0] == size[1] && size[1] == size[2] && sum[0] < 0.95 * sum[1] && sum[2] > 1.01 * sum[1]);
+    }
+}
+
+// Floating Island: where it hangs, its tunnels, its stone, what counts, and how it is drawn.
+static void sky_rock() {
+    auto rock = [](Games& gs) -> SkyRock& { return static_cast<SkyRock&>(*gs.game()); };
+    auto wait = [](Pilot& q, SkyRock& g, const Field& f) {   // (it looks for a shape for some pictures)
+        take_off(q, g, f, 10);
+        for (int i = 0; i < 1500 && !g.up(); i++) { q.to({ 0, 0, -10 }, 3, true); g.step(q.t, q.pose(), f); }
+    };
+    auto area = [](Field& f, double x0, double y0, double x1, double y1) {
+        Area a;
+        const Vec3 c[4] = { { x0, y0, -8 }, { x1, y0, -8 }, { x1, y1, -8 }, { x0, y1, -8 } };
+        for (const Vec3& p : c) a.c[a.n++] = p;
+        f.play.set(a);
+    };
+    int kinds[4] = {}, sizes[5] = {}, count[SkyRock::kTunnels + 1] = {};
+    for (uint32_t seed = 1; seed <= 60; seed++) {
+        // Under 120 m, and under ceilings that leave less and less; on the open field, in a big area, in a small one.
+        Field f = field(seed % 3 ? 120 : 200, seed % 5 == 1 ? 37 : seed % 5 == 2 ? 33 : seed % 5 == 3 ? 26 : 120);
+        if (seed % 4 == 1) area(f, -60, -70, 130, 90);
+        if (seed % 4 == 2) area(f, -12, -28, 100, 28);
+        if (seed % 4 == 3) area(f, -50, -36, 125, 36);
+        if (seed % 6 == 0) {   // ground that climbs away from the take-off
+            f.ground.ok = true;
+            f.ground.a = -0.06;
+        }
+        Games gs;
+        gs.set(GameId::kSkyRock, seed);
+        SkyRock& g = rock(gs);
+        Pilot q;
+        q.yaw = seed * 50;
+        wait(q, g, f);
+        CHECK(g.up());
+        if (!g.up()) { std::printf("seed %u: %s\n", seed, say(g, q.t).sub); continue; }
+        sizes[g.size()]++;
+        count[g.tunnels()]++;
+        // All of it, its collars too: in the field, off the take-off, over the least height and the ground, under the ceiling.
+        auto inside = [&](const Vec3& c) {
+            const double up = -c.z;
+            return f.inside(c, -1e-6) && f.out(c) >= SkyRock::kHomeM - 1e-6 && up >= f.low + SkyRock::kOverLowM + f.rise(c) - 1e-6 && up <= f.top() + 1e-6;
+        };
+        bool all = true;
+        for (int i = 0; i < g.corners(); i++) all &= inside(g.corner(i));
+        CHECK(all && g.bottom() >= Field::kClearM + 1 - 1e-6 && g.top() <= f.top() + 1e-6);
+        // Two to four tunnels, one of them not just straight; each high over the ground, wide enough, open, and whole between its ends.
+        CHECK(g.tunnels() >= 2 && g.tunnels() <= SkyRock::kTunnels);
+        bool bent = false;
+        for (int i = 0; i < g.tunnels(); i++) {
+            const SkyRock::Tunnel& u = g.tunnel(i);
+            kinds[u.kind]++;
+            bent |= u.kind == SkyRock::kCurved || u.kind == SkyRock::kSloping;
+            CHECK(u.r >= 3 && u.n >= 4);
+            bool open = true, whole = true, wide = true;
+            for (int k = 0; k + 1 < u.n; k++)
+                for (double x = 0; x < 1; x += 0.25) {
+                    const Vec3 p = lerp(u.at[k], u.at[k + 1], x);
+                    open &= !g.in_stone(p) && g.tunnel_at(p) == i;
+                    CHECK(-p.z > Field::kClearM + 6);
+                }
+            for (int k = 0; k < u.n; k++)
+                for (int s = 0; s < SkyRock::kSides; s++) {
+                    // Its flat sides are nowhere nearer than its radius, and in the middle of it there is stone behind them.
+                    const Vec3 a = u.wall[k][s] - u.at[k], b = u.wall[k][(s + 1) % SkyRock::kSides] - u.at[k], d = b - a;
+                    wide &= norm(a - d * (dot(a, d) / dot(d, d))) >= u.r - 1e-6;
+                    if (k == u.n / 2) whole &= g.in_stone(u.at[k] + a * ((u.r + 0.9) / norm(a)));
+                }
+            CHECK(open && whole && wide);
+            for (int e = 0; e < 2; e++) {
+                all = true;
+                for (const Vec3& p : u.rim[e]) all &= inside(p);
+                CHECK(all && std::fabs(norm(u.out[e]) - 1) < 1e-9);
+                for (double d = 0.5; d < 9; d += 0.5) CHECK(!g.in_stone(u.mouth(e) + u.out[e] * d));   // nothing before it
+            }
+            for (int j = 0; j < i; j++) {   // stone between two of them
+                double least = 1e9;
+                for (int k = 0; k < u.n; k++) for (int m = 0; m < g.tunnel(j).n; m++) least = std::min(least, norm(u.at[k] - g.tunnel(j).at[m]));
+                CHECK(least >= u.r + g.tunnel(j).r + 1.5);
+            }
+        }
+        CHECK(bent);
+        CHECK(g.lit() >= 0 && std::strstr(say(g, q.t).sub, "LIT: "));
+        Vec3 to[2];
+        CHECK(g.targets(to, 2) == 2 && norm(to[0] - g.tunnel(g.lit()).mouth(g.lit_end())) < 1e-9);
+
+        // The quad flies every tunnel both ways (the shaft down alone), and touches nothing.
+        for (int i = 0; i < g.tunnels(); i++)
+            for (int e = 0; e < (g.tunnel(i).kind == SkyRock::kShaft ? 1 : 2); e++) {
+                const int passed = g.passed();
+                double worst = 0;
+                for (const double t1 = q.t + 90; q.t < t1 && g.passed() == passed;) {
+                    ar_pilot::fly_tunnel(q, g, i, e, 11);
+                    g.step(q.t, q.pose(), f);
+                    if (g.in_stone(q.p)) worst = 1;
+                }
+                for (int k = 0; k < 400; k++) { q.steer(g.tunnel(i).out[1 - e] * 6); g.step(q.t, q.pose(), f); if (k > 150 && g.tunnel_at(q.p, 3) < 0) break; }
+                CHECK(g.passed() == passed + 1 && g.hits() == 0 && worst == 0);
+                if (g.hits()) { std::printf("seed %u tunnel %d (%d) from %d\n", seed, i, g.tunnel(i).kind, e); return; }
+            }
+        if (seed > 24) continue;
+
+        // The lit ones: their points, and the next sooner after is worth more. As it says it.
+        g.restart(q.t);
+        for (int i = 0; i < 1500 && !g.up(); i++) { q.to({ 0, 0, -14 }, 8); g.step(q.t, q.pose(), f); }
+        CHECK(g.up() && g.score() == 0);
+        CHECK(std::hypot(q.p.x - g.middle().x, q.p.y - g.middle().y) > g.half() + SkyRock::kClearM - 1);   // never round the quad
+        int total = 0;
+        for (int i = 1; i <= 3 && g.up(); i++) {
+            const int lit = g.lit(), worth = SkyRock::points_of(g.tunnel(lit).kind), chain = g.chain();
+            const double t0 = q.t;
+            for (const double t1 = q.t + 90; q.t < t1 && g.lit_passed() < i;) { ar_pilot::fly_rock(q, g, 13); g.step(q.t, q.pose(), f); }
+            CHECK(g.lit_passed() == i && g.passed() == i && g.lit() != lit);
+            CHECK(g.chain() == 1 || (g.chain() == chain + 1 && q.t - t0 <= SkyRock::kChainS + 0.1));
+            total += worth * g.chain();
+            CHECK(g.score() == total && std::strstr(say(g, q.t).flash, " +") && say(g, q.t).good && say(g, q.t).bar > 0.9);
+        }
+        // Another way round, or another tunnel, a little; the same again at once nothing; turned round in it, nothing.
+        double t = q.t;
+        auto go = [&](const Vec3& a, const Vec3& b, bool on) {   // straight, at 10 m/s; on: from where it was
+            const int n = std::max(2, (int)(norm(b - a) * 10));
+            if (!on) t += 1;
+            for (int i = on; i <= n; i++) {
+                Pose p;
+                p.att = p.north = p.pos = true;
+                p.p = lerp(a, b, (double)i / n);
+                p.v = (b - a) * (10 / std::max(1e-9, norm(b - a)));
+                p.v.z = std::min(p.v.z, 5.0);
+                t += 0.01;
+                g.step(t, p, f);
+            }
+        };
+        auto along = [&](int which, int from, int stop) {        // down its middle; stop: only so many points in, and back
+            const SkyRock::Tunnel& u = g.tunnel(which);
+            auto at = [&](int k) { return from ? u.at[u.n - 1 - k] : u.at[k]; };
+            Vec3 last = at(0) + u.out[from] * 4;
+            go(last, at(0), false);
+            const int n = stop ? stop : u.n - 1;
+            for (int k = 1; k <= n; k++) go(at(k - 1), at(k), true);
+            if (stop) for (int k = stop; k > 0; k--) go(at(k), at(k - 1), true);
+            const int e = stop ? from : 1 - from;
+            go(u.mouth(e), u.mouth(e) + u.out[e] * 4, true);
+        };
+        const int lit = g.lit(), wrong = 1 - g.lit_end(), s0 = g.score(), n0 = g.passed();
+        t += 5;
+        along(lit, wrong, 0);
+        CHECK(g.score() == s0 + SkyRock::kOtherPoints && g.passed() == n0 + 1 && g.lit() == lit && g.hits() == 0);
+        along(lit, g.lit_end(), 2);
+        CHECK(g.passed() == n0 + 1 && g.running() < 0 && g.lit() == lit);
+        // Into the stone: nothing, said, and the chain is over; once, however long it is in it.
+        for (int i = 0; i < 6; i++) {
+            const int hits = g.hits();
+            const Vec3 m = g.middle(), side = m + Vec3{ std::cos(i * 1.05), std::sin(i * 1.05), 0 } * (g.half() + 6);
+            Vec3 in = side + (m - side) * 0.75;
+            bool open = false;
+            for (double k = 0; k <= 1; k += 0.01) {
+                const Vec3 p = lerp(side, in, k);
+                open |= g.tunnel_at(p, 2) >= 0;
+                for (int j = 0; j < g.tunnels(); j++) for (int e = 0; e < 2; e++) open |= norm(p - g.tunnel(j).mouth(e)) < 9;
+            }
+            if (open || !g.in_stone(in)) continue;
+            for (double k = 0; k <= 1; k += 0.01) if (g.in_stone(lerp(side, in, k))) { in = lerp(side, in, std::min(1.0, k + 0.04)); break; }   // (just into it)
+            t += 3;
+            go(side, in, false);
+            CHECK(g.hits() == hits + 1 && g.chain() == 0 && std::strstr(say(g, t).flash, "INTO THE ROCK") && !say(g, t).good);
+        }
+        // Out through a tunnel's side: a hit, and no pass.
+        {
+            const int hits = g.hits(), passed = g.passed();
+            const SkyRock::Tunnel& u = g.tunnel(0);
+            t += 5;
+            go(u.at[0] + u.out[0] * 3, u.at[0], false);
+            for (int k = 1; k <= u.n / 2; k++) go(u.at[k - 1], u.at[k], true);
+            Vec3 a;                      // to a side where no other tunnel is just behind the wall
+            for (int s = 0; s < SkyRock::kSides; s++) {
+                const Vec3 to = u.wall[u.n / 2][s] - u.at[u.n / 2];
+                bool other = false;
+                for (int j = 1; j < g.tunnels(); j++) for (int m = 0; m < g.tunnel(j).n; m++) other |= norm(u.at[u.n / 2] + to * (4.8 / norm(to)) - g.tunnel(j).at[m]) < 5.5;
+                if (!other) a = to;
+            }
+            CHECK(g.running() == 0);
+            go(u.at[u.n / 2], u.at[u.n / 2] + a * ((u.r + 1.0) / norm(a)), true);
+            CHECK(g.hits() == hits);     // (as far as the GPS may be off, still the tunnel)
+            go(u.at[u.n / 2] + a * ((u.r + 1.0) / norm(a)), u.at[u.n / 2] + a * ((u.r + 1.75) / norm(a)), true);
+            CHECK(g.hits() == hits + 1 && g.running() < 0 && g.passed() == passed);
+        }
+        // Down the shaft too fast to get round: pull out.
+        for (int i = 0; i < g.tunnels(); i++)
+            if (g.tunnel(i).kind == SkyRock::kShaft) {
+                const SkyRock::Tunnel& u = g.tunnel(i);
+                bool said = false;
+                Pose p;
+                p.att = p.north = p.pos = true;
+                p.v = { 0, 0, 16 };
+                t += 5;
+                for (double d = -4; d < 6; d += 0.16) { p.p = u.at[0] + Vec3{ 0, 0, d }; t += 0.01; g.step(t, p, f); said |= std::strstr(say(g, t).title, "PULL OUT") && say(g, t).warn; }
+                CHECK(said);
+            }
+        // Landed: how it went, the best kept.
+        const int score = g.score();
+        g.landed(t);
+        CHECK(!g.up() && g.best() >= score && g.best_text() == std::to_string(g.best()) + " POINTS" && std::strstr(say(g, t + 1).sub, "TUNNEL"));
+        CHECK(std::strstr(say(g, t + 30).sub, "TAKE OFF"));
+    }
+    CHECK(kinds[SkyRock::kStraight] > 5 && kinds[SkyRock::kSloping] > 5 && kinds[SkyRock::kCurved] > 20 && kinds[SkyRock::kShaft] > 10);
+    CHECK(sizes[0] > 5 && sizes[1] > 2 && sizes[2] > 2 && sizes[3] + sizes[4] > 2 && count[2] > 5 && count[3] > 5 && count[4] > 0);
+
+    // Drawn: finite, bounded, the same shape for the same seed, and nothing asked of the memory once it has been.
+    int outside = 0, within = 0;
+    for (uint32_t seed = 1; seed <= 6; seed++) {
+        const Field f = field(200, 120);
+        Games gs;
+        gs.set(GameId::kSkyRock, seed);
+        SkyRock& g = rock(gs);
+        Pilot q;
+        wait(q, g, f);
+        if (!g.up()) { CHECK(false); continue; }
+        SceneState st;
+        Scene scene;
+        const Lens lens = Lens::fisheye_hfov(1920, 1080, 150);
+        auto look = [&](const Vec3& from, double yaw, double pitch) {
+            Pose p = q.pose();
+            p.p = from;
+            p.q = motion::qmul(from_euler(0, pitch, yaw), camera_mount(0));
+            scene.clear();
+            const Pen pen(lens, p, 0.5f, &scene.mesh);
+            g.draw(q.t, pen, st);
+            g.labels(q.t, pen, st, &scene);
+            for (float v : scene.mesh.v) if (!std::isfinite(v)) { CHECK(false); break; }
+            return scene.mesh.vertices();
+        };
+        for (int a = 0; a < 360; a += 30)
+            for (const double r : { 3.0, 12.0, 40.0 })
+                for (const double h : { -15.0, 0.0, 22.0 }) {
+                    const Vec3 m = g.middle(), p = { m.x + (g.half() + r) * std::cos(a * kDeg), m.y + (g.half() + r) * std::sin(a * kDeg), m.z - h };
+                    outside = std::max(outside, look(p, a + 180, -std::atan2(h, g.half() + r) / kDeg));
+                }
+        for (int i = 0; i < g.tunnels(); i++)
+            for (int k = 0; k < g.tunnel(i).n; k++)
+                for (int yaw = 0; yaw < 360; yaw += 60)
+                    for (int pitch = -60; pitch <= 60; pitch += 60) within = std::max(within, look(g.tunnel(i).at[k] + Vec3{ 0.7, 0, 0.9 }, yaw, pitch));
+        // In the stone itself it is only lines: the picture is not covered.
+        look(g.tunnel(0).at[g.tunnel(0).n / 2] + (g.tunnel(0).wall[g.tunnel(0).n / 2][1] - g.tunnel(0).at[g.tunnel(0).n / 2]) * 1.7, 0, 0);
+        CHECK(!g.in_stone(q.p));
+    }
+    CHECK(outside > 1000 && outside <= 7000 && within > 1000 && within <= 16600);
+    std::printf("floating island: %d vertices at most from outside, %d from inside; rocks of 2, 3, 4 tunnels: %d %d %d; of each size: %d %d %d %d %d\n", outside, within, count[2], count[3], count[4], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]);
+
+    // No room: under the ceiling, in the area; indoors. It says so, and puts nothing up.
+    for (int which = 0; which < 3; which++) {
+        Field f = which ? field() : field(120, 22);
+        if (which == 1) area(f, -20, -20, 40, 30);
+        f.room.on = which == 2;
+        Games gs;
+        gs.set(GameId::kSkyRock, 5);
+        SkyRock& g = rock(gs);
+        Pilot q;
+        take_off(q, g, f, 6);
+        for (int i = 0; i < 400; i++) { q.to({ 0, 0, -6 }, 3); g.step(q.t, q.pose(), f); }
+        CHECK(!g.up() && say(g, q.t).warn && std::strstr(say(g, q.t).sub, which == 0 ? "CEILING" : which == 1 ? "TOO SMALL" : "NOT INDOORS"));
+    }
+}
+
 // A trick through the session: to the game, and in the recording as a command.
 static void session_trick() {
     Session s;
@@ -1497,6 +1793,8 @@ int main() {
     playground();
     bando();
     bando_ground();
+    sky_rock();
+    solid_walls();
     session_trick();
     ghost_lines();
     session_lines();

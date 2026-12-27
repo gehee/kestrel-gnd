@@ -352,6 +352,16 @@ void Session::fix_lens(double t, double hfov_deg) {
     apply(t);
 }
 
+void Session::set_gps_delay(double t, double exact_s) {
+    const PoseConfig as_ever;
+    const double s = exact_s > 0 ? std::min(exact_s, 0.4) : as_ever.gps_delay_exact_s;
+    if (s == cfg_.pose.gps_delay_exact_s) return;
+    cfg_.pose.gps_delay_exact_s = s;
+    cfg_.pose.gps_delay_s = as_ever.gps_delay_s + (s - as_ever.gps_delay_exact_s);
+    pf_.configure(cfg_.pose);
+    if (rec_ && !playing_) std::fprintf(rec_, "LG %.4f %.3f\n", t, s);
+}
+
 void Session::set_picture(int w, int h, double share) {
     pic_w_ = w;
     pic_h_ = h;
@@ -405,6 +415,7 @@ void Session::record(FILE* f) {
     if (!rec_) return;
     std::fprintf(rec_, "# kar 1\n");
     if (learned_mode_) std::fprintf(rec_, "L 0 %s\n", known_.text().c_str());
+    if (cfg_.pose.gps_delay_exact_s != PoseConfig().gps_delay_exact_s) std::fprintf(rec_, "LG 0 %.3f\n", cfg_.pose.gps_delay_exact_s);
     if (exact_) std::fprintf(rec_, "E 0 1\n");
     if (stand_in_) std::fprintf(rec_, "T 0 1\n");
     if (by_picture_ || together_) std::fprintf(rec_, "O 0 %d\n", by_picture_ ? 1 : 2);
@@ -823,8 +834,11 @@ void Session::set_extras(const Extras& x) {
             games_.game()->moved(last_t_, *field_);
         }
     }
-    if (games_.id() == GameId::kAirRace)
-        static_cast<AirRace*>(games_.game())->set_level(last_t_, (AirRace::Level)std::min(std::max(x.race_level, 0), AirRace::kLevels - 1));
+    if (games_.id() == GameId::kAirRace) {
+        AirRace& race = *static_cast<AirRace*>(games_.game());
+        race.set_spread(x.race_gap);
+        race.set_level(last_t_, (AirRace::Level)std::min(std::max(x.race_level, 0), AirRace::kLevels - 1));
+    }
     if (field_) {
         field_->radius = std::min(400.0, std::max(60.0, x.area_m));
         field_->limit = x.ceiling.metres;
@@ -1541,6 +1555,9 @@ bool Session::play(const char* line, double* frame_t) {
         set_stand_in(t, i != 0);
     } else if (line[0] == 'W' && std::sscanf(line + 1, "%lf %d", &t, &i) == 2) {
         set_need(t, (Need)i, 0);
+    } else if (line[0] == 'L' && line[1] == 'G') {
+        ok = std::sscanf(line + 2, "%lf %lf", &t, &a) == 2 && a > 0;
+        if (ok) set_gps_delay(t, a);
     } else if (line[0] == 'L' && std::sscanf(line + 1, "%lf %n", &t, &i) >= 1) {
         Learned l;
         ok = l.parse(line + 1 + i);

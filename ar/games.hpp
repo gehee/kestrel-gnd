@@ -1,6 +1,6 @@
 #pragma once
 // The games flown over the picture without a recorded course (AR panel > Pop-up Gates, Sky Runner,
-// Coin Run, Freestyle Playground's dive tower; the rest of the playground is in ar/playground, Air Race in ar/air_race, Bando in ar/bando, Snake in ar/snake): their rules, and what each puts in the scene. One is out at a time,
+// Coin Run, Freestyle Playground's dive tower; the rest of the playground is in ar/playground, Air Race in ar/air_race, Bando in ar/bando, Snake in ar/snake, Floating Island in ar/sky_rock): their rules, and what each puts in the scene. One is out at a time,
 // and it is all there is in memory of them. Nothing here has a clock, a file or a screen:
 // ar::Session steps the game with each picture's pose, and draws it.
 //
@@ -29,7 +29,7 @@ struct Scene;
 struct SceneState;
 struct GameText;
 
-enum class GameId { kNone = 0, kPopup, kRunner, kCoins, kTower, kAirRace, kBando, kSnake };
+enum class GameId { kNone = 0, kPopup, kRunner, kCoins, kTower, kAirRace, kBando, kSnake, kSkyRock };
 const char* game_name(GameId g);   // "POP-UP GATES"
 
 class Game {

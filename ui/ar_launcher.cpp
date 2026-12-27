@@ -27,6 +27,8 @@ ArLauncher ar_launcher_base() {
              "Through a wall ends the chain. It cannot see trees, wires or people."),
         card("ar_snake", "SNAKE", "Take the pellets. The way you flew stays behind you as a tail, longer with each one: fly into it and the run is over. "
              "Over or under it is fair. It cannot see trees, wires or people."),
+        card("ar_sky_rock", "FLOATING ISLAND", "An island of stone in the air, with tunnels through it. In at the lit entrance and out at the other end scores, more for a curve or the shaft, "
+             "and the sooner after the last. Into the rock ends the chain. It cannot see trees, wires or people."),
         card("ar_none", "NONE", "No game in the picture. What is lit below stays on."),
     };
     auto tile = [](const char* id, const char* name, bool extra, const char* help) {
@@ -297,6 +299,18 @@ void icon(Painter& p, int card, float x, float y, const float* near, const float
         const float gx = x + 54, gy = y - 20;
         p.line(gx, gy - 21, gx + 14, gy, 4, near); p.line(gx + 14, gy, gx, gy + 21, 4, near);
         p.line(gx, gy + 21, gx - 14, gy, 4, near); p.line(gx - 14, gy, gx, gy - 21, 4, near);
+        break;
+    }
+    case 8: {   // a flat-topped island, its cliffs columns broken off at depths of their own; the mouth of a tunnel in it, and the way in
+        const float edge[13][2] = { { -70, -24 }, { -40, -36 }, { 44, -36 }, { 70, -24 }, { 70, 14 }, { 46, 22 }, { 46, 40 }, { 18, 46 }, { 18, 30 },
+                                    { -14, 34 }, { -14, 52 }, { -44, 40 }, { -44, 16 } };
+        for (int i = 0; i < 12; i++) p.line(x + edge[i][0], y + edge[i][1], x + edge[i + 1][0], y + edge[i + 1][1], 4, far);
+        p.line(x - 44, y + 16, x - 70, y + 8, 4, far); p.line(x - 70, y + 8, x - 70, y - 24, 4, far);
+        p.line(x - 70, y - 24, x - 44, y - 16, 3, far); p.line(x - 44, y - 16, x + 46, y - 16, 3, far); p.line(x + 46, y - 16, x + 70, y - 24, 3, far);
+        p.line(x + 46, y - 16, x + 46, y + 22, 3, far); p.line(x - 44, y - 16, x - 44, y + 16, 3, far);
+        p.ring(x + 2, y + 6, 15, 15, 5, near);
+        p.line(x - 88, y + 34, x - 4, y + 10, 4, near);
+        p.line(x - 4, y + 10, x - 22, y + 7, 4, near); p.line(x - 4, y + 10, x - 16, y + 23, 4, near);
         break;
     }
     default:   // none

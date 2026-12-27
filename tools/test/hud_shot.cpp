@@ -70,6 +70,7 @@
 #include "ar/air_race.hpp"
 #include "ar/bando.hpp"
 #include "ar/playground.hpp"
+#include "ar/sky_rock.hpp"
 #include "ar/snake.hpp"
 #include "motion/tricks.hpp"
 #include "hud/settings.hpp"
@@ -470,6 +471,45 @@ void ar_scenes(Rig& r) {
     snake("snake_first", 0, [](const Snake& g, const Pose&, const Scene&, double) { return g.score() == 1 && g.tail() > 40; });
     snake("snake_warn", 1, [](const Snake& g, const Pose& p, const Scene&, double) { return g.tail_ahead() && g.off_tail(p.p, p.p, p.p + p.v * 0.7, 2.2) < 2.2; });
     snake("snake_over", 1, [](const Snake& g, const Pose&, const Scene&, double t) { static double t0; if (g.state() != Snake::kOver) t0 = t; return g.state() == Snake::kOver && g.score() >= 8 && t - t0 > 0.3; });
+    // Floating Island: from the take-off's side, before each kind of lit entrance, in a tunnel, from under it, and from over its shaft.
+    {
+        static double lit_m = 1e9, mid_m = 1e9, in_s = 0;
+        static int leg = 0;
+        auto rock = [&](const char* name, std::function<bool(const SkyRock&)> when, int path) {
+            add(name, [](Extras& x) { x.game = GameId::kSkyRock; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double) {
+                const SkyRock& g = *static_cast<const SkyRock*>(s.games().game());
+                return g.up() && when(g);
+            });
+            cases.back().fly = [path](ar_pilot::Pilot& q, Session& s) {
+                const SkyRock& g = *static_cast<const SkyRock*>(s.games().game());
+                if (!g.up()) { lit_m = mid_m = 1e9; leg = 0; in_s = 0; q.to({ 0, 0, -12 }, 6); return; }
+                mid_m = norm(g.middle() - q.p);
+                lit_m = g.running() < 0 ? norm(g.tunnel(g.lit()).mouth(g.lit_end()) - q.p) : 1e9;
+                in_s = g.running() < 0 ? 0 : in_s + 0.01;
+                if (path) {   // to under it or over it, at a side, and then looking at it
+                    const Vec3 m = g.middle(), side = m + Vec3{ -m.x, -m.y, 0 } * ((g.half() + (path == 3 ? 75 : 12)) / std::hypot(m.x, m.y));
+                    const Vec3 from = { side.x, side.y, path == 1 ? -5.0 : -(g.top() + (path == 2 ? 14 : 24)) };
+                    if (leg == 0 && norm(from - q.p) < 3) leg = 1;
+                    if (leg == 0) { q.to(from, 9); return; }
+                    q.steer((m - q.p) * (1.5 / mid_m));   // (slowly: its nose is turned to it)
+                    if (path == 1) q.pitch = std::min(20.0, q.pitch + 3); else q.pitch = std::max(path == 2 ? -55.0 : -38.0, q.pitch - 3);
+                    in_s = leg == 1 ? in_s + 1 : 0;
+                    if (++leg > 200) leg = 1000;
+                    return;
+                }
+                ar_pilot::fly_game(q, s, 11);
+            };
+        };
+        rock("rock_far", [](const SkyRock&) { return leg == 1000; }, 3);
+        rock("rock_near", [](const SkyRock&) { return lit_m < 34; }, 0);
+        rock("rock_mouth", [](const SkyRock& g) { return g.tunnel(g.lit()).kind != SkyRock::kShaft && lit_m < 9; }, 0);
+        rock("rock_inside", [](const SkyRock& g) { return g.running() >= 0 && g.tunnel(g.running()).kind == SkyRock::kCurved && in_s > 0.9; }, 0);
+        rock("rock_exit", [](const SkyRock& g) { return g.running() >= 0 && g.tunnel(g.running()).kind == SkyRock::kCurved && in_s > 2.4; }, 0);
+        rock("rock_shaft", [](const SkyRock& g) { return g.tunnel(g.lit()).kind == SkyRock::kShaft && lit_m < 8; }, 0);
+        rock("rock_drop", [](const SkyRock& g) { return g.running() >= 0 && g.tunnel(g.running()).kind == SkyRock::kShaft && in_s > 0.6; }, 0);
+        rock("rock_below", [](const SkyRock&) { return leg == 1000; }, 1);
+        rock("rock_above", [](const SkyRock&) { return leg == 1000; }, 2);
+    }
     add("ceiling_near", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 104, after(45));
     add("ceiling_over", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 127, after(50));
     add("ceiling_unknown", [&](Extras& x) { limit(x, 0, "NO LIMIT KNOWN FOR KENYA"); }, false, 0, after(2));
@@ -578,7 +618,7 @@ void ar_scenes(Rig& r) {
     r.scene_shot("ar_strip_new", 0);
     r.key(kUp, 40);
     r.scene_shot("ar_panel", 600);
-    for (int k : { kLeft, kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
+    for (int k : { kLeft, kLeft, kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
     r.scene_shot("ar_panel_runner", 600);
     for (int k : { kDown, kDown, kLeft, kLeft, kOk, kRight, kOk, kOk }) r.key(k, 80);   // Indoor Mode, Room Size twice
     r.scene_shot("ar_panel_indoor", 600);
@@ -588,7 +628,7 @@ void ar_scenes(Rig& r) {
     // Play Area refused (no quad learned): the panel stays and says why.
     for (int k : { kRight, kOk }) r.key(k, 100);
     r.scene_shot("ar_area_refused", 600);
-    for (int k : { kDown, kLeft, kLeft, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
+    for (int k : { kDown, kLeft, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
     r.scene_shot("ar_panel_lines", 600);
     for (int k : { kOk, kOk }) r.key(k, 80);
     r.key(kDown, 600);

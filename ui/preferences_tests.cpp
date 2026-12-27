@@ -272,6 +272,58 @@ int main() {
             check(!w.poll(1100000) && !w.poll(2000000), "A bad request changes nothing");
             std::ifstream res2(rc + "/result"); std::getline(res2, answer);
             check(answer.rfind("error: ", 0) == 0, "...and is answered with why");
+            check(all.find("pages:") == std::string::npos, "No page of settings: none named");
+            {   // A page of settings a part of the app describes (AR's), read in parts.
+                struct Fake : Page {
+                    std::string has = "on", lines;
+                    bool keeps = true;
+                    std::string id() const override { return "ar"; }
+                    std::string text() override { return "ar_x: " + has + "\n" + lines; }
+                    Check check(const std::string& k, const std::string& v, std::string& e) override {
+                        if (k != "ar_x") return Check::NotMine;
+                        if (v == "on" || v == "off") return Check::Ok;
+                        e = "ar_x does not take " + v; return Check::Bad;
+                    }
+                    bool take(const std::string&, const std::string& v) override { if (keeps) has = v; return keeps; }
+                } page;
+                auto text = [&](const char* f) { std::ifstream in(rc + f); return std::string((std::istreambuf_iterator<char>(in)), {}); };
+                for (int i = 0; i < 300; ++i) page.lines += "help.ar_x" + std::to_string(i) + ": as long a line as any of them\n";
+                Settings ps; ps.load(conf);
+                Watcher pw(ps, rc);
+                pw.add_page(&page);
+                pw.publish(load_preferences(ps));
+                const std::string usual = text("/current");
+                check(usual.find("pages: ar\n") != std::string::npos && usual.find("ar_x") == std::string::npos && usual.size() < 4000,
+                      "The page is named, and none of it in the usual reply");
+                uint64_t at = 1000000;
+                auto ask = [&](const std::string& req) { unlink((rc + "/result").c_str()); write(rc + "/set", req); at += 300000; const bool c = pw.poll(at); return std::pair(c, text("/result")); };
+                const auto parts = split(page.text());
+                check(parts.size() > 2 && std::all_of(parts.begin(), parts.end(), [](const auto& p) { return p.size() <= kMaxPart && p.back() == '\n'; }), "In parts of whole lines");
+                std::string got;
+                for (size_t i = 1; i <= parts.size(); ++i) {
+                    const auto [changed, said] = ask("show: ar " + std::to_string(i) + "\n");
+                    const std::string cur = text("/current"), head = "format: 1\npage: ar " + std::to_string(i) + " " + std::to_string(parts.size()) + "\n";
+                    check(!changed && said == "ok\n" && cur.rfind(head, 0) == 0 && cur.size() < 4000, "Each part shown when asked for, under the reply's limit");
+                    got += cur.substr(head.size());
+                }
+                check(got == page.text(), "...together all of it");
+                check(ask("show: ar 99\n").second.rfind("error: ", 0) == 0 && ask("show: xx 1\n").second.rfind("error: ", 0) == 0 &&
+                      ask("show: ar x\n").second.rfind("error: ", 0) == 0 && ask("show: ar 1 2\n").second.rfind("error: ", 0) == 0, "No such page or part: said");
+                check(ask("show: hud\n").second == "ok\n" && text("/current") == usual, "Back to the usual reply when told");
+                ask("show: ar 1\n");
+                check(text("/current") != usual && !pw.poll(at + kShowUs / 2) && text("/current") != usual, "A part stays a while");
+                check(!pw.poll(at + kShowUs + 1) && text("/current") == usual, "...then the usual reply comes back by itself");
+                at += 2 * kShowUs;
+                check(!ask("ar_x: 7\n").first && text("/result") == "error: ar_x does not take 7\n" && page.has == "on", "A page's setting refused with its reason");
+                check(!ask("ar_x: off\nhud_height: 99\n").first && page.has == "on", "...and nothing taken of a request that is bad elsewhere");
+                check(ask("ar_x: off\nhud_height: 4\n").first && page.has == "off", "A page's setting and the HUD's in one request");
+                pw.publish(load_preferences(ps));
+                check(text("/result") == "ok\n" && text("/current").find("hud_height: 4\n") != std::string::npos, "...answered once published");
+                page.keeps = false;
+                check(ask("ar_x: on\n").first, "One that cannot be written");
+                pw.publish(load_preferences(ps));
+                check(text("/result").rfind("error: ", 0) == 0, "...is not called done");
+            }
             for (const char* f : {"/current", "/result"}) unlink((rc + f).c_str());
             rmdir(rc.c_str());
         }
