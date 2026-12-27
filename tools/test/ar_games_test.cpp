@@ -696,6 +696,7 @@ static void session() {
         s.set_layers(false, false, false);
         Extras x;
         x.game = id;
+        x.race_level = AirRace::kHard;
         x.map = x.ceiling_on = true;
         x.ceiling.metres = 60;
         s.set_extras(x);
@@ -1278,6 +1279,141 @@ static void bando() {
     }
 }
 
+// Bando on the ground: its walls reach it everywhere on a slope, nothing of it to fly through is nearer to
+// it than on the level, and what is found out about the ground later is not seen to move it.
+static void bando_ground() {
+    struct Rig {
+        Field f;
+        Games gs;
+        Pilot q;
+        double t = 0;
+        double a = 0, b = 0, z = 0;                 // the ground: down, and its slopes
+        Rig(uint32_t seed, const Field& from) : f(from) { gs.set(GameId::kBando, seed); }
+        Bando& g() { return static_cast<Bando&>(*gs.game()); }
+        void know(const Vec3& p) { f.ground.ok = true; f.ground.a = a; f.ground.b = b; f.ground.x = p.x; f.ground.y = p.y; f.ground.z = z + a * p.x + b * p.y; }
+        double ground(const Vec3& p) const { return -(z + a * p.x + b * p.y); }   // over the take-off
+        // At p for so long, looking at the building or straight away from it.
+        void stay(const Vec3& p, double secs, bool look, bool known = true) {
+            Pose o;
+            o.att = o.north = o.pos = true;
+            o.p = p;
+            const Vec3 to = (g().world(g().length() / 2, g().depth() / 2, 0) - p) * (look ? 1.0 : -1.0);
+            o.q = motion::qmul(from_euler(0, 0, std::atan2(to.y, to.x) / kDeg), camera_mount(0));
+            for (const double end = t + secs; t < end;) {
+                t += 0.01;
+                if (known) know(p);
+                g().step(t, o, f);
+            }
+        }
+        double worst() {                            // from its foot to the ground, the most over all of its walls
+            double most = 0;
+            for (int i = 0; i <= 20; i++)
+                for (int w = 0; w < 4; w++) {
+                    const double x = w < 2 ? g().length() * i / 20 : w == 2 ? 0 : g().length(), y = w >= 2 ? g().depth() * i / 20 : w == 0 ? 0 : g().depth();
+                    const Vec3 p = g().world(x, y, 0);
+                    most = std::max(most, std::fabs(g().base() + g().foot(x, y) - ground(p)));
+                }
+            return most;
+        }
+        double high() {                             // the highest ground under it
+            double h = -1e9;
+            for (int i = 0; i < 4; i++) h = std::max(h, ground(g().world(i & 1 ? g().length() : 0, i & 2 ? g().depth() : 0, 0)));
+            return h;
+        }
+        bool clear() { return g().lit() >= 0 && g().base() + g().gap(g().lit()).level * Bando::kStoreyM - high() >= Field::kClearM - 1e-6; }
+        bool put_up() {
+            take_off(q, g(), f, 10);
+            for (int i = 0; i < 300 && !g().up(); i++) { q.to({ 0, 0, -10 }, 3); g().step(q.t, q.pose(), f); }
+            t = q.t;
+            return g().up();
+        }
+    };
+    const double kSlope[5][3] = { { 0, 0, 0 }, { 0.08, 0.05, 0 }, { -0.07, 0.06, 0 }, { 0.02, -0.10, 1.5 }, { -0.05, -0.05, -2 } };
+    for (int i = 0; i < 5; i++)
+        for (uint32_t seed = 1; seed <= 4; seed++) {
+            Rig r(seed, field());
+            Bando& g = r.g();
+            r.a = kSlope[i][0]; r.b = kSlope[i][1]; r.z = kSlope[i][2];
+            CHECK(r.put_up());
+            if (!g.up()) continue;
+            // Not known yet: as high as the take-off, its lowest floor as far over that as ever.
+            CHECK(std::fabs(g.base() - 4) < 1e-9 && std::fabs(g.base() + g.foot(3, 3)) < 1e-9);
+            // Found while it is looked at: its floors stay, its foot goes there, never by more than a crawl.
+            const Vec3 from = g.world(g.length() / 2, -45, 8);
+            const double base = g.base();
+            double was[4], fast = 0;
+            auto feet = [&](double* o) { for (int k = 0; k < 4; k++) o[k] = g.foot(k & 1 ? g.length() : 0, k & 2 ? g.depth() : 0); };
+            feet(was);
+            for (int k = 0; k < 500; k++) {
+                r.stay(from, 0.1, true);
+                double now[4];
+                feet(now);
+                for (int c = 0; c < 4; c++) { fast = std::max(fast, std::fabs(now[c] - was[c]) / 0.1); was[c] = now[c]; }
+                CHECK(g.base() == base && r.clear());      // no gap too near to the ground is lit
+            }
+            CHECK(fast < Bando::kCreepMostMs * 1.2);
+            if (r.high() < base - Bando::kPlinthM) CHECK(r.worst() < 0.2);
+            // Behind the pilot, and far enough: all of it is right, and as high over the ground as on the level.
+            r.stay(g.world(g.length() / 2, -70, 8), 0.1, false);
+            CHECK(g.base() - r.high() >= Field::kClearM + Bando::kOverLowM - Bando::kLiftM - 1e-9 && g.base() >= base);
+            CHECK(r.worst() < 0.2 && r.clear() && g.base() + g.height() <= r.f.top() + 1e-9);
+            for (int k = 0; k < 4; k++) CHECK(g.foot(k & 1 ? g.length() : 0, k & 2 ? g.depth() : 0) <= -Bando::kPlinthM);
+            // And the pilot in it: nothing jumps, and the ground lost again leaves it.
+            const double b1 = g.base(), f1 = g.foot(5, 5);
+            r.f.ground.ok = false;
+            r.stay(g.world(g.length() / 2, g.depth() / 2, 3), 2, true, false);
+            CHECK(g.base() == b1 && g.foot(5, 5) == f1);
+            // Its foot is closed: through that is through a wall, under the ground it stands on is not.
+            const int walls = g.walls(), passed = g.passed();
+            auto cross = [&](double h) {
+                r.t += 2;
+                for (int k = 0; k <= 50; k++) { Pose p; p.att = p.north = p.pos = true; p.p = g.world(12, -3 + 0.12 * k, h); r.t += 0.01; g.step(r.t, p, r.f); }
+            };
+            if (g.foot(12, 0) < -2.5) {
+                cross(-2);
+                CHECK(g.walls() == walls + 1 && g.passed() == passed && std::strstr(say(g, r.t).flash, "THROUGH A WALL"));
+            }
+            cross(g.foot(12, 0) - 1);
+            CHECK(g.walls() <= walls + 1 && g.passed() == passed);
+            // Its walls are drawn down to the ground and past it: the lowest that is dark in the picture is under where they meet.
+            Pose p;
+            p.att = p.north = p.pos = true;
+            p.p = g.world(g.length() / 2, -30, 6);
+            const Vec3 to = g.world(g.length() / 2, 0, 0) - p.p;
+            p.q = motion::qmul(from_euler(0, 0, std::atan2(to.y, to.x) / kDeg), camera_mount(0));
+            Scene scene;
+            const Lens lens = Lens::fisheye_hfov(1920, 1080, 127);
+            const Pen pen(lens, p, 0.5f, &scene.mesh);
+            g.draw(r.t, pen, SceneState());
+            for (int k = 1; k < 10; k++) {
+                double u, v, u1, v1;
+                const double x = g.length() * k / 10;
+                CHECK(pen.point(g.world(x, 0, g.foot(x, 0)), &u, &v) && pen.point(g.world(x, 0, g.foot(x, 0) - 0.8 * Bando::kUnderM), &u1, &v1));
+                const std::vector<float>& m = scene.mesh.v;
+                auto dark = [&](double px, double py) {          // the most that covers there
+                    float most = 0;
+                    for (size_t n = 0; n + 18 <= m.size(); n += 18) {
+                        const float *A = &m[n], *B = A + 6, *C = A + 12;
+                        auto side = [&](const float* i, const float* j) { return (j[0] - i[0]) * (py - i[1]) - (j[1] - i[1]) * (px - i[0]); };
+                        const double s0 = side(A, B), s1 = side(B, C), s2 = side(C, A);
+                        if ((s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0)) most = std::max(most, std::min({ A[5], B[5], C[5] }));
+                    }
+                    return most;
+                };
+                CHECK(dark(u, v) > 0.5f && dark(u1, v1) > 0.5f);
+            }
+        }
+    // Under a low ceiling there is no room to lift it: with the ground too near, no gap is lit rather than a low one.
+    Rig r(5, field(120, 18));
+    CHECK(r.put_up() && r.g().storeys() == 1);
+    r.z = -3;
+    r.stay(r.g().world(r.g().length() / 2, -40, 8), 1, true);
+    CHECK(r.g().lit() < 0 || r.clear());
+    r.stay(r.g().world(r.g().length() / 2, -70, 8), 1, false);
+    CHECK(r.g().lit() < 0 ? say(r.g(), r.t).warn && std::strstr(say(r.g(), r.t).sub, "TOO NEAR THE GROUND") : r.clear());
+    CHECK(r.g().base() + r.g().height() <= r.f.top() + 1e-9);
+}
+
 // A trick through the session: to the game, and in the recording as a command.
 static void session_trick() {
     Session s;
@@ -1360,6 +1496,7 @@ int main() {
     session_ghost();
     playground();
     bando();
+    bando_ground();
     session_trick();
     ghost_lines();
     session_lines();

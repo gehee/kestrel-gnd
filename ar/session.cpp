@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "ar/session.hpp"
+#include "ar/air_race.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -822,6 +823,8 @@ void Session::set_extras(const Extras& x) {
             games_.game()->moved(last_t_, *field_);
         }
     }
+    if (games_.id() == GameId::kAirRace)
+        static_cast<AirRace*>(games_.game())->set_level(last_t_, (AirRace::Level)std::min(std::max(x.race_level, 0), AirRace::kLevels - 1));
     if (field_) {
         field_->radius = std::min(400.0, std::max(60.0, x.area_m));
         field_->limit = x.ceiling.metres;

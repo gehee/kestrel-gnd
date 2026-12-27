@@ -21,8 +21,8 @@ ArLauncher ar_launcher_base() {
              "they are left where you fly. In the air, Down starts again, twice sets new ones."),
         card("ar_tower", "FREESTYLE PLAYGROUND", "A dive tower, a trick box that asks for a move, and a gate to loop over, in any order for one score. "
              "It cannot see trees, wires or people."),
-        card("ar_air_race", "AIR RACE", "12 gates in the air. Fly each as the drawing in it shows: banked, sideways, backward or upside down. The nearer, the more points. "
-             "In Angle mode none is upside down. It cannot see trees, wires or people."),
+        card("ar_air_race", "AIR RACE", "12 gates in the air. Fly each as the drawing in it shows; the nearer, the more points. Race Level, below, says how hard: "
+             "banks, then steeper ones, then upside down and backward. It cannot see trees, wires or people."),
         card("ar_bando", "BANDO", "A building of light to fly into. Through the lit gap scores, more the sooner after the last; down the shaft from the roof scores most. "
              "Through a wall ends the chain. It cannot see trees, wires or people."),
         card("ar_snake", "SNAKE", "Take the pellets. The way you flew stays behind you as a tail, longer with each one: fly into it and the run is over. "
@@ -44,6 +44,10 @@ ArLauncher ar_launcher_base() {
         tile("ar_area_delete", "DELETE AREA", false, "The games then put things up round the take-off again. While one is being made: back to how it was before."),
         tile("ar_ceiling_m", "CEILING HEIGHT", false, "For Ceiling. BY COUNTRY: the limit for flying for fun in SYSTEM > Country, where one is known. "
              "Or your own, over the take-off. Check the rules where you fly."),
+        tile("ar_air_race_level", "RACE LEVEL", false, "For Air Race. EASY: level and 45 degree banks. MEDIUM: 90 degrees too. "
+             "HARD: upside down and backward as well. A best for each."),
+        tile("ar_gyro", "GYRO", false, "Which gyro turns the AR view. AUTO: the camera's, or Betaflight's where the camera has none. "
+             "To compare the two, choose one before you arm. One that is not there: the other is used."),
         tile("ar_ghost", "GHOST QUAD", true, "Your best lap of the course flown beside you as a small quad, with how far ahead or behind you are. "
              "It needs a course, and a lap flown since the goggles were turned on."),
         tile("ar_rabbit", "PACE RABBIT", true, "Your best lap of the course flown a little faster, to chase. It needs a course, and a lap flown since the goggles were turned on."),
@@ -93,7 +97,7 @@ constexpr float kCardW = (kPageW - (ArLauncher::kCardCols - 1) * 20) / ArLaunche
 constexpr Row kRows[] = {
     { 0, ArLauncher::kCardCols, kCardW, 20 },
     { ArLauncher::kCardCols, ArLauncher::kCards - ArLauncher::kCardCols, kCardW, 20 },
-    { ArLauncher::kCards, ArLauncher::kPlaceTiles, (kPageW - 5 * 20) / 6, 20 },
+    { ArLauncher::kCards, ArLauncher::kPlaceTiles, (kPageW - (ArLauncher::kPlaceTiles - 1) * 12) / ArLauncher::kPlaceTiles, 12 },
     { ArLauncher::kCards + ArLauncher::kPlaceTiles, ArLauncher::kTiles - ArLauncher::kPlaceTiles, (kPageW - 6 * 14) / 7, 14 },
 };
 constexpr int kRowCount = int(std::size(kRows));
@@ -487,19 +491,24 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
         const auto& t = a.tiles[size_t(i)];
         const int row = i >= ArLauncher::kPlaceTiles, col = i - row * ArLauncher::kPlaceTiles;
         const Row& in = kRows[2 + row];
-        const float tw = in.w, x0 = kPageX + col * (in.w + in.gap), y0 = 652 + row * 132;
-        if (col == 0) p.text(row ? "EXTRAS, WITH ANY GAME" : "WHERE YOU FLY", x0, y0 - 12, 18, 0, soft, 900);
+        const float tw = in.w, x0 = kPageX + col * (in.w + in.gap), y0 = 652 + row * 132, pad = tw < 210 ? 14 : 18, room = tw - 2 * pad;
+        if (col == 0) p.text(row ? "EXTRAS, WITH ANY GAME" : "WHERE YOU FLY, AND HOW", x0, y0 - 12, 18, 0, soft, 900);
         const bool here = ArLauncher::kCards + i == focus;
         p.fill(x0, y0, tw, th, here ? lit : box);
         if (t.on) p.fill(x0, y0 + th - 4, tw, 4, t.off ? edge : T.accent);
         const Rgb gone = mix(T.ground, T.text, 0.42f);
-        p.text(t.name, x0 + 18, y0 + 35, 21, 0, t.off ? gone.c : T.text, tw - 36);
+        p.text(t.name, x0 + pad, y0 + 35, 21, 0, t.off ? gone.c : T.text, room);
         // Its value, and what it still lacks after it, both smaller where they would not fit.
         const float* vc = t.off ? gone.c : t.on ? T.accent : soft.c;
-        const std::string gap = t.value.empty() ? "" : "  ";
-        const float px = p.fit(t.value + gap + t.note, 20, tw - 36) / (p.sy * p.ts);
-        const float vw = p.text(t.value, x0 + 18, y0 + 66, px, 0, vc, tw - 36);
-        if (!t.note.empty()) p.text(t.note, x0 + 18 + vw + (gap.empty() ? 0 : px * 0.5f), y0 + 66, px, 0, kAmber, tw - 36);
+        // Where both would be too small to read, what it lacks alone: whether it is on, the tile shows.
+        std::string value = t.value, gap = value.empty() ? "" : "  ";
+        float px = p.fit(value + gap + t.note, 20, room) / (p.sy * p.ts);
+        if (px < 14 && !t.note.empty() && !value.empty()) {
+            value = gap = "";
+            px = p.fit(t.note, 20, room) / (p.sy * p.ts);
+        }
+        const float vw = p.text(value, x0 + pad, y0 + 66, px, 0, vc, room);
+        if (!t.note.empty()) p.text(t.note, x0 + pad + vw + (gap.empty() ? 0 : px * 0.5f), y0 + 66, px, 0, kAmber, room);
         if (here) corners(x0, y0, tw, th);
     }
 

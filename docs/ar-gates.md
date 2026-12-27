@@ -27,7 +27,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
   COURSE, NO FLIGHT CONTROLLER DATA, UPDATE THE AIR UNIT). READY says nothing of where you fly.
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
-- **Where you fly:** Indoor Mode, Room Size, AR Courses, Play Area, Delete Area, Ceiling Height. **Extras,
+- **Where you fly, and how:** Indoor Mode, Room Size, AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro. **Extras,
   with any game or none:** Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point, Mini-map, Ceiling.
 - **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
@@ -190,6 +190,38 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   made before this version also hold the GPS answers as they came (their `S` lines, command 106),
   **with the latitude and longitude of the flight**: do not pass those on.
 
+## Which gyro turns the view
+
+AR panel > Gyro (`ar_gyro`):
+
+- **AUTO** (0): the camera's, on an air unit whose camera has one; else Betaflight's, asked 50 to 75 times a
+  second.
+- **CAMERA** (1): the same choice, but the tile says HAS NONE where Betaflight's is used instead.
+- **BETAFLIGHT** (2): Betaflight's, also where the camera has one. The tile says NOT SENT, and the camera's is
+  used, where the air unit does not send its answers with the video.
+
+Choose before you arm: a change has the view found anew. The log says "turning by the ... gyro", and a
+recording's `T` lines say which it was. The tracker that finds the place from the pictures goes by Betaflight's
+gyro and accelerometer whichever is chosen.
+
+The two can be held against each other on one flight, whichever it was flown with:
+
+    ar_ahead --kar flight.kar --gyro camera
+    ar_ahead --kar flight.kar --gyro fc
+
+It says how far what is drawn is from where it should be, and how much that changes from frame to frame (what
+is seen as shaking), in 1080p pixels. It needs the camera's samples in the recording (`ar_record_imu`), and
+its hindsight goes by them, which favours the camera's gyro a little. On the flights of 2026-12-26:
+
+| | camera | Betaflight |
+|---|---|---|
+| 18:53, off, median / worst tenth | 3.13 / 7.52 | 3.30 / 7.98 |
+| 18:53, shake | 0.97 / 3.32 | 1.39 / 4.69 |
+| 20:48, off | 2.97 / 11.03 | 3.25 / 11.79 |
+| 20:48, shake | 1.16 / 3.39 | 1.48 / 4.68 |
+
+`ar_replay --gyro camera|fc` plays the race and draws the pictures the same way.
+
 ## Signal Map
 
 AR panel > Signal Map hangs small dots in the air over the whole field: green, amber or red
@@ -270,7 +302,7 @@ an open field you know, with a spotter, and leave a target you do not like the l
 | **Coin Run** | 20 coins in any order against the clock, taken within 3 m; the nearest five are bright. The first time at a place, fly round: they are left where the quad flies, up to 4 m higher. Down twice within 4 s sets new ones. |
 | **Freestyle Playground** | Three stations up at once, 28 m or more apart, flown in any order for one score: a dive tower, a trick box and a loop gate. See below. |
 | **Bando** | A building of light to fly into: windows, blown-out bays, holes in its floors and roof, one gap lit at a time. See below. |
-| **Air Race** | Twelve gates, each to be flown through as it shows: level, banked 45 or 90 degrees, sideways, backward or upside down. The nearer to it, the more points. See below. |
+| **Air Race** | Twelve gates, each to be flown through as it shows: level, banked 45 or 90 degrees, backward or upside down. The nearer to it, the more points. See below. |
 | **Snake** | Three pellets in the air, taken within 3 m. The way you flew stays behind you as a snake's body, 15 m longer with each pellet. Fly into it and the run is over; over or under it is fair. The score is the pellets of one run. See below. |
 
 ### Freestyle Playground
@@ -298,16 +330,31 @@ an open field you know, with a spotter, and leave a target you do not like the l
 
 ### Bando
 
-A building drawn in the air, the way an abandoned one is flown: its walls and floors tint the
-picture, and what is open in them is left clear.
+A building drawn over the picture, the way an abandoned one is flown: its walls and floors are
+dark, with a little of the picture left in them, and what is open in them is left clear.
 
 - **Its size:** bays 8 m wide, storeys 7 m high. Five bays by three and three storeys (40 x 24 x
   21 m) where there is room; four by three or three by two in a small play area; two storeys or
   one under a low ceiling. Its front is turned to the take-off, its nearest corner 30 m or more
   from it.
-- **It stands in the air:** its lowest floor is 4 m over the ground (1 m over the least the
-  field asks for, higher over ground known to be higher), on legs that fade out before the
-  ground. Nothing in it asks for flying lower than that.
+- **It stands on the ground:** its lowest floor is 4 m over it (1 m over the least the field asks
+  for, higher over ground known to be higher), and under that floor its walls go down to the
+  ground closed all round, with a bright line where they meet it. Nothing in it asks for flying
+  lower than that floor: there is no gap in the closed foot, and flying through that is flying
+  through a wall.
+- **On a slope** the floors stay level and the foot follows the ground (the plane of "How the
+  gates are placed"). Where that is not known the foot is as high as the take-off. The walls go on 1 m into the ground and fade over another, for
+  when the ground is lower than thought.
+- **The ground is mostly found after the building is up**, as it is only told from within 60 m. The foot then moves to it at
+  0.1 to 0.6 m a second, the slower the nearer the quad is, so that it is not seen to; at once when all of the building is
+  behind the camera and some 15 m away. The floors stay, unless the ground turns out to be so high that they are too near to it:
+  then the building goes up, but only while it is behind the camera, and as far as the ceiling lets it.
+  Until then no gap whose storey starts less than 3 m over the ground is lit; with none left it says TOO NEAR THE GROUND HERE.
+- **How dark:** a wall between the pilot and the building covers 62 % of the picture and one behind it 38 %, a floor 24 %;
+  over the last 12 m to it these go over to 55 % for every wall and 42 % for every floor, as from inside. What is open covers
+  nothing. It is drawn from the back to the front, so the near walls also dim the far ones' lines. Never more than two walls,
+  or one and the floors, are over one another: through two walls a fifth of the picture is left or more, and through all there can be
+  (from just over the roof straight down through three floors) 9 %. The lit gap comes last, over all of it.
 - **Gaps:** windows 6 m wide and 4.5 m high, whole bays blown out, a hole in the roof and in
   every floor under it one over the other (the shaft), a skylight and a floor fallen in
   elsewhere. Every wall has a gap on every storey. Columns stand inside; they are not checked.
@@ -323,7 +370,7 @@ picture, and what is open in them is left clear.
   card until the game or the goggles are turned off.
 - Not indoors. Like the other games it cannot see trees, wires or people, and the building is
   as far off its true place as the GPS is: 2 to 4 m in the flights measured.
-- Not flown: tested with made-up flights only. How much its walls cost the VRX Pro to draw
+- Flown once, floating and paler (2026-12-27). On the ground and dark it is not flown yet: made-up flights and recordings only. How much its walls cost the VRX Pro to draw
   (they cover the whole picture from inside) has not been measured on one.
 
 **The tower's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
@@ -340,32 +387,36 @@ turned off.
 The gates are AR Gates' own: the same hoops, 6 m across, hung in the air, with their number and the
 racing line. Each also shows:
 
-- **its points,** and in words what it asks for: LEFT 90°, SIDEWAYS, NOSE LEFT, BACKWARD, UPSIDE DOWN;
+- **its points,** and in words what it asks for: LEFT 90°, BACKWARD, UPSIDE DOWN;
 - **a quad drawn in the hoop as yours is to be,** and an arrow round it from level, or from nose ahead, to
   there; two where either way round will do. Banks and upside down are seen from behind, with the aerial on top.
-  Sideways and backward are seen from above, up being the way you fly, the nose in colour. Once yours is held
+  Backward is seen from above, up being the way you fly, the nose in colour. Once yours is held
   well enough for all the points the drawing lights up in the accent. In the picture of a quad banked just so,
   the drawing of a bank is level: the picture leans as much as it does.
 
-| Asked for | Points | In a race | All of them within | None from |
-|---|---|---|---|---|
-| level | 100 | 2 | 10° | 45° off |
-| 45° left or right | 150 | 4 | 10° | 45° |
-| 90° left or right | 250 | 2 | 10° | 45° |
-| sideways, the nose 90° left or right | 250 | 2 | 20° | 60° |
-| upside down | 400 | 1 | 10° | 45° |
-| backward | 400 | 1 | 20° | 60° |
+| Asked for | Points | EASY | MEDIUM | HARD | All of them within | None from |
+|---|---|---|---|---|---|---|
+| level | 100 | 4 | 3 | 2 | 10° | 45° off |
+| 45° left or right | 150 | 8 | 5 | 5 | 10° | 45° |
+| 90° left or right | 250 | - | 4 | 3 | 10° | 45° |
+| upside down | 400 | - | - | 1 | 10° | 45° |
+| backward | 400 | - | - | 1 | 20° | 60° |
+| the most of a race | | 1600 | 2050 | 2500 | | |
+
+- **Three levels:** AR panel > Race Level (`ar_air_race_level`: 0 EASY, as it comes, 1 MEDIUM, 2 HARD), which is
+  of use only with Air Race on. Twelve gates in each, and a best for each until the game or the goggles are turned
+  off. Another level starts another race. `ar_replay --game airrace --level hard` plays one.
 
 - **In between they fall evenly,** in steps of 5. Held to the wrong side is nothing.
-- **2600 is the most** of a race. The sides, the order and the place are new each time, the first gate level and
-  never two of the last four kinds in a row. The course turns next to the side each gate leans or looks to.
-- **Sideways and backward** go by where the nose points against the way the quad flies. Leaned over more than 55
+- **The sides, the order and the place** are new each time, the first gate level and
+  never two of the last three kinds in a row. The course turns next to the side each gate leans to.
+- **Backward** goes by where the nose points against the way the quad flies. Leaned over more than 55
   degrees counts against it, so that a flip through is not flying backward. The gate goes out of sight as you
-  turn: from 25 m off a small drawing at the top then shows how the nose is, over how it is to be. They are
-  wider to hit (3 m of margin, not 1.5), backward is lined up for beforehand, and the next gate is 12 m farther.
+  turn: from 25 m off a small drawing at the top then shows how the nose is, over how it is to be. It is
+  wider to hit (3 m of margin, not 1.5), and lined up for beforehand.
 - **Upside down,** by a roll to either side or by half a flip: it goes by which way is up.
-- **Passed as AR Gates' are:** from the front, 1.5 m of margin but for those two. Where in the hoop does not count. A gate gone
-  by beside it, or not reached in 20 s, gives nothing, and the next is on. It is how it is flown that is scored, not the time.
+- **Passed as AR Gates' are:** from the front, 1.5 m of margin but for that one. Where in the hoop does not count. A gate gone
+  by beside it, or not reached in 30 s, gives nothing, and the next is on. It is how it is flown that is scored, not the time.
 - **Then for 1.6 s:** the points won, the quad as it was over the quad as asked for, and how far off:
   FULL POINTS, 17° SHORT, 12° TOO FAR, 15° OFF LEVEL, WRONG SIDE.
 - **At the end, or landed before it,** the score, the gates, the time and the best, and a column for each gate, filled
@@ -375,17 +426,36 @@ racing line. Each also shows:
 - **Upside down costs far more:** 4 m rolled over and back at 800 degrees a second, 6 m at 600, 11 m at 400, with the
   throttle all but shut (calculated); more with it open. So there are 15 m or more under such a gate, and the next is
   lower or as low as any. Where a ceiling leaves no room for that, 45 degrees is asked for instead.
-- **Gates 35 to 55 m apart,** by the speed flown, nearer in a small area (from 20 m). They are put up around
-  the quad, inside the Play Area if there is one, and not on a recorded course: those have no banks, and their turns
-  would ask for others.
+- **Gates so many seconds of flying apart,** at the speed flown (taken as 8 m/s at the least, 14 at the most): 8 s on
+  EASY, 6.5 on MEDIUM and 5.5 on HARD, and on MEDIUM 1 s and on HARD 2 s more to and from each of the last three kinds. At 8 m/s
+  that is 64 m, 52 to 60, and 44 to 60. It is counted along the way flown, up to 15 % more.
+- **In a Play Area** with no room for that ahead the line turns round in it, so the next gate may be nearer as the crow flies
+  but takes as long to get to. Then two gates are up at a time and not three, or one where a second would be in the way.
+  Only where the area is too small even for that are they closer, as far apart as it allows.
+- **Before 2026-12-27** they were 35 to 55 m apart, and in a Play Area as little as 20: in the one flown that day (30 m
+  from its middle to its nearest edge) 13 to 25 m, 1.5 to 3.5 s at the 8 m/s flown. Made-up races now, at 8.2 m/s,
+  the middle one of all gaps, as the crow flies and in time:
+
+  | | EASY | MEDIUM | HARD |
+  |---|---|---|---|
+  | open ground | 67 m, 8.5 s | 61 m, 7.8 s | 61 m, 7.9 s |
+  | Play Area 100 by 60 m | 44 m, 6.8 s | 43 m, 6.8 s | 43 m, 6.8 s |
+  | Play Area 80 by 80 m | 50 m, 7.3 s | 46 m, 6.8 s | 46 m, 7.0 s |
+  | Play Area 45 by 30 m | 22 m, 5.6 s | 22 m, 5.5 s | 22 m, 5.5 s |
+
+- They are put up around the quad, inside the Play Area if there is one, and not on a recorded course: those have no banks,
+  and their turns would ask for others.
+- **Ground that rises:** it is known 60 m about the quad, and gates go up farther off. One that turns out to hang less over
+  it than it should is lifted, until the quad is 25 m from it.
 - **It is the quad that counts, not the camera,** and against the way it flies, so how far the nose is down makes no
   difference to a bank, nor does 90 degrees. It is taken where the quad crosses the gate, between the pictures before and after.
 - **For Acro or Horizon.** In Betaflight's Angle mode, which holds the quad under an angle limit, 90 degrees and
-  upside down are not asked for but 45, and the most is less. Sideways and backward stay.
+  upside down are not asked for but 45, and the most is less (EASY is the same). Backward stays.
 - **Without a compass,** north is found by flying forward, which a race's first gate has you do. In a made-up flight 5 s
   backward after 8 s forward moved it nowhere; backward straight from the take-off put it the wrong way round.
 - What a flown gate gives with the tracker's own error in it has not been measured: a made-up pilot, flown as asked
-  through it, gets 2600; 20 degrees off, 2125; never doing any of it, 215.
+  through it on HARD, gets 2500; 20 degrees off, 1535; never doing any of it, 215. In that flight the tracker's
+  north was 20 degrees off by the end: a bank does not go by it, backward does.
 
 ### Snake
 
@@ -620,6 +690,8 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Air Race alone, on another flight, where Freestyle Playground took 35 us and 5353 (15882) | 32 us | 4992 (16512) |
 | Snake alone, on that flight: its body stays 30 m long, as a recording takes no pellets | 3 us | 402 (2154) |
 | Snake in eight made-up flights that take them (4 minutes each, 44 to 110 pellets; its own drawing only) | 14 us | 1866 (10320) |
+| Bando alone, on the flight of 2026-12-26, floating and pale | 19.5 us | 1198 (6894) |
+| Bando alone, on that flight, on the ground and dark | 21.2 us | 1216 (7110) |
 | All off | 0.1 us | 0 |
 
 A play area changes a game's figure by what is then in view: on the recording measured from 6 us
@@ -633,6 +705,8 @@ On a real second flight they had about a thousand. Not timed on the VRX Pro.
 
 No game, nor the ceiling, map or Home Point, allocates memory while drawing. No thread was
 added; the coins are read and written on the file thread the courses use.
+Bando's two rows were timed in turn, on another build than the rest, the middle of four runs each. On the flight of 2026-12-27, round and
+through it, it has 4303 vertices a picture on average and 16200 at most (4253 and 16302 before).
 Freestyle Playground's trick box and loop gate came later and are not in the table.
 `ar_replay --bench` measures it again, `--ghost`, `--rabbit`, `--game`, `--ceiling` and
 `--map` draw each from a recording.

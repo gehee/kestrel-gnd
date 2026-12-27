@@ -14,11 +14,14 @@
 //   --ghost         the best lap as a quad with the gap to it; --rabbit 3: and one 3 % faster
 //   --game popup    a game: popup, runner, coins, tower, airrace or snake (the recording does not fly to what
 //                   it puts up; tools/test/ar_games_test.cpp's quad does)
+//   --level hard    Air Race's: easy (as by itself), medium or hard
 //   --ceiling 120   the ceiling at 120 m (0: none known)
 //   --map           the mini-map; with --lost, the pictures are as after the video went
 //   --area N,E;N,E;...  a play area: its corners, metres north and east of the first fix
 //   --do t,command  a command at t, as the menu or the pilot's button gives it: 60,area new;
 //                   70,user1 press (again for each)
+//   --gyro fc       the view turned by the flight controller's gyro, or by the camera's (camera),
+//                   whichever it was flown with (tools/ar_gyro.hpp); tools/ar_ahead says how far off each is
 //   --no-seat       the ground as high as the take-off, whatever the recording has of it
 //   --no-gates      without the gates and their race
 //   --bench         every picture's scene is built and timed (no pictures written): what the
@@ -38,6 +41,7 @@
 #include <vector>
 
 #include "ar/session.hpp"
+#include "tools/ar_gyro.hpp"
 #include "tools/test/ar_synth.hpp"
 
 using namespace ar;
@@ -112,7 +116,7 @@ struct Writer {
 
 int usage() {
     std::fprintf(stderr, "usage: ar_replay <flight.kar> [--shot t,t...] [--out dir] [--hfov deg] [--tilt deg] [--course] [--signal] [--home]\n"
-                         "       [--ghost] [--rabbit percent] [--lines flights] [--game popup|runner|coins|tower|airrace|bando|snake] [--ceiling m] [--map] [--lost] [--no-gates] [--no-seat] [--bench]\n"
+                         "       [--ghost] [--rabbit percent] [--lines flights] [--game popup|runner|coins|tower|airrace|bando|snake] [--level easy|medium|hard] [--ceiling m] [--map] [--lost] [--no-gates] [--no-seat] [--gyro camera|fc] [--bench]\n"
                          "       [--area N,E;N,E;...] [--do t,command]...\n"
                          "       ar_replay --synth <flight.kar>\n");
     return 2;
@@ -129,6 +133,7 @@ int main(int argc, char** argv) {
     std::string synth;
     Area area;
     std::vector<std::pair<double, std::string>> todo;
+    GyroLines::Which which = GyroLines::kRecorded;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
@@ -154,6 +159,11 @@ int main(int argc, char** argv) {
             x.game = v == "popup" ? GameId::kPopup : v == "runner" ? GameId::kRunner : v == "coins" ? GameId::kCoins : v == "tower" ? GameId::kTower : v == "airrace" ? GameId::kAirRace : v == "bando" ? GameId::kBando : v == "snake" ? GameId::kSnake : GameId::kNone;
             if (x.game == GameId::kNone) return usage();
         }
+        else if (a == "--level") {
+            const std::string v = i + 1 < argc ? argv[++i] : "";
+            x.race_level = v == "easy" ? 0 : v == "medium" ? 1 : v == "hard" ? 2 : -1;
+            if (x.race_level < 0) return usage();
+        }
         else if (a == "--ceiling") {
             const char* v = next();
             if (!v) return usage();
@@ -164,6 +174,7 @@ int main(int argc, char** argv) {
         else if (a == "--map") x.map = true;
         else if (a == "--lines") { const char* v = next(); if (!v) return usage(); x.lines = std::atoi(v); }
         else if (a == "--lost") lost = true;
+        else if (a == "--gyro") { const char* v = next(); if (!v || !GyroLines::parse(v, &which)) return usage(); }
         else if (a == "--no-gates") gates = false;
         else if (a == "--no-seat") seat = false;
         else if (a == "--area") {
@@ -223,11 +234,12 @@ int main(int argc, char** argv) {
     Vec3 home_was;
     bool home_known = false;
     double map_ms = 0;
-    char line[512];
+    char line[1024];
+    GyroLines lines(f, which);
     size_t shot = 0, frames = 0, bad = 0;
     double next_status = 0, ft;
     std::sort(shots.begin(), shots.end());
-    while (std::fgets(line, sizeof(line), f)) {
+    while (lines.next(line, s)) {
         if (line[0] == '#' || line[0] == '\n') continue;
         ft = -1;
         if (!s.play(line, &ft)) { bad++; continue; }
@@ -315,6 +327,8 @@ int main(int argc, char** argv) {
         std::printf("a scene: %.1f us on average, %.1f the middle one, %.1f the 99th percentile, %.1f the longest; %zu vertices on average, %zu at most; %.2f allocations\n",
                     sum / took.size(), took[took.size() / 2], took[took.size() * 99 / 100], took.back(), vertices / took.size(), most, (double)news / took.size());
     }
+    if (which != GyroLines::kRecorded)
+        std::printf("turned by the %s gyro: %zu pictures, none of it for %zu\n", which == GyroLines::kFc ? "flight controller's" : "camera's", lines.given(), lines.without());
     std::printf("%zu pictures, %d laps, best %s%s\n", frames, s.race().laps(),
                 s.race().has_best() ? format_time(s.race().best()).c_str() : "-",
                 bad ? (", " + std::to_string(bad) + " lines not read").c_str() : "");

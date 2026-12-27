@@ -1,7 +1,7 @@
 // How well what is drawn turns with the picture it goes up with, from a recorded flight (.kar,
 // with the camera's samples in it: ar_record_imu).
 //
-//   ar_ahead --kar flight.kar [--old 1] [--lead 0.010] [--fov 127]
+//   ar_ahead --kar flight.kar [--old 1] [--lead 0.010] [--fov 127] [--gyro camera|fc]
 //
 // The goggles draw for a picture later than the one they have (HudLead), so the camera's turn
 // up to then is partly a guess. Here each frame's drawn attitude is held against hindsight: the
@@ -9,6 +9,8 @@
 // of which are known afterwards. Out: how far off, and how much that changes from one frame to
 // the next (what is seen as shaking), in 1080p pixels at the middle of the picture.
 //   --old 1   as before: the tracker's answer carried on by the flight controller's samples
+//   --gyro    the view turned by the camera's gyro or the flight controller's, whichever it was flown with
+//             (tools/ar_gyro.hpp); hindsight goes by the camera's samples either way
 //   --lead    drawn for so long after the picture shown, in place of what the recording has
 // A recording without GA lines (made before them) is given what the goggles would have had:
 // the samples that are before each frame in the file.
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "ar/session.hpp"
+#include "tools/ar_gyro.hpp"
 #include "tools/ar_samples.hpp"
 
 using namespace ar;
@@ -38,11 +41,13 @@ int main(int argc, char** argv) {
     std::string kar;
     double lead = -1, fov = 127;
     bool old = false;
+    GyroLines::Which which = GyroLines::kRecorded;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         if (a == "--kar") kar = argv[i + 1];
         else if (a == "--old") old = atoi(argv[i + 1]) != 0;
         else if (a == "--lead") lead = atof(argv[i + 1]);
+        else if (a == "--gyro" && GyroLines::parse(argv[i + 1], &which)) {}
         else if (a == "--fov") fov = atof(argv[i + 1]);
         else { std::fprintf(stderr, "ar_ahead: %s?\n", argv[i]); return 2; }
     }
@@ -61,7 +66,8 @@ int main(int argc, char** argv) {
     double pic = -1;
     bool given = false;                         // the recording has its own GA lines
     char l[1024];
-    while (std::fgets(l, sizeof l, f)) {
+    GyroLines lines(f, which);
+    while (lines.next(l, s)) {
         if (take_sample(l, &imu)) continue;
         if (l[0] == 'G' && l[1] == 'A') { given = true; if (old || lead >= 0) continue; }
         if (l[0] == 'G' && l[1] == ' ') std::sscanf(l + 1, "%lf", &pic);
@@ -76,7 +82,7 @@ int main(int argc, char** argv) {
         if (l[0] == 'F' && l[1] == ' ' && pic >= 0 && std::sscanf(l + 1, "%lf", &t) == 1) {
             if (lead >= 0) { t = pic + lead; std::snprintf(l, sizeof l, "F %.4f\n", t); }
             const double newest = imu.empty() ? -1e18 : imu.back().t;
-            if (!old && (!given || lead >= 0) && t > pic && t - pic < 0.05 && newest > pic - 0.02) s.ahead(pic, t, turn(imu, imu.size(), pic, t));
+            if (!old && which != GyroLines::kFc && (!given || lead >= 0) && t > pic && t - pic < 0.05 && newest > pic - 0.02) s.ahead(pic, t, turn(imu, imu.size(), pic, t));
             t = -1;
             s.play(l, &t);
             if (t < 0) continue;
@@ -87,6 +93,7 @@ int main(int argc, char** argv) {
         s.play(l, &t);
     }
     std::fclose(f);
+    if (which != GyroLines::kRecorded) std::printf("ar_ahead: that gyro for %zu pictures, none of it for %zu\n", lines.given(), lines.without());
     if (imu.empty() || said.empty()) { std::fprintf(stderr, "ar_ahead: no camera samples or no tracker answers in it\n"); return 1; }
     const double px = sc.lens.f;
     std::vector<double> off, shake, ahead, guessed, shake_fast, off_fast, rate;
@@ -117,7 +124,7 @@ int main(int argc, char** argv) {
         prev_t = x.t;
     }
     std::printf("ar_ahead: %zu frames held against hindsight (%s), drawn %.1f ms ahead of the picture shown (median), %.1f ms of it past the newest sample; turning %.0f deg/s (median), %.0f (fastest tenth)\n",
-                off.size(), old ? "as before" : "by the camera's gyro", pct(ahead, 0.5), pct(guessed, 0.5), pct(rate, 0.5), pct(rate, 0.9));
+                off.size(), old ? "as before" : s.stand_in() ? "by the flight controller's gyro" : "by the camera's gyro", pct(ahead, 0.5), pct(guessed, 0.5), pct(rate, 0.5), pct(rate, 0.9));
     std::printf("  off, px: median %.2f, worst tenth %.2f, worst hundredth %.2f; turning over 60 deg/s (%zu frames): median %.2f, worst tenth %.2f\n",
                 pct(off, 0.5), pct(off, 0.9), pct(off, 0.99), off_fast.size(), pct(off_fast, 0.5), pct(off_fast, 0.9));
     std::printf("  shake from a frame to the next, px: median %.2f, worst tenth %.2f, worst hundredth %.2f; turning over 60 deg/s: median %.2f, worst tenth %.2f\n",

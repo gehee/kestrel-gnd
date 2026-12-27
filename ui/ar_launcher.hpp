@@ -21,7 +21,7 @@
 namespace kestrel_ui {
 
 struct ArLauncher {
-    static constexpr int kCards = 9, kCardCols = 5, kTiles = 13, kPlaceTiles = 6, kNone = kCards - 1;
+    static constexpr int kCards = 9, kCardCols = 5, kTiles = 15, kPlaceTiles = 8, kNone = kCards - 1;
     static constexpr int kNoneCols = 2 * kCardCols - kNone;   // NONE has the rest of the second row
     enum class State {
         Ready,     // choose it and fly
@@ -80,7 +80,7 @@ private:
     int trouble_ = 0;
 };
 
-// The cursor: 0-8 the cards, five in a row, the last (NONE) as wide as the rest of its row; 9-14 the tiles of where you fly, 15-21 the extras.
+// The cursor: 0-8 the cards, five in a row, the last (NONE) as wide as the rest of its row; then the tiles of where you fly, then the extras.
 enum class ArMove { Up, Down, Left, Right };
 int ar_launcher_move(int focus, ArMove m);
 

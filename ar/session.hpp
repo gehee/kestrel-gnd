@@ -96,6 +96,7 @@ struct SessionConfig {
 // is nothing of it in memory and nothing done.
 struct Extras {
     GameId game = GameId::kNone;     // one at a time: they would each want the quad elsewhere
+    int race_level = 0;              // Air Race's: 0 easy, 1 medium, 2 hard (AirRace::Level)
     bool ghost = false;              // the best lap as a quad, with the gap to it (else a ring, with the gates)
     int lines = 0;                   // the last flights' ways as lines in the air, so many (GhostLines)
     double rabbit = 0;               // and again, so much faster (0.03: 3 %; 0: none)
@@ -236,6 +237,7 @@ public:
     Pose filter_pose(double t) const { return pf_.at(t); }
     // The quad flown from here on: what is known of it (nothing: Learned()).
     void set_quad(double t, const Learned& known);
+    bool stand_in() const { return stand_in_; }   // turned by the flight controller's gyro
     const Learned& quad() const { return known_; }
     // What is known of the quad is complete, and has changed since the last call: to be kept.
     bool take_quad(Learned* l);

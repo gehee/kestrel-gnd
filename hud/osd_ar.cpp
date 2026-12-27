@@ -70,12 +70,13 @@ struct ArState {
     std::string quads_dir, quad_id;
     bool lens_set = false;           // the lens as set (ar_fov_deg)
     double lens_known = 0;           // or as the air unit's model has it (0: learned)
-    // The flight controller's gyro, for a camera without one.
+    // The flight controller's gyro, for a camera without one, or chosen.
     ar::CameraFromFc stand;
     ar::Learned stand_mount;         // as given to it
     bool stand_in = false;
     uint64_t stand_losses = 0;
-    uint64_t first_us = 0, imu_live_us = 0;   // drawn first; the camera's IMU last live
+    ar::GyroChoice gyro;             // which of the two
+    int turns_by = 0;                // now: 1 the camera's, 2 the flight controller's, 0 neither
     uint64_t sei_us = 0, sei_imu_us = 0;      // an answer in the video last came; one with the gyro
     uint64_t no_ar_us = 0;           // since when the air unit is known but does not say ar=1
     float glow_alpha = 0.5f;         // ar_glow_alpha
@@ -438,6 +439,7 @@ OSD::ArNow OSD::ar_now(const char* mac) {
         n.recording = s.recording();
         n.lap = s.race().has_best();
         n.flown = s.ghost_lines().flights() > 0;
+        n.turns_by = ar_->turns_by;
         n.course = s.course_id().empty() ? std::string() : s.course_name();
         if (ar_gates_) {
             if (s.course_best() > 0) n.best = ar::format_time(s.course_best());
@@ -529,7 +531,8 @@ void OSD::draw_ar(Frame& f) {
     motion::ImuStream& imu = motion::ImuStream::get();
     const motion::ImuStream::Status st = imu.status();
     const uint64_t now = get_time_us();
-    if (gcap != a.pic_cap) {
+    const bool new_pic = gcap != a.pic_cap;
+    if (new_pic) {
         a.pic_cap = gcap;
         a.pic_us = now;
     }
@@ -542,10 +545,8 @@ void OSD::draw_ar(Frame& f) {
         const int16_t g[3] = { (int16_t)(q.p[6] | q.p[7] << 8), (int16_t)(q.p[8] | q.p[9] << 8), (int16_t)(q.p[10] | q.p[11] << 8) };
         a.stand.add((double)q.t_us * 1e-6, g);
     }
-    // Which gyro: the camera's when it has one (given 3 s to show it), else the flight controller's.
-    if (!a.first_us) a.first_us = now;
-    if (st.live) a.imu_live_us = now;
-    const bool stand_in = now - std::max(a.first_us, a.imu_live_us) > 3000000 && a.sei_imu_us && now - a.sei_imu_us < 1000000;
+    // Which gyro: the camera's when it has one, else the flight controller's; or as chosen (AR panel > Gyro).
+    const bool stand_in = a.gyro.fc((ar::GyroFrom)ar_gyro_, (double)now * 1e-6, st.live, a.sei_imu_us ? (double)a.sei_imu_us * 1e-6 : -1, new_pic);
     // On the air unit's clock, and still on it while the video is out for a moment: the last
     // picture's time is held then (ar::AirClock).
     const bool stamped = gcap && acap;
@@ -580,6 +581,7 @@ void OSD::draw_ar(Frame& f) {
             s = k;
         }
     }
+    a.turns_by = !air ? 0 : a.stand_in ? 2 : 1;
     auto at = [&](uint64_t ground_us) {
         return (double)((int64_t)ground_us + (air ? a.air_minus_ground : 0)) * 1e-6;
     };
@@ -739,6 +741,7 @@ void OSD::draw_ar(Frame& f) {
         a.extras.ceiling = ceiling_of(a.ceiling_m);
     }
     a.extras.game = (ar::GameId)ar_game_;
+    a.extras.race_level = ar_race_level_;
     a.extras.ghost = ar_ghost_;
     a.extras.rabbit = ar_rabbit_ / 100.0;
     a.extras.ceiling_on = ar_ceiling_;

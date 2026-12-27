@@ -349,11 +349,24 @@ int main() {
             check(said == "ar_popup" && with == 1 && m.launcher_open, "OK on another game chooses it, the panel stays");
             c.key(Key::Down); c.key(Key::Down);
             for (int i = 0; i < ArLauncher::kPlaceTiles; i++) c.key(Key::Right);   // (to the row's end)
-            check(m.launcher_focus == ArLauncher::kCards + 5, "Down past the cards: the tiles under them");
-            a.tiles[5].off = true; said.clear();
+            check(m.launcher_focus == ArLauncher::kCards + ArLauncher::kPlaceTiles - 1, "Down past the cards: the tiles under them");
+            a.tiles[ArLauncher::kPlaceTiles - 1].off = true; said.clear();
             c.key(Key::Enter);
             check(said.empty(), "OK on a tile with no use does nothing");
-            c.key(Key::Down); a.tiles[12].next = 1;
+            {   // Race Level: of use with Air Race alone, and a step at a time
+                size_t level = 0;
+                while (level < a.tiles.size() && a.tiles[level].id != "ar_air_race_level") level++;
+                check(level < size_t(ArLauncher::kPlaceTiles) && !a.tiles[level].extra, "Race Level is a tile of the first row");
+                while (m.launcher_focus > ArLauncher::kCards + int(level)) c.key(Key::Left);
+                a.tiles[level].off = true; said.clear();
+                c.key(Key::Enter);
+                check(said.empty(), "Race Level without Air Race: nothing");
+                a.tiles[level].off = false; a.tiles[level].next = 2;
+                c.key(Key::Enter);
+                check(said == "ar_air_race_level" && with == 2 && m.launcher_open, "With it, OK sets the next level");
+                for (int i = 0; i < ArLauncher::kPlaceTiles; i++) c.key(Key::Right);
+            }
+            c.key(Key::Down); a.tiles[ArLauncher::kTiles - 1].next = 1;
             c.key(Key::Enter);
             check(said == "ar_ceiling" && with == 1, "OK on a tile sets it to its next");
             c.key(Key::Down, true);
@@ -425,7 +438,7 @@ int main() {
         {   // the strip's words, and all of them inside the picture at every UI Scaling
             ArLauncher a = ar_launcher_base();
             check(ar_launcher_line(a) == "NO GAME CHOSEN", "Nothing on");
-            a.tiles[11].on = true; a.tiles[12].on = true;
+            a.tiles[ArLauncher::kTiles - 2].on = true; a.tiles[ArLauncher::kTiles - 1].on = true;
             check(ar_launcher_line(a) == "MINI-MAP  \xE2\x80\xA2  CEILING", "Extras alone");
             a.chosen = 4;
             check(ar_launcher_line(a, 1) == "FREESTYLE PLAYGROUND  \xE2\x80\xA2  MINI-MAP  \xE2\x80\xA2  1 MORE", "The game, the extras, the rest counted");

@@ -44,6 +44,7 @@ inline constexpr Setting<int> ar_room_m{"ar_room_m", 0};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
 inline constexpr Setting<bool> ar_air_race{"ar_air_race", false};
+inline constexpr Setting<int> ar_air_race_level{"ar_air_race_level", 0};   // 0 easy, 1 medium, 2 hard (ar::AirRace::Level)
 inline constexpr Setting<bool> ar_bando{"ar_bando", false};
 inline constexpr Setting<bool> ar_snake{"ar_snake", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
@@ -59,6 +60,9 @@ inline constexpr Setting<bool> ar_map{"ar_map", false};
 // GPS and barometer, for Pop-up Gates and Sky Runner: 0 never, 1 on a quad without them, 2 always
 // (to try it on a quad that has them).
 inline constexpr Setting<int> ar_no_gps{"ar_no_gps", 1};
+// Which gyro turns the AR view: 0 the camera's, or the flight controller's where it has none;
+// 1 the camera's; 2 the flight controller's (ar::GyroFrom).
+inline constexpr Setting<int> ar_gyro{"ar_gyro", 0};
 inline constexpr Setting<int> ar_fov_deg{"ar_fov_deg", 0};
 // What was learned of each quad, a file for each air unit: delete one to have it learned again.
 inline constexpr Setting<std::string> ar_quads_dir{"ar_quads_dir", "/etc/kestrel/ar_quads"};

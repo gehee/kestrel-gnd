@@ -12,6 +12,7 @@
 #include "ar/flow.hpp"
 #include "ar/session.hpp"
 #include "ar/status.hpp"
+#include "tools/ar_gyro.hpp"
 #include "tools/test/ar_synth.hpp"
 
 using namespace ar;
@@ -1531,7 +1532,109 @@ static void two_clocks() {
     CHECK(got[3].first == 7 && got[3].second == 55.01);
 }
 
+// Which gyro turns the view, by itself and chosen (AR panel > Gyro).
+static void gyro_choice() {
+    const GyroFrom kinds[] = { GyroFrom::kAuto, GyroFrom::kCamera, GyroFrom::kFc };
+    for (GyroFrom want : kinds) {
+        const bool fc = want == GyroFrom::kFc;
+        {   // both there
+            GyroChoice c;
+            for (int i = 0; i < 1000; i++) CHECK(c.fc(want, i * 0.01, true, i < 50 ? -1 : i / 2 * 0.02, true) == (fc && i >= 50));
+        }
+        {   // a camera without one: the flight controller's, whatever was chosen
+            GyroChoice c;
+            for (int i = 0; i < 1000; i++) CHECK(c.fc(want, i * 0.01, false, i / 2 * 0.02, true) == (fc || i * 0.01 > GyroChoice::kShowS));
+        }
+        {   // a flight controller that sends none: the camera's
+            GyroChoice c;
+            for (int i = 0; i < 1000; i++) CHECK(!c.fc(want, i * 0.01, true, -1, true));
+        }
+    }
+    // The flight controller's, chosen, is kept while the video is out for 10 s, and left once
+    // pictures come without it for 3 s.
+    GyroChoice c;
+    double t = 0;
+    for (; t < 5; t += 0.01) CHECK(c.fc(GyroFrom::kFc, t, true, t, true));
+    for (; t < 15; t += 0.01) CHECK(c.fc(GyroFrom::kFc, t, false, 4.99, false));
+    for (; t < 17.8; t += 0.01) CHECK(c.fc(GyroFrom::kFc, t, true, 4.99, true));
+    for (; t < 19; t += 0.01) c.fc(GyroFrom::kFc, t, true, 4.99, true);
+    CHECK(!c.fc(GyroFrom::kFc, t, true, 4.99, true));
+}
+
+// A recording played with the other gyro (tools/ar_gyro.hpp): the view turns as it did.
+static void other_gyro() {
+    Learned k;
+    k.tilt_deg = 20; k.yaw_deg = 2; k.roll_deg = -1;
+    const Quat mount = k.body_from_cam();
+    auto body = [](double t) {
+        const double r[3] = { 0.5 * std::sin(t * 1.3), 0.4 * std::sin(t * 0.9), 0.8 * std::sin(t * 0.7) };
+        return motion::qexp(r);
+    };
+    auto rate = [](auto at, double t, double r[3]) {
+        motion::qlog(motion::qmul(motion::qconj(at(t - 0.001)), at(t + 0.001)), r);
+        for (int i = 0; i < 3; i++) r[i] /= 0.002;
+    };
+    auto cam = [&](double t) { return motion::qmul(body(t), mount); };
+    for (int by_fc = 0; by_fc < 2; by_fc++) {   // as it was flown
+        FILE* f = tmpfile();
+        if (by_fc) std::fprintf(f, "T 0 1\n");
+        for (int i = 100; i < 2100; i++) {
+            const double t = i * 0.01;
+            const Quat q = cam(t);
+            // (the one it was flown with says something else, to be sure it is not what comes out)
+            std::fprintf(f, "G %.4f %.6f %.6f %.6f %.6f\nU %.4f 0 0 0 10 10\n", t, q.x, q.w, q.y, q.z, t);
+            for (int j = 0; j < 10; j++) {
+                double w[3];
+                rate(cam, t + j * 0.001, w);
+                std::fprintf(f, "I %.4f %.6f %.6f %.6f 0 0 -1\n", t + j * 0.001, w[0], w[1], w[2]);
+            }
+            if (i % 2 == 0) {
+                double w[3];
+                rate(body, t, w);
+                const double c = FcGyro::kPerDps / kDeg;
+                const int16_t g[3] = { (int16_t)std::lround(w[0] * c), (int16_t)std::lround(-w[1] * c), (int16_t)std::lround(-w[2] * c) };
+                std::fprintf(f, "S %.4f 102 000000000000", t + FcGyro::kLateS);
+                for (int16_t x : g) std::fprintf(f, "%02x%02x", (uint16_t)x & 255, (uint16_t)x >> 8);
+                std::fprintf(f, "\n");
+            }
+            std::fprintf(f, "GA %.4f %.4f 1 0 0 0\nF %.4f\n", t, t + 0.005, t + 0.005);
+        }
+        std::rewind(f);
+        Session s;
+        CHECK(s.play(("L 0 " + k.text()).c_str(), nullptr));   // (as a recording has it)
+        const GyroLines::Which w = by_fc ? GyroLines::kCamera : GyroLines::kFc;
+        GyroLines lines(f, w);
+        char l[1024];
+        int n = 0, said = 0, drawn = 0, ahead = 0;
+        Quat first;
+        double worst = 0, t0 = 0;
+        while (lines.next(l, s)) {
+            double t, a, b, c, d;
+            int on;
+            drawn += l[0] == 'F';
+            ahead += l[0] == 'G' && l[1] == 'A';
+            if (std::sscanf(l, "T %lf %d", &t, &on) == 2) said += on ? 1 : 100;
+            if (std::sscanf(l, "G %lf %lf %lf %lf %lf", &t, &a, &b, &c, &d) == 5) {
+                const Quat q{ a, b, c, d };
+                if (!n++) { first = q; t0 = t; }
+                const Quat e = motion::qmul(motion::qconj(motion::qmul(motion::qconj(first), q)), motion::qmul(motion::qconj(cam(t0)), cam(t)));
+                double r[3];
+                motion::qlog(e, r);
+                worst = std::max(worst, std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) / kDeg);
+            }
+            CHECK(s.play(l, nullptr) || l[0] == 'I');   // (a sample is not for the session)
+        }
+        std::fclose(f);
+        CHECK(drawn == 2000 && n > 1990 && (size_t)n == lines.given() && lines.given() + lines.without() == 2000);
+        CHECK(worst < 0.5);
+        CHECK(s.stand_in() == !by_fc && said == (by_fc ? 0 : 1) && (by_fc ? ahead > 1990 : ahead == 0));
+        std::printf("  the other gyro, flown by the %s: %.2f deg off at most in 20 s\n", by_fc ? "flight controller's" : "camera's", worst);
+    }
+}
+
 int main() {
+    gyro_choice();
+    other_gyro();
     hud_lead();
     drawn_ahead();
     two_clocks();

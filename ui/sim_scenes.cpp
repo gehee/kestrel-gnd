@@ -429,6 +429,8 @@ std::vector<Scene> make() {
             tile(a, "ar_indoor", "OFF", false); tile(a, "ar_room_m", "NOT SET", false, "", true);
             tile(a, "ar_courses", "NONE CHOSEN", false); tile(a, "ar_area", "NONE HERE", false);
             tile(a, "ar_area_delete", "NONE HERE", false, "", true); tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false, "", true);
+            tile(a, "ar_air_race_level", "EASY", false, "", true);
+            tile(a, "ar_gyro", "AUTO: CAMERA", false);
             tile(a, "ar_ghost", "OFF", false, "NEEDS A COURSE"); tile(a, "ar_rabbit", "OFF", false, "NEEDS A COURSE");
             tile(a, "ar_lines", "OFF", false, "FLY FIRST");
             for (const char* id : {"ar_signal", "ar_home", "ar_map", "ar_ceiling"}) tile(a, id, "OFF", false);
@@ -461,6 +463,11 @@ std::vector<Scene> make() {
             tile(a, "ar_indoor", "ON", true); tile(a, "ar_room_m", "6 M", true);
             tile(a, "ar_lines", "OFF", false, "NEEDS GPS"); tile(a, "ar_signal", "OFF", false, "NEEDS GPS"); tile(a, "ar_home", "OFF", false, "NEEDS GPS");
         });
+        page("ar_panel_gyro", "AR panel: the view turned by Betaflight's gyro", ArLauncher::kCards + ArLauncher::kPlaceTiles - 1, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 2; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+            tile(a, "ar_gyro", "BETAFLIGHT", true);
+        });
         page("ar_panel_no_data", "AR panel: linked, nothing from the flight controller", ArLauncher::kNone, [=](ArLauncher& a) {
             rest(a); pills(a, "NO FLIGHT CONTROLLER DATA", ArLauncher::State::Missing); a.quad = "P1 AIR";
         });
@@ -478,6 +485,14 @@ std::vector<Scene> make() {
         page("ar_panel_air_race", "AR panel: Air Race on, with a best", 5, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 5; a.cards[5].best = "1840 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+            tile(a, "ar_air_race_level", "MEDIUM", true);
+        });
+        page("ar_panel_race_level", "AR panel: Air Race's level, and a Play Area made", ArLauncher::kCards + ArLauncher::kPlaceTiles - 2, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 5; a.cards[5].best = "710 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+            tile(a, "ar_area", "MADE HERE", true); tile(a, "ar_area_delete", "OK TWICE", false);
+            tile(a, "ar_gyro", "AUTO: BETAFLIGHT", false);
+            tile(a, "ar_air_race_level", "HARD", true);
         });
         page("ar_panel_bando", "AR panel: Bando on, with a best", 6, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);

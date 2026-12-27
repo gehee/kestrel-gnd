@@ -158,6 +158,16 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
                                        { 90, "90 M" }, { 100, "100 M" }, { 120, "120 M" }, { 150, "150 M" } });
             t.on = false;
             t.off = !ar_ceiling_;
+        } else if (t.id == "ar_air_race_level") {
+            steps(&t, ar_race_level_, { { 0, "EASY" }, { 1, "MEDIUM" }, { 2, "HARD" } });
+            t.off = which != (int)ar::GameId::kAirRace;
+            t.on = !t.off;
+        } else if (t.id == "ar_gyro") {
+            steps(&t, ar_gyro_, { { 0, "AUTO" }, { 1, "CAMERA" }, { 2, "BETAFLIGHT" } });
+            const int by = linked && !analog_on() ? s.turns_by : 0;   // (while AR draws)
+            if (ar_gyro_ == 0 && by) t.value = by == 2 ? "AUTO: BETAFLIGHT" : "AUTO: CAMERA";
+            else if (ar_gyro_ == 1 && by == 2) t.note = "HAS NONE";
+            else if (ar_gyro_ == 2 && by == 1) t.note = "NOT SENT";
         } else if (t.id == "ar_ghost") {
             on_off(&t, ar_ghost_);
             if (s.course.empty()) t.note = "NEEDS A COURSE"; else if (!s.lap) t.note = "FLY A LAP FIRST";

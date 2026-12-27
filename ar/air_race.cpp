@@ -11,9 +11,11 @@ namespace {
 constexpr double kReadoutS = 1.6;     // after a pass: how it was flown, over how it was asked for,
 constexpr double kBlindM = 25;        // from so far off a gate that is out of sight
 constexpr float kReadoutY = 0.30f, kReadoutPx = 46;   // so far down the picture, a drawing so large
-constexpr AirRace::Move kPlan[AirRace::kGates] = {   // 2600 points
-    AirRace::kLevel, AirRace::kLevel, AirRace::kBank45, AirRace::kBank45, AirRace::kBank45, AirRace::kBank45, AirRace::kBank90, AirRace::kBank90,
-    AirRace::kSideways, AirRace::kSideways, AirRace::kUpsideDown, AirRace::kBackward,
+using M = AirRace::Move;
+constexpr M kPlan[AirRace::kLevels][AirRace::kGates] = {
+    { M::kLevel, M::kLevel, M::kLevel, M::kLevel, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank45 },           // 1600 points
+    { M::kLevel, M::kLevel, M::kLevel, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank90, M::kBank90, M::kBank90, M::kBank90 },           // 2050
+    { M::kLevel, M::kLevel, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank45, M::kBank90, M::kBank90, M::kBank90, M::kUpsideDown, M::kBackward },     // 2500
 };
 
 Vec3 along(double h) { return { std::cos(h), std::sin(h), 0 }; }
@@ -25,26 +27,46 @@ double turn_after(AirRace::Move m) {
     switch (m) {
     case AirRace::kBank90: return 60 * kDeg;
     case AirRace::kBank45: return 35 * kDeg;
-    case AirRace::kSideways: return 20 * kDeg;
     case AirRace::kLevel: return 12 * kDeg;
     default: return 5 * kDeg;   // straight on: there is a nose or a horizon to bring back first
     }
 }
 // And at most how far to one it is to be lined up for beforehand: those that are not seen as they are flown through.
-double turn_before(AirRace::Move m) { return (m == AirRace::kBackward || m == AirRace::kUpsideDown ? 15 : m == AirRace::kSideways ? 25 : 180) * kDeg; }
+double turn_before(AirRace::Move m) { return (m == AirRace::kBackward || m == AirRace::kUpsideDown ? 15 : 180) * kDeg; }
 // These want an easy one before them and after.
 bool hard(AirRace::Move m) { return m >= AirRace::kBank90; }
 
-struct Leg { Vec3 p; double heading; };
-// From a gate on: a turn of a (right more than 0) over the first part of the way, the rest straight.
-Leg leg(const Vec3& p, double h, double a, double gap, double tightest) {
+struct Leg {
+    Vec3 p;             // its end,
+    double heading;     // flown so there
+    Vec3 on[4];         // and places along it
+};
+// From a gate on: a turn of a (right more than 0) over the first part of the way, at most so much of it, the rest straight.
+Leg leg(const Vec3& p, double h, double a, double gap, double tightest, double part) {
     const double turn = std::fabs(a);
-    if (turn < 1e-3) return { p + along(h) * gap, h };
-    const double r = std::max(tightest, 0.6 * gap / turn), side = a > 0 ? 1 : -1;
+    Leg l;
+    if (turn < 1e-3) {
+        for (int i = 0; i < 4; i++) l.on[i] = p + along(h) * (gap * (i + 1) / 5);
+        l.p = p + along(h) * gap;
+        l.heading = h;
+        return l;
+    }
+    const double r = std::max(tightest, part * gap / turn), side = a > 0 ? 1 : -1;
     const Vec3 mid{ p.x - std::sin(h) * r * side, p.y + std::cos(h) * r * side, p.z };
-    const double h1 = h + a;
-    const Vec3 q{ mid.x + std::sin(h1) * r * side, mid.y - std::cos(h1) * r * side, p.z };
-    return { q + along(h1) * std::max(6.0, gap - r * turn), h1 };
+    auto round = [&](double f) { const double b = h + a * f; return Vec3{ mid.x + std::sin(b) * r * side, mid.y - std::cos(b) * r * side, p.z }; };
+    const double straight = std::max(6.0, gap - r * turn);
+    l.heading = h + a;
+    for (int i = 0; i < 3; i++) l.on[i] = round((i + 1) / 3.0);
+    l.p = l.on[2] + along(l.heading) * straight;
+    l.on[3] = lerp(l.on[2], l.p, 0.5);
+    return l;
+}
+
+// How near the straight from a to b comes to c, along the ground.
+double off_line(const Vec3& a, const Vec3& b, const Vec3& c) {
+    const double dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
+    const double k = l > 0 ? std::min(1.0, std::max(0.0, ((c.x - a.x) * dx + (c.y - a.y) * dy) / l)) : 0;
+    return std::hypot(a.x + dx * k - c.x, a.y + dy * k - c.y);
 }
 
 // What a bank at a gate is counted about: the way it is flown, however askew that is to the gate;
@@ -66,7 +88,6 @@ void words(const AirRace::Gate& g, char* b, size_t n) {
     switch (g.move) {
     case AirRace::kBank45: case AirRace::kBank90: std::snprintf(b, n, "%s %d\xC2\xB0", side, g.move == AirRace::kBank45 ? 45 : 90); break;
     case AirRace::kUpsideDown: std::snprintf(b, n, "UPSIDE DOWN"); break;
-    case AirRace::kSideways: std::snprintf(b, n, "SIDEWAYS, NOSE %s", side); break;
     case AirRace::kBackward: std::snprintf(b, n, "BACKWARD"); break;
     default: std::snprintf(b, n, "LEVEL");
     }
@@ -115,8 +136,8 @@ void drone(const Pen& pen, const At& at, double bank_deg, float w, const Rgb& c,
     }
 }
 
-// A quad seen from above, the way it flies up the picture and its nose turned from there: for the gates
-// that ask where the nose is. nose: its colour, that front and back are told apart.
+// A quad seen from above, the way it flies up the picture and its nose turned from there: for the gate
+// flown backward. nose: its colour, that front and back are told apart.
 template <class At>
 void from_above(const Pen& pen, const At& at, double nose_deg, float w, const Rgb& c, const Rgb& nose, const Rgb& ground, float a, float rim) {
     const double s = 0.84 * std::sin(nose_deg * kDeg), k = 0.84 * std::cos(nose_deg * kDeg);   // (room for the arrow round it)
@@ -207,7 +228,7 @@ bool bank_about(const Quat& q, const Vec3& dir, double* deg) {
 }
 
 int AirRace::points_for(Move m) {
-    static constexpr int kPoints[kMoves] = { 100, 150, 250, 400, 250, 400 };
+    static constexpr int kPoints[kMoves] = { 100, 150, 250, 400, 400 };
     return kPoints[m];
 }
 
@@ -218,7 +239,7 @@ bool AirRace::held(const Gate& g, const Quat& q, const Vec3& dir, double* deg, d
         const Vec3 nose = rotate(q, { 1, 0, 0 });
         if (std::hypot(nose.x, nose.y) < 0.2) return false;   // straight up or down
         *deg = std::remainder((std::atan2(nose.y, nose.x) - h) / kDeg, 360.0);
-        *off = g.side ? std::remainder(*deg - g.ask(), 360.0) * g.side : std::fabs(*deg) - 180;
+        *off = std::fabs(*deg) - 180;
         // Leaned over too far: as far off as that is over, whichever is the worse.
         const double over = std::acos(std::max(-1.0, std::min(1.0, -up.z))) / kDeg - kUprightDeg + kFullSpunDeg;
         if (over > kFullSpunDeg && over > std::fabs(*off)) *off = std::copysign(over, *off);
@@ -248,19 +269,28 @@ int AirRace::most() const {
     return m;
 }
 
-std::string AirRace::best_text() const { return best_ ? std::to_string(best_) + " POINTS" : std::string(); }
+std::string AirRace::best_text() const { return best() ? std::to_string(best()) + " POINTS" : std::string(); }
+
+const char* AirRace::level_name(Level l) { return l == kEasy ? "EASY" : l == kMedium ? "MEDIUM" : "HARD"; }
+
+void AirRace::set_level(double t, Level l) {
+    if (l == level_) return;
+    level_ = l;
+    begin(t);
+}
 
 void AirRace::begin(double) {
     state_ = kReady;
     far_ = now_known_ = false;
     n_ = done_ = score_ = 0;
-    before_ = best_;
+    before_ = best();
     pass_t_ = -1e9;
     t0_ = t1_ = -1;
+    look_t_ = -1e9;
     // The same moves every race, so that every race is worth as much, in an order of its own: the
     // first level, and never two hard ones in a row - after one there is height, or the way ahead, to win back.
     bool ok = false;
-    std::copy(kPlan, kPlan + kGates, plan_);
+    std::copy(kPlan[level_], kPlan[level_] + kGates, plan_);
     while (!ok) {
         for (int i = kGates - 1; i > 1; i--) std::swap(plan_[i], plan_[1 + rng_.next() % i]);
         ok = true;
@@ -292,23 +322,65 @@ double AirRace::lowest(const Vec3& c, const Field& f, Move m) {
     return std::max(f.low, std::min(m == kUpsideDown ? kLowOverM : kLowM, f.top() - f.rise(c) - 2 * kRadiusM - 4));
 }
 
-bool AirRace::apart(const Vec3& c) const {
-    for (int i = 0; i < n_; i++) if (std::hypot(gate_[i].c.x - c.x, gate_[i].c.y - c.y) < 3 * kRadiusM) return false;
+double AirRace::gap_s(Level l, Move from, Move to) {
+    static constexpr double kS[kLevels] = { 8.0, 6.5, 5.5 }, kMoreS[kLevels] = { 0, 1.0, 2.0 };
+    return kS[l] + (hard(from) || hard(to) ? kMoreS[l] : 0);
+}
+
+double AirRace::gap_to(Move to, const Field& f) const {
+    const double gap = std::min(kFastMs, std::max(kSlowMs, speed_)) * gap_s(level_, from_.move, to);
+    return f.bounded() ? gap : std::min(gap, 0.9 * f.radius);
+}
+
+bool AirRace::apart(const Vec3& c, double gap) const {
+    // (the last put up is where the way to it starts: that turns, so it may be nearer as the crow flies)
+    for (int i = 0; i + 1 < n_; i++) if (std::hypot(gate_[i].c.x - c.x, gate_[i].c.y - c.y) < 0.75 * gap) return false;
+    // Nor where the quad is, just through one and turning to the next.
+    if (n_ && std::hypot(at_.x - c.x, at_.y - c.y) < 0.5 * gap) return false;
+    for (int i = 0; i < n_; i++) {
+        Vec3 from = i ? gate_[i - 1].c : at_;
+        for (int j = 0; j <= 4; j++) {
+            const Vec3 to = j < 4 ? gate_[i].on[j] : gate_[i].c;
+            if (off_line(from, to, c) < 4 * kRadiusM) return false;
+            from = to;
+        }
+    }
     return true;
 }
 
 // The gate itself: how the plan has the quad fly it, to the side the line can go on to.
-bool AirRace::raise(Vec3 c, double heading, double gap, const Field& f) {
+void AirRace::fit(Gate* g, bool right, bool left, const Field& f) {
+    if (g->move == kBank90 && (f.angle_mode || lowest(g->c, f) < kLow90M)) g->move = kBank45;
+    if (g->move == kUpsideDown && (f.angle_mode || lowest(g->c, f, kUpsideDown) < kLowOverM)) g->move = kBank45;
+    const bool sided = g->move == kBank45 || g->move == kBank90;
+    if (!sided) g->side = 0;
+    else if (!g->side) g->side = right && left ? (rng_.next() & 1 ? 1 : -1) : right ? 1 : -1;
+    g->most = points_for(g->move);
+}
+
+// The ground is known only so far about the quad, and gates go up farther off than that: nearer, one
+// that turns out to hang low over it goes up as far as it should have been, while there is still
+// the way to climb.
+void AirRace::lift(const Vec3& quad, const Field& f) {
+    for (int i = 0; i < n_; i++) {
+        Gate& g = gate_[i];
+        if (!f.ground.has(g.c) || std::hypot(g.c.x - quad.x, g.c.y - quad.y) < kLiftM) continue;
+        auto under = [&] { return -g.c.z - kRadiusM - f.rise(g.c) - lowest(g.c, f, g.move); };
+        fit(&g, turn_fits(g.c, g.heading, 1, f), turn_fits(g.c, g.heading, -1, f), f);
+        if (under() < -0.5) g.c.z = std::min(g.c.z, -f.height(f.rise(g.c) + lowest(g.c, f, g.move) + kRadiusM, kRadiusM, g.c));
+        if (i == n_ - 1) from_ = g;
+    }
+}
+
+bool AirRace::raise(Vec3 c, double heading, double gap, const Vec3* on, const Field& f) {
     const bool right = turn_fits(c, heading, 1, f), left = turn_fits(c, heading, -1, f);
     if (!right && !left) return false;
     Gate g;
+    g.c = c;
     g.heading = heading;
     g.move = plan_[done_ + n_];
-    // (what cannot be flown there)
-    if (g.move == kBank90 && (f.angle_mode || lowest(c, f) < kLow90M)) g.move = kBank45;
-    if (g.move == kUpsideDown && (f.angle_mode || lowest(c, f, kUpsideDown) < kLowOverM)) g.move = kBank45;
-    g.side = g.move != kBank45 && g.move != kBank90 && g.move != kSideways ? 0 : right && left ? (rng_.next() & 1 ? 1 : -1) : right ? 1 : -1;
-    g.most = points_for(g.move);
+    for (int i = 0; i < 4; i++) g.on[i] = on ? on[i] : lerp(from_.c, c, (i + 1) / 5.0);
+    fit(&g, right, left, f);
     const double h0 = -from_.c.z - (from_.move == kBank90 ? 1.5 : from_.move == kUpsideDown ? 6 : 0);   // (a little lower after one that costs height)
     double lo, hi, h = h0 + rng_.in(-3, 3);
     if (f.flown.at(c, &lo, &hi)) h = rng_.in(lo, hi);
@@ -323,38 +395,47 @@ bool AirRace::raise(Vec3 c, double heading, double gap, const Field& f) {
 bool AirRace::grow(const Field& f) {
     if (n_ >= kAhead || done_ + n_ >= kGates) return false;
     const double r = turn_radius(f);
-    double gap = std::min(55.0, std::max(35.0, speed_ * 3.5));
-    if (from_.spun() || from_.move == kUpsideDown) gap += 12;   // the time to come back from it
-    if (f.bounded()) gap = std::min(gap, std::max(20.0, 2.2 * r));
-    const double line_up = turn_before(plan_[done_ + n_]);
+    const Move next = plan_[done_ + n_];
+    const double full = gap_to(next, f), line_up = turn_before(next), part = hard(next) ? 0.45 : 0.6;
+    // The third goes up only with all of the gap, the second with nearly; the one to fly to now has to be somewhere.
+    const double least = n_ == 0 ? 0.35 : n_ == 1 ? 0.85 : 1;
     double best = -1e9, lo, hi, m = 0;
-    Leg to{ {}, 0 };
-    for (int i = 0; i < 40; i++) {
-        // To the side of the bank, as far as such a bank turns; where there is no room for that, farther round.
-        const int side = from_.side ? from_.side : rng_.next() & 1 ? 1 : -1;
-        const bool easy = i < 16;
-        if (!easy && best > -1e8) break;
-        const double a = easy ? std::min(line_up, turn_after(from_.move) * rng_.in(0.7, 1.3)) : rng_.in(10 * kDeg, 150 * kDeg), g = gap * rng_.in(easy ? 0.85 : 0.6, 1.15);
-        const Leg w = leg(from_.c, from_.heading, a * side, g, r);
-        if (!f.inside(w.p, kRadiusM) || !f.inside(lerp(from_.c, w.p, 0.5)) || f.out(w.p) < kHomeM || !apart(w.p)) continue;
-        if (!turn_fits(w.p, w.heading, 1, f) && !turn_fits(w.p, w.heading, -1, f)) continue;
-        const double q = (f.flown.at(w.p, &lo, &hi) ? 1 : 0) + rng_.unit();
-        if (q > best) { best = q; to = w; m = g; }
-    }
-    // Round the turn that is known to have the room.
-    for (int k = 0; k < 2 && best < -1e8; k++) {
-        const int side = (from_.side ? from_.side : 1) * (k ? -1 : 1);
-        if (!turn_fits(from_.c, from_.heading, side, f)) continue;
-        for (double s = 0.7 * gap; s < 1.6 * kPi * r && best < -1e8; s += 2) {
-            const double a = s / r * side, h1 = from_.heading + a;
-            const Vec3 p{ from_.c.x + r * side * (std::sin(h1) - std::sin(from_.heading)), from_.c.y - r * side * (std::cos(h1) - std::cos(from_.heading)), from_.c.z };
-            if (f.out(p) < kHomeM || !apart(p)) continue;
-            best = 0;
-            m = s;
-            to = { p, h1 };
+    Leg to{};
+    for (double k = 1; k > least - 0.01 && best < -1e8; k -= 0.05) {
+        const double gap = k * full;
+        for (int i = 0; i < 64; i++) {
+            // To the side of the bank, as far as such a bank turns; where there is no room for that, farther round, or back.
+            const bool easy = i < 24;
+            if (!easy && best > -1e8) break;
+            const int own = from_.side ? from_.side : rng_.next() & 1 ? 1 : -1, side = i < 44 ? own : -own;
+            const double a = easy ? std::min(line_up, turn_after(from_.move) * rng_.in(0.7, 1.3)) : rng_.in(10 * kDeg, 200 * kDeg), g = gap * rng_.in(1.0, 1.15);
+            const Leg w = leg(from_.c, from_.heading, a * side, g, r, part);
+            const double straight = std::hypot(w.p.x - from_.c.x, w.p.y - from_.c.y);
+            if (!f.inside(w.p, kRadiusM) || f.out(w.p) < kHomeM || !apart(w.p, gap)) continue;
+            if (straight < 0.5 * gap || dot(w.p - from_.c, along(w.heading)) < 10) continue;   // (never beside the last, nor facing away)
+            bool in = true;
+            for (const Vec3& p : w.on) in = in && f.inside(p);
+            if (!in || (!turn_fits(w.p, w.heading, 1, f) && !turn_fits(w.p, w.heading, -1, f))) continue;
+            const double q = (f.flown.at(w.p, &lo, &hi) ? 1 : 0) + rng_.unit() + (easy ? 0 : 2 * std::min(1.0, straight / gap));
+            if (q > best) { best = q; to = w; m = g; }
         }
     }
-    return best > -1e8 && raise(to.p, wrap(to.heading), m, f);
+    // Round the turn that is known to have the room, as far as it goes.
+    for (int k = 0; k < 2 && best < -1e8 && !n_; k++) {
+        const int side = (from_.side ? from_.side : 1) * (k ? -1 : 1);
+        if (!turn_fits(from_.c, from_.heading, side, f)) continue;
+        for (double s = std::min(full, kPi * r); s > 14 && best < -1e8; s -= 2) {
+            const double a = s / r * side, h1 = from_.heading + a;
+            const Vec3 p{ from_.c.x + r * side * (std::sin(h1) - std::sin(from_.heading)), from_.c.y - r * side * (std::cos(h1) - std::cos(from_.heading)), from_.c.z };
+            if (f.out(p) < kHomeM || dot(p - from_.c, along(h1)) < 3) continue;   // (nor put up with the quad past it already)
+            best = 0;
+            m = s;
+            to.p = p;
+            to.heading = h1;
+            for (int i = 0; i < 4; i++) to.on[i] = lerp(from_.c, p, (i + 1) / 5.0);
+        }
+    }
+    return best > -1e8 && raise(to.p, wrap(to.heading), m, to.on, f);
 }
 
 bool AirRace::lay(const Step& s, const Field& f) {
@@ -380,7 +461,7 @@ bool AirRace::lay(const Step& s, const Field& f) {
                 c = s.b + along(ahead + rng_.in(-1, 1) * (tries < 2 ? 40 * kDeg : kPi)) * rng_.in(kFirstM - 10, kFirstM + 10);
                 if (!f.inside(c, kRadiusM) || f.out(c) < kHomeM) continue;
             }
-            if (std::hypot(c.x - s.b.x, c.y - s.b.y) < 15) continue;
+            if (std::hypot(c.x - s.b.x, c.y - s.b.y) < (tries < 3 ? 25 : 15)) continue;
             const double w = way(s.b, c) + rng_.in(-1, 1) * (tries < 4 ? 15 * kDeg : kPi);
             if (!turn_fits(c, w, 1, f) && !turn_fits(c, w, -1, f)) continue;
             const double q = worth(s, f, c, kFirstM - 10, kFirstM + 10, Vec3{ 1e9, 1e9, 0 });
@@ -389,7 +470,7 @@ bool AirRace::lay(const Step& s, const Field& f) {
         if (best < -1e8) continue;
         from_ = Gate();
         from_.c = { s.b.x, s.b.y, -s.height };
-        raise(at, wrap(h), 40, f);
+        raise(at, wrap(h), 40, nullptr, f);
     }
     no_room_ = f.bounded() && !n_;
     while (n_ && grow(f)) {}
@@ -401,6 +482,7 @@ bool AirRace::lay(const Step& s, const Field& f) {
 void AirRace::fly(const Step& s, const Field& f) {
     const Quat body = motion::qnorm(motion::qmul(s.pose.q, motion::qconj(f.body_from_cam)));
     far_ = f.far(s.b);
+    at_ = s.b;
     speed_ += (std::hypot(s.v.x, s.v.y) - speed_) * std::min(1.0, (s.t - s.t0) / 3);
     if (state_ == kOver && s.t - over_t_ > kAgainS) begin(s.t);
     if (state_ == kReady && !far_ && s.t >= look_t_) {
@@ -409,6 +491,7 @@ void AirRace::fly(const Step& s, const Field& f) {
     }
     now_known_ = false;
     if (state_ == kRun) {
+        lift(s.b, f);
         // Through the first, or the one after it: then the first was missed. Only the way it faces.
         bool one = false;
         for (int i = 0; i < std::min(2, n_) && !one; i++) {
@@ -445,6 +528,9 @@ void AirRace::fly(const Step& s, const Field& f) {
         else if (one) {
             while (grow(f)) {}
             if (!n_) state_ = kReady, look_t_ = s.t;
+        } else if (n_ < 2 && s.t >= look_t_) {   // (no room for the one after it before: there may be, the quad farther on)
+            look_t_ = s.t + 0.5;
+            grow(f);
         }
         // Banked as the next one asks for: it lights up.
         if (n_) now_known_ = held(gate_[0], body, way_through(s.v, gate_[0]), &now_, &now_off_);
@@ -462,7 +548,7 @@ void AirRace::passed(const Step& s, const Field&, double at) {
     const int got = score_of(g.most, off_, g.full(), g.none()), off = (int)std::lround(std::fabs(off_));
     result_[done_] = { got, g.most, false };
     score_ += got;
-    best_ = std::max(best_, score_);
+    best_[level_] = std::max(best_[level_], score_);
     const double tc = s.t0 + (s.t - s.t0) * at;
     if (t0_ < 0) t0_ = tc;
     t1_ = tc;
@@ -661,14 +747,14 @@ void AirRace::say(double t, GameText* o) const {
     const int through = (int)std::count_if(result_, result_ + done_, [](const Done& d) { return !d.missed; });
     if ((!flying_ && summing(t) && done_) || (flying_ && state_ == kOver)) {
         std::snprintf(o->title, sizeof(o->title), "SCORE %d OF %d", score_, most());
-        int n = std::snprintf(o->sub, sizeof(o->sub), "%d OF %d GATES", through, kGates);
+        int n = std::snprintf(o->sub, sizeof(o->sub), "%s   %d OF %d GATES", level_name(level_), through, kGates);
         if (done_ == kGates) n += std::snprintf(o->sub + n, sizeof(o->sub) - n, "   TIME %s", format_time(t1_ - t0_).c_str());
-        n += std::snprintf(o->sub + n, sizeof(o->sub) - n, score_ > before_ && before_ ? "   NEW BEST" : "   BEST %d", best_);
+        n += std::snprintf(o->sub + n, sizeof(o->sub) - n, score_ > before_ && before_ ? "   NEW BEST" : "   BEST %d", best());
         if (flying_) std::snprintf(o->sub + n, sizeof(o->sub) - n, "   NEXT IN %.0f", std::max(0.0, std::ceil(over_t_ + kAgainS - t)));
         return;
     }
     if (!flying_) {
-        std::snprintf(o->title, sizeof(o->title), "AIR RACE");
+        std::snprintf(o->title, sizeof(o->title), "AIR RACE: %s", level_name(level_));
         std::snprintf(o->sub, sizeof(o->sub), "TAKE OFF: %d GATES, EACH FLOWN AS IT SHOWS", kGates);
         return;
     }
@@ -676,7 +762,7 @@ void AirRace::say(double t, GameText* o) const {
     if (n_) {
         char b[32];
         words(gate_[0], b, sizeof(b));
-        std::snprintf(o->sub, sizeof(o->sub), "GATE %d OF %d   %s   %d POINTS", done_ + 1, kGates, b, gate_[0].most);
+        std::snprintf(o->sub, sizeof(o->sub), "%s   GATE %d OF %d   %s   %d POINTS", level_name(level_), done_ + 1, kGates, b, gate_[0].most);
     } else if (!say_place(far_, o)) {
         std::snprintf(o->sub, sizeof(o->sub), "LOOKING FOR ROOM");
     }

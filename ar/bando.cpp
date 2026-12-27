@@ -12,6 +12,12 @@ namespace {
 constexpr double kB = Bando::kBayM, kS = Bando::kStoreyM;
 constexpr double kSideM = (kB - Bando::kWindowM) / 2, kSillM = (kS - Bando::kWindowHighM) / 2;
 constexpr double kInsetM = 0.35;   // a blown-out bay's and a hole's frame, from its edge
+// How dark its walls are: from afar the ones between the pilot and it, and the ones behind those; from inside all
+// of them; and its floors. Little of the picture is left in one, but some of it through all there is of it.
+constexpr float kNearWall = 0.62f, kInWall = 0.55f, kBackWall = 0.38f, kFloorIn = 0.42f, kFloorOut = 0.24f;
+constexpr double kEaseM = 12.0;     // from the one to the other over the last metres to it
+constexpr double kSeeAroundM = 15.0;   // nearer than this it may be in the picture at any moment
+constexpr double kMostRiseM = 20.0;    // (Field::rise's)
 
 Vec3 along(double heading) { return { std::cos(heading), std::sin(heading), 0 }; }
 const Vec3 kUp{ 0, 0, -1 };
@@ -20,6 +26,19 @@ double near_segment(const Vec3& a, const Vec3& b, const Vec3& p) {
     const Vec3 d = b - a;
     const double l = dot(d, d);
     return norm(a + d * (l > 1e-9 ? std::clamp(dot(p - a, d) / l, 0.0, 1.0) : 0.0) - p);
+}
+
+Vec3 cross(const Vec3& a, const Vec3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
+
+// How far p is from a triangle.
+double near_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& p) {
+    const Vec3 n = cross(b - a, c - a);
+    const double nn = dot(n, n);
+    if (nn > 1e-12) {
+        const Vec3 q = p - n * (dot(p - a, n) / nn);   // straight over or under it
+        if (dot(cross(b - a, q - a), n) >= 0 && dot(cross(c - b, q - b), n) >= 0 && dot(cross(a - c, q - c), n) >= 0) return norm(p - q);
+    }
+    return std::min({ near_segment(a, b, p), near_segment(b, c, p), near_segment(c, a, p) });
 }
 
 // A straight edge, in as many pieces as the lens bends it from here.
@@ -42,15 +61,16 @@ void frame(const Pen& pen, const Vec3 q[4], double width_m, float min_px, float 
     for (int i = 0; i < 4; i++) edge(pen, q[i], q[(i + 1) & 3], width_m, min_px, max_px, c, alpha, mode);
 }
 
-// A flat piece of wall or floor from o, lu along eu and lv along ev (unit, square to each other):
-// it tints the picture. In smaller pieces the nearer it is, for the lens; those with a corner
-// that cannot be drawn are left out.
-void pane(const Pen& pen, const Vec3& o, const Vec3& eu, const Vec3& ev, double lu, double lv, const Rgb& c, float alpha) {
-    if (lu <= 0 || lv <= 0 || alpha <= 0) return;
-    const Vec3 d = pen.eye() - o;
-    const double pu = std::clamp(dot(d, eu), 0.0, lu), pv = std::clamp(dot(d, ev), 0.0, lv);
-    const double dist = norm(d - eu * pu - ev * pv);
-    if (dist > Bando::kFarM) return;
+// A flat piece of wall or floor between four corners - a to b along one edge, c to d along the
+// one over against it - which tints the picture: k0 at a and b, k1 at c and d. In smaller
+// pieces the nearer it is, for the lens; those with a corner that cannot be drawn are left out.
+void pane(const Pen& pen, const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Rgb& col, float k0, float k1) {
+    const double lu = std::max(norm(b - a), norm(d - c)), lv = std::max(norm(c - a), norm(d - b));
+    if (lu <= 1e-6 || lv <= 1e-6 || (k0 <= 0 && k1 <= 0)) return;
+    const Vec3 mid = (a + b + c + d) * 0.25;
+    const double reach = 0.5 * std::hypot(lu, lv), off = norm(pen.eye() - mid);
+    if (off - reach > Bando::kFarM) return;
+    const double dist = off > 3 * reach ? off - reach : std::min(near_triangle(a, b, d, pen.eye()), near_triangle(a, d, c, pen.eye()));
     constexpr int kMost = 6;
     const double piece = std::max(1.0, 0.25 * dist);
     const int nu = std::clamp((int)std::ceil(lu / piece), 1, kMost), nv = std::clamp((int)std::ceil(lv / piece), 1, kMost);
@@ -58,11 +78,12 @@ void pane(const Pen& pen, const Vec3& o, const Vec3& eu, const Vec3& ev, double 
     bool ok[(kMost + 1) * (kMost + 1)];
     int good = 0, left = 0, right = 0, above = 0, below = 0;
     const double w = pen.lens().w, h = pen.lens().h;
-    for (int j = 0; j <= nv; j++)
+    for (int j = 0; j <= nv; j++) {
+        const Vec3 p0 = lerp(a, c, (double)j / nv), p1 = lerp(b, d, (double)j / nv);
         for (int i = 0; i <= nu; i++) {
             const int at = j * (nu + 1) + i;
             double u, v;
-            ok[at] = pen.point(o + eu * (lu * i / nu) + ev * (lv * j / nv), &u, &v);
+            ok[at] = pen.point(lerp(p0, p1, (double)i / nu), &u, &v);
             if (!ok[at]) continue;
             x[at] = (float)u;
             y[at] = (float)v;
@@ -72,18 +93,21 @@ void pane(const Pen& pen, const Vec3& o, const Vec3& eu, const Vec3& ev, double 
             above += v < 0;
             below += v > h;
         }
+    }
     if (!good || left == good || right == good || above == good || below == good) return;
-    for (int j = 0; j < nv; j++)
+    for (int j = 0; j < nv; j++) {
+        const float ka = k0 + (k1 - k0) * (float)j / nv, kb = k0 + (k1 - k0) * (float)(j + 1) / nv;
         for (int i = 0; i < nu; i++) {
-            const int a = j * (nu + 1) + i, b = a + 1, e = a + nu + 1, f = e + 1;
-            if (!ok[a] || !ok[b] || !ok[e] || !ok[f]) continue;
-            pen.vtx(x[a], y[a], c, alpha, Pen::kOver);
-            pen.vtx(x[b], y[b], c, alpha, Pen::kOver);
-            pen.vtx(x[f], y[f], c, alpha, Pen::kOver);
-            pen.vtx(x[a], y[a], c, alpha, Pen::kOver);
-            pen.vtx(x[f], y[f], c, alpha, Pen::kOver);
-            pen.vtx(x[e], y[e], c, alpha, Pen::kOver);
+            const int p = j * (nu + 1) + i, q = p + 1, r = p + nu + 1, t = r + 1;
+            if (!ok[p] || !ok[q] || !ok[r] || !ok[t]) continue;
+            pen.vtx(x[p], y[p], col, ka, Pen::kOver);
+            pen.vtx(x[q], y[q], col, ka, Pen::kOver);
+            pen.vtx(x[t], y[t], col, kb, Pen::kOver);
+            pen.vtx(x[p], y[p], col, ka, Pen::kOver);
+            pen.vtx(x[t], y[t], col, kb, Pen::kOver);
+            pen.vtx(x[r], y[r], col, kb, Pen::kOver);
         }
+    }
 }
 }  // namespace
 
@@ -124,6 +148,59 @@ Vec3 Bando::normal(const Gap& g) const {
     case kRight: return u_;
     default: return kUp;
     }
+}
+
+double Bando::foot(double x, double y) const {
+    const double a = std::clamp(x / length(), 0.0, 1.0), b = std::clamp(y / depth(), 0.0, 1.0);
+    const double h = (foot_[0] * (1 - a) + foot_[1] * a) * (1 - b) + (foot_[2] * (1 - a) + foot_[3] * a) * b;
+    return std::min(h - base_, -kPlinthM);
+}
+
+// All of it is behind the camera, and not so near that a turn has it in the picture at once.
+bool Bando::unseen(const Pose& p) const {
+    const double low = std::min(0.0, *std::min_element(foot_, foot_ + 4) - base_) - kUnderM - kFadeM;
+    const Vec3 to = world(length() / 2, depth() / 2, (height() + low) / 2) - p.p;
+    const double r = std::hypot(length(), depth(), height() - low) / 2, d = norm(to);
+    if (d < r + kSeeAroundM) return false;
+    return std::acos(std::clamp(dot(to, rotate(p.q, { 0, 0, 1 })) / d, -1.0, 1.0)) - std::asin(r / d) > 95 * kDeg;
+}
+
+// The ground at its corners, over the take-off. Not known there now, it is as it was
+// last found: it is only told from near by (GroundPlane::kReachM), and once it is all behind the pilot that is often past.
+void Bando::survey(const Field& f) {
+    if (!f.ground.has(world(length() / 2, depth() / 2, 0))) return;
+    for (int i = 0; i < 4; i++)
+        ground_[i] = std::clamp(f.home.z - f.ground.at(world(i & 1 ? length() : 0, i & 2 ? depth() : 0, 0)), -kMostRiseM, kMostRiseM);
+    found_ = true;
+}
+
+// The ground under it is known better now. Its foot goes there: at once while nobody sees it,
+// else so slowly that it is not seen to move. Its floors stay where they are, but for one case:
+// ground found to be so high that they are too near to it. Then all of it goes up, unseen, and
+// until then no gap that is too low is the lit one.
+void Bando::settle(const Step& s, const Field& f) {
+    low_ = f.low;
+    survey(f);
+    if (found_) {
+        double most = 0;
+        for (int i = 0; i < 4; i++) most = std::max(most, std::fabs(ground_[i] - foot_[i]));
+        const bool hidden = unseen(s.pose);
+        if (most > kSettledM) {
+            const double off = std::max(0.0, norm(world(length() / 2, depth() / 2, height() / 2) - s.b) - length() / 2);
+            const double step = std::clamp(kCreep * off, kCreepLeastMs, kCreepMostMs) * (s.t - s.t0), k = hidden ? 1 : std::min(1.0, step / most);
+            for (int i = 0; i < 4; i++) foot_[i] += (ground_[i] - foot_[i]) * k;
+        }
+        if (hidden) {
+            const double up = std::min(f.low + kOverLowM + *std::max_element(ground_, ground_ + 4), f.top() - height()) - base_;
+            if (up > kLiftM) base_ += up;
+        }
+    }
+    if (lit_ < 0 || !clear(gap_[lit_])) light(false);
+}
+
+// A gap's storey is as high over the ground as anything put up has to be.
+bool Bando::clear(const Gap& g) const {
+    return base_ + g.level * kS - *std::max_element(ground_, ground_ + 4) >= low_ - 1e-6;
 }
 
 // A gap's four corners, round it.
@@ -185,7 +262,7 @@ void Bando::light(bool first) {
     int pick = -1, seen = 0;
     for (int pass = 0; pass < 3 && pick < 0; pass++)
         for (int i = 0; i < gaps_n_; i++) {
-            if (i == lit_) continue;
+            if (i == lit_ || !clear(gap_[i])) continue;
             if (pass == 0 && first && gap_[i].face != kFront) continue;   // seen from the take-off
             if (pass == 0 && !first && lit_ >= 0 && gap_[i].face == gap_[lit_].face) continue;
             if (pass == 1 && lit_ >= 0 && gap_[i].face == gap_[lit_].face && gap_[i].level == gap_[lit_].level) continue;
@@ -243,6 +320,12 @@ bool Bando::put(const Step& s, const Field& f) {
     for (int i = 0; i < 4; i++) rise = std::max(rise, f.rise(o_ + u_ * (i & 1 ? length() : 0.0) + v_ * (i & 2 ? depth() : 0.0)));
     base_ = least + std::max(0.0, std::min(rise, f.top() - least - kS));
     n_ = std::clamp((int)std::floor((f.top() - base_) / kS + 1e-9), 1, kStoreys);
+    // It stands on the ground, or where that is not known on what is as high as the take-off.
+    std::fill(ground_, ground_ + 4, 0.0);
+    found_ = false;
+    survey(f);
+    std::copy(ground_, ground_ + 4, foot_);
+    low_ = f.low;
     build();
     lit_ = -1;
     light(true);
@@ -250,6 +333,18 @@ bool Bando::put(const Step& s, const Field& f) {
     dive_next_ = -1;
     up_ = true;
     return true;
+}
+
+// Through what is not open.
+void Bando::strike(const Step& s, const Gap& g) {
+    if (s.t - hit_t_ > 1) {
+        walls_++;
+        flash(s.t, false, g.face == kSlab ? (g.level == n_ ? "THROUGH THE ROOF" : "THROUGH A FLOOR") : "THROUGH A WALL");
+    }
+    hit_ = g;
+    hit_t_ = s.t;
+    chain_ = 0;
+    dive_next_ = -1;
 }
 
 void Bando::crossed(const Step& s, const Gap& where, double u, double v, bool down, double tc) {
@@ -275,14 +370,7 @@ void Bando::crossed(const Step& s, const Gap& where, double u, double v, bool do
         }
     }
     if (!open) {
-        if (s.t - hit_t_ > 1) {
-            walls_++;
-            flash(s.t, false, g.face == kSlab ? (g.level == n_ ? "THROUGH THE ROOF" : "THROUGH A FLOOR") : "THROUGH A WALL");
-        }
-        hit_ = g;
-        hit_t_ = s.t;
-        chain_ = 0;
-        dive_next_ = -1;
+        strike(s, g);
         return;
     }
     // Down the shaft: the roof's hole, then every floor's under it.
@@ -335,6 +423,7 @@ void Bando::fly(const Step& s, const Field& f) {
         if (!far_ && s.t >= look_t_ && !put(s, f)) look_t_ = s.t + kLookS;
         return;
     }
+    settle(s, f);
     const double L = length(), D = depth(), H = height();
     auto local = [&](const Vec3& p, double* x, double* y, double* h) {
         const double dx = p.x - o_.x, dy = p.y - o_.y;
@@ -357,8 +446,13 @@ void Bando::fly(const Step& s, const Field& f) {
         const double at = w == kBack ? D : w == kRight ? L : 0;
         if (!cut(ends ? ax : ay, ends ? bx : by, at, &k)) continue;
         const double sx = ends ? ay + (by - ay) * k : ax + (bx - ax) * k, h = ah + (bh - ah) * k, len = ends ? D : L;
-        if (sx < 0 || sx > len || h < 0 || h > H) continue;
+        if (sx < 0 || sx > len || h > H) continue;
         const int i = std::min(bays(w) - 1, (int)(sx / kB)), l = std::min(n_ - 1, (int)(h / kS));
+        if (h < 0) {   // under its lowest floor it is closed all round (just under an open bay may be the height's error: nothing)
+            const bool below = h < foot(w == kRight ? L : ends ? 0 : sx, w == kBack ? D : ends ? sx : 0);
+            if (!below && (h < -kMarginM || wall_[w][0][i] == kSolid)) strike(s, { (int8_t)w, -1, (int8_t)i, 0 });
+            continue;
+        }
         crossed(s, { (int8_t)w, (int8_t)l, (int8_t)i, 0 }, sx - i * kB, h - l * kS, false, s.t0 + (s.t - s.t0) * k);
     }
     for (int l = 0; l <= n_; l++) {
@@ -382,84 +476,134 @@ int Bando::targets(Vec3* out, int max) const {
     return 1;
 }
 
+// Back to front, as something solid is: the walls behind, the floors, the walls between the
+// pilot and it over those, and last the lit gap. A line through it crosses one wall going in and
+// one coming out, so there are never more than those two and the floors between them over the
+// picture.
 void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
     if (up_ && norm(world(length() / 2, depth() / 2, height() / 2) - pen.eye()) < kFarM) {
         const double L = length(), D = depth(), H = height();
-        const Rgb glass = mix(st.pal.after, st.pal.ground, 0.45f), line = st.pal.after;
+        const Rgb line = st.pal.after;
         const float hit = (float)std::max(0.0, 1 - (t - hit_t_) / 0.7);
-        // The walls: what is not a gap tints the picture.
-        for (int w = 0; w < 4; w++) {
-            const Vec3 es = w < kLeft ? u_ : v_;
+        const Vec3 e = pen.eye() - o_;
+        const double ex = dot(e, u_), ey = dot(e, v_), eh = -pen.eye().z - base_;
+        // Which walls are between the pilot and it, and how far out of it the pilot is.
+        const bool fore[4] = { ey < 0, ey > D, ex < 0, ex > L };
+        const double off = std::hypot(std::max({ 0.0, -ex, ex - L }), std::max({ 0.0, -ey, ey - D }), std::max({ 0.0, -eh, eh - H }));
+        const float in = (float)std::max(0.0, 1 - off / kEaseM);
+        const float near = kNearWall + (kInWall - kNearWall) * in;
+        const float back = kBackWall + (kInWall - kBackWall) * in, floor = kFloorOut + (kFloorIn - kFloorOut) * in, dim = 0.5f + 0.5f * in;
+        // Nearly the dark under the HUD's light, each way round a little different, as the day has it.
+        const Rgb front = mix(st.pal.ground, line, 0.07f), side = mix(st.pal.ground, line, 0.01f), flat = mix(st.pal.ground, line, 0.12f);
+        auto struck = [&](int face, int level, int i, int j) { return hit > 0 && hit_ == Gap{ (int8_t)face, (int8_t)level, (int8_t)i, (int8_t)j } ? hit : 0.0f; };
+        // A bright line; the main ones with the dark under them by day.
+        auto rim = [&](const Vec3& a, const Vec3& b, bool main, float k) {
+            if (main && st.day) edge(pen, a, b, 0.2, 3.0f, 12, st.pal.ground, 0.5f * k, Pen::kOver);
+            edge(pen, a, b, main ? 0.1 : 0.06, main ? 2.0f : 1.3f, main ? 8 : 5, line, (main ? 0.95f : 0.6f) * k, Pen::kAdd);
+        };
+        Vec3 q[4];
+        auto opening = [&](const Gap& g, float k) {
+            if (lit_ >= 0 && g == gap_[lit_]) return;
+            corners(g, q);
+            frame(pen, q, 0.06, 1.3f, 5, line, 0.75f * k, Pen::kAdd);
+        };
+        auto foot_at = [&](int w, double s0) { return foot(w == kRight ? L : w == kLeft ? 0 : s0, w == kBack ? D : w == kFront ? 0 : s0); };
+        // A wall: what is not a gap tints the picture. fore: under it the closed foot, down to the ground and a little
+        // into it, fading; from anywhere else that is behind the lowest floor.
+        auto wall = [&](int w, float a, float k) {
+            const Rgb& tint = w < kLeft ? front : side;
+            const int m = bays(w);
             for (int l = 0; l < n_; l++)
-                for (int i = 0; i < bays(w); i++) {
+                for (int i = 0; i < m; i++) {
                     const uint8_t kind = wall_[w][l][i];
                     if (kind == kOpen) continue;
-                    const bool struck = hit > 0 && hit_.face == w && hit_.level == l && hit_.i == i;
-                    const Rgb c = struck ? mix(glass, kWarn, hit) : glass;
-                    const float a = struck ? 0.17f + 0.3f * hit : 0.17f;
-                    const double s0 = i * kB, h0 = l * kS;
+                    const float h = struck(w, l, i, 0), al = a + 0.2f * h;
+                    const Rgb c = mix(tint, kWarn, h);
+                    const double s0 = i * kB, s1 = s0 + kB, h0 = l * kS, h1 = h0 + kS;
+                    auto part = [&](double sa, double sb, double ha, double hb) {
+                        pane(pen, on_wall(w, sa, ha), on_wall(w, sb, ha), on_wall(w, sa, hb), on_wall(w, sb, hb), c, al, al);
+                    };
                     if (kind == kSolid) {
-                        pane(pen, on_wall(w, s0, h0), es, kUp, kB, kS, c, a);
+                        part(s0, s1, h0, h1);
                     } else {   // round its window
-                        pane(pen, on_wall(w, s0, h0), es, kUp, kSideM, kS, c, a);
-                        pane(pen, on_wall(w, s0 + kB - kSideM, h0), es, kUp, kSideM, kS, c, a);
-                        pane(pen, on_wall(w, s0 + kSideM, h0), es, kUp, kWindowM, kSillM, c, a);
-                        pane(pen, on_wall(w, s0 + kSideM, h0 + kS - kSillM), es, kUp, kWindowM, kSillM, c, a);
+                        part(s0, s0 + kSideM, h0, h1);
+                        part(s1 - kSideM, s1, h0, h1);
+                        part(s0 + kSideM, s1 - kSideM, h0, h0 + kSillM);
+                        part(s0 + kSideM, s1 - kSideM, h1 - kSillM, h1);
                     }
                 }
-        }
-        // The floors and the roof, fainter; their bays' lines.
-        for (int l = 0; l <= n_; l++) {
+            if (fore[w])
+                for (int i = 0; i < m; i++) {
+                    const float h = struck(w, -1, i, 0), al = a + 0.2f * h;
+                    const Rgb c = mix(tint, kWarn, h);
+                    const double s0 = i * kB, s1 = s0 + kB, f0 = foot_at(w, s0), f1 = foot_at(w, s1);
+                    const Vec3 a0 = on_wall(w, s0, f0 - kUnderM), a1 = on_wall(w, s1, f1 - kUnderM);
+                    pane(pen, on_wall(w, s0, 0), on_wall(w, s1, 0), a0, a1, c, al, al);
+                    pane(pen, a0, a1, on_wall(w, s0, f0 - kUnderM - kFadeM), on_wall(w, s1, f1 - kUnderM - kFadeM), c, al, 0);
+                    if (i) rim(on_wall(w, s0, 0), on_wall(w, s0, f0), false, k);
+                }
+            for (int l = 1; l < n_; l++) rim(on_wall(w, 0, l * kS), on_wall(w, m * kB, l * kS), false, k);
+            for (int i = 1; i < m; i++) rim(on_wall(w, i * kB, 0), on_wall(w, i * kB, H), false, k);
+            for (int i = 0; i < gaps_n_; i++)
+                if (gap_[i].face == w) opening(gap_[i], k);
+        };
+        // A floor, or the roof, with its bays' lines.
+        auto slab = [&](int l, float a, float k) {
             for (int i = 0; i < nx_; i++)
                 for (int j = 0; j < ny_; j++) {
                     if (slab_[l][i][j]) continue;
-                    const bool struck = hit > 0 && hit_.face == kSlab && hit_.level == l && hit_.i == i && hit_.j == j;
-                    pane(pen, world(i * kB, j * kB, l * kS), u_, v_, kB, kB, struck ? mix(glass, kWarn, hit) : glass, struck ? 0.1f + 0.3f * hit : 0.1f);
+                    const float h = struck(kSlab, l, i, j), al = a + 0.2f * h;
+                    pane(pen, world(i * kB, j * kB, l * kS), world((i + 1) * kB, j * kB, l * kS), world(i * kB, (j + 1) * kB, l * kS),
+                         world((i + 1) * kB, (j + 1) * kB, l * kS), mix(flat, kWarn, h), al, al);
                 }
-            for (int i = 1; i < nx_; i++) edge(pen, world(i * kB, 0, l * kS), world(i * kB, D, l * kS), 0.04, 1.0f, 3, line, 0.3f, Pen::kAdd);
-            for (int j = 1; j < ny_; j++) edge(pen, world(0, j * kB, l * kS), world(L, j * kB, l * kS), 0.04, 1.0f, 3, line, 0.3f, Pen::kAdd);
-        }
-        // Its edges: every floor's round it, every bay's line up it; the corners, the roof's and the lowest floor's with the dark under them by day.
-        for (int pass = st.day ? 0 : 1; pass < 2; pass++) {
-            auto rim = [&](const Vec3& a, const Vec3& b, bool main) {
-                if (pass == 0) { if (main) edge(pen, a, b, 0.2, 3.0f, 12, st.pal.ground, 0.5f, Pen::kOver); }
-                else edge(pen, a, b, main ? 0.1 : 0.06, main ? 2.0f : 1.3f, main ? 8 : 5, line, main ? 0.95f : 0.6f, Pen::kAdd);
-            };
-            for (int l = 0; l <= n_; l++) {
-                const bool main = l == 0 || l == n_;
-                const double h = l * kS;
-                rim(world(0, 0, h), world(L, 0, h), main);
-                rim(world(L, 0, h), world(L, D, h), main);
-                rim(world(L, D, h), world(0, D, h), main);
-                rim(world(0, D, h), world(0, 0, h), main);
+            for (int i = 1; i < nx_; i++) edge(pen, world(i * kB, 0, l * kS), world(i * kB, D, l * kS), 0.04, 1.0f, 3, line, 0.3f * k, Pen::kAdd);
+            for (int j = 1; j < ny_; j++) edge(pen, world(0, j * kB, l * kS), world(L, j * kB, l * kS), 0.04, 1.0f, 3, line, 0.3f * k, Pen::kAdd);
+            for (int i = 0; i < gaps_n_; i++)
+                if (gap_[i].face == kSlab && gap_[i].level == l) opening(gap_[i], k);
+        };
+        // Its edges, each where two sides of it meet: with the ones behind, or, one of the two being before it, with those.
+        auto edges = [&](bool now) {
+            static const int kTurn[4][2] = { { kFront, kLeft }, { kFront, kRight }, { kBack, kLeft }, { kBack, kRight } };
+            const float k = now ? 1 : dim;
+            for (const auto& c : kTurn)
+                if ((fore[c[0]] || fore[c[1]]) == now) {
+                    const double x = c[1] == kRight ? L : 0, y = c[0] == kBack ? D : 0;
+                    rim(world(x, y, now ? foot(x, y) : 0), world(x, y, H), true, k);
+                }
+            for (int w = 0; w < 4; w++) {
+                const double m = bays(w) * kB;
+                if ((fore[w] || eh > H) == now) rim(on_wall(w, 0, H), on_wall(w, m, H), true, k);
+                if (fore[w] == now) rim(on_wall(w, 0, 0), on_wall(w, m, 0), !now, k);
+                if (fore[w] && now) {   // where it meets the ground: the line, and its footing over it
+                    rim(on_wall(w, 0, foot_at(w, 0)), on_wall(w, m, foot_at(w, m)), true, k);
+                    if (std::max(foot_at(w, 0), foot_at(w, m)) < -2 * kFootingM) rim(on_wall(w, 0, foot_at(w, 0) + kFootingM), on_wall(w, m, foot_at(w, m) + kFootingM), false, k);
+                }
             }
-            for (int w = 0; w < 4; w++)
-                for (int i = 0; i < bays(w); i++) rim(on_wall(w, i * kB, 0), on_wall(w, i * kB, H), i == 0);
-            rim(on_wall(kBack, L, 0), on_wall(kBack, L, H), true);
-            rim(on_wall(kRight, D, 0), on_wall(kRight, D, H), true);
+        };
+        for (int w = 0; w < 4; w++)
+            if (!fore[w]) wall(w, back, dim);
+        edges(false);
+        // The floors, the farthest up or down from the pilot first; the roof seen from over it comes last.
+        int lo = 0, hi = n_;
+        while (lo <= hi) {
+            const bool low = std::fabs(eh - lo * kS) >= std::fabs(eh - hi * kS);
+            const int l = low ? lo++ : hi--;
+            if (l != n_ || eh <= H) slab(l, floor, dim);
         }
-        // Columns inside, and what it stands on: legs that fade out before the ground.
         for (int i = 1; i < nx_; i++)
-            for (int j = 1; j < ny_; j++) edge(pen, world(i * kB, j * kB, 0), world(i * kB, j * kB, H), 0.12, 1.4f, 7, st.pal.other, 0.7f, Pen::kAdd);
-        const double leg = std::max(0.0, base_ - 1.0);
-        for (int i = 0; i <= nx_; i++)
-            for (int j = 0; j <= ny_; j += (i == 0 || i == nx_) ? 1 : ny_)
-                edge(pen, world(i * kB, j * kB, 0), world(i * kB, j * kB, -leg), 0.06, 1.2f, 4, line, 0.5f, Pen::kAdd, 1, 0.05f);
-        // The gaps' frames; the lit one bright, with a pane of light in it.
-        Vec3 q[4];
-        for (int i = 0; i < gaps_n_; i++) {
-            if (i == lit_) continue;
-            corners(gap_[i], q);
-            frame(pen, q, 0.06, 1.3f, 5, line, 0.75f, Pen::kAdd);
-        }
+            for (int j = 1; j < ny_; j++) edge(pen, world(i * kB, j * kB, 0), world(i * kB, j * kB, H), 0.12, 1.4f, 7, st.pal.other, 0.7f * dim, Pen::kAdd);
+        if (eh > H) slab(n_, near, 1);
+        for (int w = 0; w < 4; w++)
+            if (fore[w]) wall(w, near, 1);
+        edges(true);
+        // The lit gap, bright over all of it, with a pane of light in it.
         if (lit_ >= 0) {
             const Gap& g = gap_[lit_];
             corners(g, q);
             const float beat = 0.8f + 0.2f * (float)std::sin(t * 6);
-            const double lu = norm(q[1] - q[0]), lv = norm(q[3] - q[0]);
-            pane(pen, q[0], (q[1] - q[0]) * (1 / lu), (q[3] - q[0]) * (1 / lv), lu, lv, st.pal.next, 0.16f * beat);
-            if (st.day) frame(pen, q, 0.3, 4.0f, 18, st.pal.ground, 0.6f, Pen::kOver);
-            frame(pen, q, 0.16, 2.6f, 12, st.pal.next, beat, Pen::kAdd);
+            pane(pen, q[0], q[1], q[3], q[2], st.pal.next, 0.2f * beat, 0.2f * beat);
+            if (st.day) frame(pen, q, 0.36, 4.5f, 22, st.pal.ground, 0.7f, Pen::kOver);
+            frame(pen, q, 0.2, 3.0f, 15, st.pal.next, beat, Pen::kAdd);
             const Vec3 m = middle(g);
             if (!pen.sees(m, 40)) pen.arrow(pen.to_camera(m), st.pal.next, st.pal.ground, 70, 40);
         }
@@ -508,6 +652,9 @@ void Bando::say(double t, GameText* o) const {
         } else {
             std::snprintf(o->sub, sizeof(o->sub), "LIT GAP %s", where);
         }
+    } else {
+        std::snprintf(o->sub, sizeof(o->sub), "TOO NEAR THE GROUND HERE");
+        o->warn = true;
     }
 }
 

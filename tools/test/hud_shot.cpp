@@ -392,8 +392,8 @@ void ar_scenes(Rig& r) {
                 if (!g.up()) { q.to({ 0, 0, -12 }, 6); lit_m = mid_m = 1e9; leg = 0; return; }
                 const Vec3 mid = g.world(g.length() / 2, g.depth() / 2, 10.5);
                 mid_m = norm(mid - q.p);
-                if (path == 1) {   // round to over a corner, looking back at it
-                    const Vec3 from = g.world(-28, -22, g.height() + 10);
+                if (path) {   // round to over a corner (or 2: as high as the first floor), looking back at it
+                    const Vec3 from = path == 2 ? g.world(-42, -36, 5) : g.world(-28, -22, g.height() + 10);
                     if (leg == 0 && norm(from - q.p) < 3) leg = 1;
                     q.to(leg ? mid : from, leg ? 4 : 12);
                     return;
@@ -410,10 +410,27 @@ void ar_scenes(Rig& r) {
         shot("bando_gap", [](const Bando& g) { return g.up() && lit_m < 14; }, 0);
         shot("bando_inside", [](const Bando& g) { return g.inside() && g.lit_passed() && leg == 2 && mid_m < 9; }, 0);
         shot("bando_corner", [](const Bando& g) { return g.up() && leg == 1 && mid_m < 44; }, 1);
+        // On a slope the tracker has found: 8 % up to the north, 6 % down to the east.
+        shot("bando_slope", [](const Bando& g) { return g.up() && leg == 1 && mid_m < 60; }, 2);
+        cases.back().fly = [go = cases.back().fly](ar_pilot::Pilot& q, Session& s) {
+            VioState v;
+            v.t = q.t;
+            v.q = q.body();
+            v.p = q.p;
+            v.v = q.v;
+            v.cam = camera_mount(q.tilt);
+            v.sd_v = v.sd_p = 0.1;
+            v.points = 60;
+            v.ok = v.placed = v.north = v.sure = true;
+            v.ground = { true, -0.08 * q.p.x + 0.06 * q.p.y, -0.08, 0.06, q.p.x, q.p.y };
+            s.set_together(q.t, true);
+            s.vio(v, 1);
+            go(q, s);
+        };
     }
     // Air Race: a gate from afar, near, banked for it, just through it, and how it went.
-    auto race = [&](const char* name, std::function<bool(const AirRace&, double ahead, double t)> when) {
-        add(name, [](Extras& x) { x.game = GameId::kAirRace; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double t) {
+    auto race = [&](const char* name, std::function<bool(const AirRace&, double ahead, double t)> when, int level = AirRace::kHard) {
+        add(name, [level](Extras& x) { x.game = GameId::kAirRace; x.race_level = level; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double t) {
             const AirRace& g = *static_cast<const AirRace*>(s.games().game());
             const Pose p = s.pose(t);
             return t > 4 && when(g, g.count() ? dot(g.gate(0).c - p.p, g.gate(0).normal()) : 0, t);
@@ -428,8 +445,9 @@ void ar_scenes(Rig& r) {
     to("race_45", AirRace::kBank45, 0);
     to("race_90", AirRace::kBank90, 0);
     to("race_upside_down", AirRace::kUpsideDown, 0);
-    to("race_sideways", AirRace::kSideways, 0);
     to("race_backward", AirRace::kBackward, 0);
+    race("race_easy", [](const AirRace& g, double d, double) { return g.done() == 1 && g.count() > 1 && d < 40; }, AirRace::kEasy);
+    race("race_medium", [](const AirRace& g, double d, double) { return g.done() == 2 && g.count() > 1 && d < 40; }, AirRace::kMedium);
     race("race_pass", [](const AirRace& g, double, double t) { static double t0; if (g.done() < 3) t0 = t; return g.done() >= 3 && t - t0 > 0.35; });
     race("race_over", [](const AirRace& g, double, double t) { static double t0; if (g.state() != AirRace::kOver) t0 = t; return g.state() == AirRace::kOver && t - t0 > 2; });
     // Snake: a long tail in the picture, the tail ahead in amber just before it is hit, and the run over.

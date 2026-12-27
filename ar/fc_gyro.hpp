@@ -6,6 +6,7 @@
 // into the camera's axes it stands in for the camera's gyro. Against the camera's own gyro on
 // two flights (50 answers a second) it was 0.7 and 1.3 degrees off after 2 s, half the time
 // more; correcting it by the turns seen in the pictures did not better that, so it is not.
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -42,6 +43,32 @@ private:
     Vec3 bias_{}, sum_{};
     double sq_ = 0;
     int n_ = 0;
+};
+
+// Which gyro turns the view (AR panel > Gyro).
+enum class GyroFrom { kAuto, kCamera, kFc };
+class GyroChoice {
+public:
+    static constexpr double kShowS = 3.0;       // the camera's is given this long to show it is there
+    static constexpr double kFreshS = 1.0;
+    static constexpr double kSilentS = 3.0;     // the flight controller's, asked for: silent for this long, the camera's
+    // The flight controller's, true. now: seconds; camera: its gyro is live; fc_t: when an answer
+    // with the flight controller's last came (below 0: never); picture: a new one is shown. Asked
+    // for, the flight controller's is kept over a loss of video: its silence is counted over
+    // pictures, not over the time there are none (each change of gyro has the pose found anew).
+    // The camera's asked for on a quad without one: the flight controller's, as by itself.
+    bool fc(GyroFrom want, double now, bool camera, double fc_t, bool picture) {
+        if (first_ < 0) first_ = pic_ = now;
+        if (camera) live_ = now;
+        if (fc_t != fc_t_) { fc_t_ = fc_t; silent_ = 0; }
+        else if (picture) silent_ += std::min(now - pic_, 0.1);
+        if (picture) pic_ = now;
+        if (want == GyroFrom::kFc && fc_t >= 0 && silent_ < kSilentS) return true;
+        return now - std::max(first_, live_) > kShowS && fc_t >= 0 && now - fc_t < kFreshS;
+    }
+
+private:
+    double first_ = -1, live_ = -1, fc_t_ = -1, pic_ = 0, silent_ = 0;
 };
 
 // That gyro standing in for the camera's.

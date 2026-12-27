@@ -707,6 +707,8 @@ class OSD : public display::VideoListener {
         bool ar_ceiling_ = false, ar_map_ = false;
         int  ar_ceiling_m_ = 0;
         int  ar_lines_ = 0;             // AR panel > Ghost Lines: how many flights
+        int  ar_race_level_ = 0;        // AR panel > Race Level: ar::AirRace::Level
+        int  ar_gyro_ = 0;              // AR panel > Gyro: ar::GyroFrom
         bool ar_indoor_ = false;        // AR panel > Indoor Mode, and the room's side (0: not known)
         int  ar_room_m_ = 0;
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
@@ -839,6 +841,7 @@ class OSD : public display::VideoListener {
         std::atomic<uint64_t> ar_sei_us_{0};     // the flight controller's last answer in the video
         struct ArNow {                           // the session, as the launcher tells of it
             bool recording = false, lap = false, flown = false;
+            int turns_by = 0;                    // 1 the camera's gyro, 2 the flight controller's, 0 neither yet
             std::string course, best;
             ar::Learned quad;
         };

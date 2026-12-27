@@ -66,12 +66,16 @@ static void holds() {
                 // Turned about its own upright, leaned as it flies: where the nose is, all but what the lean makes of it.
                 const double slack = lean < -30 ? 9 : 2.5;
                 CHECK(AirRace::held(gate(AirRace::kBackward), turned(0, lean, nose), dir(h), &a, &off) && std::fabs(off - (std::abs(nose) - 180)) < slack && apart(a, nose) < slack);
-                for (int side : { -1, 1 }) CHECK(AirRace::held(gate(AirRace::kSideways, side), turned(0, lean, nose), dir(h), &a, &off) && apart(off * side, nose - 90 * side) < slack);
             }
-        // Left is not right, forward is neither.
-        CHECK(AirRace::held(gate(AirRace::kSideways, -1), turned(0, -20, -90), dir(h), &a, &off) && std::fabs(off) < 1);
-        CHECK(AirRace::held(gate(AirRace::kSideways, -1), turned(0, -20, 90), dir(h), &a, &off) && std::fabs(off) > 170);
-        CHECK(AirRace::held(gate(AirRace::kSideways, 1), turned(0, -20, 0), dir(h), &a, &off) && off < -89);
+        // How far the nose is up or down makes no difference to what a bank is worth.
+        for (AirRace::Move m : { AirRace::kLevel, AirRace::kBank45, AirRace::kBank90 })
+            for (int side : { -1, 1 })
+                for (int wrong : { 0, 20, 30 })
+                    for (int pitch = -70; pitch <= 70; pitch += 10) {
+                        const AirRace::Gate g = gate(m, m == AirRace::kLevel ? 0 : side);
+                        CHECK(AirRace::held(g, from_euler(g.ask() + wrong * side, pitch, h), dir(h), &a, &off) && std::fabs(std::fabs(off) - wrong) < 1e-6);
+                        CHECK(AirRace::score_of(250, off) == AirRace::score_of(250, wrong));
+                    }
         // Tail first in the middle of a flip, or on its back: not flown backward.
         CHECK(AirRace::held(gate(AirRace::kBackward), turned(0, 180, 0), dir(h), &a, &off) && !AirRace::score_of(400, off, 20, 60));
         CHECK(AirRace::held(gate(AirRace::kBackward), turned(100, 0, 180), dir(h), &a, &off) && !AirRace::score_of(400, off, 20, 60));
@@ -89,11 +93,12 @@ struct Fly {
     Games gs;
     double t = 0;
     Quat cam = camera_mount(25);
-    Fly(uint32_t seed, double radius = 120) {
+    Fly(uint32_t seed, double radius = 120, AirRace::Level level = AirRace::kHard) {
         f.known = true;
         f.radius = radius;
         f.limit = 120;
         gs.set(GameId::kAirRace, seed);
+        g().set_level(0, level);
     }
     AirRace& g() { return static_cast<AirRace&>(*gs.game()); }
     void at(const Vec3& p, const Vec3& v, const Quat& body, double dt) {
@@ -142,7 +147,7 @@ static void passes() {
             CHECK(g.done() == k && g.count() > 0);
             if (!g.count()) return;
             const AirRace::Gate q = g.gate(0);
-            const bool hard = q.move >= AirRace::kBank90, sided = q.move == AirRace::kBank45 || q.move == AirRace::kBank90 || q.move == AirRace::kSideways;
+            const bool hard = q.move >= AirRace::kBank90, sided = q.move == AirRace::kBank45 || q.move == AirRace::kBank90;
             if (!k) CHECK(q.move == AirRace::kLevel);
             CHECK(!(hard && was));
             was = hard;
@@ -164,14 +169,14 @@ static void passes() {
             sum += got;
             all += q.most;
         }
-        CHECK(n[AirRace::kLevel] == 2 && n[AirRace::kBank45] == 4 && n[AirRace::kBank90] == 2 && n[AirRace::kSideways] == 2 && n[AirRace::kUpsideDown] == 1 && n[AirRace::kBackward] == 1);
-        CHECK(all == 2600 && g.most() == 2600 && g.score() == sum && g.best() == sum);
-        CHECK(g.state() == AirRace::kOver && !g.count() && std::strstr(say(g, w.t).title, " OF 2600"));
+        CHECK(n[AirRace::kLevel] == 2 && n[AirRace::kBank45] == 5 && n[AirRace::kBank90] == 3 && n[AirRace::kUpsideDown] == 1 && n[AirRace::kBackward] == 1);
+        CHECK(all == 2500 && g.most() == 2500 && g.score() == sum && g.best() == sum);
+        CHECK(g.state() == AirRace::kOver && !g.count() && std::strstr(say(g, w.t).title, " OF 2500"));
         // The next starts by itself, its angles in another order, the best kept.
         w.at({ 0, 0, -10 }, { 8, 0, 0 }, Quat(), Game::kAgainS + 0.5);
         CHECK(g.state() == AirRace::kRun && g.done() == 0 && g.score() == 0 && g.best() == sum);
     }
-    for (AirRace::Move m : { AirRace::kBank45, AirRace::kBank90, AirRace::kSideways }) CHECK(seen[m][0] > 25 && seen[m][1] > 25);
+    for (AirRace::Move m : { AirRace::kBank45, AirRace::kBank90 }) CHECK(seen[m][0] > 25 && seen[m][1] > 25);
 
     // Rolling as it goes through: the bank as it crossed, between the two pictures.
     Fly r(3);
@@ -226,7 +231,7 @@ static void passes() {
     CHECK(s.g().done() == 2 && s.g().result(0).missed && s.g().result(1).got == s.g().result(1).most);
     // Not flown to: missed, and the rest comes up from where the quad is.
     const int done = s.g().done();
-    for (int i = 0; i < 450; i++) s.at({ 0, 30, -10 }, { 0, 0, 0 }, Quat(), 0.05);
+    for (int i = 0; i < AirRace::kLateS * 20 + 50; i++) s.at({ 0, 30, -10 }, { 0, 0, 0 }, Quat(), 0.05);
     CHECK(s.g().done() == done + 1 && s.g().count() == AirRace::kAhead);
 }
 
@@ -251,7 +256,9 @@ static void where() {
                 const double d = std::hypot(q.c.x - p.c.x, q.c.y - p.c.y), turn = std::remainder(q.heading - p.heading, 2 * kPi);
                 least = std::min(least, d);
                 most = std::max(most, d);
-                CHECK(d > 10 && d < 70);
+                // (HARD's gap, the speed it is reckoned with 10 m/s or so; turned round, less of it as the crow flies)
+                CHECK(d > 14 && d < 1.2 * AirRace::kFastMs * AirRace::gap_s(AirRace::kHard, p.move, q.move));
+                for (int j = 0; j < i; j++) CHECK(j == i - 1 || std::hypot(q.c.x - g.gate(j).c.x, q.c.y - g.gate(j).c.y) > 30);
                 if (p.move == AirRace::kUpsideDown) CHECK(-p.c.z - h > 1.5 || h - AirRace::kRadiusM < AirRace::kLowM + 0.1);   // lower, or as low as any
                 if (p.side) { turns++; with += turn * p.side > 0; }
             }
@@ -267,7 +274,116 @@ static void where() {
         if (k) w.f.limit = 17; else w.f.angle_mode = true;
         w.start();
         while (w.g().count()) { const AirRace::Gate q = w.g().gate(0); CHECK(q.move != AirRace::kBank90 && q.move != AirRace::kUpsideDown); w.as_asked(0); }
-        CHECK(w.g().done() == AirRace::kGates && w.g().most() == 2150 && w.g().score() == 2150);
+        CHECK(w.g().done() == AirRace::kGates && w.g().most() == 1950 && w.g().score() == 1950);
+    }
+}
+
+// Each level asks for its own figures, and keeps its own best; another level is another race.
+static void levels() {
+    static const int kWant[AirRace::kLevels][AirRace::kMoves] = { { 4, 8, 0, 0, 0 }, { 3, 5, 4, 0, 0 }, { 2, 5, 3, 1, 1 } };
+    static const int kMost[AirRace::kLevels] = { 1600, 2050, 2500 };
+    CHECK(AirRace().level() == AirRace::kEasy);
+    Fly w(11, 120, AirRace::kEasy);
+    int bests[AirRace::kLevels];
+    for (int l = 0; l < AirRace::kLevels; l++) {
+        const AirRace::Level level = (AirRace::Level)l;
+        AirRace& g = w.g();
+        g.set_level(w.t, level);
+        CHECK(g.level() == level && g.best() == 0 && g.best_text().empty() && g.done() == 0 && !g.count());
+        w.start();
+        CHECK(!std::strncmp(say(g, w.t).sub, AirRace::level_name(level), std::strlen(AirRace::level_name(level))));
+        int n[AirRace::kMoves] = {};
+        bool was = false;
+        for (int k = 0; k < AirRace::kGates && g.count(); k++) {
+            const AirRace::Move m = g.gate(0).move;
+            const bool hard = m >= AirRace::kBank90;
+            CHECK(!(hard && was) && (k || m == AirRace::kLevel));
+            was = hard;
+            n[m]++;
+            w.as_asked(0, k == l ? 90 : 0);   // (one of them badly)
+        }
+        for (int m = 0; m < AirRace::kMoves; m++) CHECK(n[m] == kWant[l][m]);
+        CHECK(g.state() == AirRace::kOver && g.most() == kMost[l] && g.score() < kMost[l] && g.best() == g.score());
+        CHECK(std::strstr(say(g, w.t).sub, AirRace::level_name(level)));
+        bests[l] = g.best();
+    }
+    for (int l = 0; l < AirRace::kLevels; l++) {
+        w.g().set_level(w.t, (AirRace::Level)l);
+        CHECK(w.g().best() == bests[l] && w.g().state() == AirRace::kReady);
+        w.g().set_level(w.t, (AirRace::Level)l);   // (no other: nothing starts over)
+    }
+    w.g().set_level(w.t, AirRace::kEasy);
+    w.start();
+    w.as_asked(0);
+    w.g().set_level(w.t, AirRace::kEasy);
+    CHECK(w.g().done() == 1);
+    // In Angle mode EASY is all there, MEDIUM's 90 degrees are 45.
+    for (AirRace::Level l : { AirRace::kEasy, AirRace::kMedium }) {
+        Fly a(5, 120, l);
+        a.f.angle_mode = true;
+        a.start();
+        while (a.g().count()) { CHECK(a.g().gate(0).move != AirRace::kBank90); a.as_asked(0); }
+        CHECK(a.g().most() == (l == AirRace::kEasy ? 1600 : 1650));
+    }
+}
+
+// How far apart in metres and in seconds flown, by a pilot who turns no tighter than the quad banked 35 degrees or so does,
+// on open ground and in play areas: a football pitch's, one as wide as it is long, and one hardly wide enough.
+static void spaced() {
+    struct Place { const char* name; double n, e; double least_s, middle_s; };
+    for (const Place& a : { Place{ "open", 0, 0, 3.5, 5 }, Place{ "100 x 60 m", 100, 60, 2.8, 5 }, Place{ "80 x 80 m", 80, 80, 2.8, 5 }, Place{ "45 x 30 m", 45, 30, 1.2, 2 } }) {
+        double easy = 0;
+        for (int l = 0; l < AirRace::kLevels; l++) {
+            std::vector<double> m, s;
+            int up[AirRace::kAhead + 1] = {}, late = 0;
+            for (uint32_t seed = 1; seed <= 40; seed++) {
+                Fly w(seed, 120, (AirRace::Level)l);
+                if (a.n > 0) {
+                    Area r;
+                    r.n = 4;
+                    r.c[0] = { 20, -a.e / 2, -8 }; r.c[1] = { 20 + a.n, -a.e / 2, -8 }; r.c[2] = { 20 + a.n, a.e / 2, -8 }; r.c[3] = { 20, a.e / 2, -8 };
+                    w.f.play.set(r);
+                }
+                Vec3 p{ 25, 0, -12 }, last;
+                double h = 0, since = 0;
+                const double v = 8.2, dt = 0.05;   // as flown on 2026-12-27
+                AirRace& g = w.g();
+                int done = 0;
+                for (int i = 0; i < 8000 && g.state() != AirRace::kOver; i++) {
+                    Vec3 to = g.count() ? g.gate(0).c : Vec3{ 20 + a.n / 2, 0, -12 };
+                    if (g.count()) {   // round to its front, then through it
+                        const Vec3 n = g.gate(0).normal(), d = to - p;
+                        const double ahead = dot(d, n);
+                        if (ahead > 0) to = to - n * (0.6 * std::min(ahead, 40.0));
+                        if (ahead > 0 && ahead < 6) to = g.gate(0).c + n * 5.0;
+                    }
+                    const double turn = std::remainder(std::atan2(to.y - p.y, to.x - p.x) - h, 2 * kPi), most = 6.9 / v * dt;
+                    h += std::min(most, std::max(-most, turn));
+                    const Vec3 vel{ v * std::cos(h), v * std::sin(h), std::min(4.0, std::max(-4.0, to.z - p.z)) };
+                    p = p + vel * dt;
+                    const Vec3 next = g.count() ? g.gate(0).c : Vec3();
+                    w.at(p, vel, from_euler(0, -15, h / kDeg), dt);
+                    if (g.count()) up[g.count()]++;
+                    if (g.done() == done) continue;
+                    done = g.done();
+                    late += g.result(done - 1).missed;
+                    if (done > 1) { m.push_back(std::hypot(next.x - last.x, next.y - last.y)); s.push_back(w.t - since); }
+                    last = next;
+                    since = w.t;
+                }
+                CHECK(g.done() == AirRace::kGates);
+            }
+            if (s.empty()) { CHECK(false); continue; }
+            std::sort(m.begin(), m.end());
+            std::sort(s.begin(), s.end());
+            const size_t n = s.size();
+            const int all = std::max(1, up[1] + up[2] + up[3]);
+            std::printf("%-11s %-6s %3.0f %3.0f %3.0f m, %4.1f %4.1f %4.1f s from gate to gate (tenth, middle, nine tenths), least %.0f m %.1f s; 1, 2, 3 up %d %d %d %%; %d of %zu missed\n", a.name, AirRace::level_name((AirRace::Level)l),
+                        m[n / 10], m[n / 2], m[n * 9 / 10], s[n / 10], s[n / 2], s[n * 9 / 10], m[0], s[0], 100 * up[1] / all, 100 * up[2] / all, 100 * up[3] / all, late, n);
+            CHECK(s[n / 10] > a.least_s && s[n / 2] > a.middle_s && late < (int)n / 10);
+            if (!l) easy = s[n / 2];
+            else if (!a.n) CHECK(s[n / 2] < easy);   // EASY has the widest
+        }
     }
 }
 
@@ -276,7 +392,7 @@ static void where() {
 // Over ground that rises they rise with it; under a low ceiling none over it asks for 90 degrees; over ground
 // that falls away they are where they were.
 static void uphill() {
-    int high = 0, tight = 0, over = 0;
+    int high = 0, tight = 0, over = 0, lifted = 0;
     for (uint32_t seed = 1; seed <= 60; seed++) {
         Fly w(seed);
         w.f.ground = { true, 0, -0.2, 0, 0, 0 };   // up to the north, 1 in 5
@@ -285,21 +401,31 @@ static void uphill() {
         AirRace& g = w.g();
         CHECK(g.count() > 0);
         // All of a race, each gate as it is put up, by the ground as it was known then.
-        auto look = [&](const AirRace::Gate& q) {
+        auto look = [&](const AirRace::Gate& q, double slack = 0) {
             const double rise = w.f.rise(q.c), under = -q.c.z - AirRace::kRadiusM - rise;
             CHECK(-q.c.z - AirRace::kRadiusM >= (seed % 3 ? AirRace::kLowM : 3) - 1e-6);
-            if (q.move == AirRace::kUpsideDown) { CHECK(under >= AirRace::kLowOverM - 1e-6); over += rise > 5; }
-            else if (seed % 3) { CHECK(under >= AirRace::kLowM - 1e-6); high += rise > 5; }
-            else if (q.move == AirRace::kBank90) CHECK(under >= AirRace::kLow90M - 1e-6);
+            if (q.move == AirRace::kUpsideDown) { CHECK(under >= AirRace::kLowOverM - slack - 1e-6); over += rise > 5; }
+            else if (seed % 3) { CHECK(under >= AirRace::kLowM - slack - 1e-6); high += rise > 5; }
+            else if (q.move == AirRace::kBank90) CHECK(under >= AirRace::kLow90M - slack - 1e-6);
             else tight += under < AirRace::kLow90M;
         };
         for (int i = 0; i < g.count(); i++) look(g.gate(i));
         for (int k = 0; k < AirRace::kGates && g.count() > 0; k++) {
-            const int had = g.count();
-            const Vec3 at = g.gate(had - 1).c;   // (it is known 60 m about here)
+            // Known 60 m about the quad, 30 m before the gate: farther off they go up without, and those it finds too low are lifted.
+            const Vec3 at = g.gate(0).c - g.gate(0).normal() * 30.0;
             w.f.ground = { true, -0.2 * at.x, -0.2, 0, at.x, at.y };
+            const Vec3 was = g.gate(0).c;
+            w.at(at, g.gate(0).normal() * 12.0, Quat(), 1);
+            CHECK(std::hypot(g.gate(0).c.x - was.x, g.gate(0).c.y - was.y) < 1e-9 && g.gate(0).c.z <= was.z);
+            lifted += g.gate(0).c.z < was.z - 0.4;
+            for (int i = 0; i < g.count(); i++) if (w.f.ground.has(g.gate(i).c)) look(g.gate(i), 0.5);
+            // Near it, it stays.
+            const Vec3 now = g.gate(0).c;
+            w.f.ground.z -= 5;
+            w.at(now - g.gate(0).normal() * 20.0, g.gate(0).normal() * 12.0, Quat(), 1);
+            CHECK(norm(g.gate(0).c - now) < 1e-9);
+            w.f.ground.z += 5;
             w.as_asked(0);
-            for (int i = had - 1; i < g.count(); i++) look(g.gate(i));
         }
         Fly a(seed), b(seed);
         b.f.ground = { true, 6, 0, 0, 0, 0 };
@@ -308,8 +434,8 @@ static void uphill() {
         CHECK(a.g().count() == b.g().count());
         for (int i = 0; i < a.g().count(); i++) CHECK(norm(a.g().gate(i).c - b.g().gate(i).c) < 1e-9);
     }
-    CHECK(high > 10 && over > 5);
-    std::printf("  uphill: %d gates over ground more than 5 m up and %d upside down, %d with little room under a low ceiling\n", high, over, tight);
+    CHECK(high > 10 && over > 5 && lifted > 10);
+    std::printf("  uphill: %d gates over ground more than 5 m up and %d upside down, %d with little room under a low ceiling, %d lifted\n", high, over, tight, lifted);
 }
 
 static void flyable() {
@@ -360,6 +486,7 @@ static void session() {
         s.set_layers(false, false, false);
         Extras x;
         x.game = GameId::kAirRace;
+        x.race_level = AirRace::kHard;
         s.set_extras(x);
         Pilot q;
         q.tilt = 10.6;
@@ -384,12 +511,21 @@ static void session() {
             }
         }
         std::printf("%s: %d of %d in %.0f s, %zu vertices at most\n", w.name, g.score(), g.most(), q.t, most);
-        CHECK(g.done() == AirRace::kGates && g.most() == 2600 && names && sizes && most < 20000);   // (AR Gates' own: 25176)
+        CHECK(g.done() == AirRace::kGates && g.most() == 2500 && names && sizes && most < 20000);   // (AR Gates' own: 25176)
         for (int i = 0; i < g.done(); i++) CHECK(!g.result(i).missed);
         if (w.level) CHECK(g.score() >= 200 && g.score() < 400);
-        else if (w.off) CHECK(g.score() > 1700 && g.score() < 2300);
-        else CHECK(g.score() == 2600);
-        CHECK(std::strstr(scene.game.title, "SCORE ") && std::strstr(scene.game.title, " OF 2600") && std::strstr(scene.game.sub, "12 OF 12 GATES") && std::strstr(scene.game.sub, "TIME "));
+        else if (w.off) {
+            // Level and banked, by the bank alone: what 20 degrees off gives, 5 more or less. The other two (400)
+            // go by north and the way flown as well, and the tracker's north is 20 degrees off by the end of this
+            // made-up flight, whose turns are flown without a bank.
+            for (int i = 0; i < g.done(); i++) {
+                const AirRace::Done& r = g.result(i);
+                if (r.most < 400) CHECK(r.got <= AirRace::score_of(r.most, 15) && r.got >= AirRace::score_of(r.most, 25));
+                else CHECK(r.got > 100);
+            }
+        }
+        else CHECK(g.score() == 2500);
+        CHECK(std::strstr(scene.game.title, "SCORE ") && std::strstr(scene.game.title, " OF 2500") && std::strstr(scene.game.sub, "HARD   12 OF 12 GATES") && std::strstr(scene.game.sub, "TIME "));
         // Landed halfway through the next: what it came to.
         for (double t1 = q.t + 25; q.t < t1;) { ar_pilot::fly_game(q, s, 12); step(); }
         CHECK(g.done() > 0 && g.done() < AirRace::kGates);
@@ -440,6 +576,8 @@ int main() {
     holds();
     passes();
     where();
+    levels();
+    spaced();
     uphill();
     flyable();
     session();

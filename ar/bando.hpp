@@ -1,15 +1,16 @@
 #pragma once
 // Bando (AR panel): a building of light to fly into, the way an abandoned one is flown.
 //
-// It stands in the air on a grid of bays, one to three storeys high: walls and floors that
-// tint the picture, windows and blown-out bays to fly through, holes in the floors and the
+// It stands on the ground on a grid of bays, one to three storeys high: dark walls and floors
+// with a little of the picture left in them, windows and blown-out bays to fly through, holes in the floors and the
 // roof one over the other to dive down, columns inside. One gap is lit: through it scores, the
 // more the sooner after the one before, and another is lit. Any other gap scores a little.
 // Through a wall or a floor scores nothing and ends the chain.
 //
-// Its lowest floor is over the ground by what the field asks (Field::low) and more, so nothing
-// of it asks for low flying; and like the other games it knows nothing of trees, wires or
-// people. Not indoors.
+// Its lowest floor is over the ground by what the field asks (Field::low) and more, and under it
+// the walls go down to the ground closed all round, so nothing of it asks for low flying. The
+// floors are level and the foot follows the ground's slope (GroundPlane), or is as high as the
+// take-off where the ground is not known. Like the other games it knows nothing of trees, wires or people. Not indoors.
 #include "ar/games.hpp"
 
 namespace ar {
@@ -20,6 +21,12 @@ public:
     static constexpr double kBayM = 8.0, kStoreyM = 7.0;
     static constexpr double kWindowM = 6.0, kWindowHighM = 4.5;  // a window, in the middle of its bay
     static constexpr double kOverLowM = 1.0;     // the lowest floor, over the least the field asks for
+    static constexpr double kPlinthM = 0.5;      // the least of the closed foot, however near the ground is
+    static constexpr double kUnderM = 1.0, kFadeM = 1.0;   // its walls go on into the ground, which may be lower than thought; then fade
+    static constexpr double kFootingM = 0.6;     // the line over the one where it meets the ground
+    static constexpr double kSettledM = 0.15;    // the foot this near to the ground is left
+    static constexpr double kCreep = 0.01, kCreepLeastMs = 0.1, kCreepMostMs = 0.6;   // else, seen, it goes there by so much of its distance a second
+    static constexpr double kLiftM = 0.3;        // too near to the ground by more: up with it, once it is not seen
     static constexpr double kHomeM = 30.0;       // its nearest corner from the take-off
     static constexpr double kGapPoints = 25, kLitPoints = 100, kDivePoints = 250;
     static constexpr int kMostChain = 5;
@@ -47,6 +54,8 @@ public:
     double length() const { return nx_ * kBayM; }
     double depth() const { return ny_ * kBayM; }
     double height() const { return n_ * kStoreyM; }
+    // Where the ground is under it, as it stands on it, over its lowest floor (so below 0).
+    double foot(double x, double y) const;
     // A place in it: along its front, into it, over its lowest floor.
     Vec3 world(double x, double y, double h) const { return { o_.x + u_.x * x + v_.x * y, o_.y + u_.y * x + v_.y * y, -(base_ + h) }; }
     Kind wall(int face, int storey, int bay) const { return (Kind)wall_[face][storey][bay]; }
@@ -73,8 +82,13 @@ protected:
 
 private:
     bool put(const Step& s, const Field& f);
+    void settle(const Step& s, const Field& f);
+    void survey(const Field& f);
+    bool clear(const Gap& g) const;
+    bool unseen(const Pose& p) const;
     void build();
     void light(bool first);
+    void strike(const Step& s, const Gap& g);
     void crossed(const Step& s, const Gap& where, double u, double v, bool down, double tc);
     void corners(const Gap& g, Vec3 out[4]) const;
     int bays(int face) const { return face < kLeft ? nx_ : ny_; }
@@ -84,6 +98,10 @@ private:
     int nx_ = 0, ny_ = 0, n_ = 0;
     Vec3 o_, u_{ 1, 0, 0 }, v_{ 0, 1, 0 }, last_at_{ 1e9, 1e9, 0 };
     double base_ = 0;
+    double ground_[4] = {};      // the ground at its corners over the take-off, as it is known: front left, front right, back left, back right;
+    double foot_[4] = {};        // and as it stands on it
+    bool found_ = false;         // that it is known, not only as high as the take-off
+    double low_ = 0;             // Field::low
     uint8_t wall_[4][kStoreys][kBaysX] = {};
     bool slab_[kStoreys + 1][kBaysX][kBaysY] = {};
     int shaft_i_ = 0, shaft_j_ = 0;
