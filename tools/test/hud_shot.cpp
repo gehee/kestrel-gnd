@@ -68,6 +68,9 @@
 #include "tools/test/fake_parts.hpp"
 #include "tools/test/ar_pilot.hpp"
 #include "ar/air_race.hpp"
+#include "ar/bando.hpp"
+#include "ar/playground.hpp"
+#include "ar/snake.hpp"
 #include "motion/tricks.hpp"
 #include "hud/settings.hpp"
 #include "region/settings.hpp"
@@ -321,7 +324,8 @@ void ar_scenes(Rig& r) {
     telem.arm = true;
     r.osd->test_set_telem(&telem);
     struct Case { std::string name; Extras x; bool gates; double height; std::function<bool(const Session&, const Scene&, double t)> when; bool lost = false;
-                  std::vector<std::pair<double, const char*>> does = {}; bool turning = false, waiting = false; };
+                  std::vector<std::pair<double, const char*>> does = {}; bool turning = false, waiting = false; int flown = 0;
+                  std::function<void(ar_pilot::Pilot&, Session&)> fly = {}; };
     std::vector<Case> cases;
     auto add = [&](const std::string& name, std::function<void(Extras&)> set, bool gates, double height, decltype(Case::when) when, bool lost = false) {
         Case c{ name, Extras(), gates, height, std::move(when), lost };
@@ -338,6 +342,75 @@ void ar_scenes(Rig& r) {
     add("coins", [](Extras& x) { x.game = GameId::kCoins; }, false, 0, [](const Session&, const Scene& s, double) { return std::strncmp(s.game.sub, "6 OF 20", 7) == 0; });
     add("tower_top", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double t) { return t > 3 && t < 9 && -s.pose(t).p.z > 14; });
     add("tower_dive", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double) { return static_cast<const DiveTower*>(s.games().game())->next() == 1; });
+    // The playground's other stations: the trick box from outside and in, the loop gate before and after the first pass.
+    auto play = [&](const char* name, std::function<bool(const Playground&, double)> when, std::function<void(const Playground&, ar_pilot::Pilot&, Session&)> fly) {
+        add(name, [](Extras& x) { x.game = GameId::kTower; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double t) {
+            return when(*static_cast<const Playground*>(s.games().game()), t);
+        });
+        cases.back().fly = [fly = std::move(fly)](ar_pilot::Pilot& q, Session& s) { fly(*static_cast<const Playground*>(s.games().game()), q, s); };
+    };
+    {
+        static double near = 1e9, trick_t = 1e9;
+        auto to_box = [](const Playground& g, ar_pilot::Pilot& q, Session&) {
+            if (!g.box_up()) { q.to({ 0, 0, -12 }, 6); near = 1e9; return; }
+            near = norm(g.box() - q.p);
+            q.to(g.box(), 9);
+        };
+        play("playground_box", [](const Playground& g, double) { return g.box_up() && near < 27; }, to_box);
+        play("playground_trick", [](const Playground& g, double t) { return g.tricks() > 0 && t > trick_t + 0.25; },
+             [to_box](const Playground& g, ar_pilot::Pilot& q, Session& s) {
+                 to_box(g, q, s);
+                 if (g.tricks() || near > 4) return;
+                 const motion::TrickMove& m = motion::trick_moves()[(size_t)g.asked()];
+                 motion::Trick tr;
+                 tr.kind = m.kind; tr.dir = m.dir; tr.secs = 0.6; tr.points = motion::trick_points(m.kind, 1);
+                 s.trick(q.t, tr);
+                 trick_t = q.t;
+             });
+        static double ahead = 1e9;
+        static int leg = 0;
+        auto to_gate = [](const Playground& g, ar_pilot::Pilot& q, Session&) {
+            if (!g.gate_up()) { q.to({ 0, 0, -12 }, 6); ahead = 1e9; leg = 0; return; }
+            const Vec3 from = g.gate().c - g.gate_normal() * 45.0;
+            if (leg == 0 && norm(from - q.p) < 4) leg = 1;
+            ahead = leg ? dot(g.gate().c - q.p, g.gate_normal()) : 1e9;
+            q.to(leg ? g.gate().c + g.gate_normal() * 30.0 + Vec3{ 0, 0, ahead < 0 ? -20.0 : 0.0 } : from, 10);
+        };
+        play("playground_gate", [](const Playground& g, double) { return g.gate_up() && ahead < 15; }, to_gate);
+        play("playground_loop", [](const Playground& g, double) { return g.looping() && ahead < -4; }, to_gate);
+    }
+    // Bando: the building from the take-off's side, at its lit gap, inside it, and from over a corner.
+    {
+        static double lit_m = 1e9, mid_m = 1e9;
+        static int leg = 0;
+        auto shot = [&](const char* name, std::function<bool(const Bando&)> when, int path) {
+            add(name, [](Extras& x) { x.game = GameId::kBando; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double) {
+                return when(*static_cast<const Bando*>(s.games().game()));
+            });
+            cases.back().fly = [path](ar_pilot::Pilot& q, Session& s) {
+                const Bando& g = *static_cast<const Bando*>(s.games().game());
+                if (!g.up()) { q.to({ 0, 0, -12 }, 6); lit_m = mid_m = 1e9; leg = 0; return; }
+                const Vec3 mid = g.world(g.length() / 2, g.depth() / 2, 10.5);
+                mid_m = norm(mid - q.p);
+                if (path == 1) {   // round to over a corner, looking back at it
+                    const Vec3 from = g.world(-28, -22, g.height() + 10);
+                    if (leg == 0 && norm(from - q.p) < 3) leg = 1;
+                    q.to(leg ? mid : from, leg ? 4 : 12);
+                    return;
+                }
+                const Bando::Gap lit = g.gap(g.lit());
+                const Vec3 m = g.middle(lit), from = m + g.normal(lit) * 35.0;
+                if (leg == 0 && norm(from - q.p) < 3) leg = 1;
+                if (leg == 1 && g.lit_passed()) leg = 2;
+                lit_m = leg == 1 ? norm(m - q.p) : 1e9;
+                q.to(leg == 0 ? from : leg == 1 ? m - g.normal(lit) * 4.0 : g.world(g.length() / 2, g.depth() + 30, 10.5), leg == 2 ? 6 : 9);
+            };
+        };
+        shot("bando_far", [](const Bando& g) { return g.up() && leg == 0 && mid_m < 75; }, 0);
+        shot("bando_gap", [](const Bando& g) { return g.up() && lit_m < 14; }, 0);
+        shot("bando_inside", [](const Bando& g) { return g.inside() && g.lit_passed() && leg == 2 && mid_m < 9; }, 0);
+        shot("bando_corner", [](const Bando& g) { return g.up() && leg == 1 && mid_m < 44; }, 1);
+    }
     // Air Race: a gate from afar, near, banked for it, just through it, and how it went.
     auto race = [&](const char* name, std::function<bool(const AirRace&, double ahead, double t)> when) {
         add(name, [](Extras& x) { x.game = GameId::kAirRace; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double t) {
@@ -359,6 +432,26 @@ void ar_scenes(Rig& r) {
     to("race_backward", AirRace::kBackward, 0);
     race("race_pass", [](const AirRace& g, double, double t) { static double t0; if (g.done() < 3) t0 = t; return g.done() >= 3 && t - t0 > 0.35; });
     race("race_over", [](const AirRace& g, double, double t) { static double t0; if (g.state() != AirRace::kOver) t0 = t; return g.state() == AirRace::kOver && t - t0 > 2; });
+    // Snake: a long tail in the picture, the tail ahead in amber just before it is hit, and the run over.
+    auto snake = [&](const char* name, int does, std::function<bool(const Snake&, const Pose&, const Scene&, double t)> when) {
+        add(name, [](Extras& x) { x.game = GameId::kSnake; }, false, 0, [when = std::move(when)](const Session& s, const Scene& sc, double t) {
+            return t > 4 && when(*static_cast<const Snake*>(s.games().game()), s.pose(t), sc, t);
+        });
+        if (does == 1) cases.back().fly = [](ar_pilot::Pilot& q, const Session& s) {   // after eight pellets, back into its own tail
+            const Snake& g = *static_cast<const Snake*>(s.games().game());
+            if (g.state() == Snake::kRun && g.score() >= 8 && g.points() > 40) q.to(g.point(28), 11);
+            else ar_pilot::fly_game(q, s, 11);
+        };
+        if (does == 2) cases.back().fly = [](ar_pilot::Pilot& q, const Session& s) {   // after twelve, round and back over it
+            const Snake& g = *static_cast<const Snake*>(s.games().game());
+            if (g.state() == Snake::kRun && g.score() >= 12) q.to(g.point(g.points() * 2 / 3) + Vec3{ 0, 0, -9 }, 11);
+            else ar_pilot::fly_game(q, s, 11);
+        };
+    };
+    snake("snake", 2, [](const Snake& g, const Pose&, const Scene& sc, double) { return g.score() >= 12 && sc.mesh.vertices() > 5000; });
+    snake("snake_first", 0, [](const Snake& g, const Pose&, const Scene&, double) { return g.score() == 1 && g.tail() > 40; });
+    snake("snake_warn", 1, [](const Snake& g, const Pose& p, const Scene&, double) { return g.tail_ahead() && g.off_tail(p.p, p.p, p.p + p.v * 0.7, 2.2) < 2.2; });
+    snake("snake_over", 1, [](const Snake& g, const Pose&, const Scene&, double t) { static double t0; if (g.state() != Snake::kOver) t0 = t; return g.state() == Snake::kOver && g.score() >= 8 && t - t0 > 0.3; });
     add("ceiling_near", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 104, after(45));
     add("ceiling_over", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 127, after(50));
     add("ceiling_unknown", [&](Extras& x) { limit(x, 0, "NO LIMIT KNOWN FOR KENYA"); }, false, 0, after(2));
@@ -373,6 +466,13 @@ void ar_scenes(Rig& r) {
     cases.back().waiting = true;
     add("turning_race", [&](Extras& x) { x.map = true; limit(x, 122, "CANADA"); }, true, 12, after(45));
     cases.back().turning = true;
+    // The way of the last flight, and of the last three, on the next one.
+    add("lines", [](Extras& x) { x.lines = 1; }, false, 10, after(12));
+    cases.back().flown = 1;
+    add("lines_three", [](Extras& x) { x.lines = 3; }, false, 10, after(24));
+    cases.back().flown = 3;
+    add("lines_race", [](Extras& x) { x.lines = 1; }, true, 12, after(20));
+    cases.back().flown = 1;
     // The play area: flown round at 60 m, a corner now and then; and a game in it.
     add("area_first", [](Extras&) {}, false, 10, after(6));
     cases.back().does = { { 2.5, "area new" } };
@@ -409,6 +509,16 @@ void ar_scenes(Rig& r) {
         Scene scene, shown;
         auto step = [&] { q.feed(s); s.frame(q.t, &scene); };
         for (int i = 0; i < 200; i++) { q.to({}, 1, true); step(); }
+        for (int n = 0; n < c.flown; n++) {   // flights before, each a little different; then the battery is changed
+            s.set_armed(q.t, true);
+            for (const double t0 = q.t; q.t < t0 + 60; step()) {
+                const double a = (q.t - t0) * 0.2;
+                q.to({ (42 + 6 * n) * std::cos(a), (42 - 5 * n) * std::sin(a), -10 - 4 * std::sin(a * 2 + n) }, 9);
+            }
+            s.set_armed(q.t, false);
+            q = ar_pilot::Pilot();
+            for (int i = 0; i < 200; i++) { q.to({}, 1, true); step(); }
+        }
         size_t did = 0;
         bool done = c.when(s, scene, q.t);
         if (!done) s.set_armed(q.t, true);
@@ -418,6 +528,7 @@ void ar_scenes(Rig& r) {
                 const Vec3 to = s.gates()[s.race().next_gate()].c + Vec3{ 0, 0, lap % 2 ? 1.5 : 0 };
                 q.to(to, s.race().has_best() ? 9.0 : 10.0);
             } else if (c.x.game != GameId::kNone && -q.p.z < 9 && q.t < 8) q.to({ 0, 0, -10 }, 6);
+            else if (c.fly) c.fly(q, s);
             else if (c.x.game != GameId::kNone) ar_pilot::fly_game(q, s, 11);
             else q.to({ 60 * std::cos(q.t * 0.1), 60 * std::sin(q.t * 0.1), -c.height }, 7);
             for (; did < c.does.size() && q.t >= c.does[did].first; did++) {
@@ -449,7 +560,7 @@ void ar_scenes(Rig& r) {
     r.scene_shot("ar_strip_new", 0);
     r.key(kUp, 40);
     r.scene_shot("ar_panel", 600);
-    for (int k : { kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
+    for (int k : { kLeft, kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
     r.scene_shot("ar_panel_runner", 600);
     for (int k : { kDown, kDown, kLeft, kLeft, kOk, kRight, kOk, kOk }) r.key(k, 80);   // Indoor Mode, Room Size twice
     r.scene_shot("ar_panel_indoor", 600);
@@ -459,7 +570,9 @@ void ar_scenes(Rig& r) {
     // Play Area refused (no quad learned): the panel stays and says why.
     for (int k : { kRight, kOk }) r.key(k, 100);
     r.scene_shot("ar_area_refused", 600);
-    r.key(kDown, 80);
+    for (int k : { kDown, kLeft, kLeft, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
+    r.scene_shot("ar_panel_lines", 600);
+    for (int k : { kOk, kOk }) r.key(k, 80);
     r.key(kDown, 600);
     r.scene_shot("ar_strip_back", 0);
     r.key(kDown, 600);

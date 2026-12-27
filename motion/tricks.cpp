@@ -677,6 +677,8 @@ void Tricks::sample_locked(int64_t t_us, const double w_cam[3], const double a_c
     Trick tr;
     while (det_.take(&tr)) {
         if (armed_ == 0 && mode() != kOn) continue;   // disarmed: in a hand, not flying
+        landed_[landed_n_++ % kLanded] = tr;
+        if (mode() == kOff) continue;                 // read for the other reader alone
         score_.add(tr, rx_ms);
         const int mi = trick_move_index(tr.kind, tr.dir);
         if (mi >= 0 && mi < kMoves) {
@@ -797,7 +799,7 @@ TrickView Tricks::view(int64_t now_ms) {
     if (score_.tick(now_ms)) changed();
     if (summary_ && now_ms - summary_ms_ > kSummaryMs) summary_ = false;
     TrickView v;
-    v.on = enabled();
+    v.on = mode() != kOff;
     v.flying = score_.flying();
     v.score = score_.flight().score;
     v.tricks = score_.flight().tricks;
@@ -818,6 +820,16 @@ TrickView Tricks::view(int64_t now_ms) {
     v.summary_ms = summary_ms_;
     v.ended = ended_;
     return v;
+}
+
+bool Tricks::take_landed(uint32_t* seq, Trick* out) {
+    std::lock_guard<std::mutex> l(mu_);
+    if (*seq > landed_n_) *seq = landed_n_;            // (kFromNow)
+    if (*seq == landed_n_) return false;
+    if (landed_n_ - *seq > kLanded) *seq = landed_n_ - kLanded;
+    *out = landed_[*seq % kLanded];
+    ++*seq;
+    return true;
 }
 
 void Tricks::test_land(const Trick& t, int64_t now_ms) {

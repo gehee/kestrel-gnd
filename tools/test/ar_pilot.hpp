@@ -6,6 +6,7 @@
 
 #include "ar/air_race.hpp"
 #include "ar/session.hpp"
+#include "ar/snake.hpp"
 
 namespace ar_pilot {
 
@@ -73,6 +74,22 @@ inline void bank_for(Pilot& q, const AirRace& g, double off = 0) {
     if (ahead > -0.5 && norm(g.gate(0).c - q.p) < 6 + 0.25 * norm(q.v)) (g.gate(0).spun() ? q.spin : q.bank) = g.gate(0).ask() + off;
 }
 
+// To the nearest pellet the way to which is clear of the tail; with the tail in the way, over it.
+inline void fly_snake(Pilot& q, const Snake& g, double speed) {
+    Vec3 at[Snake::kPellets];
+    const int n = g.targets(at, Snake::kPellets);
+    if (!n) { q.to({ q.p.x + 10 * std::cos(q.yaw * kDeg), q.p.y + 10 * std::sin(q.yaw * kDeg), std::min(q.p.z, -8.0) }, speed); return; }
+    const double clear = Snake::kHitM + 1.5;
+    Vec3 goal = at[0];
+    for (int i = n - 1; i >= 0; i--) if (g.off_tail(q.p, q.p, at[i], clear) >= clear) goal = at[i];
+    const Vec3 d = goal - q.p;
+    const double l = norm(d);
+    const Vec3 on = l > 20 ? q.p + d * (20 / l) : goal;
+    const bool over_it = std::hypot(d.x, d.y) < 2;   // (straight down to it, whatever is near)
+    if (!over_it && std::min(g.off_tail(q.p, q.p, on, clear), g.off_tail(q.p, q.p, q.p + q.v * 0.8, clear)) < clear) q.to(on - Vec3{ 0, 0, 8 }, speed);
+    else q.to(goal, speed);
+}
+
 // Where to fly for the game that is out: to its first target and on through it.
 inline void fly_game(Pilot& q, const Session& s, double speed) {
     const Game* g = s.games().game();
@@ -93,6 +110,7 @@ inline void fly_game(Pilot& q, const Session& s, double speed) {
             return;
         }
     }
+    if (s.games().id() == GameId::kSnake) { fly_snake(q, *static_cast<const Snake*>(g), speed); return; }
     if (s.games().id() == GameId::kAirRace) bank_for(q, *static_cast<const AirRace*>(g));
     if (n) { q.to(to[0], speed); return; }
     const double a = q.t * speed / 40;                          // nothing to fly to: round the field

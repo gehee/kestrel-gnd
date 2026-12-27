@@ -1,10 +1,13 @@
 #include "ar/games.hpp"
+#include "ar/bando.hpp"
+#include "ar/playground.hpp"
 
 #include <cstdarg>
 #include <cstdio>
 
 #include "ar/air_race.hpp"
 #include "ar/scene.hpp"
+#include "ar/snake.hpp"
 
 namespace ar {
 
@@ -43,6 +46,8 @@ const char* game_name(GameId g) {
     case GameId::kCoins: return "COIN RUN";
     case GameId::kTower: return "FREESTYLE PLAYGROUND";
     case GameId::kAirRace: return "AIR RACE";
+    case GameId::kBando: return "BANDO";
+    case GameId::kSnake: return "SNAKE";
     default: return "";
     }
 }
@@ -178,8 +183,10 @@ bool Games::set(GameId g, uint32_t seed) {
     case GameId::kPopup: g_.reset(new PopupGates); break;
     case GameId::kRunner: g_.reset(new SkyRunner); break;
     case GameId::kCoins: g_.reset(new CoinRun); break;
-    case GameId::kTower: g_.reset(new DiveTower); break;
+    case GameId::kTower: g_.reset(new Playground); break;
     case GameId::kAirRace: g_.reset(new AirRace); break;
+    case GameId::kBando: g_.reset(new Bando); break;
+    case GameId::kSnake: g_.reset(new Snake); break;
     default: g_.reset(); return true;
     }
     g_->rng_.seed(seed);
@@ -926,7 +933,7 @@ void DiveTower::draw(double t, const Pen& pen, const SceneState& st) const {
             const Rgb c = goal ? st.pal.next : rank == 1 ? st.pal.after : st.pal.other;
             draw_hoop(pen, ring_[i], c, goal ? 1 : 0.6f, goal ? 0.4f : 0.12f, 0, goal, t, st);
         }
-        if (!pulling_) point_to(pen, ring_[next_].c, st.pal.next, st);
+        if (!pulling_ && (alone_ || next_)) point_to(pen, ring_[next_].c, st.pal.next, st);
     }
     draw_streaks(pen, t - pass_t_, st);
 }

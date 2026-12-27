@@ -14,7 +14,7 @@
 namespace {
 using kestrel_ui::ArLauncher;
 using State = ArLauncher::State;
-constexpr int kGameOf[ArLauncher::kCards] = { 0, 2, 1, 3, 4, 5, -1 };   // a card's game, as ar_play numbers them
+constexpr int kGameOf[ArLauncher::kCards] = { 0, 2, 1, 3, 4, 5, 6, 7, -1 };   // a card's game, as ar_play numbers them
 
 struct Pill { std::string text; State state; };
 Pill pill_of(ar::Need n, int sats) {
@@ -111,7 +111,7 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
         }
     }
     // The strip: for the game that is on, or for the extras alone (they go by the GPS).
-    const bool gps_extras = ar_signal_ || ar_home_ || ar_map_ || ar_ceiling_ || ar_ghost_ || ar_rabbit_;
+    const bool gps_extras = ar_signal_ || ar_home_ || ar_map_ || ar_ceiling_ || ar_ghost_ || ar_rabbit_ || ar_lines_;
     const ar::Need lacks = which >= 0 || gps_extras ? need : ar::Need::kNone;
     if (which < 0 && gps_extras) {
         const Pill p = !linked ? Pill{ "NO QUAD LINKED", State::Missing } : need == ar::Need::kFc && asking ? Pill{ "CHECKING", State::Soon } : pill_of(need, m.sats);
@@ -160,10 +160,13 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
             t.off = !ar_ceiling_;
         } else if (t.id == "ar_ghost") {
             on_off(&t, ar_ghost_);
-            if (s.course.empty()) t.note = "NEEDS A COURSE"; else if (!s.lap) t.note = "FLY ONE LAP FIRST";
+            if (s.course.empty()) t.note = "NEEDS A COURSE"; else if (!s.lap) t.note = "FLY A LAP FIRST";
         } else if (t.id == "ar_rabbit") {
             steps(&t, ar_rabbit_, { { 0, "OFF" }, { 1, "1 %" }, { 2, "2 %" }, { 3, "3 %" }, { 5, "5 %" }, { 10, "10 %" } });
-            if (s.course.empty()) t.note = "NEEDS A COURSE"; else if (!s.lap) t.note = "FLY ONE LAP FIRST";
+            if (s.course.empty()) t.note = "NEEDS A COURSE"; else if (!s.lap) t.note = "FLY A LAP FIRST";
+        } else if (t.id == "ar_lines") {
+            steps(&t, ar_lines_, { { 0, "OFF" }, { 1, "LAST ONE" }, { 3, "LAST 3" } });
+            if (gps_gone) t.note = "NEEDS GPS"; else if (!s.flown) t.note = "FLY FIRST";
         } else if (t.id == "ar_signal") { on_off(&t, ar_signal_); if (gps_gone) t.note = "NEEDS GPS"; }
         else if (t.id == "ar_home") { on_off(&t, ar_home_); if (gps_gone) t.note = "NEEDS GPS"; }
         else if (t.id == "ar_map") on_off(&t, ar_map_);

@@ -28,7 +28,9 @@ inline constexpr Setting<bool> ar_home{"ar_home", false};
 // was and that many percent faster (0: none) (ar/race's mate_at).
 inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
 inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
-// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race (ar/games): one of them or AR Gates at a
+// AR panel > Ghost Lines: the way the last flights went, so many of them (0: none, 3 at most) (ar/ghost_lines).
+inline constexpr Setting<int> ar_lines{"ar_lines", 0};
+// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race, Bando, Snake (ar/games): one of them or AR Gates at a
 // time. ar_area_m: how far from the take-off they put anything, where no play area has been flown
 // round (AR panel > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
 // best times kept, a file for each place (where the pilot stood is in it).
@@ -42,6 +44,8 @@ inline constexpr Setting<int> ar_room_m{"ar_room_m", 0};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
 inline constexpr Setting<bool> ar_air_race{"ar_air_race", false};
+inline constexpr Setting<bool> ar_bando{"ar_bando", false};
+inline constexpr Setting<bool> ar_snake{"ar_snake", false};
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
 inline constexpr Setting<std::string> ar_areas_dir{"ar_areas_dir", "/etc/kestrel/ar_areas"};
 inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};

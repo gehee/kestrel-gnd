@@ -347,12 +347,13 @@ int main() {
             check(m.launcher_open && m.menu_open && m.launcher_focus == 1, "Up again: the panel, on the game that is on");
             c.key(Key::Right); c.key(Key::Enter);
             check(said == "ar_popup" && with == 1 && m.launcher_open, "OK on another game chooses it, the panel stays");
-            c.key(Key::Down); c.key(Key::Down); c.key(Key::Right);
+            c.key(Key::Down); c.key(Key::Down);
+            for (int i = 0; i < ArLauncher::kPlaceTiles; i++) c.key(Key::Right);   // (to the row's end)
             check(m.launcher_focus == ArLauncher::kCards + 5, "Down past the cards: the tiles under them");
             a.tiles[5].off = true; said.clear();
             c.key(Key::Enter);
             check(said.empty(), "OK on a tile with no use does nothing");
-            c.key(Key::Down); a.tiles[11].next = 1;
+            c.key(Key::Down); a.tiles[12].next = 1;
             c.key(Key::Enter);
             check(said == "ar_ceiling" && with == 1, "OK on a tile sets it to its next");
             c.key(Key::Down, true);
@@ -424,13 +425,13 @@ int main() {
         {   // the strip's words, and all of them inside the picture at every UI Scaling
             ArLauncher a = ar_launcher_base();
             check(ar_launcher_line(a) == "NO GAME CHOSEN", "Nothing on");
-            a.tiles[10].on = true; a.tiles[11].on = true;
+            a.tiles[11].on = true; a.tiles[12].on = true;
             check(ar_launcher_line(a) == "MINI-MAP  \xE2\x80\xA2  CEILING", "Extras alone");
             a.chosen = 4;
             check(ar_launcher_line(a, 1) == "FREESTYLE PLAYGROUND  \xE2\x80\xA2  MINI-MAP  \xE2\x80\xA2  1 MORE", "The game, the extras, the rest counted");
             a.on = a.strip = true; a.place = "GPS 17 SATS"; a.need = "NO FLIGHT CONTROLLER DATA";
             for (auto& c : a.cards) { c.pill = "NO FLIGHT CONTROLLER DATA"; c.best = "1:02.40"; }
-            for (auto& t : a.tiles) { t.value = "OFF"; t.note = "FLY ONE LAP FIRST"; t.on = t.extra; }
+            for (auto& t : a.tiles) { t.value = "OFF"; t.note = "FLY A LAP FIRST"; t.on = t.extra; }
             const PageWidth wide = [](const std::string& s, float px) { return float(s.size()) * px * 0.62f; };
             bool inside = true, apart = true, between = true;
             float top = 0;

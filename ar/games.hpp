@@ -1,6 +1,6 @@
 #pragma once
 // The games flown over the picture without a recorded course (AR panel > Pop-up Gates, Sky Runner,
-// Coin Run, Freestyle Playground; Air Race is in ar/air_race): their rules, and what each puts in the scene. One is out at a time,
+// Coin Run, Freestyle Playground's dive tower; the rest of the playground is in ar/playground, Air Race in ar/air_race, Bando in ar/bando, Snake in ar/snake): their rules, and what each puts in the scene. One is out at a time,
 // and it is all there is in memory of them. Nothing here has a clock, a file or a screen:
 // ar::Session steps the game with each picture's pose, and draws it.
 //
@@ -21,6 +21,7 @@
 #include "ar/draw.hpp"
 #include "ar/field.hpp"
 #include "ar/pose.hpp"
+#include "motion/tricks.hpp"
 
 namespace ar {
 
@@ -28,7 +29,7 @@ struct Scene;
 struct SceneState;
 struct GameText;
 
-enum class GameId { kNone = 0, kPopup, kRunner, kCoins, kTower, kAirRace };
+enum class GameId { kNone = 0, kPopup, kRunner, kCoins, kTower, kAirRace, kBando, kSnake };
 const char* game_name(GameId g);   // "POP-UP GATES"
 
 class Game {
@@ -52,6 +53,8 @@ public:
     virtual void again(double t);
     // The play area is another, or there is none any more.
     virtual void moved(double t, const Field& f);
+    // A trick was read (motion/tricks), at t.
+    virtual void trick(double, const motion::Trick&) {}
     virtual void draw(double t, const Pen& pen, const SceneState& st) const = 0;
     // Words beside what it has up.
     virtual void labels(double, const Pen&, const SceneState&, Scene*) const {}
@@ -273,9 +276,10 @@ protected:
     void end(double t) override;
     void say(double t, GameText* out) const override;
 
-private:
+protected:   // (ar/playground has more about it)
     bool put(const Step& s, const Field& f);
     bool up_ = false, low_field_ = false, far_ = false, pulling_ = false, narrow_ = false;
+    bool alone_ = true;          // the one thing to fly to: pointed at when it is out of the picture
     Vec3 last_at_{ 1e9, 1e9, 0 };
     Hoop ring_[kRings];
     int next_ = 0, dives_ = 0, best_ = 0, last_ = 0;

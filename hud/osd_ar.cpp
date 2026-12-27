@@ -51,6 +51,7 @@
 
 struct ArState {
     ar::Session s;
+    uint32_t trick_seq = motion::Tricks::kFromNow;   // the tricks already given to it
     ar::Scene scene;
     uint64_t fed[MspOsd::kTelemGroups] = {};   // the MSP stamps already fed
     uint64_t imu_resets = 0, imu_losses = 0;
@@ -436,6 +437,7 @@ OSD::ArNow OSD::ar_now(const char* mac) {
         const ar::Session& s = ar_->s;
         n.recording = s.recording();
         n.lap = s.race().has_best();
+        n.flown = s.ghost_lines().flights() > 0;
         n.course = s.course_id().empty() ? std::string() : s.course_name();
         if (ar_gates_) {
             if (s.course_best() > 0) n.best = ar::format_time(s.course_best());
@@ -668,6 +670,8 @@ void OSD::draw_ar(Frame& f) {
     if (a.rec) for (const MspOsd::FcImuAnswer& q : a.fcq) a.s.fc_imu(at(q.us), q.acc, q.gyro);
     // Armed or not, and a compass or not, before the height they change.
     if (m.have_arm) a.s.set_armed(t, m.armed);
+    // The tricks read since the last picture: the playground's trick box scores them.
+    for (motion::Trick tr; motion::Tricks::get().take_landed(&a.trick_seq, &tr);) a.s.trick(t, tr);
     if (m.have_sensors) a.s.set_compass(t, m.compass);
     // By the picture, with a GPS or without: with this picture's samples given above.
     if ((a.s.by_picture() || a.s.together()) && air && !stale) {
@@ -739,6 +743,7 @@ void OSD::draw_ar(Frame& f) {
     a.extras.rabbit = ar_rabbit_ / 100.0;
     a.extras.ceiling_on = ar_ceiling_;
     a.extras.map = ar_map_;
+    a.extras.lines = ar_lines_;
     a.extras.area_m = a.area_m;
     if (a.extras.indoor != ar_indoor_ || a.extras.room_m != ar_room_m_)
         printf("ar: indoor mode %s, room %d m\n", ar_indoor_ ? "on" : "off", ar_room_m_);

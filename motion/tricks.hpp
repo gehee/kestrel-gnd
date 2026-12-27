@@ -268,7 +268,14 @@ public:
     enum Mode : int { kOff = 0, kAuto = 1, kOn = 2 };
     void set_mode(Mode m);
     Mode mode() const { return static_cast<Mode>(mode_.load(std::memory_order_relaxed)); }
-    bool enabled() const { return mode() != kOff; }
+    bool enabled() const { return mode() != kOff || wanted_.load(std::memory_order_relaxed); }
+    // Another reader of the tricks as they land (AR's Freestyle Playground): each one once, oldest
+    // first. seq: the reader's own place, kFromNow to begin with what lands from now on.
+    static constexpr uint32_t kFromNow = 0xffffffffu;
+    bool take_landed(uint32_t* seq, Trick* out);
+    // That reader wants them whatever HUD > Trick Score is set to: read then, and with it OFF
+    // neither scored nor shown.
+    void set_wanted(bool on) { wanted_.store(on, std::memory_order_relaxed); }
     void set_best(int points);
     int best() const;
     // A new best flight to save (settings: trick_best).
@@ -304,6 +311,10 @@ private:
     TrickDetector det_;
     TrickScore score_;
     std::atomic<int> mode_{kAuto};
+    std::atomic<bool> wanted_{false};
+    static constexpr uint32_t kLanded = 8;
+    Trick landed_[kLanded];
+    uint32_t landed_n_ = 0;
     int armed_ = -1;
     // Where the samples come from: the camera's IMU, or the flight controller's (fc_, no camera
     // tilt then). Switching drops what was turning.

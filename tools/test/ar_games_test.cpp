@@ -9,6 +9,8 @@
 #include <cstring>
 #include <set>
 
+#include "ar/bando.hpp"
+#include "ar/playground.hpp"
 #include "ar/session.hpp"
 #include "tools/test/ar_pilot.hpp"
 #include "tools/test/ar_synth.hpp"
@@ -313,7 +315,7 @@ static void tower() {
         CHECK(said && at > 11);
     }
     // No room under a low ceiling: it says so, and puts nothing up.
-    const Field low = field(120, 18);
+    const Field low = field(120, 12);
     Games gs;
     gs.set(GameId::kTower, 1);
     Pilot q;
@@ -460,9 +462,233 @@ static void minimap() {
     }
 }
 
+// Snake: the tail grows with the pellets, and is hit from the side but not from above, nor right behind.
+static void snake() {
+    const Lens lens = Lens::fisheye_hfov(1920, 1080, 150);
+    SceneState st;
+    Mesh2D mesh;
+    auto well_put = [](const Snake& g, const Field& f) {
+        for (int i = 0; i < g.pellets(); i++) {
+            const Vec3& c = g.pellet(i);
+            CHECK(f.inside(c, Snake::kPelletM) && f.out(c) >= Snake::kHomeM - 1e-6);
+            CHECK(-c.z - Snake::kPelletM >= Field::kClearM - 1e-6 && -c.z + Snake::kPelletM <= f.top() + 1e-6);
+            for (int j = 0; j < i; j++) CHECK(std::hypot(c.x - g.pellet(j).x, c.y - g.pellet(j).y) >= Snake::kApartM - 1e-6);
+        }
+    };
+    // Flown by the pilot: pellets taken, the tail as long as they make it, never more of it than there may be.
+    int longest = 0, runs_over = 0;
+    for (uint32_t seed = 1; seed <= 8; seed++) {
+        Field f = field(seed % 2 ? 120 : 80, seed % 3 ? 120 : 30);
+        Games gs;
+        gs.set(GameId::kSnake, seed);
+        Snake& g = static_cast<Snake&>(*gs.game());
+        Pilot q;
+        CHECK(!g.pellets() && g.best_text().empty());
+        take_off(q, g, f, 10);
+        for (int i = 0; i < 5; i++) { q.to({ 0, 0, -10 }, 1, true); g.step(q.t, q.pose(), f); }
+        CHECK(g.pellets() == Snake::kPellets && g.state() == Snake::kRun && g.score() == 0 && g.length() == Snake::kStartM);
+        int score = 0, most = 0;
+        Vec3 was[Snake::kPellets];
+        while (q.t < 240) {
+            const int n = g.targets(was, Snake::kPellets);
+            ar_pilot::fly_snake(q, g, 10 + seed);
+            f.flown.add(q.p);
+            g.step(q.t, q.pose(), f);
+            if (g.state() == Snake::kRun && g.score() == score + 1) {   // one taken: it was within reach, and the tail is longer by it
+                double off = 1e9;
+                for (int i = 0; i < n; i++) off = std::min(off, norm(was[i] - q.p));
+                CHECK(off < Snake::kTakeM + 0.5);
+                CHECK(std::fabs(g.length() - std::min(Snake::kMostM, Snake::kStartM + Snake::kGrowM * g.score())) < 1e-9);
+            } else if (g.state() == Snake::kOver && score) {
+                runs_over++;
+            }
+            score = g.state() == Snake::kRun ? g.score() : 0;
+            most = std::max(most, score);
+            CHECK(g.points() <= Snake::kPoints && g.length() <= Snake::kMostM);
+            CHECK(g.tail() < g.length() + 2 * Snake::kPointM + 1);   // (a step can be longer than a point's gap)
+            if (q.k % 50 == 0) well_put(g, f);
+            if (q.k % 20) continue;
+            mesh.clear();
+            g.draw(q.t, Pen(lens, q.pose(), 0.5f, &mesh), st);
+            CHECK(mesh.vertices() < Snake::kMostDrawn * 18 + Snake::kEdged * 84 + 6000);
+            for (size_t i = 0; i < mesh.v.size(); i += 97) CHECK(std::isfinite(mesh.v[i]));
+        }
+        CHECK(most >= 12 && g.best() == most);
+        CHECK(g.best_text() == std::to_string(most) + " PELLETS");
+        longest = std::max(longest, most);
+        // Once the tail is long: full where it has been flown that far.
+        if (g.state() == Snake::kRun && g.score() >= 10) CHECK(g.tail() >= g.length() - 1e-6);
+        // Seen from anywhere, no more of it than a picture's worth.
+        int seen = 0;
+        for (int i = 0; i < 64; i++) {
+            Pose p;
+            p.att = p.pos = p.north = true;
+            p.p = { (i % 4 - 1.5) * 40, (i / 4 % 4 - 1.5) * 40, -12 };
+            p.q = from_euler(0, 0, i / 16 * 90);
+            mesh.clear();
+            g.draw(q.t, Pen(lens, p, 0.5f, &mesh), st);
+            CHECK(mesh.vertices() < Snake::kMostDrawn * 18 + Snake::kEdged * 84 + 6000);
+            seen = std::max(seen, mesh.vertices());
+        }
+        CHECK(seen > 500);
+        // Down: from nothing again, the best kept, new pellets.
+        g.restart(q.t);
+        CHECK(g.state() == Snake::kRun && g.score() == 0 && g.tail() == 0 && g.points() == 0 && g.length() == Snake::kStartM && !g.pellets() && g.best() == most);
+        for (int i = 0; i < 300; i++) { ar_pilot::fly_snake(q, g, 10); g.step(q.t, q.pose(), f); }
+        CHECK(g.pellets() == Snake::kPellets && g.tail() > 15);
+        // The clock from the start again: a new run on the new one.
+        g.other_clock();
+        q.k = 0;
+        q.t = 0;
+        for (int i = 0; i < 600; i++) { ar_pilot::fly_snake(q, g, 10); g.step(q.t, q.pose(), f); }
+        CHECK(g.state() == Snake::kRun && g.pellets() == Snake::kPellets && g.tail() > 15 && g.best() == most);
+        mesh.clear();
+        g.draw(q.t, Pen(lens, q.pose(), 0.5f, &mesh), st);
+        CHECK(mesh.vertices() > 0);
+        // Landed: how it went, for a while.
+        g.landed(q.t);
+        CHECK(!g.pellets() && !g.points() && std::strstr(say(g, q.t + 1).title, "PELLET") && std::strstr(say(g, q.t + 1).sub, "BEST"));
+        CHECK(!std::strcmp(say(g, q.t + 20).title, "SNAKE"));
+    }
+    CHECK(longest >= 25);
+    std::printf("snake: the longest run %d pellets, %d runs ended on the tail\n", longest, runs_over);
+
+    // By hand, with no pellet to be had (the field too small for one): the tail stays kStartM long.
+    struct Walk {
+        Games gs;
+        Field f = field(8);
+        double t = 0;
+        Vec3 p{ 0, 0, -10 };
+        Walk() { gs.set(GameId::kSnake, 1); to({ 0, 0, -10 }); }
+        Snake& g() { return static_cast<Snake&>(*gs.game()); }
+        void at(const Vec3& to_, const Vec3& v) {
+            Pose o;
+            o.att = o.pos = o.north = true;
+            o.p = p = to_;
+            o.v = v;
+            g().step(t += 0.01, o, f);
+        }
+        void to(const Vec3& goal, double speed = 10) {   // straight there
+            const Vec3 d = goal - p;
+            const double l = norm(d);
+            const int n = std::max(1, (int)std::ceil(l / (speed * 0.01)));
+            const Vec3 from = p, v = l > 1e-9 ? d * (speed / l) : Vec3();
+            for (int i = 1; i <= n; i++) at(lerp(from, goal, (double)i / n), v);
+        }
+    };
+    // The tail as the quad sees it, looking south: how much of what is lit is in its own colour and how much amber.
+    struct Lit { int own = 0, amber = 0; };
+    auto lit = [&](const Snake& g, double t, const Vec3& eye) {
+        Pose o;
+        o.att = o.north = o.pos = true;
+        o.p = eye;
+        o.q = motion::qmul(from_euler(0, 0, 180), camera_mount(0));
+        mesh.clear();
+        g.draw(t, Pen(lens, o, 0.5f, &mesh), st);
+        Lit n;
+        for (size_t i = 0; i + 5 < mesh.v.size(); i += 6) {
+            const float* c = &mesh.v[i + 2];
+            if (std::max({ c[0], c[1], c[2] }) < 0.15f) continue;   // the dark under it, and what is all but out
+            (c[0] > 1.15f * c[2] ? n.amber : n.own)++;   // (its rails are near white: warm or cold all the same)
+        }
+        return n;
+    };
+    {   // Across it, 26 m back along it: hit, at the crossing.
+        Walk w;
+        w.to({ 14, 0, -10 });
+        w.to({ 14, 6, -10 });
+        w.to({ 7, 6, -10 });
+        CHECK(w.g().state() == Snake::kRun && !w.g().pellets() && std::fabs(w.g().tail() - 27) < 2.5);
+        // It is in the picture, in its own colour while the way on is clear of it,
+        CHECK(!w.g().tail_ahead() && lit(w.g(), w.t, w.p).own > 60 && !lit(w.g(), w.t, w.p).amber);
+        w.to({ 7, 2.5, -10 });
+        CHECK(w.g().state() == Snake::kRun && w.g().tail_ahead() && say(w.g(), w.t).warn && std::strstr(say(w.g(), w.t).sub, "TAIL"));
+        // amber where the way on goes into it, the rest as it was,
+        CHECK(lit(w.g(), w.t, w.p).amber > 20 && lit(w.g(), w.t, w.p).own > 20);
+        w.to({ 7, 1.9, -10 });
+        CHECK(w.g().state() == Snake::kOver && !std::strcmp(say(w.g(), w.t).flash, "TAIL HIT") && std::strstr(say(w.g(), w.t).sub, "RUN OVER"));
+        // all of it amber once hit, and gone in a moment; nothing to hit meanwhile, and the next run starts by itself.
+        CHECK(lit(w.g(), w.t, { 7, 6, -10 }).amber > 60 && !lit(w.g(), w.t, { 7, 6, -10 }).own);
+        CHECK(!lit(w.g(), w.t + Snake::kFadeS + 0.01, { 7, 6, -10 }).amber && !mesh.vertices());
+        w.to({ 7, -6, -10 });
+        w.to({ 7, 6, -10 });
+        CHECK(w.g().state() == Snake::kOver && !w.g().points());
+        for (int i = 0; i < 100 * (int)Game::kAgainS; i++) w.to({ 7 + 3 * std::cos(i * 0.01), 6 + 3 * std::sin(i * 0.01), -10 }, 3);
+        CHECK(w.g().state() == Snake::kRun && w.g().score() == 0);
+    }
+    for (const double over : { 2.5, -2.5, 1.5, -1.5 }) {   // over it or under it by more than kHitM is no hit; by less it is
+        Walk w;
+        w.to({ 14, 0, -10 });
+        w.to({ 14, 6, -10 });
+        w.to({ 7, 6, -10 - over });
+        w.to({ 7, -4, -10 - over });
+        CHECK((w.g().state() == Snake::kRun) == (std::fabs(over) > Snake::kHitM));
+    }
+    {   // Beside it, kHitM and a little away: nothing.
+        Walk w;
+        w.to({ 30, 0, -10 });
+        w.to({ 30, 2.3, -10 });
+        w.to({ 2, 2.3, -10 });
+        CHECK(w.g().state() == Snake::kRun && w.g().tail() >= Snake::kStartM && w.g().tail() < Snake::kStartM + 2.5);
+    }
+    {   // Back the way it came: what is right behind cannot be hit; what is kSafeM back along it can.
+        Walk w;
+        w.to({ 12, 0, -10 });
+        w.to({ 4, 0, -10 });      // 8 m back: the tail there is 16 m behind
+        CHECK(w.g().state() == Snake::kRun && !w.g().tail_ahead());
+        w.to({ 12, 0, -10 });     // and on again: 8 m and less behind
+        w.to({ 12.5, 0, -10 });
+        CHECK(w.g().state() == Snake::kRun);
+        Walk b;
+        b.to({ 14, 0, -10 });
+        b.to({ 3, 0, -10 });      // 11 m back: 22 m behind
+        CHECK(b.g().state() == Snake::kOver);
+        // Turning on the spot, and drifting about it, is no hit either.
+        Walk h;
+        h.to({ 20, 0, -10 });
+        for (int i = 0; i < 3000; i++) h.at({ 20 + 0.8 * std::cos(i * 0.02), 0.8 * std::sin(i * 0.02), -10 }, { 0, 0, 0 });
+        CHECK(h.g().state() == Snake::kRun);
+    }
+    {   // A jump of the place is no path flown: nothing is hit by it, and no tail is laid across it.
+        Walk w;
+        w.to({ 30, 0, -10 });
+        w.at({ 5, 60, -10 }, { 10, 0, 0 });
+        CHECK(w.g().state() == Snake::kRun && w.g().points() <= 1);
+        w.to({ 5, -20, -10 });     // through where the tail was
+        CHECK(w.g().state() == Snake::kRun);
+    }
+    // In a play area: every pellet in it; one too small says so and puts nothing up.
+    for (const double side : { 90.0, 12.0 }) {
+        static Field f;
+        f = Field();
+        f.known = true;
+        Area a;
+        a.n = 4;
+        const Vec3 c[4] = { { 20, -side / 2, -8 }, { 20 + side, -side / 2, -8 }, { 20 + side, side / 2, -8 }, { 20, side / 2, -8 } };
+        for (int i = 0; i < 4; i++) a.c[i] = c[i];
+        f.play.set(a);
+        Games gs;
+        gs.set(GameId::kSnake, 5);
+        Snake& g = static_cast<Snake&>(*gs.game());
+        g.moved(0, f);
+        Pilot q;
+        take_off(q, g, f, 10);
+        int up = 0;
+        for (int i = 0; i < 9000; i++) {
+            if (g.pellets()) ar_pilot::fly_snake(q, g, 10); else q.to({ 20 + side / 2, 0, -10 }, 8, true);
+            f.flown.add(q.p);
+            g.step(q.t, q.pose(), f);
+            up += g.pellets() > 0;
+            if (i % 50 == 0) well_put(g, f);
+        }
+        if (side > 50) CHECK(up > 8500 && g.best() >= 8);
+        else CHECK(!up && say(g, q.t).warn && std::strstr(say(g, q.t).sub, "PLAY AREA"));
+    }
+}
+
 // All through the session, as the goggles drive it.
 static void session() {
-    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins, GameId::kAirRace }) {
+    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins, GameId::kAirRace, GameId::kSnake }) {
         Session s;
         SessionConfig c;
         c.lens = Lens::fisheye_hfov(1920, 1080, 150);
@@ -496,6 +722,7 @@ static void session() {
         if (id == GameId::kTower) CHECK(static_cast<const DiveTower*>(g)->dives() >= 2);
         if (id == GameId::kCoins) CHECK(static_cast<const CoinRun*>(g)->best() > 0);
         if (id == GameId::kAirRace) CHECK(static_cast<const AirRace*>(g)->best() > 2000);
+        if (id == GameId::kSnake) CHECK(static_cast<const Snake*>(g)->best() >= 10);
         CHECK(s.race().laps() == 0);
         // The video goes: the map stays, with where it was.
         CHECK(s.lost_scene(&scene) && scene.map.lost && !scene.world && std::strstr(scene.map.line, "LAST SEEN"));
@@ -552,6 +779,539 @@ static void session_ghost() {
     CHECK(!k.ghost);   // (on top of the quad: every lap is the same)
 }
 
+// The way flown, kept flight by flight.
+static void ghost_lines() {
+    Mesh2D mesh;
+    SceneState st;
+    st.day = false;
+    const Lens lens = Lens::fisheye_hfov(1920, 1080, 150);
+    Pose p;
+    p.att = p.pos = p.north = true;
+    p.q = from_euler(0, 0, 0);
+    auto fly = [&](GhostLines& g, double y, double from, double to) {
+        for (double x = from; x <= to; x += 0.2) { p.p = { x, y, -10 }; g.add(p); }
+    };
+    auto draw = [&](GhostLines& g, const Vec3& eye, int flights) {
+        mesh.clear();
+        Pose at = p;
+        at.p = eye;
+        g.draw(Pen(lens, at, 0.5f, &mesh), 1, flights, st);
+        return mesh.vertices();
+    };
+    GhostLines g;
+    fly(g, 0, 0, 100);
+    CHECK(!g.flights() && !draw(g, { 0, 0, -10 }, 3));       // the one in the air is not a ghost
+    g.end();
+    CHECK(g.flights() == 1 && g.points(0) > 40 && g.points(0) <= 51 && draw(g, { 0, 0, -10 }, 1) > 0);
+    CHECK(!draw(g, { 0, 0, -10 }, 0) && !draw(g, { 0, 300, -10 }, 1) && !draw(g, { 150, 0, -10 }, 1));   // off; too far; behind
+    for (size_t i = 0; i < mesh.v.size(); i++) CHECK(std::isfinite(mesh.v[i]));
+    fly(g, 5, 0, 10);
+    g.end();
+    CHECK(g.flights() == 1);                                 // armed for a moment: not a flight
+    for (int i = 1; i < 6; i++) { fly(g, i * 10, 0, 100); g.end(); }
+    CHECK(g.flights() == GhostLines::kFlights);
+    CHECK(draw(g, { 0, 50, -10 }, 3) > draw(g, { 0, 50, -10 }, 1));
+    // The heading or the place not known: nothing taken.
+    GhostLines n;
+    p.north = false;
+    fly(n, 0, 0, 100);
+    n.end();
+    CHECK(!n.flights());
+    p.north = true;
+    // A jump is not a line across the field.
+    fly(n, 0, 0, 40);
+    fly(n, 60, 0, 40);
+    n.end();
+    CHECK(n.points(0) >= 40);
+    CHECK(!draw(n, { 20, 30, -10 }, 1) || [&] {
+        for (size_t i = 0; i < mesh.v.size(); i += 6) if (std::fabs(mesh.v[i] - 960) < 40) return false;   // (straight ahead there is none)
+        return true;
+    }());
+    // A long one: bounded, all of it still there, and no more drawn than can be in a picture.
+    GhostLines l;
+    for (int lap = 0; lap < 60; lap++)
+        for (double a = 0; a < 2 * kPi; a += 0.005) { p.p = { 40 * std::cos(a), 40 * std::sin(a), -10.0 - lap * 0.05 }; l.add(p); }
+    l.end();
+    CHECK(l.points(0) <= GhostLines::kPoints && l.points(0) * l.gap(0) > 60 * 2 * kPi * 40 * 0.9);
+    for (const double x : { 0.0, 25.0, 40.0, 60.0 }) {   // (in the middle: every line as far off as the next)
+        int some = 0;
+        for (int i = 0; i < 200; i++) {
+            const int v = draw(l, { x, -20, -10 }, 1);
+            CHECK(v < 650 * 12);
+            some += v > 0;
+        }
+        CHECK(some > 90);
+    }
+}
+
+// Through the session: the last flight's lines on the next, the battery changed between them.
+static void session_lines() {
+    Session s;
+    SessionConfig c;
+    c.lens = Lens::fisheye_hfov(1920, 1080, 150);
+    s.configure(c);
+    s.set_layers(false, false, false);
+    Scene scene;
+    Pilot q;
+    auto step = [&] { q.feed(s); s.frame(q.t, &scene); };
+    auto flight = [&](bool* seen) {
+        for (int i = 0; i < 300; i++) { q.to({}, 1, true); step(); }
+        s.set_armed(q.t, true);
+        *seen = false;
+        for (const double t0 = q.t; q.t < t0 + 30;) {
+            q.to({ 30 * std::cos(q.t * 0.25), 30 * std::sin(q.t * 0.25), -10 }, 7);
+            step();
+            *seen |= scene.mesh.vertices() > 0;
+        }
+        s.set_armed(q.t, false);
+    };
+    bool seen = false;
+    flight(&seen);
+    CHECK(!seen && s.ghost_lines().flights() == 1);   // kept with the option off
+    Extras x;
+    x.lines = 1;
+    s.set_extras(x);
+    q = Pilot();                                      // the air unit's clock from the start again
+    flight(&seen);
+    CHECK(seen && s.ghost_lines().flights() == 2);
+    x.lines = 0;
+    s.set_extras(x);
+    step();
+    CHECK(scene.mesh.v.empty());
+}
+
+// The playground's other stations: the trick box and the loop gate, and the one score.
+static void playground() {
+    auto stand = [](Pilot& q, Game& g, const Field& f, const Vec3& at, int steps) {   // put there, and left there a moment
+        q.p = at;
+        q.v = {};
+        q.t += 1;
+        q.k = (int)std::lround(q.t * 100);
+        for (int i = 0; i < steps; i++) { q.steer({}); g.step(q.t, q.pose(), f); }
+    };
+    auto landed = [](const motion::TrickMove& m, int turns = 1) {
+        motion::Trick tr;
+        tr.kind = m.kind;
+        tr.dir = m.dir;
+        tr.turns = turns;
+        tr.secs = 0.5;
+        tr.points = motion::trick_points(m.kind, turns);
+        return tr;
+    };
+    // Round the loop drawn over the gate, from before it to after it, so many times, in secs each.
+    auto loop = [](Pilot& q, Playground& g, const Field& f, int way, double turns, double secs, double side = 0, double r = 5) {
+        const Vec3 c = g.gate().c, n = g.gate_normal() * (double)way, up{ 0, 0, -1 }, mid = c + up * r + g.gate().x * side;
+        q.t += 1;
+        const int steps = (int)(secs * 100 * (turns + 0.2));
+        for (int i = 0; i <= steps; i++) {
+            const double a = -0.1 * 2 * kPi + 2 * kPi * i / (secs * 100);
+            Pose p;
+            p.att = p.north = p.pos = true;
+            p.p = mid + (up * -std::cos(a) + n * std::sin(a)) * r;
+            p.v = (up * std::sin(a) + n * std::cos(a)) * (2 * kPi * r / secs);
+            q.t += 0.01;
+            g.step(q.t, p, f);
+        }
+        q.k = (int)std::lround(q.t * 100);
+    };
+    const std::vector<motion::TrickMove>& moves = motion::trick_moves();
+    for (uint32_t seed = 1; seed <= 10; seed++) {
+        Field f = field(120, 120);
+        if (seed > 6) {   // in a play area
+            Area a;
+            const Vec3 c[4] = { { -40, -50, -8 }, { 110, -50, -8 }, { 110, 70, -8 }, { -40, 70, -8 } };
+            for (const Vec3& p : c) a.c[a.n++] = p;
+            f.play.set(a);
+        }
+        Games gs;
+        gs.set(GameId::kTower, seed);
+        Playground& g = static_cast<Playground&>(*gs.game());
+        Pilot q;
+        q.yaw = seed * 40;
+        take_off(q, g, f, 10);
+        q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f);
+        CHECK(g.up() && g.box_up() && g.gate_up());
+        // Apart, off the take-off, in the field, clear of the ground and under the ceiling.
+        const Vec3 at[3] = { g.ring(0).c, g.box(), g.gate().c };
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < i; j++) CHECK(std::hypot(at[i].x - at[j].x, at[i].y - at[j].y) >= Playground::kApartM - 1e-6);
+            CHECK(f.out(at[i]) >= DiveTower::kHomeM - 1e-6 && f.inside(at[i], 3));
+        }
+        // The box's corners and the loop drawn over the gate too, not only their middles.
+        for (int i = 0; i < 4; i++) CHECK(f.inside(g.box() + Vec3{ i & 1 ? 6.0 : -6.0, i & 2 ? 6.0 : -6.0, 0 }));
+        for (int way = -1; way <= 1; way += 2) CHECK(f.inside(g.gate().c + g.gate_normal() * (5.0 * way)) && f.inside(g.gate().c + g.gate().x * (3.0 * way)));
+        CHECK(g.box_side() == 12 && -g.box().z == 16 && -g.gate().c.z == 9 && std::fabs(dot(g.gate_normal(), g.gate().x)) < 1e-9);
+        Vec3 map[4];
+        CHECK(g.targets(map, 4) == 3 && g.targets(map, 2) == 2);
+        const int first = g.asked();
+        CHECK(first >= 0 && motion::trick_move_level(moves[first]) == 0 && moves[first].kind != motion::TrickKind::kOrbit);
+        const int other = (first + 1) % 4;   // (the library's first are flips and rolls)
+        CHECK(moves[other].kind != moves[first].kind || moves[other].dir != moves[first].dir);
+
+        // A trick out of the box is the Trick Score's alone.
+        g.trick(q.t, landed(moves[first]));
+        CHECK(g.score() == 0 && g.tricks() == 0 && std::strstr(say(g, q.t).title, "PLAYGROUND 0") && std::strstr(say(g, q.t).sub, "BOX: "));
+        // In it: any trick its points, the one asked for twice, and then another is asked for.
+        stand(q, g, f, g.box(), 30);
+        CHECK(!std::strcmp(say(g, q.t).title, moves[first].kind == motion::TrickKind::kFlip ? (moves[first].dir > 0 ? "BACKFLIP" : "FRONT FLIP") : say(g, q.t).title));
+        g.trick(q.t, landed(moves[other]));
+        const int one = motion::trick_points(moves[other].kind, 1);
+        CHECK(g.score() == one && g.tricks() == 1 && g.asked() == first && g.mult() == 1);
+        g.trick(q.t, landed(moves[first]));
+        CHECK(g.score() == one + 2 * motion::trick_points(moves[first].kind, 1) && g.asked() != first && g.asked() >= 0 && g.mult() == 1);
+        CHECK(std::strstr(say(g, q.t).flash, "+"));
+        motion::Trick orbit;
+        orbit.kind = motion::TrickKind::kOrbit;
+        orbit.points = 50;
+        const int before = g.score();
+        g.trick(q.t, orbit);
+        CHECK(g.score() == before);
+        // Just out of it, the trick read a moment later still counts; long after, not.
+        // (one that is not asked for so early, so its points are not doubled)
+        int hard = 0;
+        while (motion::trick_move_level(moves[hard]) < 2) hard++;
+        const int wild = motion::trick_points(moves[hard].kind, 1);
+        stand(q, g, f, g.box() + Vec3{ 30, 0, 0 }, 5);
+        g.trick(q.t, landed(moves[hard]));
+        CHECK(g.score() == before + wild);
+        stand(q, g, f, g.box() + Vec3{ 30, 0, 0 }, 100);
+        g.trick(q.t, landed(moves[hard]));
+        CHECK(g.score() == before + wild && g.tricks() == 3);
+
+        // The gate: through, over the top and through again is a loop, and soon after the box it counts double.
+        const int way = seed % 2 ? 1 : -1;
+        g.trick(q.t, landed(moves[hard]));   // (not in the box)
+        stand(q, g, f, g.box(), 5);
+        g.trick(q.t, landed(moves[hard]));
+        const int s0 = g.score();
+        loop(q, g, f, way, 1, 3);
+        CHECK(g.loops() == 1 && g.mult() == 2 && g.score() - s0 == g.last_points() && g.last_points() >= 2 * 170 && g.last_points() <= 2 * 180);
+        CHECK(g.looping() && std::strstr(say(g, q.t).title, "OVER THE TOP") && say(g, q.t).bar > 0.5);
+        // Slower is less; twice round is two; off the middle is less.
+        stand(q, g, f, g.gate().c + Vec3{ 0, 0, -30 }, 1300);
+        CHECK(!g.looping());
+        loop(q, g, f, way, 1, 5);
+        CHECK(g.loops() == 2 && g.mult() == 1 && g.last_points() >= 95 && g.last_points() <= 105);
+        loop(q, g, f, -way, 2, 3);
+        CHECK(g.loops() == 4);
+        const int middle = g.last_points();
+        loop(q, g, f, way, 1, 3, 2.5);
+        CHECK(g.loops() == 5 && g.last_points() < middle);
+        // Round too wide a way, beside it, or too slowly: none.
+        loop(q, g, f, way, 1, 3, 6);
+        loop(q, g, f, way, 1, 7);
+        CHECK(g.loops() == 5);
+        // Through it and round its side at its own height, not over it: none.
+        {
+            const Vec3 c = g.gate().c, n = g.gate_normal(), x = g.gate().x;
+            q.t += 10;
+            for (int i = 0; i <= 400; i++) {
+                const double a = -0.3 + 2 * kPi * i / 300;
+                Pose p;
+                p.att = p.north = p.pos = true;
+                p.p = c + x * (5 - 5 * std::cos(a)) + n * (5 * std::sin(a));
+                q.t += 0.01;
+                g.step(q.t, p, f);
+            }
+            CHECK(g.loops() == 5);
+        }
+        // Landed: how it went, and the best kept.
+        const int total = g.score();
+        g.landed(q.t);
+        CHECK(g.best_score() == total && g.best_text() == std::to_string(total) + " POINTS");
+        CHECK(std::strstr(say(g, q.t + 1).title, "PLAYGROUND") && std::strstr(say(g, q.t + 1).sub, "5 LOOPS") && std::strstr(say(g, q.t + 1).sub, "TRICKS"));
+        CHECK(std::strstr(say(g, q.t + 30).sub, "TRICK BOX"));
+    }
+    // A play area whose edges run across the box's corners: all of the box is in it, or there is no box.
+    // (18 m wide there is room for its sides and not for its corners.)
+    for (double wide : { 18.0, 26.0 }) {
+        int boxes = 0;
+        for (uint32_t seed = 1; seed <= 20; seed++) {
+            Field f = field();
+            Area a;
+            const double h = wide / 2 * 0.70710678;
+            const Vec3 c[4] = { { -30 + h, -30 - h, -8 }, { 120 + h, 120 - h, -8 }, { 120 - h, 120 + h, -8 }, { -30 - h, -30 + h, -8 } };
+            for (const Vec3& p : c) a.c[a.n++] = p;
+            f.play.set(a);
+            CHECK(f.bounded());
+            Games gs;
+            gs.set(GameId::kTower, seed);
+            Playground& g = static_cast<Playground&>(*gs.game());
+            Pilot q;
+            take_off(q, g, f, 10);
+            for (int i = 0; i < 400; i++) { q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f); }
+            boxes += g.box_up();
+            if (g.box_up())
+                for (int i = 0; i < 4; i++) CHECK(f.inside(g.box() + Vec3{ i & 1 ? 6.0 : -6.0, i & 2 ? 6.0 : -6.0, 0 }));
+        }
+        CHECK(wide < 20 ? boxes == 0 : boxes == 20);
+    }
+    // Under a low ceiling: no tower and no room to loop, a smaller box near the ground that asks for nothing that ends lower.
+    Field low = field(120, 18);
+    for (uint32_t seed = 1; seed <= 30; seed++) {
+        Games gs;
+        gs.set(GameId::kTower, seed);
+        Playground& g = static_cast<Playground&>(*gs.game());
+        Pilot q;
+        take_off(q, g, low, 6);
+        q.to({ 0, 0, -6 }, 3); g.step(q.t, q.pose(), low);
+        CHECK(!g.up() && !g.gate_up() && g.box_up() && g.box_side() == 10 && -g.box().z == 8 && !say(g, q.t).warn);
+        stand(q, g, low, g.box(), 5);
+        for (int i = 0; i < 12; i++) {
+            const motion::TrickKind k = moves[g.asked()].kind;
+            CHECK(k != motion::TrickKind::kSplitS && k != motion::TrickKind::kPowerLoop && k != motion::TrickKind::kHalfMatty && k != motion::TrickKind::kOrbit);
+            const int was = g.asked();
+            g.trick(q.t, landed(moves[was]));
+            CHECK(g.asked() != was);
+        }
+        // Levelled by Betaflight it does not turn over: a yaw spin is all there is to ask for.
+        low.angle_mode = true;
+        stand(q, g, low, g.box(), 5);
+        CHECK(moves[g.asked()].kind == motion::TrickKind::kYawSpin);
+        g.trick(q.t, landed(moves[g.asked()]));
+        CHECK(moves[g.asked()].kind == motion::TrickKind::kYawSpin);
+        low.angle_mode = false;
+    }
+    // What it draws is bounded, with the quad in the box, at the gate and far off.
+    Games gs;
+    gs.set(GameId::kTower, 3);
+    Playground& g = static_cast<Playground&>(*gs.game());
+    const Field f = field();
+    Pilot q;
+    take_off(q, g, f, 10);
+    q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f);
+    SceneState st;
+    Scene scene;
+    const Lens lens = Lens::fisheye_hfov(1920, 1080, 150);
+    for (const Vec3& from : { Vec3{ 0, 0, -10 }, g.box(), g.box() + Vec3{ 14, 3, 2 }, g.gate().c + g.gate_normal() * 12.0, g.ring(0).c + Vec3{ 0, 0, -8 } })
+        for (int yaw = 0; yaw < 360; yaw += 30) {
+            Pose p = q.pose();
+            p.p = from;
+            p.q = from_euler(0, -10, yaw);
+            scene.clear();
+            const Pen pen(lens, p, 0.5f, &scene.mesh);
+            g.draw(q.t + yaw * 0.01, pen, st);
+            g.labels(q.t, pen, st, &scene);
+            CHECK(scene.mesh.vertices() < 30000 && scene.labels <= 3);
+            for (float v : scene.mesh.v) if (!std::isfinite(v)) { CHECK(false); break; }
+        }
+}
+
+// Bando: the building, its gaps, its walls, the dive down its shaft.
+static void bando() {
+    // Along a straight way from a to b, at so many m/s.
+    auto go = [](Bando& g, const Field& f, double* t, const Vec3& a, const Vec3& b, double speed = 12) {
+        const double len = norm(b - a);
+        const int n = std::max(2, (int)(len / speed * 100));
+        *t += 1;   // (not one path with what was before)
+        for (int i = 0; i <= n; i++) {
+            Pose p;
+            p.att = p.north = p.pos = true;
+            p.p = a + (b - a) * ((double)i / n);
+            p.v = (b - a) * (speed / std::max(1e-9, len));
+            *t += 0.01;
+            g.step(*t, p, f);
+        }
+    };
+    auto through = [&](Bando& g, const Field& f, double* t, const Bando::Gap& gap, double side = 0, int way = 1) {
+        const Vec3 m = g.middle(gap), n = g.normal(gap) * (double)way, x = gap.face == Bando::kSlab ? g.world(1, 0, 0) - g.world(0, 0, 0) : Vec3{ -n.y, n.x, 0 };
+        go(g, f, t, m + x * side - n * 3.0, m + x * side + n * 3.0, gap.face == Bando::kSlab ? 4 : 12);   // (no faster down than that: PULL OUT is another test)
+    };
+    for (uint32_t seed = 1; seed <= 12; seed++) {
+        Field f = field(seed % 3 ? 120 : 200, seed % 4 == 0 ? 28 : 120);
+        if (seed > 8) {   // in a play area
+            Area a;
+            const double k = seed == 12 ? 0.5 : 1;
+            const Vec3 c[4] = { { -40 * k, -60 * k, -8 }, { 130 * k, -60 * k, -8 }, { 130 * k, 80 * k, -8 }, { -40 * k, 80 * k, -8 } };
+            for (const Vec3& p : c) a.c[a.n++] = p;
+            f.play.set(a);
+        }
+        Games gs;
+        gs.set(GameId::kBando, seed);
+        Bando& g = static_cast<Bando&>(*gs.game());
+        Pilot q;
+        q.yaw = seed * 50;
+        take_off(q, g, f, 10);
+        q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f);
+        CHECK(g.up());
+        if (!g.up()) continue;
+        double t = q.t;
+        // In the field, off the take-off, over the ground, under the ceiling; smaller where there is less room.
+        const int n = g.storeys();
+        CHECK(g.bays_x() >= 3 && g.bays_x() <= 5 && g.bays_y() >= 2 && g.bays_y() <= 3 && n == (seed % 4 == 0 ? 2 : 3));
+        if (seed <= 8) CHECK(g.bays_x() == 5 && g.bays_y() == 3);
+        if (seed == 12) CHECK(g.bays_x() < 5);
+        CHECK(g.base() >= Field::kClearM + 1 - 1e-9 && g.base() + g.height() <= f.top() + 1e-9);
+        for (int i = 0; i < 4; i++) {
+            const Vec3 c = g.world(i & 1 ? g.length() : 0, i & 2 ? g.depth() : 0, 0);
+            CHECK(f.inside(c) && f.out(c) >= Bando::kHomeM - 1e-6);
+        }
+        // Its front is to the take-off.
+        const Vec3 front = g.world(g.length() / 2, 0, 0), back = g.world(g.length() / 2, g.depth(), 0);
+        CHECK(f.out(front) < f.out(back));
+        // A way through each wall on each storey; the shaft's holes one over the other; the lowest floor whole.
+        int shaft = 0;
+        for (int k = 0; k < n; k++)
+            for (int w = 0; w < 4; w++) {
+                int open = 0;
+                for (int i = 0; i < (w < 2 ? g.bays_x() : g.bays_y()); i++) open += g.wall(w, k, i) != Bando::kSolid;
+                CHECK(open >= 1);
+            }
+        Bando::Gap roof;
+        for (int i = 0; i < g.bays_x(); i++)
+            for (int j = 0; j < g.bays_y(); j++) {
+                CHECK(!g.hole(0, i, j));
+                bool all = true;
+                for (int l = 1; l <= n; l++) all &= g.hole(l, i, j);
+                if (all) { shaft++; roof = { Bando::kSlab, (int8_t)n, (int8_t)i, (int8_t)j }; }
+            }
+        CHECK(shaft == 1 && g.gaps() >= 4 * n + n);
+        CHECK(g.lit() >= 0 && g.gap(g.lit()).face == Bando::kFront);
+        Vec3 map[2];
+        CHECK(g.targets(map, 2) == 1 && std::strstr(say(g, t).sub, "LIT GAP FRONT, FLOOR"));
+
+        // The lit gap: its points, and another is lit; soon after, the next is worth twice, then three times.
+        int total = 0;
+        for (int i = 1; i <= 3; i++) {
+            const Bando::Gap lit = g.gap(g.lit());
+            through(g, f, &t, lit, i == 2 ? 2.5 : 0, lit.face == Bando::kSlab ? -1 : i % 2 ? -1 : 1);
+            total += 100 * i;
+            CHECK(g.score() == total && g.chain() == i && g.lit_passed() == i && !(g.gap(g.lit()) == lit));
+            CHECK(std::strstr(say(g, t).flash, "LIT GAP +") && say(g, t).good && say(g, t).bar > 0.8);
+        }
+        // Another gap: a little, once; back through it at once, nothing; later, again.
+        int other = 0;
+        while (other == g.lit() || g.gap(other).face == Bando::kSlab) other++;
+        through(g, f, &t, g.gap(other));
+        CHECK(g.score() == total + 25);
+        through(g, f, &t, g.gap(other), 0, -1);
+        CHECK(g.score() == total + 25 && g.passed() == 4);
+        t += 3;
+        through(g, f, &t, g.gap(other));
+        CHECK(g.score() == total + 50 && g.chain() == 3);
+        // Through a wall: nothing, said, and the chain is over. Just beside a gap is still the gap.
+        Bando::Gap solid;
+        for (int w = 0; w < 4 && solid.face < 0; w++)
+            for (int k = 0; k < n && solid.face < 0; k++)
+                for (int i = 0; i < (w < 2 ? g.bays_x() : g.bays_y()); i++)
+                    if (g.wall(w, k, i) == Bando::kSolid) { solid = { (int8_t)w, (int8_t)k, (int8_t)i, 0 }; break; }
+        if (solid.face >= 0) {
+            t += 5;
+            through(g, f, &t, solid);
+            CHECK(g.walls() == 1 && g.chain() == 0 && g.score() == total + 50 && std::strstr(say(g, t).flash, "THROUGH A WALL") && !say(g, t).good);
+            const Bando::Gap lit = g.gap(g.lit());
+            through(g, f, &t, lit, 0, lit.face == Bando::kSlab ? -1 : 1);
+            total += 100;
+            CHECK(g.chain() == 1 && g.score() == total + 50);
+        }
+        // Up through the lowest floor is through a floor.
+        const int walls = g.walls();
+        t += 5;
+        go(g, f, &t, g.world(4, 4, -2), g.world(4, 4, 2), 4);
+        CHECK(g.walls() == walls + 1 && std::strstr(say(g, t).flash, "THROUGH A FLOOR") && g.inside());
+        // Down the shaft from over the roof to the lowest storey: the dive, and each hole a gap.
+        t += 20;
+        const int s0 = g.score(), dives = g.dives();
+        const Vec3 top = g.middle(roof);
+        const int lit_in_shaft = g.gap(g.lit()).face == Bando::kSlab && g.gap(g.lit()).i == roof.i && g.gap(g.lit()).j == roof.j;
+        go(g, f, &t, top + Vec3{ 0, 0, -4 }, { top.x, top.y, -(g.base() + 3.5) }, 9);
+        CHECK(g.dives() == dives + 1 && g.score() - s0 == 250 + 25 * n + (lit_in_shaft ? 75 : 0) && std::strstr(say(g, t).flash, "SHAFT DIVE"));
+        // Still falling fast over the lowest floor: pull out.
+        CHECK(std::strstr(say(g, t).title, "PULL OUT") && say(g, t).warn);
+        // Up the shaft is no dive.
+        t += 20;
+        go(g, f, &t, { top.x, top.y, -(g.base() + 3.5) }, top + Vec3{ 0, 0, -4 }, 9);
+        CHECK(g.dives() == dives + 1);
+        // Round it, outside: nothing.
+        const int s1 = g.score(), w1 = g.walls();
+        t += 5;
+        go(g, f, &t, g.world(-6, -6, 5), g.world(g.length() + 6, -6, 5));
+        go(g, f, &t, g.world(-6, -6, g.height() + 3), g.world(g.length() + 6, g.depth() + 6, g.height() + 3));
+        CHECK(g.score() == s1 && g.walls() == w1 && !g.inside());
+        // Landed: how it went, and the best kept.
+        g.landed(t);
+        CHECK(g.best() == s1 && g.best_text() == std::to_string(s1) + " POINTS" && std::strstr(say(g, t + 1).sub, "GAPS") && std::strstr(say(g, t + 1).sub, "1 DIVE "));
+        CHECK(std::strstr(say(g, t + 30).sub, "TAKE OFF"));
+
+        // What it draws is bounded and finite, from outside, inside and against a wall.
+        g.step(t + 40, q.pose(), f);
+        q.t = t + 40;
+        take_off(q, g, f, 10);
+        for (int i = 0; i < 300 && !g.up(); i++) { q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f); }
+        CHECK(g.up());
+        SceneState st;
+        Scene scene;
+        const Lens lens = Lens::fisheye_hfov(1920, 1080, 150);
+        int most = 0;
+        for (const Vec3& from : { Vec3{ 0, 0, -10 }, g.world(g.length() / 2, g.depth() / 2, 3.5), g.world(g.length() / 2, 0.6, 3.5), g.world(4, 4, g.height() + 6),
+                                  g.world(-10, -10, g.height() / 2), g.world(g.length() / 2, g.depth() / 2, g.height() - 0.3) })
+            for (int yaw = 0; yaw < 360; yaw += 45)
+                for (int pitch = -60; pitch <= 60; pitch += 60) {
+                    Pose p = q.pose();
+                    p.p = from;
+                    p.q = from_euler(0, pitch, yaw);
+                    scene.clear();
+                    const Pen pen(lens, p, 0.5f, &scene.mesh);
+                    g.draw(q.t, pen, st);
+                    most = std::max(most, scene.mesh.vertices());
+                    for (float v : scene.mesh.v) if (!std::isfinite(v)) { CHECK(false); break; }
+                }
+        CHECK(most > 1000 && most < 40000);
+        if (seed == 1) std::printf("bando: %d vertices at most\n", most);
+    }
+    // No room for a storey under the ceiling, or in the play area: it says so, and puts nothing up.
+    for (int which = 0; which < 2; which++) {
+        Field f = which ? field() : field(120, 14);
+        if (which) {
+            Area a;
+            const Vec3 c[4] = { { -20, -20, -8 }, { 40, -20, -8 }, { 40, 30, -8 }, { -20, 30, -8 } };
+            for (const Vec3& p : c) a.c[a.n++] = p;
+            f.play.set(a);
+        }
+        Games gs;
+        gs.set(GameId::kBando, 5);
+        Bando& g = static_cast<Bando&>(*gs.game());
+        Pilot q;
+        take_off(q, g, f, 6);
+        for (int i = 0; i < 300; i++) { q.to({ 0, 0, -6 }, 3); g.step(q.t, q.pose(), f); }
+        CHECK(!g.up() && say(g, q.t).warn && std::strstr(say(g, q.t).sub, which ? "TOO SMALL" : "CEILING"));
+    }
+}
+
+// A trick through the session: to the game, and in the recording as a command.
+static void session_trick() {
+    Session s;
+    SessionConfig c;
+    c.lens = Lens::fisheye_hfov(1920, 1080, 150);
+    s.configure(c);
+    s.set_layers(false, false, false);
+    Extras x;
+    x.game = GameId::kTower;
+    s.set_extras(x);
+    Pilot q;
+    Scene scene;
+    auto step = [&] { q.feed(s); s.frame(q.t, &scene); };
+    for (int i = 0; i < 300; i++) { q.to({}, 1, true); step(); }
+    s.set_armed(q.t, true);
+    while (-q.p.z < 9) { q.to({ 0, 0, -10 }, 5); step(); }
+    const Playground* g = static_cast<const Playground*>(s.games().game());
+    // (the heading is found from the way flown: nothing is up until it is)
+    int labels = 0;
+    while (q.t < 40) { q.to({ 30 * std::cos(q.t * 0.3), 30 * std::sin(q.t * 0.3), -10 }, 8); step(); labels = std::max(labels, scene.labels); }
+    CHECK(g->up() && g->box_up() && g->gate_up() && labels >= 2 && scene.map.show == false);
+    while (norm(q.p - g->box()) > 2 && q.t < 80) { q.to(g->box(), 10); step(); }
+    motion::Trick tr;
+    tr.kind = motion::TrickKind::kRoll;
+    tr.points = 100;
+    s.trick(q.t, tr);
+    CHECK(g->tricks() == 1 && g->score() >= 100);
+    std::string reply = "x";
+    CHECK(s.command(q.t, "trick 0,2,-1,0.80", &reply) && reply.empty() && g->tricks() == 2 && g->score() >= 400);
+    CHECK(!s.command(q.t, "trick 99,1,1,0", &reply));
+    step();
+    CHECK(scene.race.flash.empty() && std::strstr(scene.game.flash, "DOUBLE FRONT FLIP"));
+}
+
 // The coins kept, given and asked for once.
 static void session_coins() {
     Session s;
@@ -592,11 +1352,17 @@ int main() {
     runner();
     coins();
     tower();
+    snake();
     mates();
     ceiling();
     minimap();
     session();
     session_ghost();
+    playground();
+    bando();
+    session_trick();
+    ghost_lines();
+    session_lines();
     session_coins();
     std::printf(fails ? "%d failed\n" : "ar_games_test: all passed\n", fails);
     return fails ? 1 : 0;

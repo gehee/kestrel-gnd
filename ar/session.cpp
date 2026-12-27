@@ -135,6 +135,7 @@ void Session::set_by_picture(double t, bool on) {
     // Another place to count from: nothing put up, or taken from its file, is where it was.
     home_.clear();
     mini_.clear();
+    lines_.end();   // (those are in the GPS's metres: drawn again when it is back)
     maker_.cancel();
     area_ = Area();
     area_kept_ = AreaFiles::Kept();
@@ -501,6 +502,7 @@ bool Session::clock(double t) {
         pf_.reset();
         start_over();
         forget_vio();
+        lines_.end();   // (a new battery: the place counted from stays)
         race_.restart();
         scene_.pass_t.assign(gates_.size(), -1e9);
         scene_.pass_p.assign(gates_.size(), Vec3{});
@@ -686,6 +688,7 @@ void Session::set_armed(double t, bool armed) {
     if (armed && field_) field_->room.moved = Vec3();
     if (armed && by_picture_ && field_) field_->flown.clear();   // (each flight counts from its own start)
     if (armed) unseat();
+    lines_.end();
     if (armed) mini_.clear();
     else if (games_.game()) games_.game()->landed(t);
     if (armed) {
@@ -1033,6 +1036,12 @@ void Session::area_text(GameText* o) const {
 }
 
 // The game, a step on: with all of the pose, in the air, and the take-off known.
+void Session::trick(double t, const motion::Trick& tr) {
+    if (!clock(t) || !games_.game() || armed_ != 1) return;
+    if (rec_ && !playing_) std::fprintf(rec_, "C %.4f trick %d,%d,%d,%.2f\n", t, (int)tr.kind, tr.turns, tr.dir, tr.secs);
+    games_.game()->trick(t, tr);
+}
+
 void Session::play_game(double t, const Pose& p) {
     Game* g = games_.game();
     if (!g || armed_ != 1 || maker_.on() || !p.pos || !p.att || !p.north) return;
@@ -1149,7 +1158,7 @@ bool Session::command(double t, const std::string& asked, std::string* reply) {
     if (cmd.empty()) return false;   // the button, with nothing on that it is for
     if (rec_ && !playing_) std::fprintf(rec_, "C %.4f %s\n", t, cmd.c_str());
     const bool ok = run(t, cmd, reply);
-    if (cmd == "area down") return ok;   // (what the press is, is not known yet)
+    if (cmd == "area down" || cmd.compare(0, 6, "trick ") == 0) return ok;   // (what the press is, is not known yet; the game says it)
     // Said in the picture for a moment, as it is said to the menu.
     notice_ = *reply;
     notice_until_ = t + kNoticeS;
@@ -1189,6 +1198,20 @@ bool Session::run(double t, const std::string& cmd, std::string* reply) {
         return false;
     }
     if (w == "area") return run_area(t, arg, reply);
+    if (w == "trick") {   // (played back)
+        int kind = 0, turns = 1, dir = 1;
+        double secs = 0;
+        if (std::sscanf(arg.c_str(), "%d,%d,%d,%lf", &kind, &turns, &dir, &secs) < 3 || kind < 0 || kind > (int)motion::TrickKind::kSideFlip) { *reply = "?"; return false; }
+        motion::Trick tr;
+        tr.kind = (motion::TrickKind)kind;
+        tr.turns = std::max(1, std::min(turns, 20));
+        tr.dir = dir < 0 ? -1 : 1;
+        tr.secs = secs;
+        tr.points = motion::trick_points(tr.kind, tr.turns);
+        if (games_.game() && armed_ == 1) games_.game()->trick(t, tr);
+        reply->clear();
+        return true;
+    }
     if (w == "again") {
         Game* g = games_.game();
         if (!g) { *reply = "no game"; return false; }
@@ -1382,6 +1405,7 @@ void Session::frame(double t, Scene* out) {
     if (p.pos && p.att && p.north && !recording_ && !learning() && race_on) race_.step(t, p.p, &events_);
     const bool map = placed && (x_.map || area_showing());
     if (map && p.pos) mini_.add(p);
+    if (placed && armed_ == 1) lines_.add(p);
     play_game(t, p);
     for (const RaceEvent& e : events_) {
         if (e.gate >= 0 && e.gate < (int)scene_.pass_t.size()) {
@@ -1426,6 +1450,7 @@ void Session::frame(double t, Scene* out) {
     }
     if (whole && making) draw_area(pen, maker_.area(), true, maker_.crossed(), scene_, foot_);
     else if (whole && t < area_until_) draw_area(pen, area_, false, false, scene_, foot_);
+    if (whole && placed && !making && x_.lines) lines_.draw(pen, t, x_.lines, scene_);
     if (whole && placed && !recording_ && !making) {
         if (x_.rabbit > 0) build_mate(pen, race_, t, x_.rabbit, scene_.pal.after, scene_, out);
         if (x_.ghost) build_mate(pen, race_, t, 0, scene_.pal.text, scene_, out);
@@ -1442,7 +1467,7 @@ void Session::frame(double t, Scene* out) {
     if (map && p.pos) draw_map(out, false);
 
     out->race.no_heading = p.att && !p.north;
-    out->race.waiting = out->race.no_heading && armed_ == 1 && ((home_on_ && placed && home_.known()) || (x_.ceiling_on && placed) || map);
+    out->race.waiting = out->race.no_heading && armed_ == 1 && ((home_on_ && placed && home_.known()) || (x_.ceiling_on && placed) || (x_.lines && placed && lines_.flights()) || map);
     out->race.turning = whole && t < turning_until_ && t > turning_until_ - 2 * kTurnHoldS;   // (or the clock started again)
     out->race.need = need_text(need_, sats_);
     out->race.learning = learning() ? learning_percent() : -1;

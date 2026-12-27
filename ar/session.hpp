@@ -63,6 +63,7 @@
 #include "ar/ceiling.hpp"
 #include "ar/games.hpp"
 #include "ar/minimap.hpp"
+#include "ar/ghost_lines.hpp"
 #include "ar/course.hpp"
 #include "ar/lens.hpp"
 #include "ar/library.hpp"
@@ -96,6 +97,7 @@ struct SessionConfig {
 struct Extras {
     GameId game = GameId::kNone;     // one at a time: they would each want the quad elsewhere
     bool ghost = false;              // the best lap as a quad, with the gap to it (else a ring, with the gates)
+    int lines = 0;                   // the last flights' ways as lines in the air, so many (GhostLines)
     double rabbit = 0;               // and again, so much faster (0.03: 3 %; 0: none)
     bool ceiling_on = false;
     Ceiling ceiling;                 // known or set: the games stay under it, drawn or not
@@ -305,6 +307,8 @@ public:
     // warn: the HUD's link warning then (0 none, 1 amber, 2 red; below 0: by left_db). Called at
     // every frame: the worst of it since the last reading kept counts.
     void signal(double t, double left_db, int warn = -1);
+    // A trick was read from the gyro (motion/tricks): Freestyle Playground's trick box scores it.
+    void trick(double t, const motion::Trick& tr);
     void signal_lost(double t);
     // What frame() draws: the gates with their race, the signal's dots, the home point. Without the gates
     // there is no race: no laps are counted.
@@ -372,6 +376,7 @@ public:
     const std::vector<GateNed>& gates() const { return gates_; }
     const Race& race() const { return race_; }
     bool has_origin() const { return geo_.has_origin(); }
+    const GhostLines& ghost_lines() const { return lines_; }
 
     // One recorded line, played: false if it is not one. A frame line sets *frame_t.
     bool play(const char* line, double* frame_t);
@@ -515,6 +520,7 @@ private:
     Vec3 down_p_;
     std::string down_why_;
     MiniMap mini_;
+    GhostLines lines_;               // kept whether they are drawn or not
     float map_x_ = 48, map_y_ = 120, map_size_ = 230;
     // By the picture.
     bool by_picture_ = false, together_ = false;

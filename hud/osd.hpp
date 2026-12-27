@@ -706,18 +706,19 @@ class OSD : public display::VideoListener {
         int  ar_rabbit_ = 0;            // height (0: the country's), Mini-map: with any of them
         bool ar_ceiling_ = false, ar_map_ = false;
         int  ar_ceiling_m_ = 0;
+        int  ar_lines_ = 0;             // AR panel > Ghost Lines: how many flights
         bool ar_indoor_ = false;        // AR panel > Indoor Mode, and the room's side (0: not known)
         int  ar_room_m_ = 0;
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
         uint64_t ar_area_ask_us_ = 0;   // its deletion was asked for: once more does it
         bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu
         bool ar_power_ = false;         // AR as a whole (Up, Down): off, the rest of these are off, their settings kept
-        bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_ceiling_ || ar_map_; }
+        bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_lines_ || ar_ceiling_ || ar_map_; }
         void ar_load();                 // from the settings: at start, and as AR goes on or off
         void ar_controls(kestrel_ui::BackendState& b); // what the strip and the panel show
         bool ar_apply(const std::string& id, int value);   // one set in the menu; false: not one of them
         void ar_switch(bool on);
-        void ar_play(int which);        // the gates (0) or a game (1..4) on, and the others off
+        void ar_play(int which);        // the gates (0) or a game (ar::GameId) on, and the others off
         void ar_stop(int which);
         std::mutex ar_mu_;
         std::shared_ptr<ArState> ar_;   // made on first use
@@ -837,7 +838,7 @@ class OSD : public display::VideoListener {
         std::string arl_course_id_, arl_course_; // the course kept, while no session has it
         std::atomic<uint64_t> ar_sei_us_{0};     // the flight controller's last answer in the video
         struct ArNow {                           // the session, as the launcher tells of it
-            bool recording = false, lap = false;
+            bool recording = false, lap = false, flown = false;
             std::string course, best;
             ar::Learned quad;
         };

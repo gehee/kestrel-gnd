@@ -1,14 +1,19 @@
 // What AR's panel sets (ui/ar_launcher.hpp, hud/osd_ar_launcher.cpp), and what setting it does. AR Gates and the games (ar/games) are one at a time - each puts up what the quad is to
 // fly to - and the others go with any of them, or alone. What they draw: hud/osd_ar.cpp.
 #include "ar/games.hpp"
+#include "ar/ghost_lines.hpp"
 #include "hud/osd_detail.hpp"
 #include "hud/settings.hpp"
+#include "motion/tricks.hpp"
 
 namespace {
 const Setting<bool>* const kGames[] = { &hud::setting::ar_gates, &hud::setting::ar_popup, &hud::setting::ar_runner,
-                                        &hud::setting::ar_coins, &hud::setting::ar_tower, &hud::setting::ar_air_race };
-static_assert((int)ar::GameId::kPopup == 1 && (int)ar::GameId::kRunner == 2 && (int)ar::GameId::kCoins == 3 && (int)ar::GameId::kTower == 4 && (int)ar::GameId::kAirRace == 5);
-constexpr int kPlay = 6;
+                                        &hud::setting::ar_coins, &hud::setting::ar_tower, &hud::setting::ar_air_race, &hud::setting::ar_bando,
+                                        &hud::setting::ar_snake };
+static_assert((int)ar::GameId::kPopup == 1 && (int)ar::GameId::kRunner == 2 && (int)ar::GameId::kCoins == 3 && (int)ar::GameId::kTower == 4 && (int)ar::GameId::kAirRace == 5 &&
+              (int)ar::GameId::kBando == 6 && (int)ar::GameId::kSnake == 7);
+constexpr int kPlay = 8;
+constexpr int kPlayground = (int)ar::GameId::kTower;   // its trick box has the tricks read, whatever HUD > Trick Score says
 }  // namespace
 
 void OSD::ar_load() {
@@ -21,14 +26,16 @@ void OSD::ar_load() {
     ar_home_ = settings_.get(hud::setting::ar_home);
     ar_ghost_ = settings_.get(hud::setting::ar_ghost);
     ar_rabbit_ = std::clamp(settings_.get(hud::setting::ar_rabbit), 0, 25);
+    ar_lines_ = std::clamp(settings_.get(hud::setting::ar_lines), 0, ar::GhostLines::kFlights);
     ar_map_ = settings_.get(hud::setting::ar_map);
     ar_ceiling_ = settings_.get(hud::setting::ar_ceiling);
     ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
     ar_indoor_ = settings_.get(hud::setting::ar_indoor);
     ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
-    if (ar_power_) return;
+    if (ar_power_) { motion::Tricks::get().set_wanted(ar_game_ == kPlayground); return; }
+    motion::Tricks::get().set_wanted(false);
     ar_gates_ = ar_signal_ = ar_home_ = ar_ghost_ = ar_map_ = ar_ceiling_ = ar_indoor_ = false;
-    ar_game_ = ar_rabbit_ = 0;
+    ar_game_ = ar_rabbit_ = ar_lines_ = 0;
 }
 
 // Up and Down on the live picture: all of it, as it was last chosen.
@@ -44,6 +51,7 @@ void OSD::ar_switch(bool on) {
 void OSD::ar_play(int which) {
     ar_gates_ = which == 0;
     ar_game_ = which;
+    motion::Tricks::get().set_wanted(which == kPlayground);   // (its trick box)
     for (int i = 0; i < kPlay; i++)
         if (settings_.get(*kGames[i]) != (i == which)) settings_.set(*kGames[i], i == which);
 }
@@ -51,6 +59,7 @@ void OSD::ar_play(int which) {
 void OSD::ar_stop(int which) {
     if (which == 0) ar_gates_ = false;
     else if (ar_game_ == which) ar_game_ = 0;
+    if (which == kPlayground) motion::Tricks::get().set_wanted(false);
     settings_.set(*kGames[which], false);
 }
 
@@ -88,6 +97,8 @@ bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_coins") return game(3);
     if (id == "ar_tower") return game(4);
     if (id == "ar_air_race") return game(5);
+    if (id == "ar_bando") return game(6);
+    if (id == "ar_snake") return game(7);
     if (id == "ar_indoor") return flag(&ar_indoor_, hud::setting::ar_indoor);
     if (id == "ar_room_m") { ar_room_m_ = value; settings_.set(hud::setting::ar_room_m, value); return true; }
     if (id == "ar_signal") return flag(&ar_signal_, hud::setting::ar_signal);
@@ -96,6 +107,7 @@ bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_map") return flag(&ar_map_, hud::setting::ar_map);
     if (id == "ar_ceiling") return flag(&ar_ceiling_, hud::setting::ar_ceiling);
     if (id == "ar_rabbit") { ar_rabbit_ = value; settings_.set(hud::setting::ar_rabbit, value); return true; }
+    if (id == "ar_lines") { ar_lines_ = value; settings_.set(hud::setting::ar_lines, value); return true; }
     if (id == "ar_ceiling_m") { ar_ceiling_m_ = value; settings_.set(hud::setting::ar_ceiling_m, value); return true; }
     return false;
 }

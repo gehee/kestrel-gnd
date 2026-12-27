@@ -19,10 +19,14 @@ ArLauncher ar_launcher_base() {
              "It cannot see trees, wires or people."),
         card("ar_coins", "COIN RUN", "20 coins against the clock, in any order. In a Play Area they are spread over it; without one "
              "they are left where you fly. In the air, Down starts again, twice sets new ones."),
-        card("ar_tower", "FREESTYLE PLAYGROUND", "Three rings one over the other, to dive through from 20 m, and a floor at 3 m to pull out above. "
+        card("ar_tower", "FREESTYLE PLAYGROUND", "A dive tower, a trick box that asks for a move, and a gate to loop over, in any order for one score. "
              "It cannot see trees, wires or people."),
         card("ar_air_race", "AIR RACE", "12 gates in the air. Fly each as the drawing in it shows: banked, sideways, backward or upside down. The nearer, the more points. "
              "In Angle mode none is upside down. It cannot see trees, wires or people."),
+        card("ar_bando", "BANDO", "A building of light to fly into. Through the lit gap scores, more the sooner after the last; down the shaft from the roof scores most. "
+             "Through a wall ends the chain. It cannot see trees, wires or people."),
+        card("ar_snake", "SNAKE", "Take the pellets. The way you flew stays behind you as a tail, longer with each one: fly into it and the run is over. "
+             "Over or under it is fair. It cannot see trees, wires or people."),
         card("ar_none", "NONE", "No game in the picture. What is lit below stays on."),
     };
     auto tile = [](const char* id, const char* name, bool extra, const char* help) {
@@ -43,6 +47,8 @@ ArLauncher ar_launcher_base() {
         tile("ar_ghost", "GHOST QUAD", true, "Your best lap of the course flown beside you as a small quad, with how far ahead or behind you are. "
              "It needs a course, and a lap flown since the goggles were turned on."),
         tile("ar_rabbit", "PACE RABBIT", true, "Your best lap of the course flown a little faster, to chase. It needs a course, and a lap flown since the goggles were turned on."),
+        tile("ar_lines", "GHOST LINES", true, "The way your last flight went, or your last three, as lines in the air to follow. Kept over a change of battery, "
+             "until the goggles are turned off. Needs a GPS."),
         tile("ar_signal", "SIGNAL MAP", true, "The video link over the field, as dots in the air: green, amber, red where you have flown, grey where it "
              "has not been measured. Needs a GPS."),
         tile("ar_home", "HOME POINT", true, "A post of light where Betaflight has home, how far it is, and an arrow towards it when it is out of the "
@@ -79,23 +85,39 @@ bool ArStrip::update(uint64_t now, bool on, bool linked, bool armed, int trouble
     return up_ = up;
 }
 
+namespace {
+// Everything of the page in rows, and the middle of each on the 1920 wide page.
+struct Row { int first, n; float w, gap; };
+constexpr float kPageX = 130, kPageW = 1680;
+constexpr float kCardW = (kPageW - (ArLauncher::kCardCols - 1) * 20) / ArLauncher::kCardCols;
+constexpr Row kRows[] = {
+    { 0, ArLauncher::kCardCols, kCardW, 20 },
+    { ArLauncher::kCardCols, ArLauncher::kCards - ArLauncher::kCardCols, kCardW, 20 },
+    { ArLauncher::kCards, ArLauncher::kPlaceTiles, (kPageW - 5 * 20) / 6, 20 },
+    { ArLauncher::kCards + ArLauncher::kPlaceTiles, ArLauncher::kTiles - ArLauncher::kPlaceTiles, (kPageW - 6 * 14) / 7, 14 },
+};
+constexpr int kRowCount = int(std::size(kRows));
+float middle(int at, const Row& r) {
+    const float x = kPageX + (at - r.first) * (r.w + r.gap);
+    return x + (at == ArLauncher::kNone ? ArLauncher::kNoneCols * (r.w + r.gap) - r.gap : r.w) / 2;   // (NONE has the rest of its row)
+}
+}  // namespace
+
 int ar_launcher_move(int focus, ArMove m) {
-    using A = ArLauncher;
-    focus = std::clamp(focus, 0, A::kCards + A::kTiles - 1);
-    const bool card = focus < A::kCards;
-    const int cols = card ? A::kCardCols : A::kTileCols, i = card ? focus : focus - A::kCards;
-    int row = i / cols, col = i % cols;
-    // (a card is as wide as a tile and a half; the last one as two cards)
-    if (m == ArMove::Left) col = std::max(0, col - 1);
-    else if (m == ArMove::Right) col = std::min(cols - 1, col + 1);
-    else if (m == ArMove::Up) {
-        if (row > 0) row--;
-        else return card ? focus : std::min(A::kCards - 1, A::kCardCols + (2 * col + 1) / 3);
-    } else {
-        if (row == 0) row++;
-        else return card ? A::kCards + (focus == A::kNone ? 4 : (6 * col + 3) / 4) : focus;
-    }
-    return card ? std::min(A::kCards - 1, row * cols + col) : A::kCards + row * cols + col;
+    focus = std::clamp(focus, 0, ArLauncher::kCards + ArLauncher::kTiles - 1);
+    int row = 0;
+    while (row + 1 < kRowCount && focus >= kRows[row + 1].first) row++;
+    const Row& r = kRows[row];
+    if (m == ArMove::Left) return std::max(r.first, focus - 1);
+    if (m == ArMove::Right) return std::min(r.first + r.n - 1, focus + 1);
+    const int other = row + (m == ArMove::Up ? -1 : 1);
+    if (other < 0 || other >= kRowCount) return focus;
+    // What is nearest to being over or under it.
+    const Row& o = kRows[other];
+    int best = o.first;
+    for (int i = o.first; i < o.first + o.n; i++)
+        if (std::fabs(middle(i, o) - middle(focus, r)) < std::fabs(middle(best, o) - middle(focus, r)) - 0.5f) best = i;
+    return best;
 }
 
 namespace {
@@ -191,19 +213,15 @@ Rgb mix(const float* a, const float* b, float t) {
 // The game's sign, about 150 x 110 round x, y: line work, the near part in `near`, the rest in `far`.
 void icon(Painter& p, int card, float x, float y, const float* near, const float* far) {
     switch (card) {
-    case 0: {   // gates one behind the other, along the line through them
-        auto gate = [&](float gx, float gy, float r, float w, const float* c) {
-            p.line(gx - r, gy + r, gx - r, gy - r, w, c); p.line(gx - r, gy - r, gx + r, gy - r, w, c);
-            p.line(gx + r, gy - r, gx + r, gy + r, w, c);
-            p.line(gx - r * 0.62f, gy + r, gx - r * 0.62f, gy - r * 0.62f, w * 0.5f, c);
-            p.line(gx - r * 0.62f, gy - r * 0.62f, gx + r * 0.62f, gy - r * 0.62f, w * 0.5f, c);
-            p.line(gx + r * 0.62f, gy - r * 0.62f, gx + r * 0.62f, gy + r, w * 0.5f, c);
-        };
-        gate(x + 52, y - 22, 15, 3, far);
-        gate(x + 26, y - 8, 25, 4, far);
-        gate(x - 26, y + 6, 46, 6, near);
+    case 0:   // two gates as they hang in the air, numbered, and the dashed line through them
+        p.ring(x - 38, y + 12, 36, 42, 6, near);
+        p.ring(x - 38, y + 12, 20, 24, 2.5f, near);
+        p.ring(x - 38, y + 12, 6, 8, 2.5f, near);
+        p.text("1", x - 38, y - 39, 26, 1, near, 40);
+        p.ring(x + 64, y - 2, 16, 21, 4, far);
+        p.text("2", x + 64, y - 32, 24, 1, far, 40);
+        for (int i = 0; i < 3; i++) p.line(x + 5 + i * 15, y + 14 - i * 4, x + 14 + i * 15, y + 11.6f - i * 4, 5, far);
         break;
-    }
     case 1:   // rings along a bend
         p.ring(x + 62, y - 32, 9, 13, 3, far);
         p.ring(x + 40, y - 25, 15, 20, 3.5f, far);
@@ -218,12 +236,22 @@ void icon(Painter& p, int card, float x, float y, const float* near, const float
             p.line(x + dx * 8, y + dy * 8, x + dx * 20, y + dy * 20, 3, near);
         }
         break;
-    case 3:   // coins, the first the nearest
-        p.ring(x + 56, y - 22, 14, 18, 3, far);
-        p.ring(x + 22, y - 12, 21, 27, 4, far);
-        p.ring(x - 30, y + 4, 36, 44, 6, near);
-        p.ring(x - 30, y + 4, 23, 30, 2.5f, near);
+    case 3: {   // the six-sided chips, each turned further, and the lights of those after them
+        auto chip = [&](float cx, float cy, float rx, float ry, float w, const float* c) {
+            const float hy = ry * 0.866f;
+            for (float at = -hy; at < hy; at += 3) {
+                const float half = rx * (1 - std::fabs(at + 1.5f) / hy * 0.5f);
+                p.fill(cx - half, cy + at, 2 * half, std::min(3.0f, hy - at), c, 0.3f);
+            }
+            const float px[6] = {rx, rx / 2, -rx / 2, -rx, -rx / 2, rx / 2}, py[6] = {0, hy, hy, 0, -hy, -hy};
+            for (int i = 0; i < 6; i++) p.line(cx + px[i], cy + py[i], cx + px[(i + 1) % 6], cy + py[(i + 1) % 6], w, c);
+        };
+        chip(x - 32, y + 4, 42, 46, 6, near);
+        chip(x + 30, y - 8, 13, 27, 4, far);
+        chip(x + 58, y - 17, 9, 16, 3, far);
+        p.fill(x + 76, y - 27, 6, 6, far);
         break;
+    }
     case 4:   // rings one over the other, and the way down through them
         p.ring(x, y - 46, 48, 12, 4, far);
         p.ring(x, y - 16, 48, 12, 4, far);
@@ -238,6 +266,35 @@ void icon(Painter& p, int card, float x, float y, const float* near, const float
         p.line(x - 46, y + 20, x - 20, y - 2, 4, near); p.line(x + 6, y - 24, x + 32, y - 46, 4, near);
         p.line(x - 26, y + 22, x - 33, y + 9, 5, near); p.line(x + 26, y - 22, x + 19, y - 35, 5, near);
         break;
+    case 6:   // a building, its windows, one of them lit and the way into it
+        p.line(x - 58, y - 44, x + 58, y - 44, 4, far); p.line(x + 58, y - 44, x + 58, y + 46, 4, far);
+        p.line(x + 58, y + 46, x - 58, y + 46, 4, far); p.line(x - 58, y + 46, x - 58, y - 44, 4, far);
+        p.line(x - 58, y + 1, x + 58, y + 1, 3, far);
+        for (int r = 0; r < 2; r++)
+            for (int c = 0; c < 3; c++) {
+                const float wx = x - 44 + c * 33, wy = y - 34 + r * 45;
+                const bool lit = r == 0 && c == 1;
+                const float* col = lit ? near : far;
+                const float w = lit ? 5 : 3;
+                p.line(wx, wy, wx + 22, wy, w, col); p.line(wx + 22, wy, wx + 22, wy + 25, w, col);
+                p.line(wx + 22, wy + 25, wx, wy + 25, w, col); p.line(wx, wy + 25, wx, wy, w, col);
+            }
+        p.line(x - 84, y + 22, x - 6, y - 20, 4, near);
+        p.line(x - 6, y - 20, x - 24, y - 20, 4, near); p.line(x - 6, y - 20, x - 14, y - 4, 4, near);
+        break;
+    case 7: {   // its tail winding behind it, a pellet ahead
+        const auto at = [&](float u, float* qx, float* qy) { *qx = x - 60 + 86 * u; *qy = y + 12 - 30 * std::sin(u * 7.854f); };
+        float ax, ay, bx, by;
+        at(0, &ax, &ay);
+        for (int i = 1; i <= 20; i++, ax = bx, ay = by) {
+            at(i / 20.0f, &bx, &by);
+            p.line(ax, ay, bx, by, i > 14 ? 7 : 5, i > 14 ? near : far);
+        }
+        const float gx = x + 54, gy = y - 20;
+        p.line(gx, gy - 21, gx + 14, gy, 4, near); p.line(gx + 14, gy, gx, gy + 21, 4, near);
+        p.line(gx, gy + 21, gx - 14, gy, 4, near); p.line(gx - 14, gy, gx, gy - 21, 4, near);
+        break;
+    }
     default:   // none
         p.ring(x, y, 40, 40, 5, far);
         p.line(x - 28, y + 28, x + 28, y - 28, 5, far);
@@ -377,13 +434,13 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
         p.fill(x1 - l, y1 - t, l, t, T.text); p.fill(x1 - t, y1 - l, t, l, T.text);
     };
 
-    // Four in a row, the last one (NONE) as wide as two: its sign and name side by side, under them
-    // what it lacks and the best so far.
-    const float cw = 405, ch = 212, cgap = 20;
+    // Five in a row, the last one (NONE) as wide as what is left of the second: its sign and name
+    // side by side, under them what it lacks and the best so far.
+    const float cw = kCardW, ch = 212, cgap = 20;
     for (int i = 0; i < ArLauncher::kCards; i++) {
         const auto& c = a.cards[size_t(i)];
         const float cx = 130 + (i % ArLauncher::kCardCols) * (cw + cgap), cy = 140 + (i / ArLauncher::kCardCols) * (ch + cgap);
-        const float wide = i == ArLauncher::kNone ? 2 * cw + cgap : cw;
+        const float wide = i == ArLauncher::kNone ? ArLauncher::kNoneCols * (cw + cgap) - cgap : cw;
         const bool on = i == a.chosen, here = i == focus;
         p.fill(cx, cy, wide, ch, here ? lit : box);
         if (on) {
@@ -394,12 +451,12 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
         const Rgb behind = mix(T.ground, T.accent, 0.55f);
         const float mid = c.pill.empty() ? cy + ch / 2 : cy + 68;
         {   // (smaller than it is drawn)
-            constexpr float kSmall = 0.78f;
-            Painter q{{}, width, p.X(cx + 84), p.Y(mid), p.sx * kSmall, p.sy * kSmall, p.ts};
+            constexpr float kSmall = 0.64f;
+            Painter q{{}, width, p.X(cx + 70), p.Y(mid), p.sx * kSmall, p.sy * kSmall, p.ts};
             icon(q, i, 0, 0, on ? T.accent : bright.c, on ? behind : dim);
             p.ops.insert(p.ops.end(), q.ops.begin(), q.ops.end());
         }
-        const float tx = cx + 164, room = cx + wide - 20 - tx, x0 = cx + 24, all = wide - 48;
+        const float tx = cx + 132, room = cx + wide - 16 - tx, x0 = cx + 20, all = wide - 40;
         const float* name = on ? T.accent : T.text;
         // A long name on two lines rather than small.
         const size_t gap = c.name.rfind(' ');
@@ -425,11 +482,12 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
         if (here) corners(cx, cy, wide, ch);
     }
 
-    const float tw = 260, th = 86, tgap = 20;
+    const float th = 86;
     for (int i = 0; i < ArLauncher::kTiles; i++) {
         const auto& t = a.tiles[size_t(i)];
-        const int row = i / ArLauncher::kTileCols, col = i % ArLauncher::kTileCols;
-        const float x0 = 130 + col * (tw + tgap), y0 = 652 + row * 132;
+        const int row = i >= ArLauncher::kPlaceTiles, col = i - row * ArLauncher::kPlaceTiles;
+        const Row& in = kRows[2 + row];
+        const float tw = in.w, x0 = kPageX + col * (in.w + in.gap), y0 = 652 + row * 132;
         if (col == 0) p.text(row ? "EXTRAS, WITH ANY GAME" : "WHERE YOU FLY", x0, y0 - 12, 18, 0, soft, 900);
         const bool here = ArLauncher::kCards + i == focus;
         p.fill(x0, y0, tw, th, here ? lit : box);

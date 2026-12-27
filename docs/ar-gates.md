@@ -14,8 +14,8 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
    INDOOR); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
    What the buttons do is on a second line for its first 8 s. Its outline is the colour of the blades'
    rails: slate disarmed, and arming draws the accent in from its ends as it does along them.
-2. **Up again** raises the **panel**: seven cards - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
-   Freestyle Playground, Air Race, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
+2. **Up again** raises the **panel**: nine cards, five in a row - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
+   Freestyle Playground, Air Race, Bando, Snake, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
    last one off), or steps a setting to its next value. Greyed: no use as things are.
 3. **Down** past the last row, **Back**, or OK on the game that is on: back to the strip. **Down or
    Back** on the strip: AR off, all of it. What was chosen is kept for the next Up, and over a restart
@@ -28,7 +28,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
 - **Where you fly:** Indoor Mode, Room Size, AR Courses, Play Area, Delete Area, Ceiling Height. **Extras,
-  with any game or none:** Ghost Quad, Pace Rabbit, Signal Map, Home Point, Mini-map, Ceiling.
+  with any game or none:** Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point, Mini-map, Ceiling.
 - **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
 - **Armed, the arrows are the game's:** Down restarts the race or the game, Up drops a gate while a
@@ -146,7 +146,7 @@ One button on the radio. What it does goes by what is on, the first of these tha
 | A play area being made | a corner where the quad is | the area is done |
 | AR Gates, a course being recorded | a gate where the quad is | the course is finished |
 | AR Gates, racing | nothing | nothing |
-| One of the five games | its targets put up anew, somewhere else | nothing |
+| One of the six games | its targets put up anew, somewhere else | nothing |
 | None of them | nothing | nothing |
 
 A press counts when the button is let go, so that a hold is never also a press.
@@ -238,16 +238,16 @@ needs all that they need (above), and is off by default. It has not been flown y
 - **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
 - `ar_replay --home` draws it from a recording and lists where it was.
 
-## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground, Air Race
+## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground, Bando, Air Race, Snake
 
-Five games that need no course. They need all that the gates need (above), work with AR
+Six games that need no course. They need all that the gates need (above), work with AR
 Gates off, and are off by default. **None has been flown yet.**
 
 **The goggles cannot see trees, wires, buildings or people.** They put targets where the
 quad's position says there is air, not where they have seen that it is clear. Fly them over
 an open field you know, with a spotter, and leave a target you do not like the look of.
 
-- **One at a time.** AR Gates and the five games each want the quad somewhere else, so turning
+- **One at a time.** AR Gates and the six games each want the quad somewhere else, so turning
   one on turns the others off. The extras go with all of them, and with nothing else on.
 - **Where targets go:** inside the play area if there is one here (see "Play Area" below).
   Otherwise within 120 m of the take-off (`ar_area_m`). Either way no edge lower than 3 m or
@@ -268,10 +268,65 @@ an open field you know, with a spotter, and leave a target you do not like the l
 | **Pop-up Gates** | One gate at a time, 40 to 80 m ahead, with an arrow to it when it is out of the picture and a bar for the time left. Through it, the next comes. A gate is worth as many points as there are in a row, 5 at most; the time gets shorter with the streak. |
 | **Sky Runner** | Six rings ahead along a line that curves gently and turns back before the area's edge. Three missed and the run is over; the next starts by itself after 8 s. |
 | **Coin Run** | 20 coins in any order against the clock, taken within 3 m; the nearest five are bright. The first time at a place, fly round: they are left where the quad flies, up to 4 m higher. Down twice within 4 s sets new ones. |
-| **Freestyle Playground** | Three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT comes before it. A lower ceiling makes the tower lower; too low, and there is none. |
+| **Freestyle Playground** | Three stations up at once, 28 m or more apart, flown in any order for one score: a dive tower, a trick box and a loop gate. See below. |
+| **Bando** | A building of light to fly into: windows, blown-out bays, holes in its floors and roof, one gap lit at a time. See below. |
 | **Air Race** | Twelve gates, each to be flown through as it shows: level, banked 45 or 90 degrees, sideways, backward or upside down. The nearer to it, the more points. See below. |
+| **Snake** | Three pellets in the air, taken within 3 m. The way you flew stays behind you as a snake's body, 15 m longer with each pellet. Fly into it and the run is over; over or under it is fair. The score is the pellets of one run. See below. |
 
-**Freestyle Playground's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
+### Freestyle Playground
+
+- **The dive tower:** three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from
+  the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT
+  comes before it. A lower ceiling makes the tower lower; too low, and there is none.
+- **The trick box:** a cube 12 m wide with its middle at 16 m, and in it a quad of light that flies
+  the move it asks for, named over it. Any trick read with the quad in the box (or out of it by 2 m)
+  scores the Trick Score's points for it; the one asked for scores twice, and then another is asked
+  for: easy ones first, never the same twice running. Under a low ceiling the box is smaller, down to
+  8 m; with its foot under 8 m it asks for no split-S, power loop or matty flip. In Angle mode it asks
+  for yaw spins alone. The tricks are read whatever HUD > Trick Score is set to, and the HUD's own
+  score is not changed by the box.
+- **The loop gate:** a ring 6 m wide at 9 m, with the loop drawn over it. Through it, back over its
+  top (no more than 12 m to a side) and through it again the same way, within 6 s: 300 points less 40
+  a second, all of them through the middle both times, half at the edge, 60 at least. Either way
+  through. Straight into another loop counts again. It needs 10 m over it under the ceiling, or it
+  is not put up.
+- **One score:** a station scored within 12 s of another one counts double, the next three times.
+  The flight's total and its dives, tricks and loops are said after landing; the best flight is on
+  the card until the game or the goggles are turned off.
+- The mini-map marks all three. The arrow to the tower shows only during a dive.
+- The trick box and the loop gate have not been flown: only tested with made-up flights.
+
+### Bando
+
+A building drawn in the air, the way an abandoned one is flown: its walls and floors tint the
+picture, and what is open in them is left clear.
+
+- **Its size:** bays 8 m wide, storeys 7 m high. Five bays by three and three storeys (40 x 24 x
+  21 m) where there is room; four by three or three by two in a small play area; two storeys or
+  one under a low ceiling. Its front is turned to the take-off, its nearest corner 30 m or more
+  from it.
+- **It stands in the air:** its lowest floor is 4 m over the ground (1 m over the least the
+  field asks for, higher over ground known to be higher), on legs that fade out before the
+  ground. Nothing in it asks for flying lower than that.
+- **Gaps:** windows 6 m wide and 4.5 m high, whole bays blown out, a hole in the roof and in
+  every floor under it one over the other (the shaft), a skylight and a floor fallen in
+  elsewhere. Every wall has a gap on every storey. Columns stand inside; they are not checked.
+- **The lit gap** (in the accent colour, with an arrow to it when it is out of the picture):
+  100 points, and another is lit, in another wall where there is one. The next within 15 s
+  counts twice, then three times, up to five.
+- **Any other gap:** 25 points; the same one again within 3 s, nothing.
+- **The shaft dive:** down through the roof's hole and every floor's under it within 8 s: 250
+  points more. PULL OUT is said when the quad falls too fast to level out over the lowest floor.
+- **Through a wall, a floor or the roof:** no points, the bay flashes amber and the chain is
+  over. A pass within 1.5 m of a gap's bay counts as the gap: the GPS is not exact.
+- The flight's total, gaps, dives and walls are said after landing; the best flight is on the
+  card until the game or the goggles are turned off.
+- Not indoors. Like the other games it cannot see trees, wires or people, and the building is
+  as far off its true place as the GPS is: 2 to 4 m in the flights measured.
+- Not flown: tested with made-up flights only. How much its walls cost the VRX Pro to draw
+  (they cover the whole picture from inside) has not been measured on one.
+
+**The tower's floor is only as good as the height**, which was 1.2 to 1.4 m off in the
 flights measured (0.7 to 1.0 since, in replays), and counts from the take-off, or from the ground where that was
 found to be higher: 3 m can be 1.5 m, less where the ground is higher and that was not known yet. Pull out by what you see, not by the ring.
 
@@ -332,6 +387,36 @@ racing line. Each also shows:
 - What a flown gate gives with the tracker's own error in it has not been measured: a made-up pilot, flown as asked
   through it, gets 2600; 20 degrees off, 2125; never doing any of it, 215.
 
+### Snake
+
+The quad is the head. Behind it the way it flew stays in the air as a body of six flat sides, 2 m thick,
+in the colour of the racing line. **Not flown yet.**
+
+- **Three pellets** are up at a time, the nearest in the accent, with an arrow to it when it is out of the
+  picture. Passing within 3 m takes one, as a coin, and another is put up 30 to 70 m from the quad, ahead of it
+  where there is room: 15 m or more from the others and from the one just taken, 12 m from the take-off and 8 m
+  from the body as it lies then. Their heights are as the coins': where it has been flown there, else about
+  the quad's, and nothing of one lower than 3 m.
+- **The body is 30 m long at first** and 15 m longer with each pellet, 600 m at most (38 pellets). It is the
+  way flown, a point every 2 m, so it lies where the quad really went, turns and heights too.
+- **Nearer than 2 m to its middle is a hit,** from any side: 1 m into the air round it. Over or under it by
+  more than that is nothing. It is the quad's own GPS track of the last minute, so it is out by far less,
+  against the quad, than the GPS is against the ground.
+- **The 20 m right behind the quad cannot be hit,** and are drawn growing from nothing: a tight turn does not
+  end the run, nor hovering, nor the GPS wandering. Flying straight back the way you came does, after 10 m.
+- **Amber** where the way on for the next 1.5 s comes within 5 m of it, and YOUR TAIL IS AHEAD.
+- **Hit:** TAIL HIT, the whole body amber and gone in 1.2 s, the score and the best. The next run starts with
+  the next pellet taken, which counts as its first, or by itself after 8 s. Nothing can be hit meanwhile.
+- **Landing** shows the score and the best. **Down** starts over, and USER1 puts the pellets up anew.
+- **Near it is seen through:** thicker than a fifth of the picture's height, it hides less and less, so that
+  flying past it or through it does not hide the way on. It is drawn to 150 m, the farthest first, so that
+  a loop in front hides the one behind it; at most 300 points of it in a picture, every second from 40 m and
+  every fourth from 80.
+- **It asks for no low flying:** nothing is put up lower than 3 m, and a pellet left alone stays where it is.
+  The body is only where you flew. As all of the games, it cannot see trees, wires or people.
+- In made-up flights a pilot who goes for the nearest pellet and climbs over the body where it is in the
+  way takes 44 to 110 pellets in four minutes. What it costs is in "What they cost" below.
+
 ## Without a GPS
 
 On a quad whose Betaflight has no GPS or no barometer, **Pop-up Gates and Sky Runner** find their
@@ -355,7 +440,7 @@ there is nothing to set. **It has not been flown.**
   Distances were right to 3 %. These are the DVR's pictures, compressed again and smaller than what
   the goggles have.
 - **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Freestyle Playground,
-  Air Race, Play Area, Ghost Quad, Pace Rabbit, Signal Map, Home Point and the Mini-map need the GPS; so does
+  Air Race, Snake, Play Area, Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point and the Mini-map need the GPS; so does
   the **Ceiling**, which says so on the screen: a height some metres off is no use for it.
 - **The targets keep away from the ground and near home:** no edge lower than 5 m (3 with a GPS) and
   within 80 m of the take-off (120). The height can still be metres off after a minute, more over
@@ -420,8 +505,8 @@ the take-off.
 
 ## Play Area
 
-Fly round the part of the field you want to use, and the five games keep everything they put
-up inside it: every coin, gate and ring, and the whole Freestyle Playground. Courses you recorded are not
+Fly round the part of the field you want to use, and the six games keep everything they put
+up inside it: every coin, gate, ring and pellet, and the whole Freestyle Playground. Courses you recorded are not
 moved. Not flown yet.
 
 1. **AR panel > Play Area**, OK. The menu closes and the HUD says PLAY AREA: FLY TO ITS FIRST
@@ -448,7 +533,8 @@ raises the panel on Play Area, and OK there finishes. Down does so with a button
   do not count.
 - **Too small** for a game, and it says so, with nothing put up outside instead. Freestyle Playground
   needs a place 16 m wide, 30 m or more from the take-off; Sky Runner 24 m of width, and shows
-  as few as three rings where six do not fit; Air Race over 26 m of width, and 15 m or more from the take-off.
+  as few as three rings where six do not fit; Air Race over 26 m of width, and 15 m or more from the take-off;
+  Snake two places for a pellet more than 15 m apart. Its body is not fenced: it is where you flew.
 - **Coins** are spread over the area at once, with no first round to fly.
 - **Over 30 m outside it**, new targets wait: OUT OF THE PLAY AREA: FLY BACK.
 - **One for each field**, used again when the quad takes off in it or within 100 m of it. OK
@@ -469,6 +555,24 @@ raises the panel on Play Area, and OK there finishes. Down does so with a button
 Both need a course selected and a lap flown on it since the goggles were turned on: the way
 flown is not kept, only its time. They work with AR Gates off too, the laps still counted.
 Both fade from 5 m and are gone at 2.5 m, so as not to hide what is ahead. Not flown yet.
+
+## Ghost Lines
+
+AR panel > Ghost Lines draws the way the last flight went, or the last three (the older the
+fainter), as lines in the air where they were flown. Brighter spots run along them the way the
+quad went. No course is needed, and they go with any game. Not flown yet.
+
+- **A flight is from arming to disarming,** 30 m of it at least. The one in the air is not drawn:
+  it is a ghost once landed. Flights are kept with the option off too, as long as AR is on.
+- **Over a change of battery** they stay; turning the goggles off forgets them. They are in memory
+  only: no file holds where you flew.
+- **They are as true as the GPS was:** it differs by some metres from one flight to the next, and
+  the height is counted from each take-off, so take off from the same place. The start of a flight
+  is missing until its heading is known.
+- Drawn 0.6 m lower than the camera was, within 80 m, less far where many cross, and gone at 1.5 m.
+- A point every 2 m, 4096 a flight; a longer one keeps every second of them. Smoothed
+  once the flight is over, against the GPS's small steps.
+- `ar_replay --lines 1` draws them from a recording with more than one flight in it.
 
 ## Ceiling
 
@@ -514,13 +618,22 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Coin Run alone | 5 us | 874 (1962) |
 | Freestyle Playground alone | 39 us | 4400 (13674) |
 | Air Race alone, on another flight, where Freestyle Playground took 35 us and 5353 (15882) | 32 us | 4992 (16512) |
+| Snake alone, on that flight: its body stays 30 m long, as a recording takes no pellets | 3 us | 402 (2154) |
+| Snake in eight made-up flights that take them (4 minutes each, 44 to 110 pellets; its own drawing only) | 14 us | 1866 (10320) |
 | All off | 0.1 us | 0 |
 
 A play area changes a game's figure by what is then in view: on the recording measured from 6 us
 less (Pop-up Gates) to 12 us more (Freestyle Playground) a picture. Without one nothing changed.
 
+Snake's two rows were timed with other work running on the Mac: the lowest of five runs, which gave 14 to 45 us.
+Its body is at most 300 points of six corners each, the ones behind the camera left out before they are worked out.
+
+Ghost Lines came later and are not in the table: at most 600 points a picture, some 14000 vertices, by day.
+On a real second flight they had about a thousand. Not timed on the VRX Pro.
+
 No game, nor the ceiling, map or Home Point, allocates memory while drawing. No thread was
 added; the coins are read and written on the file thread the courses use.
+Freestyle Playground's trick box and loop gate came later and are not in the table.
 `ar_replay --bench` measures it again, `--ghost`, `--rabbit`, `--game`, `--ceiling` and
 `--map` draw each from a recording.
 
