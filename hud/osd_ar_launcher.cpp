@@ -138,11 +138,7 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
     const std::string by_country = cc < 0 ? "NO COUNTRY SET" : limit && limit->metres > 0 ? "BY COUNTRY: " + std::to_string(limit->metres) + " M" : "COUNTRY NOT KNOWN";
     const bool gps_gone = linked && !analog_on() && k.have_sensors && !(k.sensors & 8);
     for (auto& t : a.tiles) {
-        if (t.id == "ar_indoor") on_off(&t, ar_indoor_);
-        else if (t.id == "ar_room_m") {
-            steps(&t, ar_room_m_, { { 0, "NOT SET" }, { 4, "4 M" }, { 5, "5 M" }, { 6, "6 M" }, { 8, "8 M" }, { 10, "10 M" }, { 15, "15 M" }, { 20, "20 M" }, { 30, "30 M" } });
-            t.off = !ar_indoor_;
-        } else if (t.id == "ar_courses") {
+        if (t.id == "ar_courses") {
             t.value = s.recording ? "RECORDING" : s.course.empty() ? "NONE CHOSEN" : upper(s.course);
             t.on = s.recording || !s.course.empty();
         } else if (t.id == "ar_area") {

@@ -35,10 +35,6 @@ ArLauncher ar_launcher_base() {
         ArLauncher::Tile t; t.id = id; t.name = name; t.extra = extra; t.help = help; return t;
     };
     a.tiles = {
-        tile("ar_indoor", "INDOOR MODE", false, "Pop-up Gates and Sky Runner for a whoop in a room, no GPS: gates 1 m wide, 3 to 5 m ahead. "
-             "Leave the quad still for 2 s before you arm. It cannot see walls or people: a gate can be in one."),
-        tile("ar_room_m", "ROOM SIZE", false, "For Indoor Mode: the clear floor, a square. Take off in the middle of one side, the nose to the other: "
-             "gates stay 1 m inside it. NOT SET: ahead, walls or not."),
         tile("ar_courses", "AR COURSES", false, "The courses near you to race, and a new one to record: then a button on Betaflight's USER1 drops a "
              "gate where you are, held 2 s it finishes the course."),
         tile("ar_area", "PLAY AREA", false, "Keeps the games inside a field you have flown round. OK, then fly: each press of Betaflight's USER1 "

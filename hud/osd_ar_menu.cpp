@@ -32,7 +32,7 @@ void OSD::ar_load() {
     ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
     ar_race_level_ = std::clamp(settings_.get(hud::setting::ar_air_race_level), 0, 2);
     ar_gyro_ = std::clamp(settings_.get(hud::setting::ar_gyro), 0, 2);
-    ar_indoor_ = settings_.get(hud::setting::ar_indoor);
+    ar_indoor_ = false;   // Indoor Mode is not offered yet (it drifts by metres): a setting kept from a test build counts for nothing
     ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
     if (ar_power_) { motion::Tricks::get().set_wanted(ar_game_ == kPlayground); return; }
     motion::Tricks::get().set_wanted(false);
@@ -102,8 +102,6 @@ bool OSD::ar_apply(const std::string& id, int value) {
     if (id == "ar_bando") return game(6);
     if (id == "ar_snake") return game(7);
     if (id == "ar_sky_rock") return game(8);
-    if (id == "ar_indoor") return flag(&ar_indoor_, hud::setting::ar_indoor);
-    if (id == "ar_room_m") { ar_room_m_ = value; settings_.set(hud::setting::ar_room_m, value); return true; }
     if (id == "ar_air_race_level") { ar_race_level_ = std::clamp(value, 0, 2); settings_.set(hud::setting::ar_air_race_level, ar_race_level_); return true; }
     if (id == "ar_gyro") { ar_gyro_ = value; settings_.set(hud::setting::ar_gyro, value); return true; }
     if (id == "ar_signal") return flag(&ar_signal_, hud::setting::ar_signal);

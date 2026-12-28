@@ -426,7 +426,6 @@ std::vector<Scene> make() {
             for (auto& t : a.tiles) if (t.id == id) { t.value = value; t.on = on; t.note = note; t.off = off; }
         };
         auto rest = [tile](ArLauncher& a) {
-            tile(a, "ar_indoor", "OFF", false); tile(a, "ar_room_m", "NOT SET", false, "", true);
             tile(a, "ar_courses", "NONE CHOSEN", false); tile(a, "ar_area", "NONE HERE", false);
             tile(a, "ar_area_delete", "NONE HERE", false, "", true); tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false, "", true);
             tile(a, "ar_air_race_level", "EASY", false, "", true);
@@ -455,13 +454,6 @@ std::vector<Scene> make() {
             tile(a, "ar_lines", "LAST ONE", true);
             tile(a, "ar_home", "ON", true); tile(a, "ar_map", "ON", true); tile(a, "ar_ceiling", "ON", true);
             tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false);
-        });
-        page("ar_panel_indoor", "AR panel: a whoop with no GPS, Indoor Mode on", ArLauncher::kCards + 1, [=](ArLauncher& a) {
-            rest(a); pills(a, "NEEDS GPS", ArLauncher::State::Missing);
-            a.chosen = 2; a.quad = "P1 AIR   \xE2\x80\xA2   NO GPS"; a.place = "INDOOR";
-            for (int i : {1, 2}) { a.cards[size_t(i)].pill = "READY"; a.cards[size_t(i)].state = ArLauncher::State::Ready; }
-            tile(a, "ar_indoor", "ON", true); tile(a, "ar_room_m", "6 M", true);
-            tile(a, "ar_lines", "OFF", false, "NEEDS GPS"); tile(a, "ar_signal", "OFF", false, "NEEDS GPS"); tile(a, "ar_home", "OFF", false, "NEEDS GPS");
         });
         page("ar_panel_gyro", "AR panel: the view turned by Betaflight's gyro", ArLauncher::kCards + ArLauncher::kPlaceTiles - 1, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);

@@ -27,7 +27,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
   COURSE, NO FLIGHT CONTROLLER DATA, UPDATE THE AIR UNIT). READY says nothing of where you fly.
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
-- **Where you fly, and how:** Indoor Mode, Room Size, AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro. **Extras,
+- **Where you fly, and how:** AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro. **Extras,
   with any game or none:** Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point, Mini-map, Ceiling.
 - **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
@@ -124,7 +124,6 @@ fast past something the gate stands beside. The gate slid ahead, the way you fly
 | `ar_area_m` | 120 m | 60 to 300 |
 | `ar_air_race_level` | easy | medium, hard |
 | `ar_race_gap_pct` | 100 % of the level's own | 70 to 160; for the gates put up from then on |
-| `ar_room_m` | 0, not set | 4 to 30 m |
 | `ar_ceiling_m` | 0, by country | 30 to 150 m |
 | `ar_glow_alpha` | 50 % | 20 to 100 |
 | `ar_walls_pct` | 100 % of what Bando's and Floating Island's walls cover | 50 to 140, never over 95 % of the picture |
@@ -597,6 +596,9 @@ there is nothing to set. **It has not been flown.**
 - `tools/ar_vio` runs it over a recording and its video.
 
 ## Indoor Mode
+
+**Not offered yet:** it is off the panel and the Companion's page, and `ar_indoor` in the settings file does
+nothing (`OSD::ar_load`, hud/osd_ar_menu.cpp). On real indoor flights the place drifted by metres. What follows is how it works when it is.
 
 Pop-up Gates and Sky Runner for a whoop in a room, with no GPS (`ar_indoor`, off by default). **Not
 flown yet, and no indoor flight has been recorded:** what is below was found with made-up ones.

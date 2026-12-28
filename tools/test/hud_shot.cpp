@@ -620,15 +620,14 @@ void ar_scenes(Rig& r) {
     r.scene_shot("ar_panel", 600);
     for (int k : { kLeft, kLeft, kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
     r.scene_shot("ar_panel_runner", 600);
-    for (int k : { kDown, kDown, kLeft, kLeft, kOk, kRight, kOk, kOk }) r.key(k, 80);   // Indoor Mode, Room Size twice
-    r.scene_shot("ar_panel_indoor", 600);
-    for (int k : { kRight, kOk }) r.key(k, 300);
+    for (int k : { kDown, kDown, kLeft, kLeft, kLeft, kLeft, kLeft }) r.key(k, 80);   // the first tile
+    r.key(kOk, 300);
     r.scene_shot("ar_panel_courses", 600);
     r.key(OSD::kKeyBack, 300);
     // Play Area refused (no quad learned): the panel stays and says why.
     for (int k : { kRight, kOk }) r.key(k, 100);
     r.scene_shot("ar_area_refused", 600);
-    for (int k : { kDown, kLeft, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
+    for (int k : { kDown, kRight, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
     r.scene_shot("ar_panel_lines", 600);
     for (int k : { kOk, kOk }) r.key(k, 80);
     r.key(kDown, 600);
@@ -637,7 +636,7 @@ void ar_scenes(Rig& r) {
     r.scene_shot("ar_off_again", 0);
     r.key(kUp, 600);   // as it was
     r.key(kUp, 600);
-    // What it says of quads: a GPS and a barometer with satellites, then a whoop without, Indoor Mode still on.
+    // What it says of quads: a GPS and a barometer with satellites, then a whoop without.
     r.air.takes_ar = r.air.info.kestrel = true;
     r.publish();
     auto heard = [&](unsigned sensors, int sats, const char* name) {

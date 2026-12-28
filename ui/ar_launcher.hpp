@@ -21,7 +21,7 @@
 namespace kestrel_ui {
 
 struct ArLauncher {
-    static constexpr int kCards = 10, kCardCols = 5, kTiles = 15, kPlaceTiles = 8, kNone = kCards - 1;
+    static constexpr int kCards = 10, kCardCols = 5, kTiles = 13, kPlaceTiles = 6, kNone = kCards - 1;
     static constexpr int kNoneCols = 2 * kCardCols - kNone;   // NONE has the rest of the second row
     enum class State {
         Ready,     // choose it and fly
