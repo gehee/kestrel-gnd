@@ -35,6 +35,8 @@ ArLauncher ar_launcher_base() {
         ArLauncher::Tile t; t.id = id; t.name = name; t.extra = extra; t.help = help; return t;
     };
     a.tiles = {
+        tile("ar_room_m", "ROOM SIZE", false, "Without a GPS: the clear floor, a square. Take off in the middle of one side, the nose to the other: all of it stays inside. "
+             "NOT SET: a room, walls not known. OUTDOORS: larger, farther off. It cannot see walls or people."),
         tile("ar_courses", "AR COURSES", false, "The courses near you to race, and a new one to record: then a button on Betaflight's USER1 drops a "
              "gate where you are, held 2 s it finishes the course."),
         tile("ar_area", "PLAY AREA", false, "Keeps the games inside a field you have flown round. OK, then fly: each press of Betaflight's USER1 "
@@ -463,7 +465,7 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
             p.fill(cx, cy, wide, ch, T.accent, 0.10f);
             p.frame(cx, cy, wide, ch, 4, T.accent);
         } else p.frame(cx, cy, wide, ch, 1.5f, edge);
-        const Rgb dim = mix(T.ground, T.text, 0.38f), bright = mix(T.ground, T.text, here ? 0.95f : 0.75f);
+        const Rgb dim = mix(T.ground, T.text, 0.38f), bright = mix(T.ground, T.text, c.off ? 0.34f : here ? 0.95f : 0.75f);
         const Rgb behind = mix(T.ground, T.accent, 0.55f);
         const float mid = c.pill.empty() ? cy + ch / 2 : cy + 68;
         {   // (smaller than it is drawn)
@@ -473,7 +475,8 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
             p.ops.insert(p.ops.end(), q.ops.begin(), q.ops.end());
         }
         const float tx = cx + 132, room = cx + wide - 16 - tx, x0 = cx + 20, all = wide - 40;
-        const float* name = on ? T.accent : T.text;
+        const Rgb gone = mix(T.ground, T.text, 0.42f);
+        const float* name = on ? T.accent : c.off ? gone.c : T.text;
         // A long name on two lines rather than small.
         const size_t gap = c.name.rfind(' ');
         if (gap != std::string::npos && p.wide(c.name, 32 * p.sy) > room * p.sx) {
@@ -487,13 +490,24 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, int focus, const ArRise& 
         }
         if (!c.pill.empty()) {   // full: ready; an outline: not yet
             const bool best = on && !c.best.empty();
-            const float py = cy + (best ? 122.0f : 138.0f), ph = 40, px = c.state == ArLauncher::State::Ready ? 21.0f : 19.0f;
-            const float pw = std::min(all, p.width(c.pill, px * p.sy * p.ts) / p.sx + 32);
-            const float* col = c.state == ArLauncher::State::Ready ? T.data : c.state == ArLauncher::State::Soon ? kAmber : soft.c;
+            const float px = c.state == ArLauncher::State::Ready ? 21.0f : 19.0f;
+            const float long_px = p.width(c.pill, px * p.sy * p.ts) / p.sx;
+            // Too long for one line at a size to be read: on two, parted at the space nearest its middle.
+            size_t cut = std::string::npos;
+            if (long_px > (all - 24) * 1.2f)
+                for (size_t i = 0; i < c.pill.size(); i++)
+                    if (c.pill[i] == ' ' && (cut == std::string::npos || std::abs(int(2 * i) - int(c.pill.size())) < std::abs(int(2 * cut) - int(c.pill.size())))) cut = i;
+            const bool two = cut != std::string::npos;
+            const float py = cy + (best ? two ? 114.0f : 122.0f : two ? 134.0f : 138.0f), ph = two ? 56 : 40, pw = std::min(all, two ? all : long_px + 32);
+            const float* col = c.state == ArLauncher::State::Ready ? T.data : c.state == ArLauncher::State::Soon ? kAmber : c.off ? gone.c : soft.c;
+            const float* ink = c.state == ArLauncher::State::Ready ? kInk : col;
             if (c.state == ArLauncher::State::Ready) p.fill(x0, py, pw, ph, col);
             else p.frame(x0, py, pw, ph, 2, col);
-            p.text(c.pill, x0 + pw / 2, py + 27, px, 1, c.state == ArLauncher::State::Ready ? kInk : col, pw - 24);
-            if (best) p.text("BEST  " + c.best, x0, py + 68, 20, 0, T.text, all);
+            if (two) {
+                p.text(c.pill.substr(0, cut), x0 + pw / 2, py + 24, 18, 1, ink, pw - 24);
+                p.text(c.pill.substr(cut + 1), x0 + pw / 2, py + 46, 18, 1, ink, pw - 24);
+            } else p.text(c.pill, x0 + pw / 2, py + 27, px, 1, ink, pw - 24);
+            if (best) p.text("BEST  " + c.best, x0, cy + 192, 20, 0, T.text, all);
         }
         if (here) corners(cx, cy, wide, ch);
     }

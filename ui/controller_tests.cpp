@@ -345,7 +345,9 @@ int main() {
             check(!m.launcher_open, "Held, Up goes no further");
             c.key(Key::Up);
             check(m.launcher_open && m.menu_open && m.launcher_focus == 1, "Up again: the panel, on the game that is on");
-            c.key(Key::Right); c.key(Key::Enter);
+            c.key(Key::Right); a.cards[2].off = true; said.clear(); c.key(Key::Enter);
+            check(said.empty() && m.launcher_open, "OK on a game this quad cannot play does nothing");
+            a.cards[2].off = false; c.key(Key::Enter);
             check(said == "ar_popup" && with == 1 && m.launcher_open, "OK on another game chooses it, the panel stays");
             c.key(Key::Down); c.key(Key::Down);
             for (int i = 0; i < ArLauncher::kPlaceTiles; i++) c.key(Key::Right);   // (to the row's end)

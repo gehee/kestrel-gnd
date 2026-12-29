@@ -21,7 +21,7 @@
 namespace kestrel_ui {
 
 struct ArLauncher {
-    static constexpr int kCards = 10, kCardCols = 5, kTiles = 14, kPlaceTiles = 7, kNone = kCards - 1;
+    static constexpr int kCards = 10, kCardCols = 5, kTiles = 15, kPlaceTiles = 8, kNone = kCards - 1;
     static constexpr int kNoneCols = 2 * kCardCols - kNone;   // NONE has the rest of the second row
     enum class State {
         Ready,     // choose it and fly
@@ -33,6 +33,7 @@ struct ArLauncher {
         std::string pill;                 // "READY", "NEEDS GPS"; empty: no pill
         State state = State::Missing;
         std::string best;                 // "1:02.40"; empty: none yet
+        bool off = false;                 // greyed, and not to be chosen: this quad cannot play it
     };
     struct Tile {
         std::string id, name, help;
@@ -51,7 +52,7 @@ struct ArLauncher {
     bool strip = false;                   // the strip shows now (ArStrip)
     bool hints = false;                   // and what the buttons do, on its second line
     bool armed = false, making = false;   // flying; a play area is being made: the arrows are its
-    std::string place;                    // how it knows where it is: "GPS 17 SATS", "VISION ONLY", "INDOOR"
+    std::string place;                    // how it knows where it is: "GPS 17 SATS", "VISION ONLY"
     std::string need;                     // for what is on: "READY", or what is missing
     State need_state = State::Missing;
     std::string said;                     // why what was just asked for was not done; empty: nothing to say

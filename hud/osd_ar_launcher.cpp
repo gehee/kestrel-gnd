@@ -80,6 +80,7 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
     // Just opened, or just linked: the flight controller is only now being asked.
     const bool asking = now - std::max(arl_open_us_, arl_link_us_) < 4000000;
     int trouble = 0;   // what is wrong with what is on (ArStrip)
+    bool by_picture = false;
     ar::Need need = ar::need_of(k);   // (of the game that is on, below)
 
     for (int i = 0; i < ArLauncher::kCards; i++) {
@@ -92,11 +93,12 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
         else if (!linked) p = { "NO QUAD LINKED", State::Missing };
         else {
             ar::Facts f = k;
-            f.by_picture = ar::Session::plays_by_picture((ar::GameId)game) && ar_area_ != 2 &&
-                           (ar_indoor_ || no_gps == 2 || (no_gps == 1 && ar::no_gps(f)));
+            const bool plays = ar::Session::plays_by_picture((ar::GameId)game) && ar_area_ != 2;
+            f.by_picture = plays && ar::PlaceBy::picture(f, no_gps, plays, ar_room_m_ > 0, ar_gps_fixed_);
             f.word = f.by_picture && game == which ? ar_word_.load() : 0;
             const ar::Need n = ar::need_of(f);
-            if (game == which) need = n;
+            if (game == which) { need = n; by_picture = f.by_picture; }
+            c.off = n == ar::Need::kGps || n == ar::Need::kBaro;   // (not on this quad)
             p = n == ar::Need::kFc && asking ? Pill{ "CHECKING", State::Soon } : pill_of(n, m.sats);
             const bool learned = s.quad.acc_1g > 0 && lens && (f.by_picture || (s.quad.mount && s.quad.gps));
             if (n == ar::Need::kNone && game == 0 && s.recording) p = { "RECORDING A COURSE", State::Soon };
@@ -120,7 +122,7 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
     }
     if (linked && !asking) trouble = (int)lacks;
     if (!linked || !k.have_sensors) a.place.clear();
-    else if (ar_indoor_ && which >= 0 && ar::Session::plays_by_picture((ar::GameId)which)) a.place = "INDOOR";
+    else if (by_picture) a.place = "VISION ONLY";
     else if (ar::no_gps(k)) a.place = which < 0 || ar::Session::plays_by_picture((ar::GameId)which) ? "VISION ONLY" : "NO GPS";
     else a.place = "GPS " + std::to_string(m.sats) + (m.sats == 1 ? " SAT" : " SATS");
     if (a.making) { a.need = "MAKING A PLAY AREA"; a.need_state = State::Soon; }
@@ -136,9 +138,11 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
     const int cc = zones::selected_country();
     const zones::HeightLimit* limit = cc >= 0 ? zones::height_limit(cc) : nullptr;
     const std::string by_country = cc < 0 ? "NO COUNTRY SET" : limit && limit->metres > 0 ? "BY COUNTRY: " + std::to_string(limit->metres) + " M" : "COUNTRY NOT KNOWN";
-    const bool gps_gone = linked && !analog_on() && k.have_sensors && !(k.sensors & 8);
+    const bool gps_gone = linked && !analog_on() && ar::no_gps(k);
     for (auto& t : a.tiles) {
-        if (t.id == "ar_courses") {
+        if (t.id == "ar_room_m") {
+            steps(&t, ar_room_m_, { { 0, "NOT SET" }, { 4, "4 M" }, { 5, "5 M" }, { 6, "6 M" }, { 8, "8 M" }, { 10, "10 M" }, { 15, "15 M" }, { 20, "20 M" }, { 30, "30 M" }, { -1, "OUTDOORS" } });
+        } else if (t.id == "ar_courses") {
             t.value = s.recording ? "RECORDING" : s.course.empty() ? "NONE CHOSEN" : upper(s.course);
             t.on = s.recording || !s.course.empty();
         } else if (t.id == "ar_area") {
@@ -183,6 +187,11 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
             if (!ar_ceiling_m_ && !(limit && limit->metres > 0)) t.note = "NO HEIGHT KNOWN";
         }
     }
+    // Of no use on a quad without a GPS; one that is on can still be turned off.
+    if (gps_gone)
+        for (auto& t : a.tiles)
+            for (const char* id : { "ar_courses", "ar_area", "ar_ghost", "ar_rabbit", "ar_lines", "ar_signal", "ar_home", "ar_map", "ar_ceiling" })
+                if (t.id == id) { t.note = "NEEDS GPS"; t.off = !t.on; }
     if (arl_said_us_ && now - arl_said_us_ < 6000000) a.said = arl_said_;
     *out = std::move(a);
 }

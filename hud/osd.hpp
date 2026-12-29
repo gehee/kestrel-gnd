@@ -734,8 +734,7 @@ class OSD : public display::VideoListener {
         int  ar_race_level_ = 0;        // AR panel > Race Level: ar::AirRace::Level
         int  ar_gyro_ = 0;              // AR panel > Gyro: ar::GyroFrom
         int  ar_style_ = 0;             // AR panel > Art Style: ar::Look
-        bool ar_indoor_ = false;        // AR panel > Indoor Mode, and the room's side (0: not known)
-        int  ar_room_m_ = 0;
+        int  ar_room_m_ = 0;            // AR panel > Room Size: the room's side (0: not known; -1: outdoors)
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
         uint64_t ar_area_ask_us_ = 0;   // its deletion was asked for: once more does it
         bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu
@@ -862,6 +861,7 @@ class OSD : public display::VideoListener {
         uint64_t arl_arm_us_ = 0;
         kestrel_ui::ArStrip ar_strip_;
         uint64_t ar_strip_us_ = 0;               // what they show was last looked at
+        std::atomic<bool> ar_gps_fixed_{false};  // ar::PlaceBy::fixed
         std::atomic<int> ar_word_{0};            // going by the picture: ar::VioFlight::Word
         uint64_t arl_open_us_ = 0, arl_link_us_ = 0;
         uint64_t arl_said_us_ = 0;

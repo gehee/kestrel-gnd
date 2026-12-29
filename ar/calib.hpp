@@ -136,7 +136,8 @@ private:
     struct Mount { bool ok = false; Quat q; double sd_deg = 99; double tilt = 0, yaw = 0, roll = 0;
                    double hfov = 0; };   // hfov: about how wide the lens is, found with it from the pictures (0: not)
     void solve(double t);
-    Mount solve_mount() const;
+    Mount solve_mount(std::vector<Pair> p) const;
+    bool turns_lens(double* hfov) const;
     bool solve_lens(double* hfov, double* sd) const;
     void gather_clear();
 

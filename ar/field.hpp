@@ -57,7 +57,7 @@ private:
     Cell cells_[kN * kN];
 };
 
-// Indoors (AR panel > Indoor Mode): whoop-sized gates close ahead, for a quad that goes by the picture.
+// In a room (by the picture, unless AR panel > Room Size says outdoors): whoop-sized gates close ahead, for a quad that goes by the picture.
 // The walls are not seen. With a size given the room is a square that wide, the quad taking off
 // in the middle of one side with its nose to the other.
 struct Room {

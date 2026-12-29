@@ -25,6 +25,7 @@ constexpr size_t kMinLooks = 40, kMaxLooks = 400;
 constexpr double kMountSdDeg = 0.5;      // known this well: taken
 constexpr double kMountSeenSdDeg = 0.7;   // (from the pictures, with no gyro in the camera)
 constexpr double kMountMovedDeg = 2.0;   // this far from what was known, in flight: the camera was moved
+constexpr double kLensTurns = 0.03;      // its width from the turns alone (no gyro in the camera): two halves of them agree this well
 constexpr double kLensSd = 0.01, kLensMoved = 0.04;   // shares of its width
 constexpr size_t kMinGaps = 30, kMaxGaps = 200;
 
@@ -141,7 +142,11 @@ Learned Given::over(Learned l) const {
 double known_lens(const std::string& model) {
     // Three videos of two flights of an Ascent Lite: 126 to 128 degrees each time. The Ascent
     // Lite+ has the same lens.
-    return model == "Ascent Lite" || model == "Ascent Lite+" ? 127.0 : 0.0;
+    if (model == "Ascent Lite" || model == "Ascent Lite+") return 127.0;
+    // Two flights and a turn by hand of an Ascent Nexus X5, which has no gyro to learn it with:
+    // 133 to 135 degrees, by how far the picture turned for Betaflight's gyro.
+    if (model == "Ascent Nexus X5") return 134.0;
+    return 0.0;
 }
 
 void Calibrator::gather_clear() {
@@ -297,7 +302,7 @@ void Calibrator::armed(bool on) {
     }
     // Landed: this flight's say, refined on the ground so that nothing moves in the air.
     if (!in_use().ready()) return;
-    const Mount m = m_ = solve_mount();
+    const Mount m = m_ = solve_mount(pairs_);
     if (m.ok) {
         now_.mount = true;
         now_.tilt_deg = m.tilt;
@@ -389,10 +394,20 @@ void Calibrator::seen(double t1, double t2, const Quat& turn, int used, double h
     looks_.push_back(l);
 }
 
-Calibrator::Mount Calibrator::solve_mount() const {
+// How wide the lens is by the turns alone: the picture's against Betaflight's gyro's. It takes no well
+// known mount, which a quad that shakes never gives. Taken when the first half and the second say the same.
+bool Calibrator::turns_lens(double* hfov) const {
+    if (cam_live_ || pairs_.size() < 2 * kMinPairs || !(pairs_.front().hfov > 0)) return false;
+    const auto mid = pairs_.begin() + (long)(pairs_.size() / 2);
+    const double a = solve_mount({ pairs_.begin(), mid }).hfov, b = solve_mount({ mid, pairs_.end() }).hfov, all = m_.hfov;
+    if (!(a > 0 && b > 0 && all > 0) || std::fabs(a / b - 1.0) > kLensTurns) return false;
+    *hfov = all;
+    return true;
+}
+
+Calibrator::Mount Calibrator::solve_mount(std::vector<Pair> p) const {
     Mount m;
-    if (pairs_.size() < kMinPairs) return m;
-    std::vector<Pair> p = pairs_;
+    if (p.size() < kMinPairs) return m;
     // From pictures the lens is unknown too: a turn about the camera's x or y is seen as many
     // times too large as the lens is taken too wide. Found in turn with the mount.
     const bool pictures = p.front().hfov > 0;
@@ -489,7 +504,7 @@ void Calibrator::solve(double t) {
     if (t - solved_t_ < 1.0 && t >= solved_t_) return;
     solved_t_ = t;
     if (cam_live_ && t - cam_seen_t_ > 5.0) cam_live_ = false;
-    m_ = solve_mount();
+    m_ = solve_mount(pairs_);
     const bool known = in_use().ready();
     if (m_.ok) {
         const double off = norm(rotvec(qmul(qconj(now_.body_from_cam()), m_.q))) / kDeg;
@@ -514,6 +529,11 @@ void Calibrator::solve(double t) {
             looks_.clear();
             changed_ = true;
         }
+    } else if (!now_.lens && turns_lens(&h)) {
+        now_.hfov_deg = h;   // (and the looks go on, through the mount once it is known: they say it better)
+        now_.lens = true;
+        looks_.clear();
+        changed_ = true;
     } else if (!cam_live_ && !now_.lens && m_.ok && m_.hfov > 0 && std::fabs(m_.hfov / now_.hfov_deg - 1.0) > 0.05) {
         now_.hfov_deg = m_.hfov;   // about right from the turns alone, to look from
         looks_.clear();
@@ -571,7 +591,7 @@ int Calibrator::percent(bool by_picture) const {
     const double acc = use.acc_1g > 0 ? 1 : part(still_n_ / 25.0);
     const double mount = use.mount ? 1 : 0.9 * std::min(part((double)pairs_.size() / kMinPairs), part((cam_live_ ? kMountSdDeg : kMountSeenSdDeg) / std::max(m_.sd_deg, 1e-6)));
     const double lens = now_.lens ? 1 : 0.9 * std::min(part((double)looks_.size() / kMinLooks), part(kLensSd / std::max(lens_sd_, 1e-6)));
-    if (by_picture) return std::min(99, (int)(100 * (0.2 * acc + 0.8 * lens)));
+    if (by_picture) return std::min(99, (int)(100 * (0.2 * acc + 0.8 * (cam_live_ ? lens : std::max(lens, 0.9 * part((double)pairs_.size() / (2 * kMinPairs)))))));
     const double gps = use.gps ? 1 : 0.9 * part((double)gaps_.size() / kMinGaps);
     return std::min(99, (int)(100 * (0.1 * acc + 0.35 * mount + 0.4 * lens + 0.15 * gps)));
 }

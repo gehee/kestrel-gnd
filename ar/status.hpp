@@ -40,6 +40,22 @@ constexpr double kSlowestGpsS = 0.26;
 
 // Whether this quad has to go by the picture: Betaflight says it has no GPS, or no barometer.
 inline bool no_gps(const Facts& f) { return f.have_sensors && (f.sensors & (8 | 2)) != (8 | 2); }
+// Which it goes by. The picture, unless Betaflight has a GPS and a barometer. With those too in a room whose
+// size is set, for as long as the GPS has no fix there. That is settled on the ground, never in the air.
+class PlaceBy {
+public:
+    static constexpr double kHoldS = 3;
+    // mode: ar_no_gps. plays: what is on can go by the picture. room: a size is set. was: as it goes now.
+    bool picture(double t, const Facts& f, int mode, bool plays, bool room, bool armed, bool was);
+    bool fixed() const { return fixed_; }
+    // The same for any other game, as things are.
+    static bool picture(const Facts& f, int mode, bool plays, bool room, bool fixed) {
+        return mode == 2 ? plays : mode == 1 && f.have_sensors && (no_gps(f) || (plays && room && !fixed));
+    }
+private:
+    bool fixed_ = false;
+    double since_ = 1e18;                             // the fix has been as fixed_ says up to then
+};
 // The first of them that stops the gates, in the order one would put them right.
 Need need_of(const Facts& f);
 // As the race's panel says it.

@@ -19,6 +19,13 @@ Need need_of(const Facts& f) {
     return Need::kNone;
 }
 
+bool PlaceBy::picture(double t, const Facts& f, int mode, bool plays, bool room, bool armed, bool was) {
+    const bool good = f.have_gps && f.fix && f.sats >= kMinSats;
+    if (good == fixed_ || armed || t < since_) since_ = t;
+    else if (t - since_ >= kHoldS) { fixed_ = good; since_ = t; }
+    return mode == 1 && !f.have_sensors ? was : picture(f, mode, plays, room, fixed_);
+}
+
 std::string need_text(Need n, int sats) {
     switch (n) {
         case Need::kNone: return "";

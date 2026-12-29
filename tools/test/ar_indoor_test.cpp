@@ -1,8 +1,9 @@
-// Host test of Indoor Mode: the two games' rules in a room (ar::Room), flown by a made-up whoop
+// Host test of the games in a room: the two games' rules in a room (ar::Room), flown by a made-up whoop
 // that knows where it is; and a session that goes by the picture (ar/vio) of a made-up room, for
 // how far off a gate is by the time it is flown through.
 #include <algorithm>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "ar/session.hpp"
@@ -158,6 +159,13 @@ Vec3 eight(double t) {
 }
 double nose_eight(double t) { return 0.9 * std::sin(0.45 * std::max(0.0, t - kRest - 1.5)) * ease((t - kRest - 1) / 5); }
 
+// And one that mostly stands in the air: a metre and a half on, eight seconds there, and on again.
+Vec3 stands(double t) {
+    const double s = std::max(0.0, t - kRest - 2), up = ease((t - kRest) / 2.5), n = std::floor(s / 10);
+    return { 1.5 * (n + ease((s - 10 * n) / 2)) * (t < kRest + 22 ? 1 : 0) + (t < kRest + 22 ? 0 : 3.0), 0.02 * std::sin(1.1 * s) * up, -0.05 - 1.1 * up };
+}
+double nose_stands(double t) { return 0.05 * std::sin(0.6 * std::max(0.0, t - kRest)); }
+
 // A picture of it, each pixel the middle of four: what is finer than a pixel would flicker.
 void shoot_room(const Box& box, double t, int seed, std::vector<uint8_t>* g) {
     static const Lens L = Lens::fisheye_hfov(kW, kH, 127);
@@ -176,7 +184,8 @@ void shoot_room(const Box& box, double t, int seed, std::vector<uint8_t>* g) {
 struct Seen {
     std::vector<double> off[3];     // a gate's place 3, 5 and 10 s after it was put up, m
     double up5 = 0, end = 0, high = 0;
-    int seen = 0, known = 0, gates = 0, in_wall = 0;
+    int seen = 0, known = 0, gates = 0, in_wall = 0, again = 0;
+    double late_high = 0, late_off = 0;   // how far off its height and its place are, once it has been round a few times
 };
 constexpr double kAfter[3] = { 3, 5, 10 };
 
@@ -228,6 +237,8 @@ Seen fly(const Box& box, GameId game, double until, int every) {
         if (!p.pos) continue;
         o.end = std::hypot(p.p.x - r.p.x, p.p.y - r.p.y);
         o.high = std::max(o.high, std::fabs(p.p.z - r.p.z));
+        if (t > until - 15) { o.late_high = std::max(o.late_high, std::fabs(p.p.z - r.p.z)); o.late_off = std::max(o.late_off, o.end); }
+        o.again = eye.vio().known_again();
         Vec3 to[2];
         const Game* g = s.games().game();
         const int n = g->targets(to, 2);
@@ -260,10 +271,11 @@ void say(const char* what, const Seen& o) {
 
 }  // namespace
 
-int main() {
-    popup();
-    runner();
-    wandered();
+// All of it, or one part: rules, round, eight, stands, back.
+int main(int argc, char** argv) {
+    const std::string only = argc > 1 ? argv[1] : "";
+    auto part = [&](const char* p) { return only.empty() || only == p; };
+    if (part("rules")) { popup(); runner(); wandered(); }
     const Box box;
     // As the recorded flights' flight controllers answered, and shook.
     answers = 50;
@@ -272,12 +284,26 @@ int main() {
         for (GameId g : { GameId::kPopup, GameId::kRunner }) {
             way = w;
             const bool round = w.place == round_room;
-            if (round != (g == GameId::kPopup)) continue;   // (each way once: it is slow)
+            if (round != (g == GameId::kPopup) || !part(round ? "round" : "eight")) continue;   // (each way once: it is slow)
             const Seen o = fly(box, g, 26, 4);
             say(round ? "round and round, Pop-up Gates" : "figures of eight, Sky Runner", o);
             CHECK(o.known > o.seen * 0.95 && o.gates > 0 && o.in_wall == 0);
             CHECK(at(o.off[1], .5) < 0.6 && at(o.off[1], .9) < 1.2);
         }
+    if (part("stands")) {   // Standing still in the air it stays where it is: nothing there tells the picture how far anything is.
+        way = { stands, nose_stands };
+        const Seen o = fly(box, GameId::kPopup, 25, 4);
+        say("standing in the air", o);
+        CHECK(o.known > o.seen * 0.95);
+        CHECK(at(o.off[1], .5) < 0.5 && at(o.off[1], .9) < 1.0 && o.end < 1.0);
+    }
+    if (part("back")) {   // Round the room time and again: it knows the corners it saw before, and does not wander on.
+        way = { round_room, nose_room };
+        const Seen o = fly(box, GameId::kPopup, 48, 4);
+        say("round and round for long", o);
+        std::printf("  put right by corners it knew %d times; in the last 15 s its height is off by %.2f m at the most, its place by %.2f\n", o.again, o.late_high, o.late_off);
+        CHECK(o.again > 20 && o.late_high < 0.4 && o.late_off < 0.8);
+    }
     std::printf(fails ? "%d failed\n" : "ar_indoor_test: all passed\n", fails);
     return fails != 0;
 }

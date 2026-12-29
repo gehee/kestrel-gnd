@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
         CHECK(m.count("group." + group) && m.count(k) && !m["label." + k].empty() && m["help." + k].size() > 20);
         CHECK(m[k] == m["default." + k]);
         CHECK(page.check(k, m[k], why) == Check::Ok && page.check(k, "default", why) == Check::Ok);
-        CHECK(refused(k.c_str(), "-1") && refused(k.c_str(), "x") && refused(k.c_str(), "") && refused(k.c_str(), "9999"));
+        CHECK((k == "ar_room_m" || refused(k.c_str(), "-1")) && refused(k.c_str(), "x") && refused(k.c_str(), "") && refused(k.c_str(), "9999"));
         if (kind == "number") {
             int lo = 0, hi = 0, step = 0;
             CHECK(std::sscanf(m["range." + k].c_str(), "%d,%d,%d", &lo, &hi, &step) == 3);
@@ -63,18 +63,18 @@ int main(int argc, char** argv) {
             if (step > 1) CHECK(refused(k.c_str(), std::to_string(lo + 1).c_str()));
         }
     }
-    CHECK(items == 13);
+    CHECK(items == 14);
     CHECK(m["about.quads"].find("No quad has been flown") == 0);
     CHECK(m["ar_air_race_level"] == "0" && m["ar_race_gap_pct"] == "100" && m["ar_walls_pct"] == "100" && m["ar_style"] == "0");
     CHECK(m["ar_area_m"] == "120" && m["ar_glow_alpha"] == "50" && m["ar_ground_hz"] == "30" && m["ar_record"] == "on" && m["when.ar_record"] == "restart");
     // Not the page's: the sensors' weights, where things are, anything else.
-    for (const char* k : { "ekf_q_accel", "stand_x", "ar_course_id", "ar_areas_dir", "ar_quads_dir", "ar_on", "ar_indoor", "ar_room_m", "hud_height", "quad.", "quad.AB", "quad.AB.model" })
+    for (const char* k : { "ekf_q_accel", "stand_x", "ar_course_id", "ar_areas_dir", "ar_quads_dir", "ar_on", "ar_indoor", "hud_height", "quad.", "quad.AB", "quad.AB.model" })
         CHECK(page.check(k, "1", why) == Check::NotMine);
 
     // Set, and set back: the file keeps only what is not the default.
-    CHECK(taken("ar_area_m", "200") && taken("ar_ceiling_m", "85") && taken("ar_together", "off") && taken("ar_gyro", "2") && taken("ar_style", "1") && s.get(hud::setting::ar_style) == 1);
+    CHECK(taken("ar_area_m", "200") && taken("ar_room_m", "-1") && refused("ar_room_m", "-2") && taken("ar_room_m", "0") && taken("ar_ceiling_m", "85") && taken("ar_together", "off") && taken("ar_gyro", "2") && taken("ar_style", "1") && s.get(hud::setting::ar_style) == 1);
     CHECK(s.get(hud::setting::ar_area_m) == 200 && s.get(hud::setting::ar_ceiling_m) == 85 && !s.get(hud::setting::ar_together) && s.get(hud::setting::ar_gyro) == 2);
-    for (const char* k : { "ar_ceiling_m", "ar_gyro", "ar_style" }) CHECK(taken(k, "default"));
+    for (const char* k : { "ar_room_m", "ar_ceiling_m", "ar_gyro", "ar_style" }) CHECK(taken(k, "default"));
     CHECK(taken("ar_area_m", "default") && taken("ar_together", "default") && s.all_text().find("ar_area_m") == std::string::npos && s.get(hud::setting::ar_together));
     std::set<std::string> q;
     CHECK(page.changed(&q) && q.empty() && !page.changed(&q));

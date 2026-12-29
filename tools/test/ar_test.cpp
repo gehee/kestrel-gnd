@@ -1329,6 +1329,22 @@ static void status() {
     CHECK(seen(1, [](Facts& x) { x.sensors &= ~1u; }) == Need::kAcc && seen(1, [](Facts& x) { x.fc_alive = false; }) == Need::kFc);
     CHECK(!no_gps(k));
     for (unsigned bit : { 2u, 8u }) { Facts x = k; x.sensors &= ~bit; CHECK(no_gps(x)); x.have_sensors = false; CHECK(!no_gps(x)); }
+    {   // which it goes by: the picture, until there is a GPS; in a room with one, until that has a fix
+        Facts gps = k, none = k, dark = k, off = k;
+        none.sensors = 1;
+        dark.fix = false; dark.sats = 0;
+        off.have_sensors = false;
+        PlaceBy b;
+        CHECK(b.picture(0, none, 1, true, false, false, false) && b.picture(0, none, 1, true, true, true, false));
+        CHECK(!b.picture(1, dark, 1, true, false, false, true) && b.picture(1, off, 1, true, false, false, true) && !b.picture(1, off, 1, true, false, false, false));
+        CHECK(b.picture(2, dark, 1, true, true, false, false) && !b.picture(2, dark, 1, false, true, false, false));
+        CHECK(!b.picture(2, none, 0, true, true, false, false) && b.picture(2, gps, 2, true, false, false, false));
+        PlaceBy r;
+        CHECK(r.picture(10, dark, 1, true, true, false, true) && r.picture(11, gps, 1, true, true, false, true));
+        for (double t = 11; t < 30; t += 0.1) CHECK(r.picture(t, gps, 1, true, true, true, true));      // armed: as it was
+        for (double t = 30; t < 32.8; t += 0.1) CHECK(r.picture(t, gps, 1, true, true, false, true));
+        CHECK(!r.picture(33.5, gps, 1, true, true, false, true) && !r.picture(34, dark, 1, true, true, true, false));
+    }
     for (int n = 1; n <= (int)Need::kLost; n++) CHECK(!need_text((Need)n, 3).empty());
     CHECK(need_text(Need::kSats, 3) == "WAITING FOR GPS: 3 SATELLITES");
 }
@@ -1628,10 +1644,44 @@ static void learning(bool camera_gyro, bool given = false) {
     CHECK(!s.learning() && !s.take_quad(&l));
 }
 
+// A small quad with no gyro in the camera, that shakes: its turns never say how the camera sits well
+// enough, but how wide the lens is they do, which is all the picture's way asks for. And not when one half of
+// them says another width than the other. (Made-up turns.)
+static void shaky_learning() {
+    for (bool same : { true, false }) {
+        Calibrator c;
+        c.start(Learned());
+        uint32_t seed = 7;
+        auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 8388608.0 - 1.0; };
+        const Quat mount = camera_mount(15, -6, -5);
+        const int16_t flat[3] = { 0, 0, 2048 }, none[3] = { 0, 0, 0 };
+        for (int i = 0; i < 60; i++) c.fc_imu(i * 0.02, flat, none);
+        int ready = -1;
+        for (int i = 0; i < 200; i++) {
+            const double t0 = 2 + i * 0.1;
+            // roll and yaw mostly, the rate the same through each turn
+            const double w[3] = { 40 * std::sin(i * 0.9), 8 * std::sin(i * 0.37), 60 * std::cos(i * 0.23) };
+            int16_t g[3];
+            for (int k = 0; k < 3; k++) g[k] = (int16_t)(w[k] * FcGyro::kPerDps * (k ? -1 : 1));
+            for (int k = 0; k < 6; k++) c.fc_imu(t0 + FcGyro::kLateS + k * 0.02 - 0.001, flat, g);
+            const Vec3 body{ w[0] * kDeg * 0.1, w[1] * kDeg * 0.1, w[2] * kDeg * 0.1 };
+            const Vec3 v = rotate(motion::qconj(mount), body);
+            const double k = 128.0 / (same || i < 60 ? 134.0 : 160.0), e = 1.2 * kDeg;
+            const double x[3] = { v.x * k + e * rnd(), v.y * k + e * rnd(), v.z + e * rnd() };
+            c.seen(t0, t0 + 0.099, motion::qexp(x), 90, 128, nullptr);
+            if (ready < 0 && c.now().ready_by_picture()) ready = i;
+        }
+        std::printf("a shaky quad with no gyro in the camera%s: %s; %s\n", same ? "" : ", its lens said two ways", c.now().text().c_str(), c.debug().c_str());
+        if (same) CHECK(ready > 0 && ready < 180 && !c.now().mount && near(c.now().hfov_deg, 134, 6) && c.percent(true) == 100);
+        else CHECK(ready < 0 && !c.now().lens);
+    }
+}
+
 // The lens known by the air unit's model: not learned, whatever the pictures say of it; and
 // learned again on one that is not known.
 static void lens_by_model() {
     CHECK(known_lens("Ascent Lite") == 127 && known_lens("Ascent Lite+") == 127);
+    CHECK(known_lens("Ascent Nexus X5") == 134 && known_lens("Ascent Nexus") == 0);
     CHECK(known_lens("BETAFPV P1 Air") == 0 && known_lens("") == 0 && known_lens("Ascent Lite++") == 0);
     Session s;
     SessionConfig sc;
@@ -1820,6 +1870,7 @@ int main() {
     own_file();
     gps_delay_set();
     lens_by_model();
+    shaky_learning();
     learning(true);
     learning(false);
     learning(true, true);

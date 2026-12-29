@@ -107,7 +107,7 @@ struct Extras {
     Ceiling ceiling;                 // known or set: the games stay under it, drawn or not
     bool map = false;
     double area_m = 120;             // the games stay this near to the take-off, with no play area
-    bool indoor = false;             // by the picture, in a room: the two games that can (ar::Room)
+    bool indoor = false;             // by the picture, in a room: the games that can (ar::Room)
     double room_m = 0;               // that room's side, 0: not known
     bool angle_mode = false;         // the quad flies in Betaflight's Angle mode
     bool coin_files = false;         // the coins are kept: want_coins() is answered

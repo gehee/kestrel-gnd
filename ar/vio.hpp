@@ -51,6 +51,7 @@
 #include "ar/ground.hpp"
 #include "ar/lens.hpp"
 #include "ar/patch.hpp"
+#include "ar/marker.hpp"
 
 namespace ar {
 
@@ -108,17 +109,44 @@ struct VioConfig {
     double plane_reach = 40;        // this near, m,
     double plane_down = 0.12;       // and seen so far below level (sine)
     double plane_baro_m = 6.0;      // baro_m, with it
+    // For a small quad in a room (0: not used). Set by indoors():
+    double tag_px = 1.0;            // how well a printed marker's corner is read, pixels of the tracked picture
+    double bump_g = 0;              // it reads this much, or
+    double bump_dps = 0;            // turns this fast: it hit something. What the samples add up to says nothing then; the attitude
+                                    // is the flight controller's, and the speed is found anew
+    double room_ms = 0;             // about how fast one flies in there, m/s: not much of a word, but what holds it when little is seen
+    double room_m = 0;              // the ceiling, metres above where it stood, at the most: it is between the two. (It may have
+                                    // stood on a table: the floor taken 0.7 m too high, the recorded flights kept their way, 0.7 m up)
+    double px_least = 0;            // px is what the corners are found to be off by, times px_times: between this and px
+    double px_times = 4;
+    double room_far = 0;            // how far most of what it sees is, m,
+    double room_far_sd = 0.6;       // give or take this share: how fast it goes by the corners alone, and that it does not
+    double room_far_s = 0.3;        // and stays that far off for so long, s
+    bool remember = false;          // corners are remembered, and known again when they are back in the picture: it then goes back
+                                    // to where it was, where it would wander on by what the samples and the pictures add up to
+    double acc_run = 0;             // what the accelerometer reads otherwise once the motors run, m/s2
     // In a room, at a metre or so a second: nothing blows, so what the accelerometer reads sideways is
     // its speed; the pictures are kept farther apart, for the way between them to say something;
     // and a corner's word counts for less, as so slow a flight has many pictures of each. (Made-up
     // rooms, tools/test/ar_indoor_test: with the figures above a metre was found to be two.)
     VioConfig indoors() const {
         VioConfig c = *this;
-        c.px = 2.0;
+        c.px = 6.0;
         c.keep_px = 8;
         c.wind_sd = 0.1;
         c.wind_walk = 0.01;
         c.plane = 0;
+        c.bump_g = 3.0;
+        c.bump_dps = 600;
+        c.room_ms = 2.0;
+        c.room_m = 4.0;
+        c.room_far = 2.5;
+        c.room_far_sd = 0.6;
+        c.room_far_s = 0.3;
+        c.px_least = 2.0;
+        c.px_times = 4.0;
+        c.acc_run = 0.7;
+        c.remember = true;
         return c;
     }
 };
@@ -206,6 +234,21 @@ public:
     int followed() const { return followed_; }
     int used() const { return used_; }
     int refused() const { return refused_; }
+    int bumps() const { return bumps_; }     // times it hit something
+    int remembered() const { return (int)spots_.size(); }   // corners (VioConfig::remember),
+    int known_again() const { return again_; }              // and times they put it right
+    // Printed markers in a room, on its walls or anywhere, for a quad that goes by the picture: seen in the
+    // picture given next, all of them size metres across. What the picture and the samples add up to wanders;
+    // a marker stays. Nothing about it is told but its size: where it hangs, and how, is one more thing that
+    // is found while flying, along with the quad's own place and with how unsure the one is by the other
+    // (a small flat square hardly says which way it leans). So the place wanders from one new marker to
+    // the next, and not among those seen before. Found anew each flight; each number once in a room.
+    static constexpr double kTagM = 0.167;            // the black square's side, on A4
+    static constexpr int kTags = 10;                  // so many kept: another, and the one not seen for longest goes
+    void seen(const std::vector<Sighting>& s, double size) { sights_ = s; tag_m_ = size; }
+    int tags() const { return (int)tag_.size(); }
+    int tagged() const { return tagged_; }   // pictures a printed marker in the room set it right in,
+    int retagged() const { return retagged_; }   // and times it had to be put back by one from farther off than it thought
     // As found so far.
     Quat mount() const { return mount_; }
     double late() const { return late_; }
@@ -218,10 +261,11 @@ private:
     // airframe, how late its pictures are against the samples, how wide the lens is (its log);
     // the wind along the ground, and the drag (its log)
     static constexpr int kCore = 26, kPlane = 23, kMount = 15, kLate = 18, kWide = 19, kWind = 20, kDrag = 22;
-    static constexpr int kMax = kCore + 6 * kClones;
+    static constexpr int kMax = kCore + 6 * (kTags + kClones);
     struct Clone { double t; double R[9]; Vec3 p; };  // world from camera
+    struct TagAt { int id; double size; double R[9]; Vec3 c; double t; };   // world from it, as Marker has it; and last seen
     struct Track {
-        bool live = false;
+        bool live = false, only = false;              // only: to be remembered, and not gone by
         float u = 0, v = 0;
         int n = 0;                                    // pictures seen in, of those kept
         int8_t at[kClones];                           // which
@@ -229,7 +273,9 @@ private:
         double depth = 0;                             // from the newest, as last worked out (0: not)
     };
     double& P(int i, int j) { return P_[i * kMax + j]; }
-    int dim() const { return kCore + 6 * (int)cl_.size(); }
+    // The state: the core, the markers in the room, the pictures.
+    int base() const { return kCore + 6 * (int)tag_.size(); }
+    int dim() const { return base() + 6 * (int)cl_.size(); }
     void propagate(double t);
     void step_imu(const ImuSample& a, const ImuSample& b, double dt);
     Vec3 turning() const;
@@ -245,11 +291,33 @@ private:
     void use_told();
     void find_north(const Told& x, const Vec3& at, const Vec3& go);
     void use_known(double t);
+    void use_tags(double t);
+    bool see_tag(const Sighting& s, double bound);
+    void new_tag(const Marker& m);
+    void drop_tag(int i);
     void sds(double yaw_sd);
     void unsure(double yaw_sd, double sd);
     void lever(const double th[3]);
     void drag_update();
+    void room_update(double dt);
+    bool bumped(double from, double to) const;
+    void see_speed(double dt);
+    double px() const { return cfg_.px_least > 0 && px_ > 0 ? std::min(cfg_.px, std::max(cfg_.px_least, px_ * cfg_.px_times)) : cfg_.px; }
     void find_corners(const uint8_t* mask);
+    // A corner remembered: where it is, and how it looked from where: so many points each way about it, on a square facing
+    // whoever saw it. Looked for again as that square would be seen from where it is now.
+    static constexpr int kSpots = 200, kSide = 7, kDots = kSide * kSide;
+    struct Spot { Vec3 x, from, e1, e2; double sd, t; float look[kDots]; int hits = 0, missed = 0; };
+    struct Fresh { const Track* a; Vec3 x; double sd; };   // one worked out in this picture
+    struct Again { Spot* s; Vec3 ray; double dist; };      // one found again in it
+    void keep(const Track& a, const Vec3& x, const double (*Hf)[3], const double* r, int m);
+    void remember(const Grey& im, const Fresh& f, const double* R, const Vec3& from, double t);
+    bool find(const Spot& s, const Clone& c, double* u, double* v, bool* looked) const;
+    void again(const uint8_t* mask, const Vec3& wc, double t);
+    std::vector<Spot> spots_;
+    std::vector<Fresh> fresh_;
+    double again_t_ = -1e18;
+    int again_ = 0;
     void lose();
 
     VioConfig cfg_;
@@ -301,6 +369,15 @@ private:
     void move_plane();
     void new_plane(double z, double sd);
     void see_plane(int on, int off, double dt);
+    std::vector<double> agree_;                       // how far off the corners were with this picture, px,
+    double px_ = 0;                                   // and lately (0: not known yet)
+    int bumps_ = 0, tagged_ = 0, retagged_ = 0, untagged_ = 0;
+    std::vector<TagAt> tag_;
+    std::vector<Sighting> sights_;
+    double tag_m_ = kTagM;
+    std::vector<std::vector<SeenFrom>> new_;          // seen, and not placed yet: one to a marker
+    struct Move { Vec3 was, now; };                   // a corner's direction in the last picture and in this one, the world's axes
+    std::vector<Move> ways_;
     double flow_ = 0;                                 // how far the corners moved, median
     uint32_t phase_ = 0;
     Cost cost_;
@@ -321,6 +398,8 @@ struct VioFeed {
     // (world from camera), to be placed by and begun from.
     std::vector<Vio::Told> told;
     std::vector<Known> known;    // a marker's corners in this picture
+    std::vector<Sighting> seen;  // indoors: the printed markers read in it (Vio::seen),
+    double tag_m = Vio::kTagM;   // and how large they are
     double day_m = 2;
     bool have_pose = false;
     bool north = true;           // that pose knows north, or thinks so
@@ -348,8 +427,9 @@ private:
     int flight_ = 0;
     bool armed_ = false;
     // A picture the samples have not caught up with: looked at when the next one comes.
-    struct Kept { bool have = false; std::vector<uint8_t> grey, mask; int w = 0, h = 0; Lens lens; double t = 0; std::vector<Known> known; } kept_;
-    void look(const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t);
+    struct Kept { bool have = false; std::vector<uint8_t> grey, mask; int w = 0, h = 0; Lens lens; double t = 0; std::vector<Known> known; std::vector<Sighting> seen; } kept_;
+    void look(const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t, const std::vector<Sighting>& seen);
+    double tag_m_ = Vio::kTagM;
     Word why_ = kOk;                 // armed: why there is nothing of it
     double start_t_ = -1e18, down_t_ = -1e18;
 };

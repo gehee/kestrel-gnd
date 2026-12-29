@@ -114,6 +114,7 @@ struct ArState {
     // That eye finds the place, without a GPS or with what one says besides (ar/vio).
     bool together = true;            // ar_together
     int no_gps = 1;                  // ar_no_gps
+    ar::PlaceBy place_by;
     double place_t = -1e9;
     int place_word = 0;              // ar::VioFlight::Word
     std::vector<ArVision::Place> places;
@@ -555,7 +556,7 @@ void OSD::ar_page_taken() {
     ar_gyro_ = std::clamp(settings_.get(hud::setting::ar_gyro), 0, 2);
     ar_style_ = std::clamp(settings_.get(hud::setting::ar_style), 0, 1);
     ar_race_level_ = std::clamp(settings_.get(hud::setting::ar_air_race_level), 0, 2);
-    ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
+    ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), -1, 100);
     if (!quads.empty()) arl_quad_id_ = "?";   // (read again)
     {
         std::lock_guard<std::mutex> l(ar_mu_);
@@ -850,13 +851,14 @@ void OSD::draw_ar(Frame& f) {
         k.unit_takes_ar = u.takes_ar;
         ar_fc_facts(m, us, now, &k);
         if (a.s.quad().gps) k.gps_period_s = a.s.quad().gps_period_s;
-        // By the picture on a quad without a GPS, whatever is on: a game turned on later finds it going.
+        // The picture unless the quad has a GPS (ar::PlaceBy), whatever is on: a game turned on later finds it going.
         const bool can = ar::Session::plays_by_picture((ar::GameId)ar_game_) && ar_area_ != 2;
-        const bool by_picture = (a.no_gps == 2 || ar_indoor_) && can ? true : a.no_gps == 1 && (k.have_sensors ? ar::no_gps(k) : a.s.by_picture());
+        const bool by_picture = a.place_by.picture(t, k, a.no_gps, can, ar_room_m_ > 0, m.have_arm && m.armed, a.s.by_picture());
+        ar_gps_fixed_ = a.place_by.fixed();
         if (by_picture != a.s.by_picture()) {
             a.s.set_by_picture(t, by_picture);
             ar_word_ = a.place_word = 0;
-            printf("ar: the place by %s\n", by_picture ? "the picture (no GPS)" : "GPS and barometer");
+            printf("ar: the place by %s\n", by_picture ? "the picture" : "GPS and barometer");
         }
         // (it goes by the flight controller's gyro: none coming, as before)
         a.s.set_together(t, a.together && a.sei_imu_us && now - a.sei_imu_us < 3000000);
@@ -880,10 +882,11 @@ void OSD::draw_ar(Frame& f) {
     a.extras.map = ar_map_;
     a.extras.lines = ar_lines_;
     a.extras.area_m = a.area_m;
-    if (a.extras.indoor != ar_indoor_ || a.extras.room_m != ar_room_m_)
-        printf("ar: indoor mode %s, room %d m\n", ar_indoor_ ? "on" : "off", ar_room_m_);
-    a.extras.indoor = ar_indoor_;
-    a.extras.room_m = ar_room_m_;
+    const bool indoors = ar_room_m_ >= 0;   // (by the picture alone: Session::set_extras)
+    const int room = std::max(0, ar_room_m_);
+    if (a.extras.indoor != indoors || a.extras.room_m != room) printf("ar: by the picture, %s, room %d m\n", indoors ? "in a room" : "outdoors", room);
+    a.extras.indoor = indoors;
+    a.extras.room_m = room;
     a.extras.angle_mode = m.have_modes && !std::strcmp(m.mode, "ANGL");
     a.extras.coin_files = a.extras.area_files = true;
     a.s.set_extras(a.extras);
@@ -1087,7 +1090,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
         } else if (learning) {
             std::snprintf(lap, sizeof(lap), "LEARNING THIS QUAD  %d%%", r.learning);
             if (gates_on && ar_area_ != 2) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
-            else if (ar_indoor_ && a.s.by_picture()) std::snprintf(sub, sizeof(sub), "FLY AND LOOK LEFT AND RIGHT: %s STARTS BY ITSELF", name_on(false, false, ar_game_, ar_signal_, ar_home_));
+            else if (ar_room_m_ >= 0 && a.s.by_picture()) std::snprintf(sub, sizeof(sub), "FLY AND LOOK LEFT AND RIGHT: %s STARTS BY ITSELF", name_on(false, false, ar_game_, ar_signal_, ar_home_));
             else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(ar_area_ == 2, false, ar_game_, ar_signal_, ar_home_));
         } else {
             if (r.in_lap) std::snprintf(lap, sizeof(lap), "LAP %d   %s", r.lap, ar::format_time(r.lap_s).c_str());

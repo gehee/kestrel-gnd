@@ -47,6 +47,10 @@ constexpr Item kItems[] = {
       "100 is the level's own: about 8 seconds of flying on Easy, 5.5 to 7.5 on Medium and Hard. Higher gives more time to get ready for the next gate. "
       "A small field or Play Area can keep them closer.",
       "%", { 70, 160, 10 }, nullptr, nullptr, nullptr, false },
+    { "games", &s::ar_room_m, nullptr, "Room size",
+      "For a quad without a GPS: the side of the clear floor, a square. What the games put up stays inside it. Not set: a room, but what they put up is ahead of you, walls or not. "
+      "Outdoors: all of it larger and farther away.",
+      "m", { 4, 30, 1 }, "0=Not set|-1=Outdoors", "6=Set the size", nullptr, false },
     { "games", &s::ar_ceiling_m, nullptr, "Ceiling height",
       "The height of the Ceiling, counted from the take-off. The games stay under it. By country: the limit for flying for fun in the country set on "
       "the goggles, where one is known. Check the rules where you fly.",

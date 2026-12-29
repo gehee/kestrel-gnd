@@ -386,6 +386,7 @@ void Controller::key(Key key, bool repeat) {
             const auto& a = m.backend.ar;
             const bool card = m.launcher_focus < ArLauncher::kCards;
             if (card && m.launcher_focus == a.chosen) { leave(); return; }
+            if (card && a.cards[size_t(m.launcher_focus)].off) return;
             const auto* tile = card ? nullptr : &a.tiles[size_t(m.launcher_focus - ArLauncher::kCards)];
             if (tile && tile->off) return;
             ar_set(card ? a.cards[size_t(m.launcher_focus)].id : tile->id, card ? 1 : tile->next);

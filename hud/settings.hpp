@@ -36,10 +36,9 @@ inline constexpr Setting<int> ar_lines{"ar_lines", 0};
 // best times kept, a file for each place (where the pilot stood is in it).
 inline constexpr Setting<bool> ar_popup{"ar_popup", false};
 inline constexpr Setting<bool> ar_runner{"ar_runner", false};
-// Those two in a room (ar::Room): gates a whoop flies through, close ahead, by the picture whatever
-// GPS there is. ar_room_m: the room's side in metres, the quad taking off in the middle of one with
-// its nose to the other, and no gate is put outside it; 0, not known.
-inline constexpr Setting<bool> ar_indoor{"ar_indoor", false};
+// Those two by the picture (ar::Room): gates a whoop flies through, close by.
+// ar_room_m: the room's side in metres, the quad taking off in the middle of one with its nose to the
+// other, and nothing is put outside it; 0, a room whose size is not known; -1, outdoors: all of it larger and farther off.
 inline constexpr Setting<int> ar_room_m{"ar_room_m", 0};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
@@ -59,7 +58,7 @@ inline constexpr Setting<int> ar_ceiling_m{"ar_ceiling_m", 0};
 // AR panel > Mini-map (ar/minimap).
 inline constexpr Setting<bool> ar_map{"ar_map", false};
 // The place found from the picture and Betaflight's gyro and accelerometer (ar/vio) instead of
-// GPS and barometer, for Pop-up Gates and Sky Runner: 0 never, 1 on a quad without them, 2 always
+// GPS and barometer, for Pop-up Gates and Sky Runner: 0 never, 1 unless it has them (ar::PlaceBy), 2 always
 // (to try it on a quad that has them).
 inline constexpr Setting<int> ar_no_gps{"ar_no_gps", 1};
 // Which gyro turns the AR view: 0 the camera's, or the flight controller's where it has none;

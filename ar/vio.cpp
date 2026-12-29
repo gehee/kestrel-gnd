@@ -19,6 +19,10 @@ constexpr int kCellW = 32, kCellH = 27;
 constexpr double kMaxGapS = 0.3;       // between two pictures, and between two samples of the gyro
 constexpr double kKeepS = 3.0;
 constexpr double kGoneS = 20;          // no picture for longer: it could be anywhere
+constexpr double kTagGate = 2.0;
+constexpr double kTagFarM = 4.0;       // a new marker is placed from no farther than this,
+constexpr size_t kTagLooks = 3;        // seen in so many pictures,
+constexpr double kTagGoneS = 0.5;      // none farther apart
 constexpr double kHoleS = 0.15;        // samples missing for longer: how it turned is not known
 
 inline Vec3 col(const double R[9], int j) { return { R[j], R[3 + j], R[6 + j] }; }
@@ -142,7 +146,10 @@ VioState vio_carry(VioState s, const std::vector<ImuSample>& imu, double t) {
 
 void Vio::reset() {
     ok_ = have_ = flown_ = false;
+    px_ = 0;
     cl_.clear();
+    tag_.clear();
+    new_.clear();
     imu_.clear();
     for (Track& a : tr_) a = Track();
     t_ = -1e18;
@@ -179,6 +186,8 @@ void Vio::sds(double yaw_sd) {
     on_since_ = 0;
     new_t_ = on_t_ = -1e18;
     trust_ = false;
+    spots_.clear();
+    again_t_ = -1e18;
 }
 
 // How sure of the ground's height it is, from the quad's own: that of both is the barometer's.
@@ -274,7 +283,7 @@ void Vio::unsure(double yaw_sd, double sd) {
     // (the ground with it: under the quad as it is, and its slopes turned)
     g[0][kPlane + 1] = -gb_ * yaw_sd; g[0][kPlane + 2] = ga_ * yaw_sd;
     g[1][kPlane] = -ga_ * sd; g[2][kPlane] = -gb_ * sd; g[3][kPlane] = sd;
-    for (int k = 0; k < (int)cl_.size(); k++) one(kCore + 6 * k, kCore + 6 * k + 3);
+    for (int k = 0; k < (int)cl_.size(); k++) one(base() + 6 * k, base() + 6 * k + 3);
     for (const auto& a : g)
         for (int i = 0; i < D; i++) if (a[i] != 0) for (int j = 0; j < D; j++) P(i, j) += a[i] * a[j];
 }
@@ -304,6 +313,7 @@ bool Vio::begin(double t, const Quat& q, const Vec3& p, const Vec3& v, bool nort
 }
 
 void Vio::place(double yaw, const Vec3& off, double yaw_sd, double sd) {
+    while (!tag_.empty()) drop_tag((int)tag_.size() - 1);   // (they are for a quad without a GPS)
     const double c = std::cos(yaw), s = std::sin(yaw), Z[9] = { c, -s, 0, s, c, 0, 0, 0, 1 };
     auto turn = [&](Vec3& a) { a = mat_mul(Z, a); };
     double R[9];
@@ -343,7 +353,7 @@ void Vio::place(double yaw, const Vec3& off, double yaw_sd, double sd) {
         for (int o : { 0, 3, 6, (int)kWind, kPlane + 1 }) spin(o, 2);
         lean(0, 3);
         for (int k = 0; k < (int)cl_.size(); k++) {
-            const int o = kCore + 6 * k;
+            const int o = base() + 6 * k;
             spin(o, 2);
             spin(o + 3, 2);
             lean(o, o + 3);
@@ -382,7 +392,7 @@ void Vio::use_told() {
         if (dt > 0.5 && norm(b.p - a.p) > 1.0) continue;
         double H[4 * kMax] = {}, r[4], dx[kMax] = {};
         auto row = [&](int m, int axis, double wa, double wb, double over) {   // wa of a's place, wb of b's
-            const int o[2] = { kCore + 6 * i, kCore + 6 * j };
+            const int o[2] = { base() + 6 * i, base() + 6 * j };
             const Clone* c[2] = { &a, &b };
             const double w[2] = { wa, wb };
             for (int k = 0; k < 2; k++) {
@@ -512,7 +522,7 @@ void Vio::use_known(double t) {
             std::fill(o, o + D, 0.0);
             const Vec3 g = (e - h * dot(e, h)) * (1 / dist / sig), th = cross(g, a.x);
             r[m] = (dot(e, z) - dot(e, h)) / sig;
-            double* q = o + kCore + 6 * k;
+            double* q = o + base() + 6 * k;
             q[0] = th.x; q[1] = th.y; q[2] = th.z;
             q[3] = -g.x; q[4] = -g.y; q[5] = -g.z;
             m++;
@@ -522,6 +532,117 @@ void Vio::use_known(double t) {
     apply(dx);
     mark_t_ = t;
     marked_++;
+}
+
+// Printed markers in the room, each by its four corners.
+void Vio::use_tags(double t) {
+    const std::vector<Sighting> now = std::move(sights_);
+    sights_.clear();
+    if (now.empty() || cl_.empty()) return;
+    int old = 0, fit = 0;
+    for (const Sighting& s : now) {
+        auto of = std::find_if(tag_.begin(), tag_.end(), [&](const TagAt& a) { return a.id == s.id; });
+        if (of == tag_.end()) continue;
+        old++;
+        if (see_tag(s, kTagGate * chi95(8))) { fit++; of->t = t; }
+    }
+    if (fit) { untagged_ = 0; tagged_++; }
+    // One that does not fit may be read wrong. Picture after picture of it, and the place has wandered farther
+    // than it was thought to: that gives way then, and the markers stay.
+    else if (old && ++untagged_ >= 3) {
+        unsure(10 * kDeg, 0.7);
+        for (int i = 0; i < 3; i++) P(6 + i, 6 + i) += 1.0;
+        for (const Sighting& s : now) see_tag(s, 0);
+        retagged_++;
+        untagged_ = 0;
+    }
+    // New ones: placed once seen for a moment, from the pictures' own places.
+    for (const Sighting& s : now) {
+        if (std::any_of(tag_.begin(), tag_.end(), [&](const TagAt& a) { return a.id == s.id; }) || marker_angle(s) < tag_m_ / kTagFarM) continue;
+        auto of = std::find_if(new_.begin(), new_.end(), [&](const std::vector<SeenFrom>& a) { return a.back().s.id == s.id; });
+        if (of == new_.end()) { new_.push_back({}); of = new_.end() - 1; }
+        else if (s.t - of->back().s.t > kTagGoneS || s.t <= of->back().s.t) of->clear();
+        of->push_back({ from_matrix(cl_.back().R), cl_.back().p, s });
+        Marker m;
+        if (of->size() < kTagLooks) continue;
+        if (!place_marker(*of, tag_m_, &m)) { of->erase(of->begin()); continue; }
+        new_.erase(of);
+        new_tag(m);
+        see_tag(s, 0);
+    }
+}
+
+// One whose place is among what is worked out. bound: as fuse()'s.
+bool Vio::see_tag(const Sighting& s, double bound) {
+    size_t n = 0;
+    while (n < tag_.size() && tag_[n].id != s.id) n++;
+    if (n == tag_.size()) return false;
+    const TagAt& a = tag_[n];
+    const Clone& c = cl_.back();
+    const int D = dim(), of = kCore + 6 * (int)n, me = base() + 6 * ((int)cl_.size() - 1);
+    double H[8 * kMax], r[8], dx[kMax] = {};
+    for (int i = 0, m = 0; i < 4; i++) {
+        const double l = a.size / 2;
+        const Vec3 x = a.c + mat_mul(a.R, { i == 1 || i == 2 ? l : -l, i >= 2 ? l : -l, 0 }), y = x - c.p, z = mat_mul(c.R, s.ray[i]);
+        const double dist = norm(y);
+        if (dist < 0.2 || dot(y, z) < 0) return false;
+        const Vec3 h = y * (1 / dist), up = std::fabs(z.z) < 0.9 ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+        const double sig = std::hypot(cfg_.tag_px / lens_.f, 0.005 / dist);     // (paper is not quite flat)
+        Vec3 e1 = cross(z, up);
+        e1 = e1 * (1 / norm(e1));
+        for (const Vec3& e : { e1, cross(z, e1) }) {
+            double* o = H + m * kMax;
+            std::fill(o, o + D, 0.0);
+            const Vec3 g = (e - h * dot(e, h)) * (1 / dist / sig), th = cross(g, x);
+            r[m++] = (dot(e, z) - dot(e, h)) / sig;
+            // The camera's turn and move, and the marker's the other way: all of the world moved as one is not seen.
+            const double w[6] = { th.x, th.y, th.z, -g.x, -g.y, -g.z };
+            for (int k = 0; k < 6; k++) { o[me + k] = w[k]; o[of + k] = -w[k]; }
+        }
+    }
+    if (!fuse(8, H, r, 1.0, bound, dx)) return false;
+    apply(dx);
+    return true;
+}
+
+// Taken in, as unsure as the picture it is seen in, and more by how it was seen from there.
+void Vio::new_tag(const Marker& m) {
+    if ((int)tag_.size() == kTags) {
+        int last = 0;
+        for (int i = 1; i < kTags; i++) if (tag_[i].t < tag_[last].t) last = i;
+        drop_tag(last);
+    }
+    const int D = dim(), a = base(), from = a + 6 * ((int)cl_.size() - 1);
+    // Six more among the rows and columns, before the pictures'; and in them the newest picture's.
+    for (int i = D - 1; i >= a; i--) std::memmove(&P(i + 6, 0), &P(i, 0), (size_t)D * sizeof(double));
+    for (int i = 0; i < D + 6; i++) if (i < a || i >= a + 6) std::memmove(&P(i, a + 6), &P(i, a), (size_t)(D - a) * sizeof(double));
+    for (int i = 0; i < 6; i++) {
+        for (int j = 0; j < D + 6; j++) if (j < a || j >= a + 6) P(a + i, j) = P(from + 6 + i, j);
+        for (int j = 0; j < 6; j++) P(a + i, a + j) = P(from + 6 + i, from + 6 + j);
+    }
+    for (int j = 0; j < D + 6; j++) if (j < a || j >= a + 6) for (int i = 0; i < 6; i++) P(j, a + i) = P(a + i, j);
+    TagAt t;
+    t.id = m.id;
+    t.size = m.size;
+    motion::qmat(m.q, t.R);
+    t.c = m.c;
+    t.t = cl_.back().t;
+    tag_.push_back(t);
+    const double sd = 0.05 + 0.08 * norm(m.c - cl_.back().p), lean = 15 * kDeg;
+    for (int k = 0; k < 3; k++) {
+        // turned about its middle: which moves it about the world's zero
+        const Vec3 e{ k == 0 ? lean : 0, k == 1 ? lean : 0, k == 2 ? lean : 0 }, l = cross(m.c, e);
+        const double g[6] = { e.x, e.y, e.z, l.x, l.y, l.z };
+        for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) P(a + i, a + j) += g[i] * g[j];
+        P(a + 3 + k, a + 3 + k) += sd * sd;
+    }
+}
+
+void Vio::drop_tag(int i) {
+    const int D = dim(), a = kCore + 6 * i;
+    for (int k = 0; k < D; k++) std::memmove(&P(k, a), &P(k, a + 6), (size_t)(D - a - 6) * sizeof(double));
+    for (int k = a; k + 6 < D; k++) std::memcpy(&P(k, 0), &P(k + 6, 0), (size_t)D * sizeof(double));
+    tag_.erase(tag_.begin() + i);
 }
 
 void Vio::imu(const ImuSample& s) {
@@ -562,6 +683,8 @@ bool Vio::start(double t) {
     bg_ = w;
     ba_ = a * (1 - kG / norm(a));
     cl_.clear();
+    tag_.clear();
+    new_.clear();
     for (Track& k : tr_) k.n = 0;
     sds(1e-4);                         // (the heading is the start's own)
     mount_ = given_;
@@ -693,7 +816,7 @@ void Vio::clone(double t) {
         J[i][kLate] = ww[i];
         J[3 + i][kLate] = pp[i];
     }
-    const int o = kCore + 6 * k;
+    const int o = base() + 6 * k;
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < D; j++) {
             double x = P(i, j);
@@ -709,7 +832,7 @@ void Vio::clone(double t) {
 }
 
 void Vio::drop_clone(int k) {
-    const int D = dim(), a = kCore + 6 * k;
+    const int D = dim(), a = base() + 6 * k;
     for (int i = 0; i < D; i++) std::memmove(&P(i, a), &P(i, a + 6), (size_t)(D - a - 6) * sizeof(double));
     for (int i = a; i + 6 < D; i++) std::memcpy(&P(i, 0), &P(i + 6, 0), (size_t)D * sizeof(double));
     cl_.erase(cl_.begin() + k);
@@ -904,7 +1027,7 @@ bool Vio::use(Track& a, double* dx) {
     static constexpr int kRows = 2 * kClones + 1;
     double H[kRows * kMax], Hf[kRows][3], r[kRows];
     const int D = dim();
-    const double sig = cfg_.px / lens_.f;
+    const double sig = px() / lens_.f;
     int m = 0;
     auto rows = [&] {
         m = 0;
@@ -928,7 +1051,7 @@ bool Vio::use(Track& a, double* dx) {
                 Hf[m][0] = g.x; Hf[m][1] = g.y; Hf[m][2] = g.z;
                 // the camera's turn th turns the world seen from it: as the point moving by x cross th
                 const Vec3 th = cross(g, x);
-                const int k = kCore + 6 * a.at[i];
+                const int k = base() + 6 * a.at[i];
                 o[k] = th.x; o[k + 1] = th.y; o[k + 2] = th.z;
                 o[k + 3] = -g.x; o[k + 4] = -g.y; o[k + 5] = -g.z;
                 // a wider lens: the ray farther off the axis, by a share of its angle
@@ -941,6 +1064,8 @@ bool Vio::use(Track& a, double* dx) {
         }
     };
     rows();
+    if (cfg_.remember && flown_) keep(a, x, Hf, r, m);
+    if (a.only) return false;
     // On the ground (its height known well by the pictures alone, and as high as the plane there): then
     // the plane has a word on it too, and all is taken about where the pictures and that have it.
     double sp = 1;
@@ -958,7 +1083,7 @@ bool Vio::use(Track& a, double* dx) {
         r[m++] = (gz_ + ga_ * lx + gb_ * ly - x.z) / sp;
     } else on = false;
     // The point itself out of it: turned (Givens) so that three rows have all there is of it.
-    const int lo = kCore + 6 * a.at[0], hi = kCore + 6 * (a.at[a.n - 1] + 1);
+    const int lo = base() + 6 * a.at[0], hi = base() + 6 * (a.at[a.n - 1] + 1);
     for (int c = 0; c < 3; c++)
         for (int i = m - 1; i > c; i--) {
             const double p = Hf[i - 1][c], q = Hf[i][c];
@@ -986,6 +1111,11 @@ bool Vio::use(Track& a, double* dx) {
             r[i] = cs * t - sn * s;
         }
     m -= 3;
+    if (m > 0 && cfg_.px_least > 0) {
+        double n2 = 0;
+        for (int i = 3; i < m + 3; i++) n2 += r[i] * r[i];
+        agree_.push_back(std::sqrt(n2 / m) * px());
+    }
     return m > 0 && fuse(m, H + 3 * kMax, r + 3, 1.0, cfg_.gate * chi95(m), dx);
 }
 
@@ -1011,11 +1141,18 @@ void Vio::apply(const double* dx) {
     gb_ += dx[kPlane + 2];
     turned_ += dx[2];
     for (size_t k = 0; k < cl_.size(); k++) {
-        const double* d = dx + kCore + 6 * k;
+        const double* d = dx + base() + 6 * k;
         motion::qmat(motion::qexp(d), T);
         mul(T, cl_[k].R, R);
         std::copy(R, R + 9, cl_[k].R);
         cl_[k].p = mat_mul(T, cl_[k].p) + Vec3{ d[3], d[4], d[5] };
+    }
+    for (size_t k = 0; k < tag_.size(); k++) {
+        const double* d = dx + kCore + 6 * k;
+        motion::qmat(motion::qexp(d), T);
+        mul(T, tag_[k].R, R);
+        std::copy(R, R + 9, tag_[k].R);
+        tag_[k].c = mat_mul(T, tag_[k].c) + Vec3{ d[3], d[4], d[5] };
     }
     for (int i = 0; i < D; i++) for (int j = 0; j < i; j++) P(i, j) = P(j, i) = 0.5 * (P(i, j) + P(j, i));
 }
@@ -1066,10 +1203,101 @@ void Vio::drag_update() {
     if (fuse(2, H, r, 1.0, 9, dx)) apply(dx);
 }
 
+// In a room: no faster than one flies there, more or less, and between its floor and its ceiling.
+void Vio::room_update(double dt) {
+    double dx[kMax] = {}, H[4 * kMax] = {}, r[4];
+    int m = 0;
+    auto row = [&](const Vec3& of, int o, int axis, double off, double sd) {
+        const Vec3 e{ axis == 0 ? 1.0 : 0, axis == 1 ? 1.0 : 0, axis == 2 ? 1.0 : 0 }, th = cross(of, e);
+        double* h = H + m * kMax;
+        h[0] = th.x / sd; h[1] = th.y / sd; h[2] = th.z / sd;
+        h[o + axis] = 1 / sd;
+        r[m++] = off / sd;
+    };
+    const double v[3] = { v_.x, v_.y, v_.z }, sd = cfg_.room_ms / std::sqrt(std::min(1.0, std::max(0.01, dt)));
+    if (cfg_.room_ms > 0) for (int i = 0; i < 3; i++) row(v_, 6, i, -v[i], i == 2 ? 0.5 * sd : sd);
+    if (cfg_.room_m > 0) {
+        const double low = stood_.z, high = stood_.z - cfg_.room_m;
+        if (p_.z > low) row(p_, 3, 2, low - p_.z, 0.3);
+        else if (p_.z < high) row(p_, 3, 2, high - p_.z, 0.3);
+    }
+    if (m && fuse(m, H, r, 1.0, 0, dx)) apply(dx);
+}
+
+// How fast it goes by the corners' move between two pictures, how far most of them are
+// being found with it. A rough word when it moves; a good one when it does not, and then the only one the picture has:
+// corners that stay where they are say nothing of where anything is.
+void Vio::see_speed(double dt) {
+    if (!(cfg_.room_far > 0) || ways_.size() < 10 || !(dt > 0.01)) return;
+    // z1 - z0 = -(I - z z') T + w x z: T the way gone over the distance, w what the gyro is off by.
+    double s = 0.003, x[6] = {}, L[6][6];
+    for (int round = 0; round < 6; round++) {
+        double A[6][6] = {}, b[6] = {};
+        std::vector<double> e2;
+        for (const Move& y : ways_) {
+            const Vec3 d = y.now - y.was, z = y.now;
+            const double zz[3] = { z.x, z.y, z.z }, dd[3] = { d.x, d.y, d.z };
+            double J[3][6];
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) J[i][j] = zz[i] * zz[j] - (i == j);
+            const double S[3][3] = { { 0, z.z, -z.y }, { -z.z, 0, z.x }, { z.y, -z.x, 0 } };
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) J[i][3 + j] = S[i][j];
+            double e[3], n2 = 0;
+            for (int i = 0; i < 3; i++) {
+                e[i] = dd[i];
+                for (int j = 0; j < 6; j++) e[i] -= J[i][j] * x[j];
+                n2 += e[i] * e[i];
+            }
+            e2.push_back(n2);
+            const double w = 1 / (1 + n2 / (4 * s * s));
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 6; j++) {
+                b[j] += w * J[i][j] * dd[i];
+                for (int l = 0; l < 6; l++) A[j][l] += w * J[i][j] * J[i][l];
+            }
+        }
+        std::nth_element(e2.begin(), e2.begin() + e2.size() / 2, e2.end());
+        s = std::max(0.0008, std::sqrt(e2[e2.size() / 2]));
+        for (int i = 3; i < 6; i++) A[i][i] += s * s / (0.004 * 0.004);
+        for (int i = 0; i < 6; i++) A[i][i] += 1e-9;
+        // Cholesky, and its inverse for how well T is known
+        for (int i = 0; i < 6; i++) for (int j = 0; j <= i; j++) {
+            double v = A[i][j];
+            for (int l = 0; l < j; l++) v -= L[i][l] * L[j][l];
+            if (i == j) { if (!(v > 0)) return; L[i][i] = std::sqrt(v); }
+            else L[i][j] = v / L[j][j];
+        }
+        for (int i = 0; i < 6; i++) { double v = b[i]; for (int l = 0; l < i; l++) v -= L[i][l] * x[l]; x[i] = v / L[i][i]; }
+        for (int i = 5; i >= 0; i--) { double v = x[i]; for (int l = i + 1; l < 6; l++) v -= L[l][i] * x[l]; x[i] = v / L[i][i]; }
+    }
+    const double k = cfg_.room_far / dt, now[3] = { v_.x, v_.y, v_.z }, off = cfg_.room_far_sd * k * std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    // (the better the corners go together, the less it takes a guess at how far off they are)
+    // (what it is off by lasts, the distance far longer than the rest: not a new word with every picture)
+    const double lasts = std::max(1.0, 0.3 / dt), far = std::max(1.0, cfg_.room_far_s / dt) * (cfg_.px * cfg_.px / (px() * px()));
+    double dx[kMax] = {}, H[3 * kMax] = {}, r[3];
+    for (int a = 0; a < 3; a++) {
+        double y[6], var = 0;
+        for (int i = 0; i < 6; i++) { double v = i == a; for (int l = 0; l < i; l++) v -= L[i][l] * y[l]; y[i] = v / L[i][i]; var += y[i] * y[i]; }
+        const double sd = std::sqrt((var * s * s * k * k + 0.05 * 0.05) * lasts + off * off * far);
+        const Vec3 e{ a == 0 ? 1.0 : 0, a == 1 ? 1.0 : 0, a == 2 ? 1.0 : 0 }, th = cross(v_, e);
+        double* h = H + a * kMax;
+        h[0] = th.x / sd; h[1] = th.y / sd; h[2] = th.z / sd;
+        h[6 + a] = 1 / sd;
+        r[a] = (k * x[a] - now[a]) / sd;
+    }
+    if (fuse(3, H, r, 1.0, 0, dx)) apply(dx);
+}
+
+// Whether it hit something between the two.
+bool Vio::bumped(double from, double to) const {
+    if (!(cfg_.bump_g > 0)) return false;
+    for (auto it = std::upper_bound(imu_.begin(), imu_.end(), from, [](double x, const ImuSample& a) { return x < a.t; }); it != imu_.end() && it->t <= to; ++it)
+        if (norm(it->a) > cfg_.bump_g * kG || norm(it->w) > cfg_.bump_dps * kDeg) return true;
+    return false;
+}
+
 void Vio::find_corners(const uint8_t* mask) {
     const Grey& im = now_[0];
     const int nx = im.w / kCellW, ny = im.h / kCellH;
-    std::vector<int> cell((size_t)nx * ny, 0);
+    std::vector<int> cell((size_t)nx * ny, 0), more((size_t)nx * ny, 0);
     int far = 0, slot = 0, budget = 24;
     double R[9], M[9];
     motion::qmat(mount_, M);
@@ -1077,8 +1305,10 @@ void Vio::find_corners(const uint8_t* mask) {
     auto low = [&](double u, double v) { return mat_mul(R, lens_.ray(u, v)).z > 0.1; };
     for (const Track& a : tr_) {
         if (!a.live) continue;
+        const size_t in = (size_t)std::min(ny - 1, (int)a.v / kCellH) * nx + std::min(nx - 1, (int)a.u / kCellW);
+        if (a.only) { more[in]++; continue; }
         far += !low(a.u, a.v);
-        cell[(size_t)std::min(ny - 1, (int)a.v / kCellH) * nx + std::min(nx - 1, (int)a.u / kCellW)]++;
+        cell[in]++;
     }
     phase_ += 41;
     for (int q = 0; q < nx * ny && budget; q++) {
@@ -1101,6 +1331,27 @@ void Vio::find_corners(const uint8_t* mask) {
         n.v = (float)by;
         far += !near;
     }
+    // In a room what is overhead and on the walls is as near as anything, and seen again before long: followed to be
+    // remembered. (To go by them all, frame to frame, was no better on recorded flights.)
+    if (!cfg_.remember || !flown_ || placed_) return;
+    budget = 12;
+    for (int q = 0; q < nx * ny && budget; q++) {
+        const int c = (int)((q * 37u + phase_) % (unsigned)(nx * ny));
+        if (cell[c] || more[c]) continue;
+        while (slot < kPoints && tr_[slot].live) slot++;
+        if (slot >= kPoints) return;
+        const int cx = c % nx, cy = c / nx, m = 8;
+        int bx = 0, by = 0;
+        budget--;
+        best_corner(im, mask, std::max(m, cx * kCellW), std::max(m, cy * kCellH), std::min(im.w - m, (cx + 1) * kCellW),
+                    std::min(im.h - m, (cy + 1) * kCellH), 1000.0f, &bx, &by);
+        if (!bx) continue;
+        Track& n = tr_[slot];
+        n = Track();
+        n.live = n.only = true;
+        n.u = (float)bx;
+        n.v = (float)by;
+    }
 }
 
 // On after a gap: the place as it was, the way it went, the attitude the flight controller's; how
@@ -1114,7 +1365,9 @@ bool Vio::resume(double t) {
     if (!placed_) p_.z = std::min(p_.z, -0.3);
     for (Track& a : tr_) a = Track();
     while (!cl_.empty()) drop_clone((int)cl_.size() - 1);
-    const double sd[3] = { 5 * kDeg, 1 + 3 * gap, std::min(10.0, 3 + 3 * gap) };
+    // (in a room it is slow, and slower still for having hit something)
+    const double fast = cfg_.room_ms > 0 ? std::min(cfg_.room_ms, 0.75 * cfg_.room_ms + 3 * gap) : std::min(10.0, 3 + 3 * gap);
+    const double sd[3] = { 5 * kDeg, cfg_.room_ms > 0 ? 0.3 + cfg_.room_ms * gap : 1 + 3 * gap, fast };
     for (int i = 0; i < kCore; i++)
         for (int j = 0; j < kCore; j++)
             if (i < 9 || j < 9) P(i, j) = i == j ? sd[i / 3] * sd[i / 3] : 0;
@@ -1130,7 +1383,244 @@ bool Vio::resume(double t) {
 void Vio::lose() {
     ok_ = have_ = false;
     cl_.clear();
+    tag_.clear();
+    new_.clear();
     for (Track& a : tr_) a = Track();
+}
+
+// ---- corners remembered
+
+constexpr double kKeepSd = 0.3;          // one is kept whose place is known this well, of how far it is,
+constexpr double kSpotM = 0.2;           // and no other as near to one there is, m
+constexpr double kDotPx = 2.0;           // its square's points are this far apart where it was seen from
+constexpr double kOldS = 2.0;            // looked for once so old: what it goes by now says the same of a newer one
+constexpr double kAgainS = 0.2;          // this often,
+constexpr int kAgainMost = 40;           // so many
+constexpr double kAstrayM = 0.5;         // so far from where they should be
+constexpr float kAlike = 0.8f;           // found: as alike as this (1: the same),
+constexpr float kElse = 0.06f;           // and nothing else nearly as much
+constexpr double kAgreePx = 3.0;         // enough of them say the same of where it is, to so many pixels:
+constexpr int kAgreeLeast = 5;           // so many,
+constexpr double kAgreeShare = 0.4;      // and this share of those found
+constexpr double kSpotSd = 0.05;         // what one's place is worth at the best, m
+
+static bool dot_at(const Grey& im, double u, double v, float* o) {
+    if (!(u >= 1 && v >= 1 && u < im.w - 2 && v < im.h - 2)) return false;
+    const int x = (int)u, y = (int)v;
+    const float a = (float)(u - x), b = (float)(v - y);
+    const uint8_t* q = &im.px[(size_t)y * im.w + x];
+    *o = (q[0] * (1 - a) + q[1] * a) * (1 - b) + (q[im.w] * (1 - a) + q[im.w + 1] * a) * b;
+    return true;
+}
+
+// As one looks whatever the light: less its middle, and over how much it varies. False: next to nothing on it.
+static bool even_out(float* g, int n) {
+    float m = 0, s = 0;
+    for (int i = 0; i < n; i++) m += g[i];
+    m /= (float)n;
+    for (int i = 0; i < n; i++) { g[i] -= m; s += g[i] * g[i]; }
+    if (s < 9.0f * (float)n) return false;
+    s = 1 / std::sqrt(s);
+    for (int i = 0; i < n; i++) g[i] *= s;
+    return true;
+}
+
+// How well its place is known, by the pictures it was seen in; and whether they agree on it.
+void Vio::keep(const Track& a, const Vec3& x, const double (*Hf)[3], const double* r, int m) {
+    if (a.n < 5) return;
+    double v = 0, e = 0;
+    for (int k = 0; k < 3; k++) {
+        double A[9] = {}, b[3] = {};
+        b[k] = 1;
+        for (int i = 0; i < m; i++) for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++) A[p * 3 + q] += Hf[i][p] * Hf[i][q];
+        for (int i = 0; i < 3; i++) A[i * 4] += 1e-9;
+        if (!solve_sym(A, b, 3)) return;
+        v += b[k];
+    }
+    for (int i = 0; i < m; i++) e += r[i] * r[i];
+    if (v > 0 && std::sqrt(v) < kKeepSd * a.depth && !(a.only && e > 0.5 * m)) fresh_.push_back({ &a, x, std::sqrt(v) });
+}
+
+void Vio::remember(const Grey& im, const Fresh& f, const double* R, const Vec3& from, double t) {
+    for (const Spot& o : spots_) if (norm(o.x - f.x) < kSpotM) return;
+    Spot o;
+    o.x = f.x;
+    o.from = from;
+    o.sd = f.sd;
+    o.t = t;
+    const Vec3 z = mat_mul(R, lens_.ray(f.a->u, f.a->v)), up = std::fabs(z.z) < 0.9 ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+    const double d = norm(f.x - from), apart = d * kDotPx / lens_.f;
+    o.e1 = cross(z, up);
+    o.e1 = o.e1 * (apart / norm(o.e1));
+    o.e2 = cross(z, o.e1);
+    for (int i = 0; i < kDots; i++) {
+        double u, v;
+        const Vec3 y = z * d + o.e1 * (i % kSide - kSide / 2) + o.e2 * (i / kSide - kSide / 2);
+        if (!lens_.project(mat_tmul(R, y), &u, &v) || !dot_at(im, u, v, &o.look[i])) return;
+    }
+    if (!even_out(o.look, kDots)) return;
+    if ((int)spots_.size() >= kSpots) {   // the one looked for most in vain goes
+        auto worst = std::max_element(spots_.begin(), spots_.end(), [](const Spot& a, const Spot& b) { return a.missed - 2 * a.hits < b.missed - 2 * b.hits; });
+        spots_.erase(worst);
+    }
+    spots_.push_back(o);
+}
+
+// Where it is in the newest picture; looked: it should be in it.
+bool Vio::find(const Spot& s, const Clone& c, double* u, double* v, bool* looked) const {
+    const Vec3 y = s.x - c.p, was = s.x - s.from;
+    const double d = norm(y), dw = norm(was);
+    double cu, cv, off[kDots][2];
+    *looked = false;
+    // (from about as near, and the same side)
+    if (d < 0.4 || d > 2 * dw || d < 0.5 * dw || dot(y, was) < 0.8 * d * dw) return false;
+    if (!lens_.project(mat_tmul(c.R, y), &cu, &cv) || !lens_.inside(cu, cv, 12)) return false;
+    for (int i = 0; i < kDots; i++) {
+        if (!lens_.project(mat_tmul(c.R, y + s.e1 * (i % kSide - kSide / 2) + s.e2 * (i / kSide - kSide / 2)), &off[i][0], &off[i][1])) return false;
+        off[i][0] -= cu;
+        off[i][1] -= cv;
+    }
+    *looked = true;
+    // All about there in the halved picture, whole pixels; then in the picture itself.
+    const Grey& half = now_[1];
+    const int rad = (int)std::lround(0.5 * std::min(48.0, std::max(8.0, kAstrayM / d * lens_.f)));
+    const int mx = (int)std::lround((cu + 0.5) * 0.5 - 0.5), my = (int)std::lround((cv + 0.5) * 0.5 - 0.5);
+    int at[kDots], l = 0, rt = 0, up = 0, dn = 0;
+    for (int i = 0; i < kDots; i++) {
+        const int x = (int)std::lround(off[i][0] * 0.5), z = (int)std::lround(off[i][1] * 0.5);
+        at[i] = z * half.w + x;
+        l = std::min(l, x); rt = std::max(rt, x); up = std::min(up, z); dn = std::max(dn, z);
+    }
+    float best = -1, other = -1;
+    int bx = 0, by = 0;
+    for (int q = std::max(my - rad, -up); q <= std::min(my + rad, half.h - 1 - dn); q++)
+        for (int p = std::max(mx - rad, -l); p <= std::min(mx + rad, half.w - 1 - rt); p++) {
+            const uint8_t* o = &half.px[(size_t)q * half.w + p];
+            int sum = 0, sq = 0;
+            float with = 0;
+            for (int i = 0; i < kDots; i++) { const int g = o[at[i]]; sum += g; sq += g * g; with += (float)g * s.look[i]; }
+            const float var = (float)sq - (float)sum * (float)sum / kDots;
+            if (var < 9.0f * kDots) continue;
+            const float how = with / std::sqrt(var);
+            const bool far = (p - bx) * (p - bx) + (q - by) * (q - by) > 9;
+            if (how > best) { if (far) other = best; best = how; bx = p; by = q; }
+            else if (how > other && far) other = how;
+        }
+    if (best < kAlike - 0.15f || other > best - kElse) return false;
+    float fine = -1;
+    const double u0 = 2 * bx + 0.5, v0 = 2 * by + 0.5;
+    for (int q = -4; q <= 4; q++) for (int p = -4; p <= 4; p++) {
+        float g[kDots], how = 0;
+        const double pu = u0 + 0.5 * p, pv = v0 + 0.5 * q;
+        bool in = true;
+        for (int i = 0; i < kDots && in; i++) in = dot_at(now_[0], pu + off[i][0], pv + off[i][1], &g[i]);
+        if (!in || !even_out(g, kDots)) continue;
+        for (int i = 0; i < kDots; i++) how += g[i] * s.look[i];
+        if (how > fine) { fine = how; *u = pu; *v = pv; }
+    }
+    return fine >= kAlike;
+}
+
+// Those not seen for a while, looked for where they should be. Where enough of them agree on where it is, it is there.
+// (Rooms repeat themselves: one alone, or a few that say each something else, are not listened to.)
+void Vio::again(const uint8_t* mask, const Vec3& wc, double t) {
+    if (t - again_t_ < kAgainS || (int)spots_.size() < 8 || cl_.empty()) return;
+    again_t_ = t;
+    const Clone& c = cl_.back();
+    const int w = now_[0].w, h = now_[0].h, n = (int)spots_.size();
+    std::vector<Again> f;
+    for (int q = 0, looked = 0, first = (int)std::fmod(std::fabs(t) * 7919, n); q < n && looked < kAgainMost; q++) {
+        Spot& s = spots_[(first + q) % n];
+        double u, v;
+        bool should = false;
+        if (t - s.t < kOldS) continue;
+        const bool found = find(s, c, &u, &v, &should);
+        looked += should;
+        if (!found || (mask && !mask[(size_t)(int)v * w + (int)u])) { s.missed += should; continue; }
+        const double late = (v / h - 0.5) * cfg_.readout_s, th[3] = { wc.x * late, wc.y * late, wc.z * late };
+        f.push_back({ &s, rotate(motion::qexp(th), lens_.ray(u, v)), norm(s.x - c.p) });
+    }
+    if ((int)f.size() < kAgreeLeast) return;
+    // Moved by by, and turned about the upright: how far off one is then, across its ray, and how that changes.
+    auto off = [&](const Again& a, const Vec3& by, double yaw, double (*J)[4], double* e) {
+        const double cs = std::cos(yaw), sn = std::sin(yaw);
+        const Vec3 z0 = mat_mul(c.R, a.ray), z{ cs * z0.x - sn * z0.y, sn * z0.x + cs * z0.y, z0.z }, y = a.s->x - c.p - by;
+        const double d = std::max(0.1, norm(y));
+        const Vec3 k = y * (1 / d), up = std::fabs(z.z) < 0.9 ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 }, dz{ -z.y, z.x, 0 };
+        Vec3 e1 = cross(z, up);
+        e1 = e1 * (1 / norm(e1));
+        int i = 0;
+        for (const Vec3& x : { e1, cross(z, e1) }) {
+            e[i] = dot(x, k);
+            J[i][0] = -x.x / d; J[i][1] = -x.y / d; J[i][2] = -x.z / d; J[i][3] = -dot(x, dz);
+            i++;
+        }
+        return dot(z, k) > 0;
+    };
+    auto fit = [&](const std::vector<int>& of, Vec3* by, double* yaw) {
+        for (int it = 0; it < 4; it++) {
+            double A[16] = {}, b[4] = {}, J[2][4], e[2];
+            for (int i : of) {
+                off(f[i], *by, *yaw, J, e);
+                for (int k = 0; k < 2; k++) for (int p = 0; p < 4; p++) { b[p] -= J[k][p] * e[k]; for (int q = 0; q < 4; q++) A[p * 4 + q] += J[k][p] * J[k][q]; }
+            }
+            for (int i = 0; i < 4; i++) A[i * 5] += 1e-5;
+            if (!solve_sym(A, b, 4)) return false;
+            *by = *by + Vec3{ b[0], b[1], b[2] };
+            *yaw += b[3];
+            if (!(norm(*by) < 3 && std::fabs(*yaw) < 0.8)) return false;
+        }
+        return true;
+    };
+    auto agree = [&](const Vec3& by, double yaw) {
+        std::vector<int> in;
+        double J[2][4], e[2];
+        for (int i = 0; i < (int)f.size(); i++)
+            if (off(f[i], by, yaw, J, e) && std::hypot(e[0], e[1]) < std::hypot(kAgreePx / lens_.f, 0.7 * f[i].s->sd / f[i].dist)) in.push_back(i);
+        return in;
+    };
+    std::vector<int> most;
+    Vec3 by;
+    double yaw = 0;
+    uint32_t dice = (uint32_t)(int64_t)(t * 1000) * 2654435761u | 1;
+    for (int go = 0; go < 120 && most.size() < f.size(); go++) {
+        int i[3];
+        for (int& x : i) { dice ^= dice << 13; dice ^= dice >> 17; dice ^= dice << 5; x = (int)(dice % f.size()); }
+        if (i[0] == i[1] || i[1] == i[2] || i[0] == i[2]) continue;
+        Vec3 b;
+        double y = 0;
+        if (!fit({ i[0], i[1], i[2] }, &b, &y)) continue;
+        std::vector<int> in = agree(b, y);
+        if (in.size() > most.size()) { most = in; by = b; yaw = y; }
+    }
+    if ((int)most.size() < kAgreeLeast || (double)most.size() < kAgreeShare * (double)f.size() || !fit(most, &by, &yaw)) return;
+    most = agree(by, yaw);
+    if ((int)most.size() < kAgreeLeast) return;
+    // Farther off than it thought it could be: it was wrong in that too.
+    if (norm(by) > 1.5 * std::sqrt(P(3, 3) + P(4, 4) + P(5, 5)) || std::fabs(yaw) > 3 * kDeg) unsure(std::max(1 * kDeg, std::fabs(yaw)), std::max(0.05, norm(by)));
+    if (most.size() > 14) most.resize(14);
+    const int D = dim(), me = base() + 6 * ((int)cl_.size() - 1);
+    double H[28 * kMax], r[28], dx[kMax] = {};
+    int m = 0;
+    for (int i : most) {
+        const Vec3 y = f[i].s->x - c.p, z = mat_mul(c.R, f[i].ray);
+        const double d = norm(y), sig = std::hypot(kAgreePx / lens_.f, std::hypot(kSpotSd, f[i].s->sd) / d);
+        const Vec3 k = y * (1 / d), up = std::fabs(z.z) < 0.9 ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+        Vec3 e1 = cross(z, up);
+        e1 = e1 * (1 / norm(e1));
+        for (const Vec3& e : { e1, cross(z, e1) }) {   // (as in use_known())
+            double* o = H + m * kMax;
+            std::fill(o, o + D, 0.0);
+            const Vec3 g = (e - k * dot(e, k)) * (1 / d / sig), th = cross(g, f[i].s->x);
+            r[m++] = (dot(e, z) - dot(e, k)) / sig;
+            o[me] = th.x; o[me + 1] = th.y; o[me + 2] = th.z;
+            o[me + 3] = -g.x; o[me + 4] = -g.y; o[me + 5] = -g.z;
+        }
+        f[i].s->hits++;
+    }
+    if (!fuse(m, H, r, 1.0, 0, dx)) return;
+    apply(dx);
+    again_++;
 }
 
 bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t) {
@@ -1142,7 +1632,9 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         prev = it->t;
     }
     hole = std::max(hole, t + late_ - prev);
-    if (hole > kHoleS || bad_ >= 8) {
+    const bool hit = flown_ && bumped(t_ - 0.06, t + late_ + 0.02);
+    if (hit) { bumps_++; v_ = v_ * 0.3; }
+    if (hole > kHoleS || bad_ >= 8 || hit) {
         if (!flown_) { lose(); return false; }   // (on the ground: started again)
         if (t + late_ - t_ > kGoneS) { lose(); return false; }
         if (!resume(t + late_)) return false;
@@ -1152,6 +1644,7 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         while (!cl_.empty()) drop_clone((int)cl_.size() - 1);
         have_ = false;
     }
+    const auto by_length = [](const Track* a, const Track* b) { return a->only != b->only ? b->only : a->n > b->n; };
     lens_ = lens;
     lens_.f = lens.f * std::exp(-wide_);
     double M[9], Ra[9], Rb[9];
@@ -1177,6 +1670,14 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
     // The corners on from the last picture: looked for where each should be by now.
     followed_ = 0;
     std::vector<float> moved;
+    ways_.clear();
+    if (agree_.size() >= 5) {     // (how well they went together with the picture before, lately)
+        std::nth_element(agree_.begin(), agree_.begin() + agree_.size() / 2, agree_.end());
+        const double m = agree_[agree_.size() / 2];
+        px_ = px_ > 0 ? px_ + 0.1 * (m - px_) : m;
+    }
+    agree_.clear();
+    fresh_.clear();
     if (have_ && t - before < kMaxGapS) {
         for (Track& a : tr_) {
             if (!a.live) continue;
@@ -1195,10 +1696,11 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
             if (found && mask && !mask[(size_t)(int)fv * w + (int)fu]) found = false;
             a.live = found;
             if (!found) continue;
-            moved.push_back(std::hypot(fu - a.u, fv - a.v));
+            if (!a.only) moved.push_back(std::hypot(fu - a.u, fv - a.v));
+            if (cfg_.room_far > 0 && !a.only) ways_.push_back({ mat_mul(Ra, lens_.ray(a.u, a.v)), mat_mul(Rb, lens_.ray(fu, fv)) });
             a.u = fu;
             a.v = fv;
-            followed_++;
+            followed_ += !a.only;
         }
     } else {
         for (Track& a : tr_) a.live = false;
@@ -1209,8 +1711,13 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         flow_ = moved[moved.size() / 2];
     }
     lap(&cost_.follow);
-    if (norm(v_) > 1.0 || stood_.z - p_.z > 0.6) flown_ = true;
+    if (!flown_ && (norm(v_) > 1.0 || stood_.z - p_.z > 0.6)) {
+        flown_ = true;
+        // The motors run: it reads otherwise than it did standing (a tenth of 1 g on a small quad).
+        for (int i = 12; i < 15; i++) P(i, i) += cfg_.acc_run * cfg_.acc_run;
+    }
     if (!flown_ && moved.size() >= 10 && flow_ < 0.25) still_update();
+    else see_speed(t_ - before);
 
     // Room for this picture: an old one goes. The one before last if the view has hardly moved
     // since the one before it, else the oldest.
@@ -1219,7 +1726,7 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         int n = 0;
         const int k = kClones - 1;
         for (const Track& a : tr_) {
-            if (!a.live || a.n < 2 || a.at[a.n - 1] != k || a.at[a.n - 2] != k - 1) continue;
+            if (!a.live || a.only || a.n < 2 || a.at[a.n - 1] != k || a.at[a.n - 2] != k - 1) continue;
             const Vec3 z0 = mat_mul(cl_[k - 1].R, a.ray[a.n - 2]);
             const Vec3 z1 = mat_mul(cl_[k].R, a.ray[a.n - 1]);
             px += norm(z1 - z0) * lens_.f;
@@ -1231,11 +1738,12 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
             std::vector<Track*> old;
             for (Track& a : tr_) if (a.live && a.n >= 4 && a.at[0] == 0) old.push_back(&a);
             double dx[kMax] = {};
-            std::sort(old.begin(), old.end(), [](Track* a, Track* b) { return a->n > b->n; });
+            std::sort(old.begin(), old.end(), by_length);
             if ((int)old.size() > cfg_.max_points) old.resize(cfg_.max_points);
             for (Track* a : old) {
+                const size_t was = fresh_.size();
                 if (use(*a, dx)) used_++;
-                else { refused_++; a->live = false; }
+                else if (!a->only) { refused_++; a->live = false; fresh_.resize(was); }
                 a->n = 0;
             }
             apply(dx);
@@ -1255,12 +1763,13 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         else if (a.n >= 3) gone.push_back(&a);
         else a.n = 0;
     }
-    std::sort(gone.begin(), gone.end(), [](Track* a, Track* b) { return a->n > b->n; });
+    std::sort(gone.begin(), gone.end(), by_length);
     if ((int)gone.size() > cfg_.max_points) gone.resize(cfg_.max_points);
     double dx[kMax] = {};
     for (Track* a : gone) {
+        const size_t was = fresh_.size();
         if (use(*a, dx)) used_++;
-        else refused_++;
+        else if (!a->only) { refused_++; fresh_.resize(was); }
     }
     if (!gone.empty()) apply(dx);
     // Most of what is seen does not fit, picture after picture: it is not where it thinks.
@@ -1268,9 +1777,11 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
     if (said + not_so >= 6) bad_ = not_so > 2 * said ? bad_ + 1 : 0;
     for (Track& a : tr_) if (!a.live) a.n = 0;
     if (flown_) drag_update();
-    if (flown_) { use_known(t); use_told(); }
+    if (flown_ && !placed_ && (cfg_.room_ms > 0 || cfg_.room_m > 0)) room_update(t_ - before);
+    if (flown_) { use_known(t); use_told(); if (!placed_) use_tags(t); }
     else told_.clear();
     next_.clear();
+    sights_.clear();
     // (while it hardly turns: its attitude is some way behind)
     if (std::fabs(t_ - lv_t_) < 0.1 && !imu_.empty() && norm(imu_.back().w - bg_) < 40 * kDeg)
         off_ = angle_diff(heading_of(from_matrix(R_)), lv_h_);
@@ -1296,6 +1807,13 @@ bool Vio::step(const uint8_t* grey, const uint8_t* mask, int w, int h, const Len
         }
         see_plane(on, off, t_ - before);
     }
+    // (one gone from the picture looks as it did in the last)
+    if (!fresh_.empty()) {
+        motion::qmat(mount_, M);
+        mul(R_, M, Rb);
+        for (const Fresh& f : fresh_) f.a->live ? remember(now_[0], f, Rb, p_, t) : remember(last_[0], f, Ra, Ca, t);
+    }
+    if (cfg_.remember && flown_ && !placed_) again(mask, wc, t);
     lap(&cost_.fit);
     find_corners(mask);
     lap(&cost_.corners);
@@ -1328,7 +1846,8 @@ VioState Vio::state() const {
     return s;
 }
 
-void VioFlight::look(const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t) {
+void VioFlight::look(const uint8_t* grey, const uint8_t* mask, int w, int h, const Lens& lens, double t, const std::vector<Sighting>& seen) {
+    v_.seen(seen, tag_m_);
     v_.step(grey, mask, w, h, lens, t);
     if (!v_.running() && armed_) why_ = kLost;
 }
@@ -1345,8 +1864,10 @@ VioFlight::Out VioFlight::step(const VioFeed& f, const uint8_t* grey, const uint
     if (down_t_ < -1e17 || f.armed) down_t_ = t;   // (the last moment it was armed)
     // Not known how the camera sits: it is found in flight, from as far off as this.
     VioConfig c = f.indoors ? cfg_.indoors() : cfg_;
-    if (!f.mount_known) { c.mount_sd_deg = 2; c.tilt_sd_deg = 8; }
+    // (a small quad's sits askew, and otherwise after a knock: 1, 9 and 23 degrees round on one, in three sessions)
+    if (!f.mount_known) { c.mount_sd_deg = f.indoors ? 8 : 2; c.tilt_sd_deg = f.indoors ? 12 : 8; }
     if (!f.lens_known) c.lens_sd = 0.01;
+    if (f.tag_m > 0.03 && f.tag_m < 5) tag_m_ = f.tag_m;
     for (const ImuSample& s : f.imu) v_.imu(s);
     for (const VioFeed::Level& l : f.level) v_.attitude(l.t, l.roll, l.pitch, l.heading);
     if (!f.armed && (!v_.running() || v_.flown() || t - start_t_ > kAgainS)) {
@@ -1383,12 +1904,12 @@ VioFlight::Out VioFlight::step(const VioFeed& f, const uint8_t* grey, const uint
     armed_ = f.armed;
     if (why_ == kOk && v_.running()) {
         if (kept_.have) v_.known(kept_.known, f.day_m);
-        if (kept_.have) look(kept_.grey.data(), kept_.mask.empty() ? nullptr : kept_.mask.data(), kept_.w, kept_.h, kept_.lens, kept_.t);
+        if (kept_.have) look(kept_.grey.data(), kept_.mask.empty() ? nullptr : kept_.mask.data(), kept_.w, kept_.h, kept_.lens, kept_.t, kept_.seen);
         kept_.have = false;
         if (why_ != kOk || !v_.running()) {}
         else if (v_.newest() >= t + v_.late()) {
             v_.known(f.known, f.day_m);
-            look(grey, mask, w, h, lens, t);
+            look(grey, mask, w, h, lens, t, f.seen);
         }
         else {
             kept_.have = true;
@@ -1400,6 +1921,7 @@ VioFlight::Out VioFlight::step(const VioFeed& f, const uint8_t* grey, const uint
             kept_.lens = lens;
             kept_.t = t;
             kept_.known = f.known;
+            kept_.seen = f.seen;
         }
     } else kept_.have = false;
     Out o;

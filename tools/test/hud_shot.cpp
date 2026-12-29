@@ -622,14 +622,12 @@ void ar_scenes(Rig& r) {
     r.scene_shot("ar_panel", 600);
     for (int k : { kLeft, kLeft, kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
     r.scene_shot("ar_panel_runner", 600);
-    for (int k : { kDown, kDown, kLeft, kLeft, kLeft, kLeft, kLeft }) r.key(k, 80);   // the first tile
-    r.key(kOk, 300);
+    for (int k : { kDown, kDown, kLeft, kLeft, kLeft, kLeft, kOk, kOk }) r.key(k, 80);   // Room Size twice
+    r.scene_shot("ar_panel_indoor", 600);
+    for (int k : { kRight, kOk }) r.key(k, 300);
     r.scene_shot("ar_panel_courses", 600);
     r.key(OSD::kKeyBack, 300);
-    // Play Area refused (no quad learned): the panel stays and says why.
-    for (int k : { kRight, kOk }) r.key(k, 100);
-    r.scene_shot("ar_area_refused", 600);
-    for (int k : { kDown, kRight, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
+    for (int k : { kRight, kDown, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
     r.scene_shot("ar_panel_lines", 600);
     for (int k : { kOk, kOk }) r.key(k, 80);
     r.key(kDown, 600);

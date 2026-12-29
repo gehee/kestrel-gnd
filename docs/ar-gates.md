@@ -10,13 +10,14 @@ HUD (`hud/osd_ar.cpp`, `hud/ar_vision.cpp`).
 On the live picture, the menu closed and the quad disarmed, by the goggles' buttons or the radio's keys:
 
 1. **Up** turns AR on, with the game and extras that were last chosen, and a **strip** comes up at
-   the bottom, between the canopy's two blades and cut along their slant: what is on; how the quad knows where it is (GPS and its satellites, VISION ONLY,
-   INDOOR); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
+   the bottom, between the canopy's two blades and cut along their slant: what is on; how the quad knows where it is (GPS and its satellites, or
+   VISION ONLY); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
    What the buttons do is on a second line for its first 8 s. Its outline is the colour of the blades'
    rails: slate disarmed, and arming draws the accent in from its ends as it does along them.
 2. **Up again** raises the **panel**: ten cards, five in a row - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
    Freestyle Playground, Air Race, Bando, Snake, Floating Island, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
-   last one off), or steps a setting to its next value. Greyed: no use as things are.
+   last one off), or steps a setting to its next value. Greyed: no use as things are; a game that
+   needs a GPS is greyed on a quad without one, says NEEDS GPS and cannot be chosen.
 3. **Down** past the last row, **Back**, or OK on the game that is on: back to the strip. **Down or
    Back** on the strip: AR off, all of it. What was chosen is kept for the next Up, and over a restart
    (`ar_on`). Each step takes a press of its own; a held button goes no further.
@@ -27,7 +28,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
   COURSE, NO FLIGHT CONTROLLER DATA, UPDATE THE AIR UNIT). READY says nothing of where you fly.
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
-- **Where you fly, and how:** AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro, Art Style. **Extras,
+- **Where you fly, and how:** Room Size, AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro, Art Style. **Extras,
   with any game or none:** Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point, Mini-map, Ceiling.
 - **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
@@ -135,6 +136,7 @@ fast past something the gate stands beside. The gate slid ahead, the way you fly
 | `ar_area_m` | 120 m | 60 to 300 |
 | `ar_air_race_level` | easy | medium, hard |
 | `ar_race_gap_pct` | 100 % of the level's own | 70 to 160; for the gates put up from then on |
+| `ar_room_m` | 0, not set | 4 to 30 m; -1, outdoors |
 | `ar_ceiling_m` | 0, by country | 30 to 150 m |
 | `ar_glow_alpha` | 50 % | 20 to 100 |
 | `ar_walls_pct` | 100 % of what Bando's and Floating Island's walls cover | 50 to 140, never over 95 % of the picture |
@@ -621,8 +623,8 @@ there is nothing to set. **It has not been flown.**
 - **The video gone for a moment** is got over with Betaflight's attitude; nothing is drawn until the
   speed is known again. Longer than 20 s, and it asks you to land. It also gives up, or is far off,
   where there is little to follow: in the dark, in fog, close over water or snow.
-- `ar_no_gps`: 0 never, 1 on a quad without (the default), 2 always, to try it on a quad with a GPS.
-- **In a room:** see Indoor Mode below.
+- `ar_no_gps`: 0 never, 1 unless it has a GPS and a barometer (the default), 2 always, to try it on a quad with a GPS.
+- **This is with Room Size on OUTDOORS.** Otherwise it is taken to be in a room: see In a room, below.
 - What it needs of the quad is less: the accelerometer's 1 g (a second standing) and the lens
   (known for the Ascent Lite and Lite+, else learned in the first flight). How the camera sits, and
   how late the pictures are, it finds as it flies.
@@ -630,25 +632,29 @@ there is nothing to set. **It has not been flown.**
   of the 30 of following the ground. `ar place:` in the log says it every 10 s.
 - `tools/ar_vio` runs it over a recording and its video.
 
-## Indoor Mode
+## In a room
 
-**Not offered yet:** it is off the panel and the Companion's page, and `ar_indoor` in the settings file does
-nothing (`OSD::ar_load`, hud/osd_ar_menu.cpp). On real indoor flights the place drifted by metres. What follows is how it works when it is.
-
-Pop-up Gates and Sky Runner for a whoop in a room, with no GPS (`ar_indoor`, off by default). **Not
-flown yet, and no indoor flight has been recorded:** what is below was found with made-up ones.
+Pop-up Gates and Sky Runner for a whoop in a room, with no GPS. There is nothing to turn on: **a quad goes by
+the picture unless Betaflight has a GPS and a barometer**, and by the picture it is taken to be in a room (`ar_room_m`; OUTDOORS for the
+larger games of above). On four recorded indoor flights what is put up had moved by
+0.4 m after 5 s, 0.7 m after 10 s and 1 m after 20 s (median); its height alone by 0.1 m after 10 s, 0.4 to 0.5 m in the worst tenth.
 
 **The goggles cannot see walls, furniture or people.** A gate can stand in any of them, room size
 set or not. Fly the room you see and leave a gate that is not in the clear; nobody in the room but behind
 the take-off.
 
-1. **AR panel > Indoor Mode**, ON, and Pop-up Gates or Sky Runner. **Room Size**, if you like: the side of a
+1. **AR panel**, and Pop-up Gates or Sky Runner. **Room Size**, if you like: the side of a
    square of clear floor (`ar_room_m`).
 2. Put the quad down in the middle of one side of that square, its nose to the other side, you behind
    it. Leave it still for 2 seconds, then arm.
 3. The first flight of a quad whose lens is not known (all but the Ascent Lite and Lite+) learns it: fly about and
    look **left and right**. In the made-up room that took 18 to 24 s; going round one way only, it was never done.
 
+- **It remembers the room:** corners of what it saw, on the ceiling and the walls too, and where they were. Back in view, five or
+  more of them that agree put it back where it was. In made-up rooms its height was then off by 0.12 m for 0.18, and at the worst tenth
+  0.30 for 0.59. It helps from the moment a part of the room is seen again: look round now and then.
+- **A quad with a GPS** goes by that. To play with one in a room, set the Room Size: it goes by the picture for as long as
+  the GPS has no fix there (3 s of one, on the ground, and it is the GPS's; never changed in the air).
 - **Gates** are 1 m wide, their middle 1 to 1.7 m up, but no more than 0.4 m above or below the quad: its
   own height is one that is free, whatever the height is off by. The game begins 0.4 m off the ground.
 - **Pop-up Gates:** 3 to 5 m ahead of where the camera looks, nearer (1.5 m) or to any side if the room
@@ -658,7 +664,7 @@ the take-off.
   the quad seems to be outside, it is the room that is moved. Flown out of the door, it comes along.
   **NOT SET:** ahead, wall or no wall, and 2 m or more from the take-off. One you cannot reach goes when its time is up
   (in Sky Runner that is a miss).
-- It goes by the picture even on a quad with a GPS. Everything else about flying without one holds: see above.
+- Everything else about flying without a GPS holds: see above.
 - **The tracker has settings of its own for it** (`VioConfig::indoors`), taken up when the quad next stands
   still: no wind, pictures kept farther apart, each corner trusted less. With the outdoor ones it took one metre for two when
   flown slowly round and round.
@@ -681,7 +687,7 @@ the take-off.
 
 ## Play Area
 
-Fly round the part of the field you want to use, and the six games keep everything they put
+Fly round the part of the field you want to use, and the games keep everything they put
 up inside it: every coin, gate, ring and pellet, and the whole Freestyle Playground. Courses you recorded are not
 moved. Not flown yet.
 
@@ -868,7 +874,7 @@ Freestyle Playground's trick box and loop gate came later and are not in the tab
     than 15 m away, by 2 m a second at most. The Ceiling, the height on the HUD and the play area's own
     heights stay over the take-off.
   - North found to be wrong, and the world turned for it, the plane is found anew.
-  - Indoor Mode and flights without a GPS do not have it: there it made the place worse.
+  - Flights without a GPS do not have it: there it made the place worse.
   - `ar_ground_plane` false is the ground at the take-off's height, as before. In a `.kar` it is the last five figures of an
     `OS` line, and a gate's height over it the sixth of a `K` line. `ar_replay --no-seat` plays one without.
 - **The GPS lost in flight:** the tracker goes on without for 10 s, 2 to 2.5 m off over that
