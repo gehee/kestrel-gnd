@@ -54,8 +54,10 @@ back, and start it again.
 
 - Rows are found by probing (Enter on a setting only logs `(edit)`), so the
   test follows whatever the menu lists on this goggle with this air unit:
-  rows hidden for this combination (Strips and Max Exposure without a P1,
+  rows hidden for this combination (Strips without a P1,
   Max MCS on stock radio firmware) are not walked. Run it with each air unit.
+- VIDEO's first four rows are not walked: Video Mode opens Best Settings, and
+  Image (its row moves with the air unit) the picture settings, over the video.
 - It checks behaviour through the log, not the picture: layout, colours and
   text on screen still need a look (`kill -USR1 $(pidof kestrel-gnd)` records
   the screen).

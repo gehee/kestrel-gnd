@@ -42,8 +42,9 @@ STATUS_RE = re.compile(r"OK open=(\d) stage=(\w+) side=(\w+) tab=(\w+) row=(\d+)
 VOLATILE = re.compile(r"^(camera_period_us_|ar8030_last_peer|screen_clock|frame_clock|.*_ppb|sky_[0-9A-F]+_(air|prj))")
 # Rows Enter must never be pressed on, by (tab, row index). RADIO row 0 is
 # Channel linked, Bind unlinked; DISPLAY's and VIDEO's first open Best
-# Settings (Screen Mode, Video Mode); DVR's are actions (record, gallery, format).
-ACTIONS = {"DISPLAY": {0}, "VIDEO": {0}, "RADIO": {0}, "DVR": {1, 2, 5}}
+# Settings (Screen Mode, Video Mode), and VIDEO's next ones hold Image, whose
+# row moves with what the air unit has; DVR's are actions (record, gallery, format).
+ACTIONS = {"DISPLAY": {0}, "VIDEO": {0, 1, 2, 3}, "RADIO": {0}, "DVR": {1, 2, 5}}
 TABS = {"ground": ["HUD", "DISPLAY", "DVR", "SYSTEM"], "air": ["VIDEO", "RADIO", "SERIAL", "INFO"]}
 # Rows not saved anywhere (only a log line): walked this many values, which
 # brings them back. Auto Standby: OFF/ON, momentary.

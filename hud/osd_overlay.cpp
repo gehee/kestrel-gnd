@@ -265,7 +265,7 @@ void OSD::capture_overlay(Frame& f) {
         o.asked_ = -1;
     } else if (redraw) {
         const bool canopy_shown = f.canopy_on;
-        const bool bf_shown = prefs_.bf_osd && !f.is_menu_open;
+        const bool bf_shown = prefs_.bf_osd && !f.is_menu_open && !f.image;
         HudOverlay::Texture& tc = o.groups_[HudOverlay::kCanopy];
         HudOverlay::Texture& tb = o.groups_[HudOverlay::kBf];
         // The canopy and Betaflight are redrawn every time. One that is held

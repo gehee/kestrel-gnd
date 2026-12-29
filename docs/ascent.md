@@ -201,6 +201,12 @@ pending preview, folds the panel, then closes the menu. A pending value has
 an asterisk and an explanation in the help area. Applying one row does not
 persist other unfinished previews.
 
+VIDEO > Image opens the camera's picture settings over the live picture, the
+menu and the HUD away (`ui/image_view.hpp`, the same on every receiver). Up
+and Down pick the setting, Left and Right change it on the camera at once,
+OK shows the picture as it was and back, Back returns to the menu keeping
+what was picked. It closes by itself on arming or when the link is gone.
+
 Theme, HUD visibility and Canopy per-cell/pack voltage are local editable
 settings. Unsupported controls are dimmed and cannot execute an action.
 Values reflect available backend data; the menu does not invent air-unit

@@ -65,7 +65,21 @@ SceneMode Model::scene_mode() const {
     if (scene == SceneMode::GalleryBrowse || scene == SceneMode::GalleryPlayback) return scene;
     return menu_open ? SceneMode::Menu : SceneMode::Live;
 }
+Prompt Model::image_prompt(uint64_t now) const {
+    Prompt p;
+    if (!image.showing()) return p;
+    p.title = "IMAGE";
+    p.image = image.bar(backend.vrx.link_valid(now));
+    return p;
+}
+std::string Model::air_unit_key() const {
+    std::string key;
+    for (const char* k : {"model", "sn"})
+        if (const auto i = backend.air_info.find(k); i != backend.air_info.end()) key += i->second + "/";
+    return key;
+}
 bool Model::hud_visible() const {
+    if (image.showing()) return false;
     const auto mode = scene_mode();
     return mode == SceneMode::Live || mode == SceneMode::Menu ||
         (mode == SceneMode::GalleryPlayback && playback_hud_enabled && bool(backend.playback_hud));
@@ -168,13 +182,17 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         VideoCaps caps = menu.video;
         if (!menu.own_lists) {
         caps.strips = backend.controls.count("Strips");
-        caps.max_exposure = backend.controls.count("Max Exposure");
-        caps.anti_flicker = backend.controls.count("Anti-Flicker");
         caps.aspect = backend.controls.count("Aspect Ratio");
-        caps.scene = !backend.controls.count("Rotate") || backend.controls.count("Scene");
         }
         std::vector<MenuRow> result;
-        for (const auto& row : video_rows(caps)) result.push_back(unavailable(row.id, row.name, row.help));
+        for (const auto& row : video_rows(caps)) {
+            if (row.id != "image") { result.push_back(unavailable(row.id, row.name, row.help)); continue; }
+            const bool any = ImageView::available(backend.controls);
+            auto r = reading(row.id, row.name, any ? "ENTER: OPEN" : "--", row.help);
+            r.action = any; r.disabled = !any;
+            if (!any) r.help += backend.vrx.link_valid(now) ? " Nothing here this air unit can change." : " Connect an air unit.";
+            result.push_back(std::move(r));
+        }
         return result;
     }
     if (tab == 1) {

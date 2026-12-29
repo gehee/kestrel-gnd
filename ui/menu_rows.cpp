@@ -400,24 +400,13 @@ std::vector<MenuRow> video_rows(const VideoCaps& caps) {
         rows.push_back(external("Strips", "Strips",
             "Each picture sent as strips of rows, the top one out of the air unit's encoder sooner: lower latency. "
             "More strips: lower still, but less detail in each and more joins where they meet. OFF: whole pictures."));
-    if (caps.max_exposure)
-        rows.push_back(external("Max Exposure", "Max Exposure",
-            "Longest exposure the camera's auto exposure may use. Shorter: less motion blur and a fresher picture, "
-            "the gain making up the light, so more grain when dark. OFF: the camera's own (the P1 Air: 10 ms indoors)."));
-    if (caps.anti_flicker)
-        rows.push_back(external("Anti-Flicker", "Anti-Flicker",
-            "Stops mains lighting from flickering or banding in the picture by holding the camera's exposure at "
-            "whole mains half-cycles. Pick your mains frequency (50 Hz: Europe, most of Asia; 60 Hz: the Americas). "
-            "Latency: none on the P1 Air and AIO, which only shorten the exposure; the Ascent Lite lengthens a short "
-            "one to a half-cycle indoors: up to 4 ms more at 60 Hz, 5 ms at 50 Hz, and more motion blur. No effect "
-            "in bright light, or with Max Exposure under 10 ms (50 Hz) or 8 ms (60 Hz)."));
-    for (const char* name : {"Rotate", "Scene", "EV", "White Balance", "Saturation", "Contrast", "Sharpness",
-                             "3D DNR", "Focus Mode"})
-        if (caps.scene || std::string(name) != "Scene")
-            rows.push_back(external(name, name, std::string(name) == "Focus Mode"
-                ? "ON: the middle of the picture gets more of the bitrate, its sides coded coarser. AUTO: only "
-                  "while the link is at its lowest MCS. OFF: never."
-                : "Changes the air unit's camera."));
+    rows.push_back(external("image", "Image",
+        "How the picture looks, changed while you watch it: brightness, white balance, saturation, contrast, "
+        "sharpness, noise, exposure and flicker, whichever the air unit has."));
+    rows.push_back(external("Rotate", "Rotate", "Changes the air unit's camera."));
+    rows.push_back(external("Focus Mode", "Focus Mode",
+        "ON: the middle of the picture gets more of the bitrate, its sides coded coarser. AUTO: only "
+        "while the link is at its lowest MCS. OFF: never."));
     return rows;
 }
 

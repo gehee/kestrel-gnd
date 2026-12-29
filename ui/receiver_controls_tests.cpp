@@ -195,12 +195,12 @@ int main() {
             check(exp.enabled && exp.choices.size()==9 && exp.choices[3].value==4000 && exp.choices[8].label=="OFF",
                   "Max Exposure offers 1 to 10 ms and OFF");
             const auto rows2=model.rows(now);
-            check(rows2[1].id=="Strips" && rows2[2].id=="Max Exposure" && rows2[2].value=="4 ms" && rows2[2].editable,
-                  "Max Exposure follows Strips and shows the cap");
+            check(rows2[1].id=="Strips" && rows2[2].id=="image" && rows2[2].action,
+                  "Image follows Strips, Max Exposure in it and not a row");
             controls.apply("Max Exposure",2000,now);
             check(encoder.calls==1 && encoder.last==2000,"Max Exposure asks the encoder for the cap in us");
             encoder.calls=0; unit.value.features=air::kFeatMaxExp; ++unit.revision; controls.update(state,now);
-            check(model.rows(now)[1].id=="Max Exposure","Max Exposure follows Video Mode without Strips");
+            check(model.rows(now)[1].id=="image","Image follows Video Mode without Strips");
             unit.value.features=0; ++unit.revision; controls.update(state,now);
             check(!state.controls.count("Max Exposure"),"Max Exposure goes when maxexp does");
             // Anti-Flicker: listed only where the air unit takes it live, after
@@ -212,13 +212,9 @@ int main() {
             check(af.enabled && af.choices.size()==3 && af.choices[0].value==0 && af.choices[0].label=="OFF" &&
                   af.choices[1].value==50 && af.choices[1].label=="50 Hz" &&
                   af.choices[2].value==60 && af.choices[2].label=="60 Hz","Anti-Flicker offers OFF, 50 Hz and 60 Hz");
-            const auto rows3=model.rows(now);
-            check(rows3[1].id=="Max Exposure" && rows3[2].id=="Anti-Flicker" && rows3[2].value=="50 Hz" && rows3[2].editable,
-                  "Anti-Flicker follows Max Exposure and shows the frequency");
             controls.apply("Anti-Flicker",60,now);
             check(encoder.calls==1 && encoder.last==60,"Anti-Flicker asks the encoder for the frequency in Hz");
             encoder.calls=0; unit.value.features=air::kFeatAntiFlicker; ++unit.revision; controls.update(state,now);
-            check(model.rows(now)[1].id=="Anti-Flicker","Anti-Flicker follows Video Mode without the others");
             unit.value.features=0; ++unit.revision; controls.update(state,now);
             check(!state.controls.count("Anti-Flicker"),"Anti-Flicker goes when antiflicker does");
         }
@@ -346,16 +342,18 @@ int main() {
         check(rejected,"Uncalibrated Kelvin presets are not offered on P1");
         camera.value.ev_x10=-7;camera.value.awb=-1;++camera.revision;
         controls.update(state,now);
-        model.menu_open=true;model.side=1;model.tab=0;model.selected=3;model.stage=MenuStage::Browse;
+        model.menu_open=true;model.side=1;model.tab=0;model.selected=1;model.stage=MenuStage::Browse;
         controller.apply_receiver=[&](const std::string& id,int v){return controls.apply(id,v,monotonic_us());};
-        // No Scene row where the air unit has none: EV follows Rotate.
-        check(model.rows(now)[3].id=="EV" && model.rows(now)[3].value=="-0.7 EV" && model.rows(now)[4].value=="Lock",
-              "Camera readback updates EV and signed WB lock");
-        controller.key(Key::Enter);controller.key(Key::Down);controller.key(Key::Enter);
+        state.vrx.connected=true; state.vrx.mcs=5; state.vrx.stamp_us=now;
+        controller.key(Key::Enter);
+        const auto shown=model.image.bar(true).items;
+        check(shown[0]==std::make_pair(std::string("Brightness"),std::string("-0.7")) && shown[1].second=="Lock",
+              "Image opens on what the camera reports, a signed WB lock too");
+        controller.key(Key::Right);
         check(camera.field==air::CameraField::EV && camera.last==-3,"Next edit starts from reported EV");
-        check(model.rows(now)[3].value=="-0.7 EV","Request alone must not claim application");
         camera.value.ev_x10=-3;++camera.revision;controls.update(state,now);
-        check(model.rows(now)[3].value=="-0.3 EV","Applied camera report completes edit");
+        controller.key(Key::Back);
+        check(!model.image.showing() && model.menu_open && model.rows(now)[model.selected].id=="image","Back: the menu, on Image");
         cam_ctrl("not_ev,wb_lock_extra");
         check(!state.controls.at("EV").enabled && !state.controls.at("White Balance").enabled,"Capability tokens require an exact match");
         cam_ctrl("rotate,ev,wb,wb_lock,sat,contrast,sharpness,3dnr");
@@ -387,25 +385,26 @@ int main() {
         controls.apply("White Balance",5200,now);
         check(camera.field==air::CameraField::AWB && camera.last==5200,"A Lite keeps the Kelvin presets beside Lock current");
         cam_ctrl(nullptr);
+        unit.value.features|=air::kFeatStrips; encoder.value.strips=4; ++unit.revision; ++encoder.revision;
         controls.update(state,now);
         state.vrx.connected=true; state.vrx.mcs=5; state.vrx.stamp_us=now;
         model.menu_open=true; model.side=1; model.tab=0; model.selected=1; model.stage=MenuStage::Browse;
         controller.apply_receiver=[&](const std::string& id,int v){return controls.apply(id,v,monotonic_us());};
         controller.key(Key::Enter); controller.key(Key::Up); controller.key(Key::Back);
-        check(encoder.calls==1 && model.pending("Max Exposure"),"Arrows and Back stage without sending");
+        check(encoder.calls==1 && model.pending("Strips"),"Arrows and Back stage without sending");
         controller.key(Key::Enter); controller.key(Key::Enter);
-        check(encoder.calls==2 && encoder.last==8000 && !model.pending("Max Exposure"),"OK applies actual value exactly once");
-        check(model.rows(now)[1].value=="10 ms","Queued request is not a hardware readback");
+        check(encoder.calls==2 && encoder.last==3 && !model.pending("Strips"),"OK applies actual value exactly once");
+        check(model.rows(now)[1].value=="4","Queued request is not a hardware readback");
         controller.key(Key::Enter); controller.key(Key::Down);
         ground.value.link.active=false; ++ground.revision; controls.update(state,now);
         controller.tick(now);
-        check(model.stage==MenuStage::Browse && !model.pending("Max Exposure"),"Disconnect cancels pending remote edit");
+        check(model.stage==MenuStage::Browse && !model.pending("Strips"),"Disconnect cancels pending remote edit");
         check(encoder.calls==2,"Disconnect must not send a stale setting");
         ground.value.link.active=true; ++ground.revision; controls.update(state,now);
-        check(model.rows(now)[1].value=="10 ms","Reconnect follows live value without stale preview");
+        check(model.rows(now)[1].value=="4","Reconnect follows live value without stale preview");
         controller.apply_receiver=[](const std::string&,int)->std::string {throw std::runtime_error("transport down");};
         controller.key(Key::Enter); controller.key(Key::Down); controller.key(Key::Enter);
-        check(!model.pending("Max Exposure") && model.rows(now)[1].value=="10 ms","Failed apply clears preview");
+        check(!model.pending("Strips") && model.rows(now)[1].value=="4","Failed apply clears preview");
         check(model.feedback.find("transport down")!=std::string::npos,"Apply error is visible");
         controls.update(state,now+6000001);
         check(!state.controls.count("Max Exposure") && !state.controls.at("EV").enabled && state.air_info.empty(),"Stale radio data disables controls and identity");

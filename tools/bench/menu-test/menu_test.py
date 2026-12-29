@@ -636,8 +636,9 @@ def main():
             if only and name not in only:
                 continue
             # RADIO row 0 is Channel (linked) or Bind (not): never probed here.
-            # VIDEO row 0 is Video Mode: Best Settings.
-            skip = (0,) if name in ("RADIO", "VIDEO") else ()
+            # VIDEO row 0 is Video Mode: Best Settings; Image (its row moves
+            # with what the air unit has) opens the image view.
+            skip = (0, 1, 2, 3) if name == "VIDEO" else (0,) if name == "RADIO" else ()
             if name == "RADIO" and not t.linked():
                 t.note("RADIO", "-", "-", False, "not linked: RADIO not walked (Bind would be row 0)")
                 continue

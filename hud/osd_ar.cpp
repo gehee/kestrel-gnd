@@ -969,6 +969,7 @@ void OSD::draw_ar_lost(Frame& f) {
 
 // Under ar_mu_.
 void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
+    if (f.image) return;   // VIDEO > Image: nothing over the picture
     const HudTheme& th = hud_theme_current();
     const bool gates_on = ar_gates_;
     // Onto the screen: the picture's pixels into picture_rect.

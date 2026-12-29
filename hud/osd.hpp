@@ -381,10 +381,6 @@ class OSD : public display::VideoListener {
         // The modes the air unit lists (air::UnitState::modes_said, video_modes).
         std::atomic<bool> air_modes_said_{false};
         std::atomic<uint32_t> air_modes_{0};
-        // The camera rows the air unit applies (air::UnitState::cam_settings,
-        // bit n for the camera row n: 1 Rotate, 2 Scene ... 9 Focus).
-        std::atomic<uint16_t> air_cam_{0xffff};
-        bool cam_row_ok(int row) const { return row < 1 || row > 9 || (air_cam_.load() >> row & 1); }
         kestrel_ui::VideoCaps video_caps() const;
         std::atomic<bool> air_stock_{false};
         // AR8030 camera menu: the VIDEO tab shows the camera's own settings
@@ -558,6 +554,7 @@ class OSD : public display::VideoListener {
         screen::best::Flow best_;
         screen::best::Facts best_facts_;
         screen::best::StepSign best_sign_;
+        uint64_t image_us_ = 0;                // VIDEO > Image last ticked (osd_frame.cpp)
         kestrel_ui::Prompt best_view_;         // as last drawn
         kestrel_ui::CardPrompt best_card_;     // its card, moved a frame at a time
         int   best_return_ = -1;               // the side whose blade it folds back into
@@ -1106,7 +1103,7 @@ class OSD : public display::VideoListener {
             int   cur_fps = 0;
             float v_bw = 0.0f, lat_avg = 0.0f, lat_max = 0.0f;
             bool  slices_received = false;
-            bool  menu_moving = false, is_menu_open = false;
+            bool  menu_moving = false, is_menu_open = false, image = false;
             float s = 1.0f;                      // the UI scale
             bool  hud_panels = false, canopy_on = false, legacy_panels = false;
             bool  hud_verbose = false, legacy_verbose = false;

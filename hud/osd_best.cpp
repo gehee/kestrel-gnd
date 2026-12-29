@@ -182,7 +182,7 @@ void OSD::best_tick(int arm) {
     if (dev && dev->has_output()) l.hz = (float)dev->mode().hz;
     l.holding = refresh_sync().holding;
     l.busy = DvrRecorder::instance().is_recording() ? "Stop recording first." : format_card_.formatting() ? "Wait for the format to finish." : "";
-    l.free = !menu_open && !ui_.menu_open && !gallery_.active() && !cal_run_ && !cal_intro_ && cal_result_.empty() && !screen_confirm_ &&
+    l.free = !menu_open && !ui_.menu_open && !ui_.image.showing() && !gallery_.active() && !cal_run_ && !cal_intro_ && cal_result_.empty() && !screen_confirm_ &&
              !sync_confirm_ && !usb_storage_.showing();
     const bool was = best_.showing();
     best_.tick(l, now);

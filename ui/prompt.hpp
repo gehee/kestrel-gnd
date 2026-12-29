@@ -29,6 +29,7 @@ struct PromptItem {
 
 }  // namespace kestrel_ui
 #include "ui/best_card.hpp"   // Fusion: what Best Settings shows
+#include "ui/image_view.hpp"  // ImageBar: what VIDEO > Image shows
 namespace kestrel_ui {
 
 struct Prompt {
@@ -50,10 +51,12 @@ struct Prompt {
     float sweep = -1;
     // Best Settings' card, in place of all of it but the keys.
     Fusion fusion{};
+    // VIDEO > Image's bar, in place of all of it.
+    ImageBar image{};
     bool empty() const { return title.empty(); }
     bool operator==(const Prompt& o) const {
         return title == o.title && subject == o.subject && lines == o.lines && keys == o.keys && countdown == o.countdown && footer == o.footer && items == o.items &&
-               min_lines == o.min_lines && sweep == o.sweep && fusion == o.fusion;
+               min_lines == o.min_lines && sweep == o.sweep && fusion == o.fusion && image == o.image;
     }
     bool operator!=(const Prompt& o) const { return !(*this == o); }
 };
@@ -117,6 +120,10 @@ std::vector<PromptOp> prompt_layout(const Prompt& p, float cx, float cy, float u
     if (p.fusion.on) {
         const float u0 = max_h / 0.94f / 1080;   // a 1080p pixel of the picture, without UI Scaling
         return card_layout<PromptOp, PromptRgb>(p.fusion, p.keys, cx, cy, u0, max_w / 0.92f / u0, u / u0, T, measure);
+    }
+    if (p.image.on) {
+        const float u0 = max_h / 0.94f / 1080;
+        return image_layout<PromptOp, PromptRgb>(p.image, cx, cy, u0, max_w / 0.92f / u0, u / u0, T, measure);
     }
     // The picture, and its strip for the bar: the panel leaves room for it.
     const float sw = max_w / 0.92f, sh = max_h / 0.94f, u0 = sh / 1080, strip = 30 * u0;

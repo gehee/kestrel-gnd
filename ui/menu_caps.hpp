@@ -47,13 +47,10 @@ struct SystemCaps {
     bool analog_diag = false;  // ANALOG RECEIVER > Diagnostic Capture (while the analog receiver is on)
 };
 
-// What the VIDEO tab lists besides Video Mode and the camera's
+// What the VIDEO tab lists besides Video Mode, Image and the camera's
 // rows: each only where both ends can have it.
 struct VideoCaps {
     bool strips = false;         // the air unit sends strips and this receiver joins them
-    bool max_exposure = false;   // the air unit takes a cap on its exposure while it runs
-    bool anti_flicker = false;
-    bool scene = true;           // the camera has scenes (not the P1 Air)
     bool aspect = false;         // the camera has a 4:3 picture too
 };
 // What the RADIO tab lists.

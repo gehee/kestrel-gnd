@@ -828,6 +828,94 @@ int main() {
             r.update(s, 3500000, true);
             check(std::fabs(s.frame_rate - 2) < 0.01f, "a shut tab's gap counted in the next: 4 frames in 2 s");
         }
+        // VIDEO > Image: the camera's settings over the picture.
+        {
+            Model m; Controller c(m);
+            std::vector<std::pair<std::string, int>> sent;
+            auto& b = m.backend;
+            // The camera takes what it is sent, and says so.
+            c.apply_receiver = [&](const std::string& id, int v) { sent.push_back({id, v}); b.controls[id].value = v; return std::string(); };
+            auto control = [&](const char* id, int value, std::vector<ReceiverChoice> choices) {
+                auto& k = b.controls[id];
+                k.known = k.enabled = true; k.value = value; k.choices = std::move(choices);
+            };
+            auto link = [&](uint64_t t, bool up) { b.vrx.connected = up; b.vrx.mcs = up ? 5 : -1; b.vrx.stamp_us = t; };
+            auto lose = [&] { for (auto& k : b.controls) k.second.enabled = k.second.known = false; };
+            auto back = [&] { for (auto& k : b.controls) k.second.enabled = k.second.known = true; };
+            uint64_t t = 100000000;
+            auto at = [&](uint64_t ms) { t += ms * 1000; link(t, true); c.tick(t); };
+            b.air_info["model"] = "Lite+"; b.air_info["sn"] = "1";
+            control("EV", 0, {{-3, "-0.3 EV"}, {0, "0 EV"}, {3, "+0.3 EV"}, {7, "+0.7 EV"}});
+            control("Saturation", 0, {{0, "Auto"}, {1, "1"}, {2, "2"}, {3, "3"}, {4, "4"}});
+            control("White Balance", 0, {{0, "Auto"}, {4000, "4000K"}, {-1, "Lock"}});
+            at(0);
+            c.open_menu(); m.side = 1; m.tab = 0; m.stage = MenuStage::Browse;
+            check(m.focus_row("image", t) && m.rows(t)[m.selected].action, "Image is a row that opens");
+            const int row = m.selected;
+            c.key(Key::Enter);
+            check(m.image.showing() && !m.menu_open && !m.hud_visible(), "Image: the menu and the HUD away");
+            ImageBar bar = m.image_prompt(t).image;
+            check(bar.on && bar.items.size() == 3 && bar.items[0].first == "Brightness" && bar.items[0].second == "0" &&
+                  bar.options == std::vector<std::string>{"-0.3", "0", "+0.3", "+0.7"} && bar.option == 1 && bar.was == 1 && !bar.can_compare,
+                  "every option of the one picked, only what the air unit has");
+            c.key(Key::Right);
+            check(sent.size() == 1 && sent[0] == std::make_pair(std::string("EV"), 3), "a press: on the camera at once");
+            at(50); c.key(Key::Right); at(50); c.key(Key::Right);
+            check(sent.size() == 1, "quick presses wait for the key to rest");
+            at(250);
+            check(sent.size() == 2 && sent[1].second == 7, "then the last one alone, held at the end");
+            // Before and after.
+            at(1000); c.key(Key::Enter); bar = m.image_prompt(t).image;
+            check(sent.size() == 3 && sent[2].second == 0 && bar.before && bar.items[0].second == "0", "Enter: as it was");
+            at(1000); c.key(Key::Enter);
+            check(sent.size() == 4 && sent[3].second == 7 && !m.image.before(), "Enter again: as picked");
+            // Lock is not put back, so not compared.
+            c.key(Key::Down); at(1000); c.key(Key::Left); at(1000);
+            check(m.image.bar(true).items[1].second == "Auto", "held at the first");
+            c.key(Key::Right); at(1000); c.key(Key::Right); at(1000);
+            check(sent.back() == std::make_pair(std::string("White Balance"), -1), "Lock sent");
+            size_t n = sent.size();
+            c.key(Key::Enter); at(1000);
+            check(sent.size() == n + 1 && sent.back().first == "EV", "the comparison leaves Lock as it is");
+            // Back while the old picture shows keeps what was picked.
+            c.key(Key::Back);
+            check(sent.back() == std::make_pair(std::string("EV"), 7) && m.menu_open && m.stage == MenuStage::Browse && m.selected == row,
+                  "Back: what was picked is on, the menu on Image");
+            c.key(Key::Enter);
+            check(m.image.showing() && m.image.bar(true).at == 1, "opened again on the setting it was left on");
+            // The air unit refuses one: what it runs shows.
+            c.apply_receiver = [&](const std::string& id, int v) { sent.push_back({id, v}); return std::string(); };
+            c.key(Key::Down); at(1000); c.key(Key::Right); at(3000);
+            check(m.image.bar(true).items[2].second == "1", "asked for, waited for");
+            at(4000);
+            check(m.image.bar(true).items[2].second == "Auto", "not taken: the value it runs");
+            c.apply_receiver = [&](const std::string& id, int v) { sent.push_back({id, v}); b.controls[id].value = v; return std::string(); };
+            // The link gone while the old picture shows: what was picked goes on once it is back.
+            c.key(Key::Right); at(1000); c.key(Key::Enter); at(1000);
+            check(b.controls["Saturation"].value == 0 && m.image.before(), "showing it as it was");
+            lose(); n = sent.size();
+            auto dark = [&](uint64_t ms) { t += ms * 1000; link(t, false); c.tick(t); };
+            dark(500);
+            check(m.image.showing() && !m.image_prompt(t).image.warn.empty(), "a moment without link: said, still open");
+            dark(2500);
+            check(!m.image.showing() && !m.menu_open && sent.size() == n, "gone: closed, nothing sent");
+            back(); at(1000);
+            check(sent.size() == n + 1 && sent.back() == std::make_pair(std::string("Saturation"), 1), "back: what was picked");
+            at(1000);
+            check(sent.size() == n + 1, "once");
+            // Not on another air unit.
+            c.open_image(); c.key(Key::Right); at(1000); c.key(Key::Enter); at(1000); lose(); dark(3000); n = sent.size();
+            b.air_info["sn"] = "2"; back(); at(1000);
+            check(sent.size() == n, "another air unit: not sent");
+            // Armed: away, on what was picked.
+            b.flight.stamp_us = t; b.flight.arm = 0; at(10);
+            c.open_image(); c.key(Key::Left); at(1000); c.key(Key::Enter); at(500);
+            const int picked = sent[sent.size() - 2].second;
+            b.flight.stamp_us = t; b.flight.arm = 1; at(10);
+            check(!m.image.showing() && !m.menu_open && sent.back().second == picked, "armed: closed on what was picked");
+            m.tab = 0; m.side = 1; lose();
+            check(!find(m.rows(t), "image")->action && find(m.rows(t), "image")->disabled, "nothing to change: Image does not open");
+        }
         std::puts("PASS: rows applied on OK or as they are stepped, and a receiver's own controls");
         return 0;
     } catch (const std::exception& e) {

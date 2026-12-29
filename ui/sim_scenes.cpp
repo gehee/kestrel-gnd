@@ -209,6 +209,22 @@ std::vector<Scene> make() {
         s.aspect_4x3 = true;
         v.push_back(s);
     }
+    // VIDEO > Image on a Lite+: opened, as it was, a value changed, and White
+    // Balance's long list; and another theme. In this order: it opens on the
+    // setting it was left on (Brightness, Brightness, Saturation).
+    for (const auto& [name, title, keys, theme] : {
+             std::tuple{"image_open", "VIDEO > Image: opened, nothing changed", std::vector<Key>{}, 0},
+             {"image_before", "VIDEO > Image: the picture as it was", std::vector<Key>{Key::Right, Key::Enter}, 0},
+             {"image_changed", "VIDEO > Image: Saturation changed", std::vector<Key>{Key::Down, Key::Down, Key::Right, Key::Right, Key::Right}, 0},
+             {"image_white_balance", "VIDEO > Image: White Balance, in the middle of its list",
+              std::vector<Key>{Key::Up, Key::Right, Key::Right, Key::Right, Key::Right, Key::Right, Key::Right, Key::Right, Key::Right, Key::Right}, 3}}) {
+        Scene s = linked(name, title);
+        s.menu_tab = 0; s.menu_row = 2; s.lite_1080p120 = s.camera_said = true; s.theme = theme;
+        s.keys = {Key::Enter};
+        s.keys.insert(s.keys.end(), keys.begin(), keys.end());
+        s.settle_ms = 3000;
+        v.push_back(s);
+    }
     {
         // A GT Pro 4W: its levels go on to 4 W, in watts from 1 W.
         Scene s = linked("menu_radio_gt_pro", "Menu: AIR UNIT > RADIO, a GT Pro 4W on 4 W AUTO");
@@ -552,7 +568,7 @@ std::vector<Scene> make() {
 #endif
     // Each tab's rows, the cursor walked down them (the help text follows it).
     static const struct { int tab; const char* tname; int rows; } walk[] = {
-        {0, "video", 12}, {1, "radio", 8}, {7, "serial", 6}, {6, "info", 6},
+        {0, "video", 5}, {1, "radio", 8}, {7, "serial", 6}, {6, "info", 6},
         {2, "hud", 14}, {3, "display", 10}, {4, "dvr", 8}, {8, "alerts", 14}, {5, "system", 12},
     };
     static std::deque<std::pair<std::string, std::string>> labels;   // names and titles live here (a deque: they never move)

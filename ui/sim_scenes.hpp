@@ -83,6 +83,9 @@ struct Scene {
     // opened from the picker on its side with the cursor on its first row.
     int menu_tab = -1;
     int menu_row = 0;      // Down pressed this many times on the tab (it stops at the last row)
+    // Pressed once it is there: OK on the row, then what it opened.
+    std::vector<Key> keys;
+    bool camera_said = false;   // the air unit has said its camera's settings
     // The picker alone (menu_tab -1): the menu opened, this side picked
     // (0 GROUND UNIT, 1 AIR UNIT), no tab opened.
     int menu_pick = -1;    // a step setting it back to -1: BACK, the picker closed

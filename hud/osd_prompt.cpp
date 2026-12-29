@@ -41,6 +41,7 @@ kestrel_ui::Prompt OSD::prompt_now() {
         return best_card_.frame(best_.view(now), now);
     }
     if (!test_prompt_.empty()) return test_prompt_;
+    if (ui_.image.showing()) return ui_.image_prompt(kestrel_ui::monotonic_us());
     if (screen_confirm_) {
         if (screen_modes_stale_) refill_screen_modes();
         const int i = screen_mode_saved();

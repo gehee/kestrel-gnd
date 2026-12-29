@@ -289,6 +289,11 @@ void OSD::frame_timers() {
             rec_ask_ = 2; rec_ask_file_ = open;
         }
     }
+    if (arm == 1 && arm_seen_ == 0 && ui_.image.showing()) {
+        ui_ctl_.close_image(false);
+        printf("menu: image closed - armed\n");
+        render_requested = true;
+    }
     if (arm >= 0) arm_seen_ = arm;
     // SYSTEM > Time Zone, picked in the menu, from a phone or by the
     // Companion (its Sync time, a flash: region/zones.hpp): its TZ goes into
@@ -317,6 +322,21 @@ void OSD::frame_timers() {
     calibration_tick();
     best_tick(arm);
     startup_cal_offer(arm);
+    // VIDEO > Image: its values sent once the key rests, what the air unit
+    // says, the link gone. (Shut, it may still owe the air unit one.)
+    {
+        const uint64_t now = kestrel_ui::monotonic_us();
+        const bool showing = ui_.image.showing();
+        if (now - image_us_ >= (showing ? 50000u : 1000000u)) {
+            image_us_ = now;
+            const kestrel_ui::Prompt was = ui_.image_prompt(now);
+            if (showing || ui_.image.owes()) ui_update(now);
+            ui_.image.weak = link_warning_.level() > 0;
+            ui_ctl_.image_tick(now, osd_vars.radio_link.state == 2);
+            if (showing && !ui_.image.showing()) printf("menu: image closed - no link\n");
+            if (showing && was != ui_.image_prompt(now)) render_requested = true;
+        }
+    }
     // The trials' countdowns on their panel.
     if (screen_confirm_ || sync_confirm_) {
         const int left = screen_confirm_ ? screen_confirm_left_s() : sync_confirm_left_s();
@@ -468,7 +488,7 @@ void OSD::frame_take(Frame& f) {
             ui_open_[0] = ui_open_[1] = ui_wake_ = 0.0f;
         }
         const kestrel_ui::Fusion& card = test_prompt_.empty() ? best_card_.shown.fusion : test_prompt_.fusion;
-        for (float& v : card_away_) follow(v, card.covers_hud() ? 1.0f : 0.0f, 0.09f);
+        for (float& v : card_away_) follow(v, card.covers_hud() || ui_.image.showing() ? 1.0f : 0.0f, 0.09f);
         // On its way back into the blade that one is held away; it is there, whole, as it ends.
         const bool returning = best_card_.visible() && card.pose.returning;
         const int back_to = best_return_;
@@ -488,7 +508,7 @@ void OSD::frame_take(Frame& f) {
         follow(ui_lib_, menu_open && lib_open_ ? 1.0f : 0.0f, 0.09f);
         ar_strip_tick(t_us);
         follow(ui_arl_, menu_open && arl_open_ ? 1.0f : 0.0f, 0.09f);
-        follow(ui_strip_, (menu_open ? arl_open_.load() : ar_strip_up() && !analog_on()) ? 1.0f : 0.0f, 0.09f);
+        follow(ui_strip_, (menu_open ? arl_open_.load() : ar_strip_up() && !analog_on() && !ui_.image.showing()) ? 1.0f : 0.0f, 0.09f);
         // (come up with the strip, not after it)
         if (ui_strip_ < 0.01f) ui_hints_ = ui_.backend.ar.hints ? 1.0f : 0.0f;
         follow(ui_hints_, ui_.backend.ar.hints ? 1.0f : 0.0f, 0.12f);
@@ -496,6 +516,7 @@ void OSD::frame_take(Frame& f) {
     }
     // Drawn while it wakes or settles, not only while it has the keys.
     is_menu_open = menu_open || ui_wake_ > 0.0f;
+    f.image = ui_.image.showing();   // nothing over the picture but its bar
     s = osd_vars.ui_scale;
 
     // Which overlay. OFF leaves the screen to the Betaflight OSD; CANOPY

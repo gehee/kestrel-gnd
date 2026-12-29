@@ -1198,7 +1198,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // (OSD::startup_cal_offer).
             if(model.reveal.state()!=kestrel_ui::VideoReveal::State::Live) cal_offer_video=0;
             else if(!cal_offer_video) cal_offer_video=now;
-            else if(!cal.offered && now-cal_offer_video>=5000000 && !controller.armed(now) && !model.menu_open && !model.stats_open &&
+            else if(!cal.offered && now-cal_offer_video>=5000000 && !controller.armed(now) && !model.menu_open && !model.image.showing() && !model.stats_open &&
                     model.scene==kestrel_ui::SceneMode::Live && !mode.pending && !best.showing() && !usb_storage.showing() &&
                     cal.phase==display::AscentCalibration::Phase::Off && !recorder.is_recording()) {
                 cal.offered=true;
@@ -1227,7 +1227,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 l.busy=recorder.is_recording() || recorder.state().finishing?"Stop recording first.":
                        player.state().busy || player.state().deleting?"Wait for playback or deletion to finish.":
                        format_card.formatting()?"Wait for the format to finish.":"";
-                l.free=!model.menu_open && !model.stats_open && model.scene==kestrel_ui::SceneMode::Live && !mode.pending &&
+                l.free=!model.menu_open && !model.image.showing() && !model.stats_open && model.scene==kestrel_ui::SceneMode::Live && !mode.pending &&
                        !usb_storage.showing() && cal.phase==display::AscentCalibration::Phase::Off;
                 const bool was=best.showing();
                 best.tick(l,now);
@@ -1407,7 +1407,10 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             } else if(usb_storage.showing()) {
                 // DVR > USB Storage: the card is the computer's while it shows.
                 model.prompt=usb_storage.prompt();
-            } else model.prompt={};
+            } else {   // VIDEO > Image
+                model.image.weak=controller.link_warning()>0;
+                model.prompt=model.image_prompt(now);
+            }
             {
                 // HUD > Trick Library: the tricks, and each one's record.
                 model.backend.trick_library=trick_library;

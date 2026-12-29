@@ -61,6 +61,14 @@ inline void sim_lite_plus(air::CameraState& c, air::UnitState& u, int mode) {
     c.mode_n = on ? 1 : 0;
     c.video_mode = mode;
 }
+// A Lite+ that has said its camera's settings (sim::Scene::camera_said): all
+// of them, Max Exposure and Anti-Flicker too. After sim_lite_plus.
+inline void sim_camera_said(air::CameraState& c, air::UnitState& u, bool on) {
+    c.camera_n = on ? 1 : 0;
+    if (on) u.features |= air::kFeatMaxExp | air::kFeatAntiFlicker;
+    u.info.kv_n = on ? 1 : 0;   // (the scenes' units say nothing else)
+    u.info.kv[0] = {"model", "Ascent Lite+"};
+}
 // Its GT Pro 4W (sim::Scene::gt_pro_mw), sending at the level's top; 0: no
 // project number, as the other scenes.
 inline void sim_gt_pro(air::RadioState& r, int mw) {

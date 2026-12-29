@@ -154,6 +154,11 @@ void OSD::ui_key(kestrel_ui::Key k, bool repeat) {
                on_row ? after[m.selected].name.c_str() : "-", tabs.c_str());
         fflush(stdout);
     }
+    if (m.image.showing()) {
+        const kestrel_ui::ImageBar b = m.image.bar(true);
+        printf("menu: image: %s %s%s\n", b.items[b.at].first.c_str(), b.items[b.at].second.c_str(), b.before ? " (before)" : "");
+        fflush(stdout);
+    }
     if (had_row && k == Key::Enter && (was_stage == MenuStage::Edit || before[was_sel].action)) {
         log(was_tab, before[was_sel], "enter");
     } else if (on_row && was_stage != MenuStage::Edit && m.stage == MenuStage::Edit) {
@@ -244,7 +249,7 @@ bool OSD::take_stick_key(kestrel_ui::Key& key, bool& repeat) {
     const bool enabled = prefs_.stick_menu;
     // The panels prompt_now() shows, by their flags: it is the HUD thread's own.
     const bool ui_open = menu_open || gallery_.active() || cal_run_ || cal_intro_ || !cal_result_.empty() ||
-                         screen_confirm_ || sync_confirm_ || usb_storage_.showing() || best_.showing();
+                         screen_confirm_ || sync_confirm_ || usb_storage_.showing() || best_.showing() || ui_.image.showing();
     const auto act = stick_keys_.update(sticks, enabled, ui_open, get_time_us() / 1000);
     if (act.what == kestrel_ui::StickKeys::What::ThrottleUp && menu_open) {
         ui_.feedback = kestrel_ui::kStickThrottleHint;   // in the row's help, until the next key

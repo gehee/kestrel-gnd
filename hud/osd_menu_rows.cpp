@@ -247,15 +247,11 @@ void OSD::prefs_take(const kestrel_ui::UiPreferences& p) {
     hud_theme_set(prefs_.theme);
 }
 
-// The VIDEO tab's rows (ui/menu_rows.hpp): each where both ends can have it,
-// Scene not where the air unit does not apply it (the P1 Air).
+// The VIDEO tab's rows (ui/menu_rows.hpp): each where both ends can have it.
 kestrel_ui::VideoCaps OSD::video_caps() const {
     const uint32_t feat = air_feat_.load();
     kestrel_ui::VideoCaps caps;
     caps.strips = feat & kAirStripsFeat;
-    caps.max_exposure = feat & kAirMaxExpFeat;
-    caps.anti_flicker = feat & kAirAntiFlickerFeat;
-    caps.scene = cam_row_ok(2);
     caps.aspect = feat & air::kFeat4x3;
     return caps;
 }
@@ -385,7 +381,7 @@ void OSD::startup_cal_offer(int arm) {
     }
     if (!cal_offer_video_ms_) cal_offer_video_ms_ = now;
     if (cal_offer_fps_checked_ || now < cal_offer_video_ms_ + 5000) return;
-    if (arm == 1 || menu_open || gallery_.active() || screen_confirm_ || sync_confirm_ || cal_intro_ || cal_run_ ||
+    if (arm == 1 || menu_open || ui_.image.showing() || gallery_.active() || screen_confirm_ || sync_confirm_ || cal_intro_ || cal_run_ ||
         !cal_result_.empty() || best_.showing())
         return;
     cal_offer_fps_checked_ = fps;   // once a run

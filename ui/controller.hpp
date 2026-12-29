@@ -15,6 +15,12 @@ public:
     void key(Key key, bool repeat = false);
     void open_menu();
     void set_scene(SceneMode scene);
+    // VIDEO > Image (ui/image_view.hpp): opened over the picture; closed on
+    // what was picked, to the menu it came from or the picture; and its loop -
+    // tick()'s, or a receiver's own that ticks this controller on keys alone.
+    void open_image();
+    void close_image(bool to_menu);
+    void image_tick(uint64_t now, bool linked);
     // AR's panel, its cursor on the game that is on - or on the play area being made.
 #ifdef KESTREL_AR
     void open_launcher();
@@ -98,6 +104,7 @@ private:
     int arm_seen_ = -1;          // the last arm state known (not -1)
     bool armed_edge_ = false;    // an arming not taken yet (take_arming)
     void cancel_edit();
+    void image_apply(const std::string& id, int value);
     void gallery_select(int tile);
     // A row that takes effect as it is stepped (MenuRow::live, or one of the
     // UI's own where MenuCaps::live_preferences), and applying it.

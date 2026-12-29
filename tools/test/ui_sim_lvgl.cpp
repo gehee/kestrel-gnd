@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
             usb_storage.update(dvr_tab, now);
             usb_storage.control(model.backend);
             // Its panel, as app/ascent_main.cpp puts it up.
-            model.prompt = usb_storage.prompt();
+            model.prompt = usb_storage.showing() ? usb_storage.prompt() : model.image_prompt(now);
             if (state.calibrate) model.prompt = cal_scene::prompt(state.calibrate);
             if (state.best) model.prompt = best_scene::prompt(state.best);
             model.backend.out_of_step = state.out_of_step;
@@ -202,10 +202,11 @@ int main(int argc, char** argv) {
             unit.s.vtx_camera_hot = known && sc.camera_hot;
             unit.s.low_power = sc.standby;
             if (!was || was->p1_fov != sc.p1_fov || was->aspect_4x3 != sc.aspect_4x3 ||
-                was->lite_1080p120 != sc.lite_1080p120 || was->lite_1080p50 != sc.lite_1080p50) {
+                was->camera_said != sc.camera_said || was->lite_1080p120 != sc.lite_1080p120 || was->lite_1080p50 != sc.lite_1080p50) {
                 const int lite = sc.aspect_4x3 ? 17 : sc.lite_1080p120 ? 9 : sc.lite_1080p50 ? 6 : -1;
                 fake_parts::sim_lite_plus(camera.s, unit.s, lite);
                 if (lite < 0) fake_parts::sim_p1_fov(camera.s, unit.s, sc.p1_fov);
+                fake_parts::sim_camera_said(camera.s, unit.s, sc.camera_said);
                 camera.publish();
             }
             if (!was || was->gt_pro_mw != sc.gt_pro_mw) {
@@ -279,6 +280,7 @@ int main(int argc, char** argv) {
             }
         };
         for (const auto& sc : sim::scenes()) {
+            controller.close_image(false);
             if (model.menu_open) { model.menu_open = false; model.stage = MenuStage::Pick; ++model.menu_version; }
             // Arm state and recording let go for a frame (ui/sim_scenes.hpp).
             model.backend.flight.arm = -1; ++model.backend.flight_version;
@@ -319,6 +321,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 5; ++i) { controller.key(Key::Left); step(); }
                 for (size_t i = 0; i < tabs.size() && tabs[i] != sc.menu_tab; ++i) { controller.key(Key::Right); step(); }
                 for (int i = 0; i < sc.menu_row; ++i) { controller.key(Key::Down); step(); }
+                for (const Key k : sc.keys) { controller.key(k); step(); }
             }
             // Taken at its shot times from the start (40 ms frames).
             const auto times = sc.shot_times();

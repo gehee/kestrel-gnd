@@ -128,6 +128,7 @@ Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
   - a theme change recolouring the OSD;
   - BOUND and ALREADY LINKED while linked.
   - Best Settings (docs/best-settings.md, opened from Screen Mode and Video Mode) and its out-of-step sign, and the calibration offered on a new screen; Frame Mode is part of a pick on the VRX Pro only;
+  - VIDEO > Image (docs/ascent.md), its bar redrawn as a key is held;
   - Aspect Ratio 4:3, on every receiver, with Picture Size, Calibrate Screen, recordings and the gallery;
   - Picture Size other than 80%, at 720p, and with ARENA (its panels bake at the smaller size, as the canopy's wings do);
   - ARENA FULL's CPU (video stopped during its measurement).

@@ -120,6 +120,11 @@ public:
     SceneMode scene = SceneMode::Live;
     bool menu_open = false, quit = false;
     bool channel_open = false;
+    // VIDEO > Image: the camera's picture settings over the live picture, the
+    // menu shut and the HUD away while it shows (ui/image_view.hpp).
+    ImageView image;
+    Prompt image_prompt(uint64_t now) const;
+    std::string air_unit_key() const;   // tells one air unit from another; "" where it has not said
     // HUD > Trick Library: open, the trick chosen, and when its animation began.
     // A frame asked for over the control socket ("screenshot"): the app dumps its next one.
     bool screenshot_requested = false;

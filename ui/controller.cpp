@@ -73,6 +73,7 @@ void Controller::tick(uint64_t now) {
             // retunes): it goes with the menu it was opened from.
             if (m.channel_open) { m.channel_open = false; m.feedback.clear(); ++m.menu_version; }
             if (m.library_open) { m.library_open = false; ++m.menu_version; }
+            close_image(false);
 #ifdef KESTREL_AR
             if (m.launcher_open) { m.launcher_open = false; ++m.menu_version; }
 #endif
@@ -127,6 +128,7 @@ void Controller::tick(uint64_t now) {
     const auto& f = m.backend.flight;
     sag_.update(now, m.backend.vrx.link_valid(now),
                 f.stamp_us && now >= f.stamp_us && now - f.stamp_us < 2000000 && f.have_cell_v, f.cell_v);
+    image_tick(now, m.backend.vrx.link_valid(now));
     if (m.menu_open) {
         // (The analog receiver's VIDEO is its picture: no link to wait for.)
         if (m.side == 1 && m.tab == 0 && !m.backend.vrx.link_valid(now) && !m.menu.analog.on) {
@@ -169,12 +171,38 @@ void Controller::ar_set(const std::string& id, int value) {
     } catch (const std::exception& e) { model_.feedback = e.what(); }
 }
 #endif
+void Controller::image_apply(const std::string& id, int value) {
+    if (!apply_receiver) throw std::runtime_error("Receiver controls are not connected");
+    apply_receiver(id, value);
+}
+void Controller::open_image() {
+    auto& m = model_;
+    if (!m.image.open(m.backend.controls, m.air_unit_key(), key_now())) { m.feedback = "Connect an air unit first"; return; }
+    m.menu_open = false; m.scene = SceneMode::Live; m.feedback.clear(); ++m.menu_version;
+}
+void Controller::close_image(bool to_menu) {
+    auto& m = model_;
+    if (!m.image.showing()) return;
+    m.image.close(m.backend.controls, m.backend.vrx.link_valid(key_now()),
+                  [this](const std::string& id, int value) { image_apply(id, value); }, key_now());
+    m.menu_open = to_menu; m.stage = to_menu ? MenuStage::Browse : MenuStage::Pick;
+    ++m.menu_version;
+}
+void Controller::image_tick(uint64_t now, bool linked) {
+    auto& m = model_;
+    if (!m.image.tick(m.backend.controls, m.air_unit_key(), linked,
+                      [this](const std::string& id, int value) { image_apply(id, value); }, now)) {
+        m.stage = MenuStage::Pick; ++m.menu_version;
+    }
+}
 void Controller::open_menu() {
+    close_image(false);
 #ifdef KESTREL_AR
     model_.launcher_open = false;
 #endif
     model_.gallery_delete_name.clear(); model_.menu_open = true; model_.stage = MenuStage::Pick; model_.scene = SceneMode::Live; model_.feedback.clear(); ++model_.menu_version; }
 void Controller::set_scene(SceneMode scene) {
+    close_image(false);
     // Into the gallery from anywhere but itself: the strip, on the live tile.
     const bool in_gallery=model_.scene==SceneMode::GalleryBrowse || model_.scene==SceneMode::GalleryPlayback;
     if(scene==SceneMode::GalleryBrowse && !in_gallery) gallery_select(model_.gallery_live());
@@ -254,6 +282,16 @@ void Controller::key(Key key, bool repeat) {
     if (repeat && (!m.key_repeat || !arrow)) return;
     ++m.key_count; m.last_key = key_name(key); ++m.menu_version;
     if (key == Key::Quit) { if (m.stage == MenuStage::Edit) cancel_edit(); m.quit = true; return; }
+    if (m.image.showing()) {
+        const uint64_t now = key_now();
+        if (key == Key::Back) close_image(true);
+        else if (key == Key::Menu) close_image(false);
+        else if (key == Key::Up || key == Key::Down) m.image.pick(key == Key::Down ? 1 : -1);
+        else if (key == Key::Left || key == Key::Right) m.image.step(key == Key::Right ? 1 : -1, now);
+        else if (key == Key::Enter) m.image.compare(now);
+        if (m.image.showing()) image_tick(now, m.backend.vrx.link_valid(now));
+        return;
+    }
     if (!m.prompt.empty()) {
         // Enter and Back answer it; an arrow too (Calibrate Screen: it stops).
         if (key != Key::Menu && key != Key::Record) { m.prompt_answered = true; m.prompt_answer = key; }
@@ -521,6 +559,7 @@ void Controller::key(Key key, bool repeat) {
             if(m.library_selected<0) m.library_selected=0;
             return;
         }
+        if(menu[m.selected].id=="image") {open_image();return;}
         if(menu[m.selected].id=="channel") {
             // On the link's channel, as the VRX Pro opens it (AUTO when it is not listed).
             m.channel_open=true; m.channel_refused_us=0; m.channel_mhz=Model::kChannelAuto;

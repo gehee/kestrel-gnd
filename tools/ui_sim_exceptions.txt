@@ -155,3 +155,4 @@ best_free          1080 0.327,0.568,0.335,0.602  a slanted edge: LVGL's triangle
 best_follow        1080 0.485,0.554,0.506,0.595  a slanted edge: LVGL's triangles are smoothed, the VRX Pro's are not
 best_follow        720  0.485,0.576,0.508,0.591  a slanted edge: LVGL's triangles are smoothed, the VRX Pro's are not
 best_no_air        1080 0.173,0.887,0.190,0.906  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+image_white_balance 1080 0.18,0.74,0.22,0.79 a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture

@@ -110,12 +110,12 @@ void OSD::handle_key(kestrel_ui::Key k, bool repeat) {
     // gate 1, or starts the AR game anew. While a play area is being made, Up puts a corner where the
     // quad is and Down takes the last back. On the ground they are the strip's and the panel's
     // (ui/ar_launcher.hpp), below.
-    if (!menu_open && ar_power_ && ar_area_ == 2 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
+    if (!menu_open && !ui_.image.showing() && ar_power_ && ar_area_ == 2 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
         ar_command(k == kestrel_ui::Key::Up ? "area corner" : "area undo");
         pthread_mutex_unlock(&osd_mutex);
         return;
     }
-    if (!menu_open && arm_seen_ == 1 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
+    if (!menu_open && !ui_.image.showing() && arm_seen_ == 1 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
         if (k == kestrel_ui::Key::Down && (ar_gates_ || ar_game_ || ar_ghost_ || ar_rabbit_)) ar_command("race");
         else if (k == kestrel_ui::Key::Up && ar_gates_ && ar_recording()) ar_command("drop 15");
         pthread_mutex_unlock(&osd_mutex);
@@ -125,7 +125,9 @@ void OSD::handle_key(kestrel_ui::Key k, bool repeat) {
     // the gallery on it (gallery_capture_frame).
     // (with AR's strip up, on the ground, it is the strip's: AR off)
     const bool strip = !menu_open && ar_strip_up() && arm_seen_ != 1 && ar_area_ != 2 && !analog_on();
-    if ((key == kKeyBack || key == 27) && !menu_open && !strip) {
+    // (VIDEO > Image has every key while it shows: the menu's below.)
+    const bool image = ui_.image.showing();
+    if ((key == kKeyBack || key == 27) && !menu_open && !strip && !image) {
         gallery_capture_ = true;
         render_requested = true;
         hud_wake_.poke();
@@ -140,7 +142,7 @@ void OSD::handle_key(kestrel_ui::Key k, bool repeat) {
     // action does it; Back folds one step at a time.
     const uint64_t now = kestrel_ui::monotonic_us();
     // Up and Down are AR's strip's and panel's, over the live picture on the ground (Controller::key).
-    const bool opening = !menu_open && (k == kestrel_ui::Key::Menu || k == kestrel_ui::Key::Enter || (strip && k == kestrel_ui::Key::Up));
+    const bool opening = !menu_open && !image && (k == kestrel_ui::Key::Menu || k == kestrel_ui::Key::Enter || (strip && k == kestrel_ui::Key::Up));
     if (opening) menu_seed_on_open();
     ui_from_osd();
     ui_update(now);

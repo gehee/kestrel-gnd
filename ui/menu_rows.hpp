@@ -63,9 +63,9 @@ bool set_display_choice(UiPreferences& p, const std::string& id, int choice);
 // region's from region_choices (ui/region_controls.hpp).
 std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPreferences& p = {}, const HudCaps& hud = {});
 
-// VIDEO: Video Mode, [Aspect Ratio, Field of View], Max Bitrate, [Strips, Max Exposure, Anti-Flicker], then
-// the camera's: Rotate, [Scene], EV, White Balance, Saturation, Contrast,
-// Sharpness, 3D DNR, Focus Mode. All external; their ids are their names.
+// VIDEO: Video Mode, [Aspect Ratio], [Strips], Image (id "image": how the
+// picture looks, ui/image_view.hpp), Rotate, Focus Mode. All external; the
+// others' ids are their names.
 std::vector<MenuRow> video_rows(const VideoCaps& caps);
 
 // RADIO: [Receiver]; unlinked Bind, VRX Radio Firmware; linked

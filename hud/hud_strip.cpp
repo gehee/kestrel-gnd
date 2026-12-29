@@ -143,7 +143,7 @@ void OSD::draw_top_strip(Frame& f) {
         // canopy's own IDLE sits on the right panel's rail, where it is next to
         // the readings it is qualifying. The word was only ever needed when it
         // was the sole indication, and it no longer is.
-        const bool want_clock = clock_buf[0] && (prefs_.clock_when() == 2 || !aircraft_here);
+        const bool want_clock = !f.image && clock_buf[0] && (prefs_.clock_when() == 2 || !aircraft_here);
 
         if (want_clock) {
             const float clk_w = canvas_->text_width(clock_buf, clk_scale);

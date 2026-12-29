@@ -250,15 +250,13 @@ int main() {
         bool refused = false;
         try { region_pick("country", canada, -1); } catch (const std::exception&) { refused = true; }
         check(refused, "No country without an area");
-        // VIDEO: the format block, then the camera's rows; Scene only where the camera has scenes.
-        VideoCaps all_video{true, true, true, true};
-        check(names(video_rows(all_video)) == "Video Mode, Strips, Max Exposure, Anti-Flicker, Rotate, Scene, EV, "
-                                             "White Balance, Saturation, Contrast, Sharpness, 3D DNR, Focus Mode",
+        // VIDEO: the format block, then the camera's picture (Image) and the rest of its rows.
+        VideoCaps all_video{true, false};
+        check(names(video_rows(all_video)) == "Video Mode, Strips, Image, Rotate, Focus Mode",
               "VIDEO with everything an air unit can have");
-        check(names(video_rows(VideoCaps{false, true, false, false})) == "Video Mode, Max Exposure, Rotate, EV, "
-              "White Balance, Saturation, Contrast, Sharpness, 3D DNR, Focus Mode", "VIDEO on a P1 Air without strips: no Scene");
+        check(names(video_rows(VideoCaps{})) == "Video Mode, Image, Rotate, Focus Mode", "VIDEO without strips");
         VideoCaps with_4x3; with_4x3.aspect = true;
-        check(names(video_rows(with_4x3)).rfind("Video Mode, Aspect Ratio, Rotate", 0) == 0, "Aspect Ratio under Video Mode, where the camera has 4:3");
+        check(names(video_rows(with_4x3)).rfind("Video Mode, Aspect Ratio, Image", 0) == 0, "Aspect Ratio under Video Mode, where the camera has 4:3");
         // RADIO: the VRX Pro's order on both.
         RadioCaps radio;
         check(names(radio_rows(radio)) == "Bind, VRX Radio Firmware", "RADIO unlinked: Bind and the firmware");

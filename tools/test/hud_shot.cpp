@@ -783,11 +783,12 @@ int main(int argc, char** argv) {
         // latency and menu tab set, and a settled frame taken.
         using kestrel_ui::sim::Link;
         const int kRight = 0x103, kLeft = 0x104, kOk = 13, kBack = OSD::kKeyBack;
-        bool menu_open = false, picker_only = false;
+        bool menu_open = false, picker_only = false, in_image = false;
         const int kDown = 0x102;
         osd.set_video_resolution(1920, 1080);
         for (const auto& sc : kestrel_ui::sim::scenes()) {
             // Back out of it: a tab, then the picker (the picker alone: once).
+            if (in_image) { r.key(kBack); in_image = false; }   // VIDEO > Image: to the menu
             if (menu_open) { r.key(kBack); if (!picker_only) r.key(kBack); menu_open = false; picker_only = false; }
             osd.test_launcher(nullptr);
             // Arm state and recording let go for a frame (ui/sim_scenes.hpp).
@@ -856,10 +857,11 @@ int main(int argc, char** argv) {
                 r.air.vtx_camera_hot = known && s.camera_hot;
                 r.air.low_power = s.standby;
                 if (!was || was->p1_fov != s.p1_fov || was->aspect_4x3 != s.aspect_4x3 ||
-                    was->lite_1080p120 != s.lite_1080p120 || was->lite_1080p50 != s.lite_1080p50) {
+                    was->camera_said != s.camera_said || was->lite_1080p120 != s.lite_1080p120 || was->lite_1080p50 != s.lite_1080p50) {
                     const int lite = s.aspect_4x3 ? 17 : s.lite_1080p120 ? 9 : s.lite_1080p50 ? 6 : -1;
                     sim_lite_plus(r.camera.s, r.air, lite);
                     if (lite < 0) sim_p1_fov(r.camera.s, r.air, s.p1_fov);
+                    sim_camera_said(r.camera.s, r.air, s.camera_said);
                     r.camera.publish();
                 }
                 if (!was || was->gt_pro_mw != s.gt_pro_mw) {
@@ -952,6 +954,8 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 5; i++) r.key(kLeft, 60);
                 for (size_t i = 0; i < tabs.size() && tabs[i] != sc.menu_tab; i++) r.key(kRight, 60);
                 for (int i = 0; i < sc.menu_row; i++) r.key(kDown, 60);
+                for (const kestrel_ui::Key k : sc.keys) { osd.handle_key(k); r.video(60); }
+                in_image = !sc.keys.empty();
                 menu_open = true;
             }
             // Taken at its shot times from the start (whatever the frames cost here).

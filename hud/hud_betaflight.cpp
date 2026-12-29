@@ -107,7 +107,7 @@ void OSD::draw_betaflight(Frame& f) {
     // of it (TRANSITION) has a picture coming: what arrives from there is shown.
     // The same rule as the AR9311's LVGL view (ascent_main.cpp).
     msp_osd.set_idle(f.vs == VideoState::Background);
-    if (prefs_.bf_osd && !is_menu_open) {
+    if (prefs_.bf_osd && !is_menu_open && !f.image) {
         if (msp_osd.has_blink()) signal_render(prof::kWakeAnim);   // its blinking cells
         canvas_->set_transform(mvp_hud_c);
 
