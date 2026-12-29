@@ -687,8 +687,12 @@ void VdecRK::early_loop() {
             du->slices->s[0].done_us.compare_exchange_strong(z, (uint64_t)t.time_us);
         }
         if (ltrace::on()) ltrace::rec(ltrace::kTopDone, get_time_us(), (uint32_t)pts, (uint64_t)t.time_us);
-        // Tops early only in SPLIT (and not with /tmp/kestrel-early-off).
-        if (g_frame_mode.load(std::memory_order_relaxed) != kFrameSplit ||
+        // Tops early only in SPLIT (and not with /tmp/kestrel-early-off), or in
+        // EARLY FRAME (display/chase.hpp), two slices a picture.
+        const int fm = g_frame_mode.load(std::memory_order_relaxed);
+        const bool chase = fm == kFrameEarly && g_chase_head_us.load(std::memory_order_relaxed) >= 0 &&
+                           du->slices && du->slices->expected == 2;
+        if ((fm != kFrameSplit && !chase) ||
             access("/tmp/kestrel-early-off", F_OK) == 0) continue;
         const uint32_t w = out_w_, h = out_h_, hs = out_hs_, vs = out_vs_;
         if (!w || !h || !hs || !vs) continue;

@@ -67,6 +67,7 @@ inline void set_latency(Measured& m, std::vector<float>& v) {
 struct Port {
     std::function<void(int)> camera, link, kbps;
     std::function<void(int)> frame;                    // live only: saved by keep
+    std::function<void(int)> frame_kept;               // and saved at once
     std::function<void()> sync_auto;                   // live only
     std::function<bool(const std::string&)> screen;    // live only; true: the app or its session starts again in it
     std::function<bool()> restore;                     // frame, sync and screen as saved; true: starts again
@@ -189,7 +190,8 @@ public:
         } else if (draft_) {
             const CameraMode* c = camera_of(facts_, draft_->camera);
             const ScreenMode* s = screen_of(facts_, draft_->screen);
-            if (c && s) picks_[kMine] = make_pick(facts_, *c, *s, draft_->link, facts_.frame_now, draft_->kbps);
+            if (c && s) picks_[kMine] = make_pick(facts_, *c, *s, draft_->link, own_frame() ? facts_.frame_now : frame_for(facts_, draft_->link),
+                                                  draft_->kbps);
             else { draft_.reset(); list_ = {}; }
         }
         if (!at_pick().valid) list_ = {};
@@ -983,6 +985,7 @@ private:
             p.link = now_.link == kLeave ? kLeave : int(kLinkBalanced);
             p.kbps = goal_kbps(facts_);
             put_link(p);
+            put_frame(frame_for(facts_, p.link));
             return;
         }
         const Pick t = goal == kMine ? mine_ : picks_[goal];
@@ -991,6 +994,7 @@ private:
                     t.camera.label().c_str(), t.link, t.kbps);
         if (l.camera != t.camera.index) port.camera(t.camera.index);
         put_link(t);
+        put_frame(t.frame);
         if (t.screen.key == facts_.screen_now) return;
         menu_was_open = false;
         open(Facts(facts_), now);
@@ -1002,6 +1006,13 @@ private:
         opened_here();
         notice_ = "This air unit was last used with this screen mode. ENTER puts it on.";
         offer_until_ = now + kOfferUs;
+    }
+    // SPLIT and FULL DECODE are the pilot's own: only their row changes them,
+    // or a goal applied.
+    bool own_frame() const { return facts_.frame_now == kSplit || facts_.frame_now == kWholeDecode; }
+    void put_frame(int frame) {
+        if (frame == kLeave || own_frame() || frame == facts_.frame_now || !port.frame_kept) return;
+        port.frame_kept(frame);
     }
     void undo(uint64_t now, const std::string& why) {
         std::printf("best settings: undone%s%s\n", why.empty() ? "" : " - ", why.c_str());

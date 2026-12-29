@@ -9,12 +9,14 @@ them unless they are kept:
 
 | Goal | Radio Priority | Frame Mode (VRX Pro) | Modes ranked by |
 |---|---|---|---|
-| LOW LATENCY | STEADY | FULL FRAME | in step, frame rate, the smallest size, field of view |
+| LOW LATENCY | STEADY | EARLY FRAME | in step, frame rate, the smallest size, field of view |
 | SMOOTH (first choice) | BALANCED | FULL FRAME | in step, frame rate, size, field of view |
 | QUALITY | BITRATE | FULL FRAME | in step, nearest 60 fps, size, field of view |
 
 QUALITY goes to 60 fps to give each picture more time to be exposed, and more
-of the bitrate. SPLIT is never picked: it is some ms sooner but not flyable; the
+of the bitrate. EARLY FRAME puts whole pictures up some 3 ms sooner at 120 fps
+and 2 at 100; it goes with Radio Priority STEADY, in CUSTOM too (`frame_for`). SPLIT is
+never picked: it is some ms sooner but not flyable; the
 pilot can still set it on its own row. On a 720p screen SMOOTH and QUALITY still
 take the camera's larger size, shrunk to fit.
 

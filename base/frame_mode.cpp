@@ -2,6 +2,7 @@
 #include "base/camera_lead.hpp"
 
 std::atomic<int> g_frame_mode{kFrameWhole};
+std::atomic<int> g_chase_head_us{3000};
 std::atomic<int> g_camera_fps{0};
 std::atomic<int> g_camera_lines{0};
 std::atomic<int> g_camera_rows_race{0};

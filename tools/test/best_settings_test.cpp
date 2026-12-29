@@ -49,6 +49,19 @@ static void picks() {
     f.frame_now = kSplit;
     for (int g = 0; g < kGoals; g++) CHECK(pick(f, g).frame == kWhole);
     f.frame_now = kWhole;
+    // EARLY FRAME where the receiver has it: LOW LATENCY's, and CUSTOM's at its link.
+    f.early = true;
+    for (int g : {int(kSmooth), int(kLowLatency), int(kQuality)}) CHECK(pick(f, g).frame == (g == kLowLatency ? kEarly : kWhole));
+    CHECK(pick(f, kLowLatency).latency_ms < pick(f, kSmooth).latency_ms - 3.5f);
+    f.preset = Preset{864, 120, true, kLinkLowLatency, 0, "1920x1080@120"};
+    CHECK(preset_pick(f).frame == kEarly && same(preset_pick(f), pick(f, kLowLatency)));
+    f.preset->link = kLinkBalanced;
+    CHECK(preset_pick(f).frame == kWhole);
+    f.preset.reset();
+    f.frame_now = kLeave;
+    CHECK(pick(f, kLowLatency).frame == kLeave);
+    f.frame_now = kWhole;
+    f.early = false;
     // Quality: 60 fps, on the faster screen mode it is in step with.
     CHECK(is(pick(f, kQuality), 1080, 60, 1080, 120) && pick(f, kQuality).link == kLinkQuality);
     // Calibration found 100 Hz: 60 still, for the exposure.
@@ -125,6 +138,12 @@ static void figures() {
     CHECK(std::fabs(at(8, "1920x1080@100", kWhole) - at(8, "1920x1080@100", kSplit) - 4.4f) < 0.1f);
     // Out of step is no later; 60 fps the HUD has as quick as 100 is not.
     CHECK(at(8, "1920x1080@120", kWhole) <= at(8, "1920x1080@100", kWhole));
+    // EARLY FRAME, by the same rig: more at 120 than at 100, nothing at 60.
+    const auto early = [&](int lines, int fps) {
+        const CameraMode c{0, lines, fps};
+        return latency_model(c, scr(1080, fps), kWhole) - latency_model(c, scr(1080, fps), kEarly);
+    };
+    CHECK(std::fabs(early(864, 120) - 3.3f) < 0.1f && std::fabs(early(1080, 100) - 2.1f) < 0.1f && early(1080, 60) == 0);
     CHECK(light_ms({1, 1080, 60}, 23.6f) > light_ms({1, 720, 100}, 23.3f) + 3);
     // Moved by what this receiver measures now.
     f.camera_now = 8; f.screen_now = "1920x1080@100"; f.latency_ms = 34.0f;
@@ -160,6 +179,7 @@ struct Bench {
         x.port.link = [this](int v) { log += "l" + std::to_string(v) + " "; l.link = f.link_now = v; };
         x.port.kbps = [this](int v) { log += "b" + std::to_string(v) + " "; l.kbps = f.kbps_now = v; };
         x.port.frame = [this](int v) { f.frame_now = v; };
+        x.port.frame_kept = [this](int v) { f.frame_now = saved_frame = v; };
         x.port.sync_auto = [this] { log += "s "; };
         x.port.screen = [this](const std::string& k) { log += k + " "; if (!screen_refuses) go(k); return restarts; };
         x.port.restore = [this] { log += "restore "; f.frame_now = saved_frame; go(saved_screen.empty() ? "1920x1080@60" : saved_screen); return restarts; };
@@ -748,6 +768,34 @@ static void units() {
         c.f.kbps_now = c.l.kbps = 6000;
         c.run(5);
         CHECK(c.l.kbps == 6000 && c.units == 1);
+    }
+    {   // Frame Mode goes with the goal: EARLY FRAME left, or taken up; the pilot's SPLIT stays.
+        for (int was : {int(kEarly), int(kSplit)}) {
+            Bench b = swapped(kNoGoal);
+            b.wire(b.flow);
+            b.f.early = b.f.last_chose = true;
+            b.f.frame_now = b.saved_frame = was;
+            b.f.link_now = b.l.link = kLinkLowLatency;
+            b.run(5);
+            CHECK(b.f.frame_now == (was == kSplit ? kSplit : kWhole) && b.saved_frame == b.f.frame_now);
+        }
+        Bench b = swapped(kMine);
+        b.wire(b.flow);
+        b.f.early = true;
+        b.f.preset = Preset{1080, 60, true, kLinkLowLatency, 0, "1920x1080@60"};
+        b.run(5);
+        CHECK(b.f.frame_now == kEarly && b.saved_frame == kEarly && b.flow.in_use() == kMine);
+    }
+    {   // LOW LATENCY applied: EARLY FRAME on; undone, what was before.
+        Bench b;
+        b.f.early = true;
+        b.at(kLowLatency);
+        b.flow.key(Flow::Key::Enter, b.now);
+        b.run(3);
+        CHECK(b.f.frame_now == kEarly);
+        b.flow.key(Flow::Key::Back, b.now);
+        b.run(1);
+        CHECK(b.f.frame_now == kWhole);
     }
 }
 

@@ -13,11 +13,14 @@ template <class Ptr>
 class RaceNext {
 public:
     // A picture taken from the queue, with waiting the one to show so far.
-    // true: du is dealt with, waiting stays.
-    bool offer(const Ptr& waiting, const Ptr& du) {
+    // true: du is dealt with, waiting stays. keep: a decoder's early picture is
+    // kept as a field is (chase.hpp): each comes before the refresh the one
+    // before it waits for, so after one refresh missed every later picture
+    // would go up whole, a refresh late, for good.
+    bool offer(const Ptr& waiting, const Ptr& du, bool keep = false) {
         if (!du->early) { next_ = nullptr; return false; }   // a newer whole one
         if (!waiting || waiting->early) return false;
-        if (du->row_us > 0) next_ = du;   // (any other early one: its whole one follows)
+        if (du->row_us > 0 || keep) next_ = du;   // (any other early one: its whole one follows)
         return true;
     }
     // The commit for the next refresh, waiting about to go up at it: the newer

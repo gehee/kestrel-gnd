@@ -41,7 +41,7 @@ inline const char* goal_about(int g) {
 
 // RADIO > Radio Priority's values (STEADY, BALANCED, BITRATE), and Frame Mode's (base/frame_mode.hpp).
 enum { kLinkLowLatency = 0, kLinkBalanced = 1, kLinkQuality = 2 };
-enum { kSplit = 0, kWhole = 1, kWholeDecode = 2 };
+enum { kSplit = 0, kWhole = 1, kWholeDecode = 2, kEarly = 3 };
 constexpr int kLeave = -1;   // not ours to change here
 
 struct CameraMode {
@@ -121,6 +121,7 @@ struct Facts {
     bool can_sync = false;             // the camera can be held to the screen, or the screen to the camera
     int link_now = kLeave;             // Radio Priority; kLeave where the radio has none (stock firmware)
     int frame_now = kLeave;            // Frame Mode; kLeave where the receiver has none
+    bool early = false;                // this receiver has EARLY FRAME
     int max_mcs = -1;                  // the pilot's own caps: -1 none
     int max_bw_mhz = 0;                // 0 none
     int kbps_now = kLeave;             // Max Bitrate: 0 AUTO; kLeave where the air unit does not take it
@@ -170,6 +171,9 @@ inline float latency_model(const CameraMode& c, const ScreenMode& s, int frame) 
     const float size = float(c.lines) / 1080.0f;
     float ms = 11.0f + 0.46f * cam + 0.32f * scr + 3.1f * size * size;
     if (frame == kSplit) ms -= std::min(0.44f * cam, 5.0f);
+    // The same rig, 2026-12-29, 150 flashes each way: 3.3 ms at 864p120, 1.9 at
+    // 720p100 and 2.4 at 1080p100 (each +-0.4). 1080p120 is not measured.
+    if (frame == kEarly && c.fps >= 100) ms -= c.fps >= 120 ? 3.3f : 2.1f;
     if (frame == kWholeDecode) ms += 0.3f * cam;
     return ms;
 }
@@ -216,9 +220,12 @@ inline int goal_link(const Facts& f, int goal) {
     if (f.link_now == kLeave) return kLeave;
     return goal == kLowLatency ? kLinkLowLatency : goal == kQuality ? kLinkQuality : kLinkBalanced;
 }
-// Whole pictures for every goal: SPLIT is some ms sooner but not flyable. It
-// stays the pilot's own choice.
-inline int goal_frame(const Facts& f) { return f.frame_now == kLeave ? kLeave : kWhole; }
+// Whole pictures always: SPLIT is some ms sooner but not flyable. It stays the
+// pilot's own choice. EARLY FRAME with the radio's lowest latency, so with LOW
+// LATENCY, and with what is CUSTOM made of it.
+inline int frame_for(const Facts& f, int link) {
+    return f.frame_now == kLeave ? kLeave : f.early && link == kLinkLowLatency ? kEarly : kWhole;
+}
 // Max Bitrate AUTO for every goal: a cap is CUSTOM's.
 inline int goal_kbps(const Facts& f) { return f.kbps_now == kLeave ? kLeave : 0; }
 // Quality's rate: each picture exposed longer than at 100 or 120, so less
@@ -274,7 +281,7 @@ inline Pick pick(const Facts& f, int goal) {
         if (c.wide != wide || c.fps <= 0) continue;
         for (const ScreenMode& s : f.screens) {
             if (s.hz <= 0) continue;
-            const Pick p = make_pick(f, c, s, goal_link(f, goal), goal_frame(f), goal_kbps(f));
+            const Pick p = make_pick(f, c, s, goal_link(f, goal), frame_for(f, goal_link(f, goal)), goal_kbps(f));
             if (!best.valid || better(f, goal, p, best)) best = p;
         }
     }
@@ -291,11 +298,11 @@ inline Pick preset_pick(const Facts& f) {
         if (c.lines != m.lines || c.fps != m.fps || c.wide != m.wide) continue;
         const int link = f.link_now == kLeave ? kLeave : m.link == kLeave ? int(kLinkBalanced) : m.link;
         const int kbps = f.kbps_now == kLeave ? kLeave : std::max(0, m.kbps);
-        if (const ScreenMode* s = screen_of(f, m.screen)) return make_pick(f, c, *s, link, goal_frame(f), kbps);
+        if (const ScreenMode* s = screen_of(f, m.screen)) return make_pick(f, c, *s, link, frame_for(f, link), kbps);
         Pick best;
         for (const ScreenMode& s : f.screens) {
             if (s.hz <= 0) continue;
-            const Pick p = make_pick(f, c, s, link, goal_frame(f), kbps);
+            const Pick p = make_pick(f, c, s, link, frame_for(f, link), kbps);
             if (!best.valid || better(f, kSmooth, p, best)) best = p;
         }
         return best;

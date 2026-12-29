@@ -55,7 +55,7 @@ inline kestrel_ui::Prompt prompt(int step) {
     for (int hz : {60, 100, 120}) { if (step != 14) add(1080, hz); add(720, hz); }
     f.camera_now = 9; f.screen_now = step == 14 ? "1280x720@120" : "1920x1080@120";
     f.can_sync = f.calibrated = true;
-    f.link_now = kLinkBalanced; f.frame_now = kWhole; f.kbps_now = 0;
+    f.link_now = kLinkBalanced; f.frame_now = kWhole; f.early = true; f.kbps_now = 0;
     f.latency_ms = 22; f.unit = "Ascent Lite+";
     Live l;
     l.linked = l.pictures = l.holding = true;

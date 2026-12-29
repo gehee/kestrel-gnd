@@ -366,6 +366,7 @@ if(KESTREL_TESTS)
     kestrel_test(edid_caps_test)      # display/kms/edid_caps.h: header only
     kestrel_test(sync_verified_test)  # display/sync_verified.hpp: header only
     kestrel_test(rows_race_test)      # display/rows_race.hpp: header only
+    kestrel_test(chase_test)          # display/chase.hpp with race_next.hpp: header only
     kestrel_test(race_next_test)      # display/race_next.hpp: header only
     kestrel_test(calibration_test ui)  # display/calibration.hpp; the panel: screen/calibration_panel.hpp, ui/prompt.hpp
     kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only

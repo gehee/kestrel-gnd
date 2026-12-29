@@ -25,6 +25,7 @@ best::Facts OSD::best_facts() {
                     parts_.radio.state(), linked);
     best::stored_facts(f, settings_, screen_id_);
     f.frame_now = g_frame_mode.load();
+    f.early = platform::caps().stream_decode;
     const display::ScreenProfile prof = profile();
     f.calibrated = prof.calibrated();
     f.can_sync = platform::caps().phase_lock &&
@@ -73,6 +74,7 @@ void OSD::best_wire() {
     p.link = [this](int v) { parts_.radio.set_link_profile(v); };
     p.kbps = [this](int v) { parts_.encoder.set_max_bitrate(v); };
     p.frame = [](int v) { g_frame_mode = v; };
+    p.frame_kept = [this](int v) { g_frame_mode = v; settings_.set(base::setting::frame_mode, v); };
     p.sync_auto = [this] {
         if (!dev) return;
         dev->set_sync_mode(display::sync_verified::effective(display::sync_verified::kAuto, profile().sync));

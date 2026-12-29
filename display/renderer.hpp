@@ -14,6 +14,7 @@ extern "C" {
 #include <mutex>
 #include <unistd.h>
 
+#include "display/chase.hpp"
 #include "display/drm.hpp"
 #include "display/video_listener.hpp"
 #include "hal/vdec.hpp"
@@ -125,6 +126,14 @@ class Renderer : public display::Presenter {
         // between the bottom half's estimated decode and the scan-out, us
         // (an analog field's too, read as it is queued: queue_frame's thread)
         std::atomic<int> early_margin_us_{1000};
+        // EARLY FRAME: the scan-out chased (chase.hpp).
+        display::Chase chase_;
+        bool early_bet_ = false;           // early_safe's last yes was a bet
+        bool shown_bet_ = false;           // ... and the early picture on screen was one
+        unsigned bets_n_ = 0, bets_lost_ = 0, bets_unfinished_ = 0;
+        bool chasing() const;
+        void chase_seen(const DecodedUnit &du);
+        uint32_t missing_from(const DecodedUnit *du) const;
         unsigned early_flips_ = 0, early_late_ = 0, early_held_ = 0, early_adopted_ = 0;
         // The commit halves_commit is making: in halves at this row, with this
         // picture's lower part on the second plane (DrmDevice::page_flip).

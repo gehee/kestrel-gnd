@@ -517,18 +517,22 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     }
     {
         Choices modes;
-        for (int m = 0; m < kFrameModeCount; m++) modes.push_back({m, frame_mode_label(m)});
+        for (int m : kFrameModeOrder)
+            if (m != kFrameEarly || platform::caps().stream_decode) modes.push_back({m, frame_mode_label(m)});
         ReceiverControl& fm = setting("frame_mode", g_frame_mode.load(), modes, true);
         // Lowest latency first; what each one costs.
-        fm.choice_help.resize(kFrameModeCount);
-        for (int m = 0; m < kFrameModeCount; m++)
-            fm.choice_help[m] = m == kFrameSplit
+        fm.choice_help.clear();
+        for (const auto& [m, name] : modes)
+            fm.choice_help.push_back(m == kFrameSplit
                 ? "Lowest latency: the top of the picture goes up before the bottom.\n"
                   "May tear in the middle on fast motion. No gain on a screen that buffers frames."
+                : m == kFrameEarly
+                ? "Near SPLIT's latency with whole pictures, at 100 fps and up in step.\n"
+                  "Rarely the lower half of one is wrong for an instant, when the radio is late."
                 : m == kFrameWholeDecode
                 ? "Highest latency, the most conservative: the decoder only gets\nwhole pictures."
                 : "Low latency, whole pictures: slices are decoded as they land, and\n"
-                  "only whole pictures go up. No tearing. The default.";
+                  "only whole pictures go up. No tearing. The default.");
     }
 
     // DVR: what is recorded, where, the room left, and Format, as every

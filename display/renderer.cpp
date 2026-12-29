@@ -471,6 +471,16 @@ void Renderer::queue_frame(std::shared_ptr<DecodedUnit> du) {
                 last_in = 1;
             }
         }
+        // Chasing: ready sooner than its last slice, as far as the scan-out
+        // allows. A recorded screen takes whole pictures only (early_safe).
+        if (!du->early && du->row_us <= 0 && last_in && chasing()) {
+            const int row = dev->screen_row_of(missing_from(du.get()), du->height);
+            if (dev->tap().recording()) last_in = 0;
+            else if (chase_.betting())
+                last_in = display::chase_ready_us(last_in, t, g_chase_head_us.load(std::memory_order_relaxed),
+                                                  dev->row_time_us(row), early_margin_us_.load(std::memory_order_relaxed),
+                                                  commit_margin_us_);
+        }
         if (note) l->note_unit(du->pts, du->early, t, last_in, halves_live_.load(std::memory_order_relaxed),
                      du->slices ? du->slices->frame_cap_us : 0, du->slices ? du->slices->air_cap_us : 0);
     }
@@ -597,13 +607,14 @@ void Renderer::run(){
                 // cost an RTTI lookup on every frame.
                 auto& dm = static_cast<DataMsg<std::shared_ptr<DecodedUnit>>&>(*m);
                 std::shared_ptr<DecodedUnit> du = dm.getPayload();
+                chase_seen(*du);
                 // The whole of a picture already shown early: nothing to flip.
                 if (!du->early && adopt_early(du)) continue;
                 // An early picture never replaces a whole one still waiting to be
                 // shown: that one goes first, and the early one's whole follows.
                 // An analog field's is kept beside it until the commit
                 // (race_next.hpp).
-                if (race_next.offer(latest_frame, du)) continue;
+                if (race_next.offer(latest_frame, du, chasing())) continue;
                 if (latest_frame && !latest_frame->early) {
                     // Replaced before it was shown: not sampled (the next one shown
                     // counts it as never shown). A keyframe takes the longest to decode, so the next picture
@@ -698,6 +709,7 @@ void Renderer::run(){
                 // cost an RTTI lookup on every frame.
                 auto& dm = static_cast<DataMsg<std::shared_ptr<DecodedUnit>>&>(*m);
                 std::shared_ptr<DecodedUnit> du = dm.getPayload();
+                chase_seen(*du);
                 if (!du->early && adopt_early(du)) continue;
                 latest_frame = du;
                 if (deadline_commit && render_mode == Atomic) continue;   // through the deadline above
@@ -719,6 +731,10 @@ void Renderer::run(){
         // 5. Hardware is guaranteed free (or we have no choice but to try), so render.
         if (render_frame(latest_frame.get())) {
             if (latest_frame->early) {
+                // The one before never came whole: its bet is lost.
+                if (shown_bet_) { bets_lost_++; bets_unfinished_++; chase_.bet(true, get_time_us()); }
+                shown_bet_ = early_bet_;
+                if (early_bet_) bets_n_++;
                 early_shown_pts_ = latest_frame->pts;
                 early_flips_++;
             }
@@ -741,7 +757,29 @@ bool Renderer::rows_fit(const DecodedUnit *du) const {
                                    dev->row_time_us(dev->screen_row_of(h - 1, h)), du->row_us, h);
 }
 
+// EARLY FRAME: pictures may go up before their bottom half (chase.hpp).
+bool Renderer::chasing() const {
+    return g_chase_head_us.load(std::memory_order_relaxed) >= 0 &&
+           g_frame_mode.load(std::memory_order_relaxed) == kFrameEarly;
+}
+
+// A picture out of the queue: how long after its top the rest is decoded.
+void Renderer::chase_seen(const DecodedUnit &du) {
+    if (du.row_us > 0 || !chasing()) return;
+    if (du.early) chase_.top(du.pts, du.dec_end_ts);
+    else chase_.whole(du.pts, du.dec_end_ts);
+}
+
+// The first row an early picture may still lack: a few rows above where the
+// first slice ends (the middle, unless the source says otherwise) - the
+// deblocking across the slice boundary changes them once the rest is decoded.
+uint32_t Renderer::missing_from(const DecodedUnit *du) const {
+    const uint32_t end = du->slices ? du->slices->first_end() : 0;
+    return end > 32 ? end - 32 : du->height / 2 - 16;
+}
+
 bool Renderer::early_safe(const DecodedUnit *du, double to_next_us, uint64_t now_us) {
+    early_bet_ = false;
     // Not while recording (the recorder copies the picture as the flip has
     // it), and not with more than two slices (where the first ends is not
     // learned for those).
@@ -763,19 +801,30 @@ bool Renderer::early_safe(const DecodedUnit *du, double to_next_us, uint64_t now
         return true;
     }
     if (du->slices && du->slices->expected > 2) return false;
-    const uint64_t eta = du->bottom_eta_us ? du->bottom_eta_us->load() : 0;
+    uint64_t eta = du->bottom_eta_us ? du->bottom_eta_us->load() : 0;
+    // Its last slice not in: the chase may bet on it (chase.hpp) - never on a
+    // keyframe, or on a picture cut elsewhere than about the middle (one that
+    // restarts the intra refresh: a sliver first, then a slice several times
+    // the usual size). In step only: elsewhere the vblank leaves no room for a
+    // slice that is late.
+    bool bet = false;
+    const DisplayLock *l = lock_.get();
+    if (eta == UINT64_MAX && l && l->in_step() && chasing() && chase_.betting() && !du->is_keyframe && du->slices &&
+        du->slices->expected == 2) {
+        const uint32_t end = du->slices->first_end();
+        if (end >= du->height * 2 / 5 && end <= du->height * 3 / 5) {
+            eta = chase_.guess(du->dec_end_ts, now_us);
+            bet = eta != 0;
+        }
+    }
     const int rows = dev->screen_rows();
     // 0 or UINT64_MAX: not known yet (its last slice is not in)
     if (!eta || eta == UINT64_MAX || rows <= 0 || !du->height) return false;
-    // a few rows above where the first slice ends (the middle, unless the
-    // source says otherwise): the deblocking across the slice boundary
-    // changes them once the rest is decoded
-    const uint32_t end = du->slices ? du->slices->first_end() : 0;
-    const uint32_t from = end > 32 ? end - 32 : du->height / 2 - 16;
-    const int row = dev->screen_row_of(from, du->height);   // a tile or Picture Size included
+    const int row = dev->screen_row_of(missing_from(du), du->height);   // a tile or Picture Size included
     const uint64_t reach = now_us + (uint64_t)to_next_us + (uint64_t)dev->row_time_us(row);
     if ((int64_t)reach < (int64_t)eta + early_margin_us_.load()) return false;
     early_boundary_us_ = reach;
+    early_bet_ = bet;
     return true;
 }
 
@@ -785,6 +834,12 @@ bool Renderer::early_safe(const DecodedUnit *du, double to_next_us, uint64_t now
 bool Renderer::adopt_early(std::shared_ptr<DecodedUnit> &du) {
     if (du->pts != early_shown_pts_) return false;
     early_shown_pts_ = UINT64_MAX;
+    if (shown_bet_) {
+        const bool lost = du->dec_end_ts > early_boundary_us_;
+        if (lost) bets_lost_++;
+        chase_.bet(lost, get_time_us());
+        shown_bet_ = false;
+    }
     early_adopted_++;
     if (du->dec_end_ts > early_boundary_us_) early_late_++;
     if (render_mode == Atomic) dev->set_flip_picture(du);
@@ -804,6 +859,7 @@ bool Renderer::split_active() const {
 // Every 5 s: the presentation counters, and the runtime switches.
 void Renderer::heartbeat(uint64_t now) {
     static uint64_t last_alive = 0;
+    chase_.publish(now);
     if (now - last_alive <= 5000000) return;
     if (halves_whole_ || halves_split_ || halves_lower_)
         printf("renderer: each half on its own, 5 s: %u flips whole (%u of them early), %u top over an "
@@ -843,6 +899,26 @@ void Renderer::heartbeat(uint64_t now) {
                "(%u where it came late), %u held to the whole picture, %u whole ones taken over\n",
                early_flips_, early_late_, early_held_, early_adopted_);
     early_flips_ = early_late_ = early_held_ = early_adopted_ = 0;
+    if (chasing())
+        printf("renderer: chase, head start %d us: %u bets in 5 s, %u lost (%u never finished), %u pauses, bottom half "
+               "%.2f ms after the top (median), %s\n", chase_.conf().head_us, bets_n_, bets_lost_, bets_unfinished_,
+               chase_.take_pauses(), chase_.gap_us() / 1000.0,
+               chase_.betting() ? "betting" : chase_.conf().head_us ? "not betting" : "no bets, last slices only");
+    bets_n_ = bets_lost_ = bets_unfinished_ = 0;
+    {
+        display::ChaseConf c;
+        if (FILE *f = fopen("/tmp/kestrel-chase.conf", "r")) {
+            char b[64] = "";
+            if (!fgets(b, sizeof(b), f)) b[0] = 0;
+            fclose(f);
+            c = display::ChaseConf::parse(b);
+        }
+        if (!(c == chase_.conf()))
+            printf("renderer: chase %s (/tmp/kestrel-chase.conf: head start %d us, bets paused over %d lost in 1000)\n",
+                   c.head_us < 0 ? "off" : "on", c.head_us, c.lost_permille);
+        chase_.set(c);
+        g_chase_head_us.store(c.head_us, std::memory_order_relaxed);
+    }
     {
         const bool off = access("/tmp/kestrel-split-off", F_OK) == 0;
         if (off != split_off_)
