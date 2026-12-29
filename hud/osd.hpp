@@ -733,6 +733,7 @@ class OSD : public display::VideoListener {
         int  ar_lines_ = 0;             // AR panel > Ghost Lines: how many flights
         int  ar_race_level_ = 0;        // AR panel > Race Level: ar::AirRace::Level
         int  ar_gyro_ = 0;              // AR panel > Gyro: ar::GyroFrom
+        int  ar_style_ = 0;             // AR panel > Art Style: ar::Look
         bool ar_indoor_ = false;        // AR panel > Indoor Mode, and the room's side (0: not known)
         int  ar_room_m_ = 0;
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made

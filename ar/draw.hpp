@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ar/geom.hpp"
+#include "ar/lanes.hpp"
 #include "ar/lens.hpp"
 
 namespace ar {
@@ -36,6 +37,11 @@ struct Mesh2D {
         v.resize(n + 6);
         float* p = &v[n];
         p[0] = x; p[1] = y; p[2] = r; p[3] = g; p[4] = b; p[5] = a;
+    }
+    float* grow(int vertices) {   // room for so many more: all of their figures to be written
+        const size_t n = v.size();
+        v.resize(n + 6 * (size_t)vertices);
+        return &v[n];
     }
 };
 
@@ -67,6 +73,60 @@ public:
     }
     // Where w is in the picture, and how far. False: it cannot be drawn.
     bool point(const Vec3& w, double* u, double* v, double* d = nullptr) const;
+    // The same for the many corners of what is solid (ar/solid.hpp), in single precision:
+    // within a hundredth of a pixel, and several times as fast on the goggles.
+    bool corner(const Vec3& w, float* u, float* v, double* d) const {
+        const double wx = w.x - eye_.x, wy = w.y - eye_.y, wz = w.z - eye_.z;
+        if (lens_.kind != Lens::kFisheye) { double x = 0, y = 0; const bool ok = point(w, &x, &y, d); *u = (float)x; *v = (float)y; return ok; }
+        const float fx = (float)wx, fy = (float)wy, fz = (float)wz;
+        const float x = mf_[0] * fx + mf_[1] * fy + mf_[2] * fz, y = mf_[3] * fx + mf_[4] * fy + mf_[5] * fz, z = mf_[6] * fx + mf_[7] * fy + mf_[8] * fz;
+        const float r2 = x * x + y * y, l = std::sqrt(r2 + z * z);
+        *d = l;
+        *u = *v = 0;
+        if (l < (float)kNearM) return false;
+        const float r = std::sqrt(r2), az = std::fabs(z);
+        if (r < 1e-6f) { *u = cx_; *v = cy_; return z > 0; }
+        // The angle off the axis: the arc tangent of the smaller over the larger (Abramowitz and Stegun 4.4.49).
+        const float q = r < az ? r / az : az / r, q2 = q * q;
+        float th = q * (1 + q2 * (-0.3333314528f + q2 * (0.1999355085f + q2 * (-0.1420889944f + q2 * (0.1065626393f +
+                   q2 * (-0.0752896400f + q2 * (0.0429096138f + q2 * (-0.0161657367f + q2 * 0.0028662257f))))))));
+        if (r >= az) th = 1.57079633f - th;
+        if (z < 0) th = 3.14159265f - th;
+        if (th > most_) return false;
+        const float t2 = th * th, k = f_ * th * (1 + t2 * (k1_ + t2 * k2_)) / r;
+        *u = cx_ + k * x;
+        *v = cy_ + k * y;
+        return true;
+    }
+    // Four of them at once: where, how far (u, v, d), and which can be drawn.
+    I4 corners(const Vec3* const w[4], F4* u, F4* v, F4* d) const {
+        const double ex = eye_.x, ey = eye_.y, ez = eye_.z;
+        const F4 wx{ (float)(w[0]->x - ex), (float)(w[1]->x - ex), (float)(w[2]->x - ex), (float)(w[3]->x - ex) };
+        const F4 wy{ (float)(w[0]->y - ey), (float)(w[1]->y - ey), (float)(w[2]->y - ey), (float)(w[3]->y - ey) };
+        const F4 wz{ (float)(w[0]->z - ez), (float)(w[1]->z - ez), (float)(w[2]->z - ez), (float)(w[3]->z - ez) };
+        const F4 x = mf_[0] * wx + mf_[1] * wy + mf_[2] * wz, y = mf_[3] * wx + mf_[4] * wy + mf_[5] * wz, z = mf_[6] * wx + mf_[7] * wy + mf_[8] * wz;
+        const F4 r2 = x * x + y * y, l = sqrt4(r2 + z * z), r = max4(sqrt4(r2), all4(1e-6f)), az = pick4(z < 0, -z, z);
+        const I4 side = r >= az;
+        const F4 q = min4(r, az) / max4(r, az), q2 = q * q;
+        F4 th = q * (1 + q2 * (-0.3333314528f + q2 * (0.1999355085f + q2 * (-0.1420889944f + q2 * (0.1065626393f +
+                q2 * (-0.0752896400f + q2 * (0.0429096138f + q2 * (-0.0161657367f + q2 * 0.0028662257f))))))));
+        th = pick4(side, 1.57079633f - th, th);
+        th = pick4(z < 0, 3.14159265f - th, th);
+        const F4 t2 = th * th, k = f_ * th * (1 + t2 * (k1_ + t2 * k2_)) / r;
+        *u = cx_ + k * x;
+        *v = cy_ + k * y;
+        *d = l;
+        return (l >= (float)kNearM) & (th <= most_);
+    }
+    // Nothing within r of w is in the picture: sure when true, and cheap (no angle worked out).
+    bool misses(const Vec3& w, double r) const {
+        if (edge_y_ <= 0) return false;
+        const Vec3 c = to_camera(w);
+        const double l = norm(c);
+        // In the picture the angle off the axis, up or down, is within edge_y_, and its sine is less still;
+        // and no angle is more than its corner's.
+        return std::fabs(c.y) - edge_y_ * l > r * (1 + edge_y_) || c.z - corner_ * l < -r * (1 + std::fabs(corner_));
+    }
     // And whether it is in it, by margin pixels.
     bool sees(const Vec3& w, double margin) const {
         double u, v;
@@ -105,7 +165,10 @@ private:
     Lens lens_;
     Vec3 eye_;
     double m_[9];   // camera from world
+    float mf_[9];
     float add_;
+    float f_, cx_, cy_, k1_, k2_, most_;   // the lens, for corner()
+    double edge_y_ = 0, corner_ = -1;             // the picture's upper and lower edge, radians, and the cosine of its corner (0: not worked out)
     Mesh2D* out_;
 };
 

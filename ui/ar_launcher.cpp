@@ -46,6 +46,8 @@ ArLauncher ar_launcher_base() {
              "HARD: upside down and backward as well. A best for each."),
         tile("ar_gyro", "GYRO", false, "Which gyro turns the AR view. AUTO: the camera's, or Betaflight's where the camera has none. "
              "To compare the two, choose one before you arm. One that is not there: the other is used."),
+        tile("ar_style", "ART STYLE", false, "What the AR is made of. NEON: dark walls and lines of light. LOW POLY: solid and lit by a sun, with an island of grass, "
+             "rock, pines and houses. What is solid and what is open is the same in both."),
         tile("ar_ghost", "GHOST QUAD", true, "Your best lap of the course flown beside you as a small quad, with how far ahead or behind you are. "
              "It needs a course, and a lap flown since the goggles were turned on."),
         tile("ar_rabbit", "PACE RABBIT", true, "Your best lap of the course flown a little faster, to chase. It needs a course, and a lap flown since the goggles were turned on."),

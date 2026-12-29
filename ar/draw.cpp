@@ -8,8 +8,15 @@
 namespace ar {
 
 Pen::Pen(const Lens& lens, const Pose& pose, float add_alpha, Mesh2D* out)
-    : lens_(lens), eye_(pose.p), add_(std::min(1.0f, std::max(0.0f, add_alpha))), out_(out) {
+    : lens_(lens), eye_(pose.p), add_(std::min(1.0f, std::max(0.0f, add_alpha))),
+      f_((float)lens.f), cx_((float)lens.cx), cy_((float)lens.cy), k1_((float)lens.k1), k2_((float)lens.k2), most_((float)(lens.max_deg * kDeg)), out_(out) {
     motion::qmat(motion::qconj(pose.q), m_);
+    for (int i = 0; i < 9; i++) mf_[i] = (float)m_[i];
+    if (lens.kind == Lens::kFisheye && lens.k1 == 0 && lens.k2 == 0 && lens.f > 0) {
+        const double y = std::max(lens.cy, lens.h - lens.cy) / lens.f, x = std::max(lens.cx, lens.w - lens.cx) / lens.f;
+        edge_y_ = y;
+        corner_ = std::cos(std::min(kPi, std::sqrt(x * x + y * y)));
+    }
 }
 
 bool Pen::point(const Vec3& w, double* u, double* v, double* d) const {

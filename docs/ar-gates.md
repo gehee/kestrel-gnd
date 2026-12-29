@@ -27,7 +27,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
   COURSE, NO FLIGHT CONTROLLER DATA, UPDATE THE AIR UNIT). READY says nothing of where you fly.
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
-- **Where you fly, and how:** AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro. **Extras,
+- **Where you fly, and how:** AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro, Art Style. **Extras,
   with any game or none:** Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point, Mini-map, Ceiling.
 - **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
@@ -139,6 +139,7 @@ fast past something the gate stands beside. The gate slid ahead, the way you fly
 | `ar_glow_alpha` | 50 % | 20 to 100 |
 | `ar_walls_pct` | 100 % of what Bando's and Floating Island's walls cover | 50 to 140, never over 95 % of the picture |
 | `ar_gyro` | auto | camera, Betaflight |
+| `ar_style` | neon | low poly ("The art style" below) |
 | `ar_together`, `ar_vision` | on | off |
 | `ar_ground_hz` | 30 | off, 15, 20 |
 | `ar_ground_plane`, `ar_record` | on | off, from the goggles' next start |
@@ -566,6 +567,29 @@ of its own, ragged underneath. Another shape each time. **Not flown yet.**
 - Tested with made-up flights: 60 fields, every tunnel flown both ways without touching. How long the VRX Pro
   takes to draw it has not been measured; it covers the whole picture from inside, as Bando does.
 
+## The art style
+
+AR panel > Art Style, and the Companion's AR page (`ar_style`: 0 NEON, as it comes, 1 LOW POLY). It changes what the
+AR's things are made of and nothing else: where they are, what is solid, what is open and what counts are the same,
+from the same numbers. Taken at once, in flight too. **Not flown yet.**
+
+- **Neon:** panes and lines of light on dark walls.
+- **Low poly** (`ar/lowpoly`): flat facets, shaded a little from corner to corner, lit by one low warm sun and a cool sky, paler far off.
+  - **Floating Island** (`ar/sky_rock_art.cpp`) has grass that hangs over its edge, a band of earth, and rock that
+    darkens towards its foot; on top pines, broad-leaved trees, bushes, boulders, flowers, three to six small houses with lit
+    windows, paths and smoking chimneys, and a stream that falls over the side. The entrance to fly next is a solid ring in the accent, its exit in the data colour, the
+    others are pale stone.
+  - **What stands on the island is not hit,** in either look: the game knows the rock alone. So it is kept off every
+    entrance and the way out of it, nothing tall is within 14 m of the shaft, nothing is over the ceiling set, and it fades from 6 m
+    and is gone at 2 m.
+  - **Gates and rings** (AR Gates, Pop-up Gates, Sky Runner, Air Race, the playground's tower and gate) are twelve-sided and
+    solid, the opening clear. Its flat sides touch the circle that counts; its corners are 4 % farther out.
+  - **Bando** is a building: brick below, plaster over it, posts, beams, and stone round its openings. The lit gap's
+    surround is in the accent.
+  - **Coins** are thick and turning, **Snake's** pellets cut stones, its body in two greens. Amber is still the warning.
+  - The racing line, Air Race's figure, the trick box, the loop, the tower's floor, the ghosts and the maps are the same in both.
+- The island is painted a part in each picture before it comes up, about 20 of them, and then only drawn.
+
 ## Without a GPS
 
 On a quad whose Betaflight has no GPS or no barometer, **Pop-up Gates and Sky Runner** find their
@@ -778,6 +802,18 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Floating Island in eight made-up flights through its tunnels (90 s each; its own drawing only) | 82 us | 2256 (8145) |
 | Bando in the same eight, for its lit gaps (its own drawing only) | 98 us | 8156 (15084) |
 | All off | 0.1 us | 0 |
+
+The two art styles against each other, natively on the Mac: eight made-up flights of 90 s each, its own drawing only.
+
+| | neon: mean, vertices (most) | low poly: mean, vertices (most) |
+|---|---|---|
+| Floating Island | 69 us, 2255 (8052) | 119 us, 3036 (12252) |
+| Bando | 88 us, 8232 (15090) | 77 us, 2946 (5922) |
+| Sky Runner | 60 us, 12988 (13788) | 17 us, 1429 (1920) |
+| Air Race | 54 us, 10603 (16212) | 14 us, 2171 (3792) |
+| Freestyle Playground | 49 us, 4591 (23304) | 21 us, 1458 (6216) |
+
+Either is one draw call with everything else of the AR, and no texture. How long the VRX Pro takes has not been measured.
 
 A play area changes a game's figure by what is then in view: on the recording measured from 6 us
 less (Pop-up Gates) to 12 us more (Freestyle Playground) a picture. Without one nothing changed.

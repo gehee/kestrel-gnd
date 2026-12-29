@@ -142,8 +142,13 @@ struct Scene {
     }
 };
 
+// What the AR's things are made of: lines and panes of light, or solid facets (ar/lowpoly).
+enum class Look : uint8_t { kNeon = 0, kLowPoly };
+
 struct SceneState {
     Palette pal;
+    Look look = Look::kNeon;
+    bool low_poly() const { return look == Look::kLowPoly; }
     bool day = true;                 // the dark rim under the light
     bool line = true;                // the racing line
     bool ghost = true;

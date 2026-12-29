@@ -65,6 +65,7 @@ inline constexpr Setting<int> ar_no_gps{"ar_no_gps", 1};
 // Which gyro turns the AR view: 0 the camera's, or the flight controller's where it has none;
 // 1 the camera's; 2 the flight controller's (ar::GyroFrom).
 inline constexpr Setting<int> ar_gyro{"ar_gyro", 0};
+inline constexpr Setting<int> ar_style{"ar_style", 0};   // 0 neon, 1 low poly (ar::Look)
 inline constexpr Setting<int> ar_fov_deg{"ar_fov_deg", 0};
 // What was learned of each quad, a file for each air unit: delete one to have it learned again.
 inline constexpr Setting<std::string> ar_quads_dir{"ar_quads_dir", "/etc/kestrel/ar_quads"};

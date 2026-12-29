@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "ar/lowpoly.hpp"
 #include "ar/scene.hpp"
 
 namespace ar {
@@ -391,12 +392,13 @@ void Snake::draw_tail(double t, const Pen& pen, const SceneState& st) const {
             // (amber stays amber: darkened as much as the rest it would be brown)
             const float lit = (float)((0.30 + 0.70 * h * h) * (b.band ? 0.84 : 1.0)), shade = lit + (1 - lit) * 0.55f * b.hot;
             const float aa = (float)(kSolid * a.see), ab = (float)(kSolid * b.see);
-            const Rgb c = mix(st.pal.ground, b.col, std::min(1.0f, shade * b.k));
+            Rgb c = mix(st.pal.ground, b.col, std::min(1.0f, shade * b.k));
+            if (st.low_poly()) c = mix(lowpoly::shade(b.band ? Rgb{ 0.24f, 0.62f, 0.42f } : Rgb{ 0.70f, 0.90f, 0.72f }, o), kWarn, 0.85f * b.hot);
             const int s1 = (s + 1) % kSides;
             pen.vtx(a.x[s], a.y[s], c, aa, Pen::kOver); pen.vtx(a.x[s1], a.y[s1], c, aa, Pen::kOver); pen.vtx(b.x[s1], b.y[s1], c, ab, Pen::kOver);
             pen.vtx(a.x[s], a.y[s], c, aa, Pen::kOver); pen.vtx(b.x[s1], b.y[s1], c, ab, Pen::kOver); pen.vtx(b.x[s], b.y[s], c, ab, Pen::kOver);
         }
-        if (q < m - kEdged || b.d > kEdgeM) continue;
+        if (st.low_poly() || q < m - kEdged || b.d > kEdgeM) continue;
         // Near: its edges in light, the outline brighter than the folds, and the joint round it.
         const float wide = (float)std::clamp(pen.lens().f * 0.035 / b.d, 1.1, 3.0) * pen.scale();
         const float fa = (float)std::clamp((kEdgeM - b.d) / (0.3 * kEdgeM), 0.0, 1.0);
@@ -435,6 +437,11 @@ void Snake::draw_pellets(double t, const Pen& pen, const SceneState& st) const {
         const double grow = std::clamp((t - born_[i]) / 0.25, 0.05, 1.0);   // popping up
         const double r = std::max(kPelletM / 1.35, 10.0 * pen.scale() * d / pen.lens().f) * grow, a = t * 1.4 + i * 2.1;
         const Rgb col = i == first ? st.pal.next : mix(st.pal.next, st.pal.after, 0.4f), bright = mix(col, st.pal.text, 0.55f);
+        if (st.low_poly()) {
+            if (i == first) pen.glow((float)u, (float)v, (float)(pen.lens().f * r / d) * 2.4f, col, 0.45f);
+            lowpoly::gem(pen, c, r * 1.1, a, col, i == first ? 0.6f : 0.3f);
+            continue;
+        }
         const Vec3 tip = c + Vec3{ 0, 0, -1.35 * r }, foot = c + Vec3{ 0, 0, 1.35 * r };
         Vec3 e[4];
         double x[6], y[6];

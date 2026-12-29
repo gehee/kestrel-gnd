@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "ar/lowpoly.hpp"
 #include "ar/scene.hpp"
 
 namespace ar {
@@ -15,6 +16,8 @@ constexpr double kInsetM = 0.35;   // a blown-out bay's and a hole's frame, from
 // How dark its walls are: from afar the ones between the pilot and it, and the ones behind those; from inside all
 // of them; and its floors. Little of the picture is left in one, but some of it through all there is of it.
 constexpr float kNearWall = 0.62f, kInWall = 0.55f, kBackWall = 0.38f, kFloorIn = 0.42f, kFloorOut = 0.24f;
+constexpr float kLowPolyWall = 0.88f;
+constexpr double kPostM = 0.28, kSurroundM = 0.32;   // half a post's or a beam's width, and the stone round an opening
 constexpr double kEaseM = 12.0;     // from the one to the other over the last metres to it
 constexpr double kSeeAroundM = 15.0;   // nearer than this it may be in the picture at any moment
 constexpr double kMostRiseM = 20.0;    // (Field::rise's)
@@ -491,13 +494,28 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
         const bool fore[4] = { ey < 0, ey > D, ex < 0, ex > L };
         const double off = std::hypot(std::max({ 0.0, -ex, ex - L }), std::max({ 0.0, -ey, ey - D }), std::max({ 0.0, -eh, eh - H }));
         const float in = (float)std::max(0.0, 1 - off / kEaseM);
-        const float near = st.covers(kNearWall + (kInWall - kNearWall) * in);
-        const float back = st.covers(kBackWall + (kInWall - kBackWall) * in), floor = st.covers(kFloorOut + (kFloorIn - kFloorOut) * in), dim = 0.5f + 0.5f * in;
+        const bool low = st.low_poly();   // solid, as the island is
+        const float near = st.covers(low ? kLowPolyWall : kNearWall + (kInWall - kNearWall) * in);
+        const float back = st.covers(low ? kLowPolyWall : kBackWall + (kInWall - kBackWall) * in), floor = st.covers(low ? kLowPolyWall : kFloorOut + (kFloorIn - kFloorOut) * in);
+        const float dim = low ? 1 : 0.5f + 0.5f * in;
         // Nearly the dark under the HUD's light, each way round a little different, as the day has it.
         const Rgb front = mix(st.pal.ground, line, 0.07f), side = mix(st.pal.ground, line, 0.01f), flat = mix(st.pal.ground, line, 0.12f);
         auto struck = [&](int face, int level, int i, int j) { return hit > 0 && hit_ == Gap{ (int8_t)face, (int8_t)level, (int8_t)i, (int8_t)j } ? hit : 0.0f; };
+        // Low poly: which way a wall is seen to face, and what it is made of there: brick below, worn plaster over it.
+        auto faces = [&](int w) { return (w < kLeft ? v_ : u_) * ((w == kBack || w == kRight) == fore[w] ? 1.0 : -1.0); };
+        auto stuff = [&](int w, int l, int n) {
+            const Rgb base = !fore[w] ? Rgb{ 0.50f, 0.47f, 0.47f } : l <= 0 ? lowpoly::kClay : Rgb{ 0.60f, 0.65f, 0.70f };
+            const float k = 0.16f * lowpoly::uneven(n);
+            return mix(lowpoly::shade(mix(base, k > 0 ? Rgb{ 1, 1, 1 } : Rgb{ 0, 0, 0 }, std::fabs(k)), faces(w)), lowpoly::kHaze, lowpoly::haze(norm(on_wall(w, 0, 0) - pen.eye())));
+        };
+        auto cut = [&](int w) { return lowpoly::shade(fore[w] ? lowpoly::kCut : Rgb{ 0.62f, 0.58f, 0.55f }, faces(w)); };
+        auto flat_piece = [&](const Vec3& a, const Vec3& b, const Vec3& c, const Rgb& col, float al) {
+            const Vec3 v[3] = { a, b, c };
+            solid::Paint{ pen, col, al }.shape(v, 3);
+        };
         // A bright line; the main ones with the dark under them by day.
         auto rim = [&](const Vec3& a, const Vec3& b, bool main, float k) {
+            if (low) return;
             if (main && st.day) edge(pen, a, b, 0.2, 3.0f, 12, st.pal.ground, 0.5f * k, Pen::kOver);
             edge(pen, a, b, main ? 0.1 : 0.06, main ? 2.0f : 1.3f, main ? 8 : 5, line, (main ? 0.95f : 0.6f) * k, Pen::kAdd);
         };
@@ -505,6 +523,14 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
         auto opening = [&](const Gap& g, float k) {
             if (lit_ >= 0 && g == gap_[lit_]) return;
             corners(g, q);
+            if (low) {   // a surround of cut stone, outside the opening
+                const Vec3 m = (q[0] + q[1] + q[2] + q[3]) * 0.25;
+                Vec3 o[4];
+                for (int i = 0; i < 4; i++) o[i] = q[i] + (q[i] - m) * (kSurroundM / (0.5 * norm(q[(i + 1) & 3] - q[i])));
+                const Rgb c = g.face == kSlab ? lowpoly::shade(lowpoly::kCut, { 0, 0, eh > g.level * kS ? -1.0 : 1.0 }) : cut(g.face);
+                lowpoly::band(pen, q, o, 4, c, near, 0.10);
+                return;
+            }
             frame(pen, q, 0.06, 1.3f, 5, line, 0.75f * k, Pen::kAdd);
         };
         auto foot_at = [&](int w, double s0) { return foot(w == kRight ? L : w == kLeft ? 0 : s0, w == kBack ? D : w == kFront ? 0 : s0); };
@@ -518,12 +544,18 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
                     const uint8_t kind = wall_[w][l][i];
                     if (kind == kOpen) continue;
                     const float h = struck(w, l, i, 0), al = a + 0.2f * h;
-                    const Rgb c = mix(tint, kWarn, h);
+                    const Rgb c = mix(low ? stuff(w, l, w * 31 + l * 7 + i * 3) : tint, kWarn, h);
                     const double s0 = i * kB, s1 = s0 + kB, h0 = l * kS, h1 = h0 + kS;
                     auto part = [&](double sa, double sb, double ha, double hb) {
                         pane(pen, on_wall(w, sa, ha), on_wall(w, sb, ha), on_wall(w, sa, hb), on_wall(w, sb, hb), c, al, al);
                     };
-                    if (kind == kSolid) {
+                    if (kind == kSolid && low) {   // two halves, each its own shade
+                        const Rgb c1 = mix(stuff(w, l, w * 31 + l * 7 + i * 3 + 4), kWarn, h);
+                        const bool turn = (i + l) & 1;
+                        const Vec3 p[4] = { on_wall(w, s0, h0), on_wall(w, s1, h0), on_wall(w, s1, h1), on_wall(w, s0, h1) };
+                        flat_piece(p[turn], p[turn + 1], p[(turn + 2) & 3], c, al);
+                        flat_piece(p[turn], p[(turn + 2) & 3], p[(turn + 3) & 3], c1, al);
+                    } else if (kind == kSolid) {
                         part(s0, s1, h0, h1);
                     } else {   // round its window
                         part(s0, s0 + kSideM, h0, h1);
@@ -535,13 +567,25 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
             if (fore[w])
                 for (int i = 0; i < m; i++) {
                     const float h = struck(w, -1, i, 0), al = a + 0.2f * h;
-                    const Rgb c = mix(tint, kWarn, h);
+                    const Rgb c = mix(low ? stuff(w, -1, w * 5 + i) : tint, kWarn, h);
                     const double s0 = i * kB, s1 = s0 + kB, f0 = foot_at(w, s0), f1 = foot_at(w, s1);
                     const Vec3 a0 = on_wall(w, s0, f0 - kUnderM), a1 = on_wall(w, s1, f1 - kUnderM);
                     pane(pen, on_wall(w, s0, 0), on_wall(w, s1, 0), a0, a1, c, al, al);
                     pane(pen, a0, a1, on_wall(w, s0, f0 - kUnderM - kFadeM), on_wall(w, s1, f1 - kUnderM - kFadeM), c, al, 0);
                     if (i) rim(on_wall(w, s0, 0), on_wall(w, s0, f0), false, k);
                 }
+            if (low) {   // the frame of it: a post at each bay's edge, a beam at each floor
+                const Rgb c = cut(w);
+                const double m0 = m * kB;
+                for (int i = 0; i <= m; i++) {
+                    const double s0 = std::max(0.0, i * kB - kPostM), s1 = std::min(m0, i * kB + kPostM);
+                    pane(pen, on_wall(w, s0, 0), on_wall(w, s1, 0), on_wall(w, s0, H), on_wall(w, s1, H), c, a, a);
+                }
+                for (int l = 0; l <= n_; l++) {
+                    const double h0 = std::max(0.0, l * kS - kPostM), h1 = std::min(H, l * kS + kPostM);
+                    pane(pen, on_wall(w, 0, h0), on_wall(w, m0, h0), on_wall(w, 0, h1), on_wall(w, m0, h1), mix(c, { 1, 1, 1 }, 0.08f), a, a);
+                }
+            }
             for (int l = 1; l < n_; l++) rim(on_wall(w, 0, l * kS), on_wall(w, m * kB, l * kS), false, k);
             for (int i = 1; i < m; i++) rim(on_wall(w, i * kB, 0), on_wall(w, i * kB, H), false, k);
             for (int i = 0; i < gaps_n_; i++)
@@ -553,11 +597,23 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
                 for (int j = 0; j < ny_; j++) {
                     if (slab_[l][i][j]) continue;
                     const float h = struck(kSlab, l, i, j), al = a + 0.2f * h;
+                    if (low) {
+                        const bool over = eh > l * kS;
+                        const Rgb base = !over ? Rgb{ 0.42f, 0.40f, 0.43f } : l == n_ ? mix(lowpoly::kRock, lowpoly::kGrass, 0.35f) : lowpoly::kRock;
+                        const Vec3 p[4] = { world(i * kB, j * kB, l * kS), world((i + 1) * kB, j * kB, l * kS), world((i + 1) * kB, (j + 1) * kB, l * kS), world(i * kB, (j + 1) * kB, l * kS) };
+                        const int turn = (i + j + l) & 1;
+                        for (int half = 0; half < 2; half++) {
+                            const float s = 0.10f * lowpoly::uneven(l * 17 + i * 5 + j * 11 + half * 3);
+                            const Rgb c = lowpoly::shade(mix(base, s > 0 ? Rgb{ 1, 1, 1 } : Rgb{ 0, 0, 0 }, std::fabs(s)), { 0, 0, over ? -1.0 : 1.0 });
+                            flat_piece(p[turn], p[turn + 1 + half], p[(turn + 2 + half) & 3], mix(c, kWarn, h), al);
+                        }
+                        continue;
+                    }
                     pane(pen, world(i * kB, j * kB, l * kS), world((i + 1) * kB, j * kB, l * kS), world(i * kB, (j + 1) * kB, l * kS),
                          world((i + 1) * kB, (j + 1) * kB, l * kS), mix(flat, kWarn, h), al, al);
                 }
-            for (int i = 1; i < nx_; i++) edge(pen, world(i * kB, 0, l * kS), world(i * kB, D, l * kS), 0.04, 1.0f, 3, line, 0.3f * k, Pen::kAdd);
-            for (int j = 1; j < ny_; j++) edge(pen, world(0, j * kB, l * kS), world(L, j * kB, l * kS), 0.04, 1.0f, 3, line, 0.3f * k, Pen::kAdd);
+            for (int i = 1; i < nx_ && !low; i++) edge(pen, world(i * kB, 0, l * kS), world(i * kB, D, l * kS), 0.04, 1.0f, 3, line, 0.3f * k, Pen::kAdd);
+            for (int j = 1; j < ny_ && !low; j++) edge(pen, world(0, j * kB, l * kS), world(L, j * kB, l * kS), 0.04, 1.0f, 3, line, 0.3f * k, Pen::kAdd);
             for (int i = 0; i < gaps_n_; i++)
                 if (gap_[i].face == kSlab && gap_[i].level == l) opening(gap_[i], k);
         };
@@ -586,12 +642,12 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
         // The floors, the farthest up or down from the pilot first; the roof seen from over it comes last.
         int lo = 0, hi = n_;
         while (lo <= hi) {
-            const bool low = std::fabs(eh - lo * kS) >= std::fabs(eh - hi * kS);
-            const int l = low ? lo++ : hi--;
+            const bool lower = std::fabs(eh - lo * kS) >= std::fabs(eh - hi * kS);
+            const int l = lower ? lo++ : hi--;
             if (l != n_ || eh <= H) slab(l, floor, dim);
         }
         for (int i = 1; i < nx_; i++)
-            for (int j = 1; j < ny_; j++) edge(pen, world(i * kB, j * kB, 0), world(i * kB, j * kB, H), 0.12, 1.4f, 7, st.pal.other, 0.7f * dim, Pen::kAdd);
+            for (int j = 1; j < ny_ && !low; j++) edge(pen, world(i * kB, j * kB, 0), world(i * kB, j * kB, H), 0.12, 1.4f, 7, st.pal.other, 0.7f * dim, Pen::kAdd);
         if (eh > H) slab(n_, near, 1);
         for (int w = 0; w < 4; w++)
             if (fore[w]) wall(w, near, 1);
@@ -601,9 +657,19 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
             const Gap& g = gap_[lit_];
             corners(g, q);
             const float beat = 0.8f + 0.2f * (float)std::sin(t * 6);
-            pane(pen, q[0], q[1], q[3], q[2], st.pal.next, 0.2f * beat, 0.2f * beat);
-            if (st.day) frame(pen, q, 0.36, 4.5f, 22, st.pal.ground, 0.7f, Pen::kOver);
-            frame(pen, q, 0.2, 3.0f, 15, st.pal.next, beat, Pen::kAdd);
+            if (!low) pane(pen, q[0], q[1], q[3], q[2], st.pal.next, 0.2f * beat, 0.2f * beat);
+            if (low) {   // a solid surround, shining, the opening clear
+                const Vec3 n = normal(g), at = middle(g);
+                const Vec3 to = n * (dot(pen.eye() - at, n) > 0 ? 1.0 : -1.0);
+                const double wide = std::max((double)kSurroundM * 1.5, 5.0 * pen.scale() * norm(at - pen.eye()) / pen.lens().f);
+                Vec3 o[4];
+                for (int i = 0; i < 4; i++) o[i] = q[i] + (q[i] - at) * (wide / (0.5 * norm(q[(i + 1) & 3] - q[i])));
+                frame(pen, o, 0.5, 6.0f, 34, st.pal.next, 0.35f * beat, Pen::kAdd);
+                lowpoly::band(pen, q, o, 4, mix(lowpoly::shade(st.pal.next, to), st.pal.next, 0.7f), 0.97f, 0.14);
+            } else {
+                if (st.day) frame(pen, q, 0.36, 4.5f, 22, st.pal.ground, 0.7f, Pen::kOver);
+                frame(pen, q, 0.2, 3.0f, 15, st.pal.next, beat, Pen::kAdd);
+            }
             const Vec3 m = middle(g);
             if (!pen.sees(m, 40)) pen.arrow(pen.to_camera(m), st.pal.next, st.pal.ground, 70, 40);
         }

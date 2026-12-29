@@ -483,6 +483,7 @@ std::vector<Scene> make() {
             tile(a, "ar_area_delete", "NONE HERE", false, "", true); tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false, "", true);
             tile(a, "ar_air_race_level", "EASY", false, "", true);
             tile(a, "ar_gyro", "AUTO: CAMERA", false);
+            tile(a, "ar_style", "NEON", false);
             tile(a, "ar_ghost", "OFF", false, "NEEDS A COURSE"); tile(a, "ar_rabbit", "OFF", false, "NEEDS A COURSE");
             tile(a, "ar_lines", "OFF", false, "FLY FIRST");
             for (const char* id : {"ar_signal", "ar_home", "ar_map", "ar_ceiling"}) tile(a, id, "OFF", false);
@@ -508,7 +509,7 @@ std::vector<Scene> make() {
             tile(a, "ar_home", "ON", true); tile(a, "ar_map", "ON", true); tile(a, "ar_ceiling", "ON", true);
             tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false);
         });
-        page("ar_panel_gyro", "AR panel: the view turned by Betaflight's gyro", ArLauncher::kCards + ArLauncher::kPlaceTiles - 1, [=](ArLauncher& a) {
+        page("ar_panel_gyro", "AR panel: the view turned by Betaflight's gyro", ArLauncher::kCards + ArLauncher::kPlaceTiles - 2, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 2; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
             tile(a, "ar_gyro", "BETAFLIGHT", true);
@@ -532,7 +533,7 @@ std::vector<Scene> make() {
             a.chosen = 5; a.cards[5].best = "1840 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
             tile(a, "ar_air_race_level", "MEDIUM", true);
         });
-        page("ar_panel_race_level", "AR panel: Air Race's level, and a Play Area made", ArLauncher::kCards + ArLauncher::kPlaceTiles - 2, [=](ArLauncher& a) {
+        page("ar_panel_race_level", "AR panel: Air Race's level, and a Play Area made", ArLauncher::kCards + ArLauncher::kPlaceTiles - 3, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 5; a.cards[5].best = "710 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
             tile(a, "ar_area", "MADE HERE", true); tile(a, "ar_area_delete", "OK TWICE", false);
@@ -550,6 +551,11 @@ std::vector<Scene> make() {
         page("ar_panel_sky_rock", "AR panel: Floating Island on, with a best", 8, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 8; a.cards[8].best = "1850 POINTS"; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+        });
+        page("ar_panel_style", "AR panel: the art style, low poly", ArLauncher::kCards + ArLauncher::kPlaceTiles - 1, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 8; a.quad = "ASCENT LITE   \xE2\x80\xA2   17 SATELLITES"; a.place = "GPS 17 SATS";
+            tile(a, "ar_style", "LOW POLY", true);
         });
         page("ar_strip", "AR's strip: Sky Runner and two extras, ready", -1, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready); a.chosen = 1; a.place = "GPS 17 SATS"; a.hints = true;

@@ -178,7 +178,7 @@ kestrel_module(motion FOLDERS motion DEPS system
 # The AR gates: race gates anchored to GPS, drawn into the picture (no drawing here: a
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
-    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/playground.cpp ar/bando.cpp ar/air_race.cpp ar/snake.cpp ar/sky_rock.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/ghost_lines.cpp ar/session.cpp
+    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/playground.cpp ar/bando.cpp ar/air_race.cpp ar/snake.cpp ar/sky_rock.cpp ar/sky_rock_art.cpp ar/lowpoly.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/ghost_lines.cpp ar/session.cpp
             ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
 # Loops over whole pictures, many times a second while flying.
 set_source_files_properties(ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
@@ -452,6 +452,12 @@ endif()
 # through today's video and state paths and through base/bus.hpp's, and prints
 # what each costs the radio thread (see its header).
 option(KESTREL_BENCH "Build the benchmarks" OFF)
+# How long the AR takes on the goggles, over a video file (tools/bench/ar_replay_goggles.md): never in a release.
+option(KESTREL_AR_REPLAY "Floating Island over a replayed video, along poses from a file" OFF)
+if(KESTREL_AR_REPLAY)
+    target_compile_definitions(kg_hud PRIVATE KESTREL_AR_REPLAY=1)
+    target_compile_definitions(kg_radio PRIVATE KESTREL_AR_REPLAY=1)
+endif()
 if(KESTREL_BENCH)
     add_executable(bus_bench tools/bench/bus_bench.cpp)
     target_link_libraries(bus_bench pthread)

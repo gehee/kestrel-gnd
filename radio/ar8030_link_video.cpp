@@ -2,6 +2,10 @@
 // into slices for VideoOut, the pictures' timing and keyframes.
 #include "radio/ar8030_link_detail.hpp"
 #include "radio/start_code.hpp"
+#ifdef KESTREL_AR_REPLAY
+#include "base/replay_clock.hpp"
+#include "base/time_util.h"
+#endif
 
 using namespace radio;
 
@@ -383,6 +387,64 @@ void Ar8030Link::run_replay() {
         return;
     }
     printf("ar8030: replaying %s in place of the baseband\n", replay_path.c_str());
+#ifdef KESTREL_AR_REPLAY
+    // KESTREL_REPLAY_FPS: a whole picture at a time, each when it is due.
+    if (const char* fps = getenv("KESTREL_REPLAY_FPS")) {
+        const uint64_t period = (uint64_t)(1e6 / std::max(1.0, atof(fps)));
+        std::vector<uint8_t> in(1 << 20);
+        std::vector<uint64_t> end;                 // of each picture: just after the start code of the next
+        uint64_t at = 0;
+        uint32_t last4 = 0xffffffff;
+        int left = -1;                             // bytes to the one that says it is a picture's first slice
+        bool have = false;
+        uint8_t type = 0;
+        uint64_t head = 0;                         // where the parameter sets before a picture began
+        bool lead = false;
+        for (size_t n; (n = fread(in.data(), 1, in.size(), f)) > 0;)
+            for (size_t i = 0; i < n; i++, at++) {
+                if (left == 2) {
+                    type = (in[i] >> 1) & 63;
+                    if (type >= 32 && !lead) { lead = true; head = at; }
+                }
+                if (left == 0 && type < 32 && (in[i] & 0x80)) {
+                    if (have) end.push_back(lead ? head : at - 2);
+                    have = true;
+                }
+                if (left == 0 && type < 32) lead = false;
+                if (left >= 0) left--;
+                last4 = last4 << 8 | in[i];
+                if ((last4 & 0xffffff) == 1) left = 2;
+            }
+        end.push_back(at);
+        printf("ar8030: replay: %zu pictures at one every %llu us\n", end.size(), (unsigned long long)period);
+        base::ReplayClock& clock = base::ReplayClock::get();
+        clock.period_us = (uint32_t)period;
+        while (!*should_stop && have) {
+            rewind(f);
+            uint64_t from = 0;
+            unsigned late = 0;
+            const uint64_t start = get_time_us() + 20000;
+            clock.pass++;
+            clock.start_us = start;
+            for (size_t k = 0; k < end.size() && !*should_stop; k++) {
+                in.resize((size_t)(end[k] - from));
+                if (fread(in.data(), 1, in.size(), f) != in.size()) break;
+                from = end[k];
+                const uint64_t due = start + k * period, now = get_time_us();
+                if (now < due) usleep((useconds_t)(due - now));
+                else if (now > due + period / 4) late++;
+                total_bytes += in.size();
+                last_data_ms = now_ms();
+                model_.take_commands(*this);
+                consume(in.data(), in.size());
+            }
+            printf("ar8030: replay: pass %u done, %u pictures handed over late\n", clock.pass.load(), late);
+            for (int i = 0; i < 20 && !*should_stop; i++) usleep(100000);
+        }
+        fclose(f);
+        return;
+    }
+#endif
     std::vector<uint8_t> buf(4096);
     unsigned passes = 0;
     bool read_any = false;

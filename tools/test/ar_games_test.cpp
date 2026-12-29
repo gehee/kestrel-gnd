@@ -6,7 +6,9 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <set>
 
 #include "ar/bando.hpp"
@@ -18,6 +20,16 @@
 
 using namespace ar;
 using ar_pilot::Pilot;
+
+// How often the memory was asked for some.
+static long g_news = 0;
+void* operator new(std::size_t n) {
+    g_news++;
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 static int fails = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x); fails++; } } while (0)
@@ -1710,6 +1722,241 @@ static void sky_rock() {
     }
 }
 
+// ---- the low-poly look (AR panel > ART STYLE)
+
+// How much of the picture is still seen through a mesh at a pixel: 1, nothing drawn there.
+static double seen_through(const Mesh2D& m, double x, double y) {
+    double left = 1;
+    for (size_t i = 0; i + 18 <= m.v.size(); i += 18) {
+        const float *a = &m.v[i], *b = a + 6, *c = a + 12;
+        const double d = ((double)b[1] - c[1]) * (a[0] - c[0]) + ((double)c[0] - b[0]) * (a[1] - c[1]);
+        if (std::fabs(d) < 1e-9) continue;
+        const double p = (((double)b[1] - c[1]) * (x - c[0]) + ((double)c[0] - b[0]) * (y - c[1])) / d;
+        const double q = (((double)c[1] - a[1]) * (x - c[0]) + ((double)a[0] - c[0]) * (y - c[1])) / d;
+        if (p < 0 || q < 0 || p + q > 1) continue;
+        left *= 1 - (p * a[5] + q * b[5] + (1 - p - q) * c[5]);
+    }
+    return left;
+}
+
+static Pose eye_at(const Vec3& from, const Vec3& to) {
+    Pose p;
+    p.att = p.north = p.pos = true;
+    p.p = from;
+    const Vec3 d = to - from;
+    p.q = motion::qmul(from_euler(0, -std::atan2(d.z, std::hypot(d.x, d.y)) / kDeg, std::atan2(d.y, d.x) / kDeg), camera_mount(0));
+    return p;
+}
+
+// What looks solid is solid and what looks open is open: the island's painted faces lie on the rock and over
+// none of its mouths, and what stands on it is off them; rays through the rock and past it, through the
+// building's walls and its gaps, and through a gate, are covered and free as the game has it.
+static void low_poly() {
+    const Lens lens = Lens::fisheye_hfov(1920, 1080, 127);
+    SceneState low;
+    low.look = Look::kLowPoly;
+    CHECK(SceneState().look == Look::kNeon);
+    int solid_rays = 0, slivers = 0, open_rays = 0, most = 0, inside = 0, houses = 0, props = 0, facets = 0;
+    for (uint32_t seed = 1; seed <= 16; seed++) {
+        const Field f = field(200, seed % 4 == 1 ? 37 : seed % 4 == 2 ? 26 : 120);
+        Games gs;
+        gs.set(GameId::kSkyRock, seed);
+        const SkyRock& g = static_cast<const SkyRock&>(*gs.game());
+        Pilot q;
+        take_off(q, *gs.game(), f, 10);
+        for (int i = 0; i < 1500 && !g.up(); i++) { q.to({ 0, 0, -10 }, 3, true); gs.game()->step(q.t, q.pose(), f); }
+        CHECK(g.up() && g.painted() > 100);
+        if (!g.up()) continue;
+        int off = 0, over = 0;
+        for (int i = 0; i < g.painted(); i++) {
+            const Vec3* v;
+            const int n = g.painted(i, &v);
+            CHECK(n >= 3);
+            Vec3 c, across;
+            for (int k = 0; k < n; k++) c = c + v[k] * (1.0 / n);
+            for (int k = 0; k < n; k++) {
+                const Vec3 a = v[k] - c, b = v[(k + 1) % n] - c;
+                across = across + Vec3{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+            }
+            if (norm(across) < 0.1) continue;                      // (a sliver)
+            const Vec3 by = across * (0.02 / norm(across));
+            facets++;
+            // On the rock, not in the air. (Some of it is left in a tunnel, behind its mouth: the tunnel is drawn over that.)
+            off += !g.in_stone(c + by) && !g.in_stone(c - by) && g.tunnel_at(c) < 0;
+            for (int w = 0; w < g.tunnels(); w++)
+                for (int e = 0; e < 2; e++) {                      // over no mouth's opening
+                    const Vec3 m = c - g.tunnel(w).mouth(e), o = g.tunnel(w).out[e];
+                    over += dot(m, o) > -0.5 && dot(m, o) < 6 && norm(m - o * dot(m, o)) < g.tunnel(w).r;
+                }
+        }
+        CHECK(off == 0 && over == 0);
+        for (int i = 0; i < g.props().count(); i++) {
+            const lowpoly::Props::Prop& p = g.props()[i];
+            props++;
+            houses += p.kind == lowpoly::Props::kHouse;
+            CHECK(g.in_stone(p.at + Vec3{ 0, 0, 0.6 }) && -p.at.z + p.h * 1.12 <= f.top() + 1e-6);   // on the rock, and under the ceiling
+            for (int w = 0; w < g.tunnels(); w++)
+                for (int e = 0; e < 2; e++)
+                    for (double d = 0; d < 12; d += 0.5) {         // off the way in and out
+                        const Vec3 m = g.tunnel(w).mouth(e) + g.tunnel(w).out[e] * d;
+                        const double up = p.at.z - m.z;            // (how far over its foot)
+                        if (up > -g.tunnel(w).r && up < p.h + g.tunnel(w).r) CHECK(std::hypot(m.x - p.at.x, m.y - p.at.y) > g.tunnel(w).r + p.r);
+                    }
+        }
+        // Rays from round it, past it and through it.
+        Rng rng;
+        rng.s = seed;
+        for (int view = 0; view < 6; view++) {
+            const Vec3 m = g.middle(), dir{ std::cos(view * 1.05), std::sin(view * 1.05), 0 };
+            const Pose p = eye_at(m + dir * (g.half() + rng.in(8, 30)) + Vec3{ 0, 0, rng.in(-24, 12) }, m);
+            Mesh2D mesh[2];
+            for (int k = 0; k < 2; k++) g.draw(q.t, Pen(lens, p, 0.5f, &mesh[k]), k ? low : SceneState());
+            most = std::max(most, mesh[1].vertices());
+            const Pen pen(lens, p, 0.5f, &mesh[0]);
+            for (int r = 0; r < 60; r++) {
+                const Vec3 to = m + Vec3{ rng.in(-1.2, 1.2) * g.half(), rng.in(-1.2, 1.2) * g.half(), rng.in(-0.8, 0.8) * (g.top() - g.bottom()) };
+                double u, v, stone = 0;
+                if (!pen.point(to, &u, &v) || !lens.inside(u, v)) continue;
+                const Vec3 way = (to - p.p) * (1 / norm(to - p.p)), side{ -way.y, way.x, 0 }, up{ 0, 0, -1 };
+                bool near = false;
+                for (double d = 1; d < 4 * g.half() + 60; d += 0.25) {
+                    const Vec3 at = p.p + way * d;
+                    stone += g.in_stone(at) ? 0.25 : 0;
+                    for (const Vec3& o : { side * 2.5, side * -2.5, up * 2.5, up * -2.5 }) near |= g.in_stone(at + o);
+                    near |= -at.z > g.top() - 3 && std::hypot(at.x - m.x, at.y - m.y) < g.half() + 3;   // (what stands on it)
+                    for (int w = 0; w < 2 * g.tunnels(); w++) near |= norm(at - g.tunnel(w / 2).mouth(w % 2)) < 8;   // (the collars, the arrow)
+                }
+                auto left = [&](const Mesh2D& z) { return std::min(seen_through(z, u, v), seen_through(z, u + 0.7, v + 0.4)); };   // (not on a seam)
+                if (stone > 2) {
+                    solid_rays++;
+                    // (Under some mouths a sliver of its face is missing, in either look: no more than there was.)
+                    if (left(mesh[0]) < 0.4) CHECK(left(mesh[1]) < 0.2);
+                    else slivers++;
+                } else if (!near && stone == 0) {
+                    open_rays++;
+                    CHECK(seen_through(mesh[1], u, v) > 0.95);
+                }
+            }
+        }
+        for (int i = 0; i < g.tunnels(); i++)
+            for (int k = 0; k < g.tunnel(i).n; k++)
+                for (int yaw = 0; yaw < 360; yaw += 60) {
+                    Mesh2D mesh;
+                    const Vec3 at = g.tunnel(i).at[k];
+                    g.draw(q.t, Pen(lens, eye_at(at, at + Vec3{ std::cos(yaw * kDeg), std::sin(yaw * kDeg), yaw % 120 ? 0.5 : -0.5 }), 0.5f, &mesh), low);
+                    inside = std::max(inside, mesh.vertices());
+                    for (float v : mesh.v) if (!std::isfinite(v)) { CHECK(false); break; }
+                }
+    }
+    CHECK(slivers * 300 < solid_rays);
+    CHECK(solid_rays > 800 && open_rays > 150 && houses > 20 && props > 300 && facets > 5000);
+    CHECK(most > 1500 && most <= 16000 && inside <= 12000);
+
+    // Bando: a ray is stopped by its walls and floors, and goes through its windows, blown-out bays and holes.
+    int walled = 0, through = 0, bando_most = 0;
+    for (uint32_t seed = 1; seed <= 12; seed++) {
+        const Field f = field(200, 120);
+        Games gs;
+        gs.set(GameId::kBando, seed);
+        const Bando& g = static_cast<const Bando&>(*gs.game());
+        Pilot q;
+        take_off(q, *gs.game(), f, 10);
+        for (int i = 0; i < 600 && !g.up(); i++) { q.to({ 0, 0, -10 }, 3, true); gs.game()->step(q.t, q.pose(), f); }
+        CHECK(g.up());
+        if (!g.up()) continue;
+        const double L = g.length(), D = g.depth(), H = g.height(), B = Bando::kBayM, S = Bando::kStoreyM;
+        Rng rng;
+        rng.s = seed;
+        for (int view = 0; view < 8; view++) {
+            // In its own measures: along it, into it, up.
+            const double a = view * 0.8, e[3] = { L / 2 + (L / 2 + 14) * std::cos(a), D / 2 + (D / 2 + 14) * std::sin(a), rng.in(1, H + 9) };
+            const Pose p = eye_at(g.world(e[0], e[1], e[2]), g.world(L / 2, D / 2, H / 2));
+            Mesh2D mesh;
+            const Pen pen(lens, p, 0.5f, &mesh);
+            g.draw(q.t, pen, low);
+            bando_most = std::max(bando_most, mesh.vertices());
+            for (int r = 0; r < 120; r++) {
+                const double to[3] = { rng.in(0, L), rng.in(0, D), rng.in(0.5, H - 0.5) }, d[3] = { to[0] - e[0], to[1] - e[1], to[2] - e[2] };
+                double u, v;
+                if (!pen.point(g.world(to[0], to[1], to[2]), &u, &v) || !lens.inside(u, v)) continue;
+                bool shut = false, edge = false;
+                for (int face = 0; face < 4; face++) {
+                    const int ax = face < Bando::kLeft ? 1 : 0;
+                    const double plane = face == Bando::kBack ? D : face == Bando::kRight ? L : 0, k = (plane - e[ax]) / d[ax];
+                    if (!(k > 0) || k > 50) continue;
+                    const double s0 = e[1 - ax] + d[1 - ax] * k, h = e[2] + d[2] * k, len = ax ? L : D;
+                    if (s0 < -1 || s0 > len + 1 || h > H + 1) continue;
+                    if (s0 < 0.8 || s0 > len - 0.8 || h > H - 0.8 || h < 0.8) { edge = true; continue; }
+                    const int bay = (int)(s0 / B), l = (int)(h / S);
+                    const double x = std::min(s0 - bay * B, (bay + 1) * B - s0), y = std::min(h - l * S, (l + 1) * S - h);
+                    const double wx = g.wall(face, l, bay) == Bando::kWindow ? (B - Bando::kWindowM) / 2 : 0, wy = wx > 0 ? (S - Bando::kWindowHighM) / 2 : 0;
+                    if (g.wall(face, l, bay) == Bando::kSolid) (x > 0.1 && y > 0.1 ? shut : edge) = true;
+                    else if (x < wx - 0.1 || y < wy - 0.1) shut = true;
+                    else if (x < wx + 0.8 || y < wy + 0.8) edge = true;
+                }
+                for (int l = 0; l <= g.storeys(); l++) {
+                    const double k = (l * S - e[2]) / d[2], x = e[0] + d[0] * k, y = e[1] + d[1] * k;
+                    if (!(k > 0) || k > 50 || x < -1 || y < -1 || x > L + 1 || y > D + 1) continue;
+                    if (x < 0.8 || y < 0.8 || x > L - 0.8 || y > D - 0.8) { edge = true; continue; }
+                    const int i = (int)(x / B), j = (int)(y / B);
+                    if (!g.hole(l, i, j)) shut = true;
+                    else if (std::min({ x - i * B, (i + 1) * B - x, y - j * B, (j + 1) * B - y }) < 1.1) edge = true;
+                }
+                if (shut) { walled++; CHECK(std::min(seen_through(mesh, u, v), seen_through(mesh, u + 0.7, v + 0.4)) < 0.2); }
+                else if (!edge) { through++; CHECK(seen_through(mesh, u, v) > 0.8); }
+            }
+        }
+    }
+    CHECK(walled > 2000 && through > 100);
+
+    // A gate: its opening is free, from any side, and the ring is there round it.
+    for (const double r : { 1.0, 2.5, 3.0 })
+        for (const double far : { 4.0, 15.0, 60.0 })
+            for (const double a : { 0.0, 0.5, 1.1 }) {
+                const Hoop h{ { 0, 0, -12 }, { 0, 1, 0 }, { 0, 0, -1 }, r };
+                Mesh2D mesh;
+                const Pen pen(lens, eye_at({ -far * std::cos(a), far * std::sin(a), -12 }, h.c), 0.5f, &mesh);
+                draw_hoop(pen, h, SceneState().pal.other, 0.62f, 0, 0, true, 1, low, r < 2 ? 0.5 : 1);
+                int ring = 0;
+                for (int k = 0; k < 16; k++) {
+                    const double b = k * kPi / 8;
+                    double u, v;
+                    CHECK(pen.point(h.at(0.8 * std::cos(b), 0.8 * std::sin(b)), &u, &v));
+                    if (a < 1) CHECK(seen_through(mesh, u, v) > 0.99);
+                    CHECK(pen.point(h.at(1 / std::cos(kPi / 12) * 1.05 * std::cos(b), 1 / std::cos(kPi / 12) * 1.05 * std::sin(b)), &u, &v));
+                    ring += seen_through(mesh, u, v) < 0.2;
+                }
+                CHECK(ring >= 6 && mesh.vertices() > 0 && mesh.vertices() <= 2000);
+            }
+
+    // Every game so: finite, and nothing asked of the memory once it has been drawn.
+    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kCoins, GameId::kTower, GameId::kAirRace, GameId::kBando, GameId::kSnake, GameId::kSkyRock }) {
+        const Field f = field(200, 120);
+        Games gs;
+        gs.set(id, 5);
+        Pilot q;
+        take_off(q, *gs.game(), f, 10);
+        Scene scene;
+        long asked = 0;
+        for (int i = 0; i < 6000; i++) {
+            q.to({ 30 * std::cos(q.t * 0.3), 30 * std::sin(q.t * 0.3), -11 }, 8);
+            gs.game()->step(q.t, q.pose(), f);
+            if (i % 40) continue;
+            for (int k = 0; k < 2; k++) {
+                scene.clear();
+                const Pen pen(lens, q.pose(), 0.5f, &scene.mesh);
+                const long before = g_news;
+                gs.game()->draw(q.t, pen, low);
+                if (k) asked += g_news - before;
+            }
+            for (float v : scene.mesh.v) if (!std::isfinite(v)) { CHECK(false); break; }
+        }
+        CHECK(asked == 0);
+    }
+    std::printf("low poly: island %d vertices at most from outside, %d from inside, building %d; %d rays stopped by rock and %d past it, %d by walls and %d through gaps\n",
+                most, inside, bando_most, solid_rays, open_rays, walled, through);
+}
+
 // A trick through the session: to the game, and in the recording as a command.
 static void session_trick() {
     Session s;
@@ -1794,6 +2041,7 @@ int main() {
     bando();
     bando_ground();
     sky_rock();
+    low_poly();
     solid_walls();
     session_trick();
     ghost_lines();

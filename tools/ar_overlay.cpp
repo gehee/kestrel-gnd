@@ -16,6 +16,11 @@
 //   --tilt   the camera's uptilt, degrees (imu_cam_tilt_deg)
 //   --sign   1 for a .kar recorded before Betaflight's pitch sign was turned (9ab3fe29)
 //   --log f  a line per frame: time, pose flags, the camera's heading and pitch
+//   --game skyrock|bando|snake|airrace|tower|coins|popup|runner   a game put into the picture, whatever was
+//            played then: it is flown as the recording was. --seed n: another one (1). --from s: only from
+//            this second of the video on
+//   --look neon|lowpoly   what it is made of (the AR panel's ART STYLE)
+//   --bare 1 no horizon and no marker, and nothing of the recording's own AR
 //   --north-tau s  without a compass, how long north's readings are remembered (PoseConfig)
 #include <algorithm>
 #include <cmath>
@@ -102,7 +107,8 @@ double line_time(const char* l) {   // a .kar line's time; -1 for a course line 
 }
 
 int usage() {
-    std::fprintf(stderr, "usage: ar_overlay --kar f.kar --t0 SECONDS --size WxH [--fps 60] [--fov 126] [--tilt 25] [--sign 0|1] [--log file]\n");
+    std::fprintf(stderr, "usage: ar_overlay --kar f.kar --t0 SECONDS --size WxH [--fps 60] [--fov 126] [--tilt 25] [--sign 0|1] [--log file]\n"
+                         "                  [--game skyrock|bando|... [--seed n] [--from s]] [--look neon|lowpoly] [--bare 1]\n");
     return 2;
 }
 
@@ -113,7 +119,11 @@ int main(int argc, char** argv) {
     double t0 = -1, fps = 60, fov = 126, tilt = 25;
     int W = 0, H = 0;
     bool flip_pitch = false;
-    double north_tau = -1;
+    double north_tau = -1, from = 0;
+    GameId game = GameId::kNone;
+    uint32_t seed = 1;
+    SceneState look;
+    bool bare = false;
     for (int i = 1; i < argc; i++) {   // each option takes a value: i moves past it at the end
         const std::string a = argv[i];
         const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
@@ -126,6 +136,15 @@ int main(int argc, char** argv) {
         else if (a == "--sign") flip_pitch = std::atoi(v) != 0;
         else if (a == "--north-tau") north_tau = std::atof(v);
         else if (a == "--log") log = v;
+        else if (a == "--seed") seed = (uint32_t)std::atoi(v);
+        else if (a == "--from") from = std::atof(v);
+        else if (a == "--bare") bare = std::atoi(v) != 0;
+        else if (a == "--look") look.look = std::string(v) == "lowpoly" ? Look::kLowPoly : Look::kNeon;
+        else if (a == "--game") {
+            static const char* const kNames[] = { "popup", "runner", "coins", "tower", "airrace", "bando", "snake", "skyrock" };   // (as GameId has them)
+            for (int k = 0; k < 8; k++) if (!std::strcmp(v, kNames[k])) game = (GameId)(k + 1);
+            if (game == GameId::kNone) return usage();
+        }
         else if (a == "--size") { if (std::sscanf(v, "%dx%d", &W, &H) != 2) return usage(); }
         else return usage();
         i++;
@@ -154,6 +173,11 @@ int main(int argc, char** argv) {
     bool pending = false;
     int n = 0;
     Scene scene;
+    Games games;
+    games.set(game, seed);
+    Field field;
+    field.known = true;
+    field.limit = 120;
     while (std::fread(f.px.data(), 1, f.px.size(), stdin) == f.px.size()) {
         const double t = t0 + n / fps;
         // The recording up to this picture.
@@ -175,6 +199,11 @@ int main(int argc, char** argv) {
         }
         s.frame(t, &scene);
         const Pose p = s.pose(t);
+        if (bare) scene.clear();
+        if (games.game() && n / fps >= from && p.att && p.pos && p.north) {
+            games.game()->step(t, p, field);
+            games.game()->draw(t, Pen(sc.lens, p, 0.5f, &scene.mesh), look);
+        }
         // The goggles' gates (their mesh, scaled into this frame).
         for (size_t i = 0; i + 18 <= scene.mesh.v.size(); i += 18) {
             float tri[18];
@@ -185,8 +214,8 @@ int main(int argc, char** argv) {
             }
             f.tri(tri, tri + 6, tri + 12);
         }
-        if (p.att) world_line(f, sc.lens, p, horizon, true, scale, 2.0f, 1.0f, 0.9f, 0.1f, 0.85f);
-        if (p.att && p.pos && p.north) {
+        if (p.att && !bare) world_line(f, sc.lens, p, horizon, true, scale, 2.0f, 1.0f, 0.9f, 0.1f, 0.85f);
+        if (p.att && p.pos && p.north && !bare) {
             world_line(f, sc.lens, p, ring, false, scale, 3.0f, 1.0f, 0.2f, 1.0f, 0.95f);
             world_line(f, sc.lens, p, post, false, scale, 3.0f, 1.0f, 0.2f, 1.0f, 0.95f);
         }

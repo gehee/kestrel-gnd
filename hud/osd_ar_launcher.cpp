@@ -164,6 +164,8 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
             if (ar_gyro_ == 0 && by) t.value = by == 2 ? "AUTO: BETAFLIGHT" : "AUTO: CAMERA";
             else if (ar_gyro_ == 1 && by == 2) t.note = "HAS NONE";
             else if (ar_gyro_ == 2 && by == 1) t.note = "NOT SENT";
+        } else if (t.id == "ar_style") {
+            steps(&t, ar_style_, { { 0, "NEON" }, { 1, "LOW POLY" } });
         } else if (t.id == "ar_ghost") {
             on_off(&t, ar_ghost_);
             if (s.course.empty()) t.note = "NEEDS A COURSE"; else if (!s.lap) t.note = "FLY A LAP FIRST";

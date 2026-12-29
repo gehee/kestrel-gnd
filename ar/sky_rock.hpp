@@ -11,9 +11,14 @@
 // Its lowest point is over the ground by what the field asks (Field::low) and more, and its
 // tunnels are far over that: nothing of it asks for low flying. Like the other games it knows
 // nothing of trees, wires or people. Not indoors.
+//
+// Two looks (SceneState::look) of the one island: cut stone under lines of light, and low-poly - grass, earth
+// and rock on those very faces, and pines, houses, a stream and its fall on top (ar/sky_rock_art.cpp).
+// What is hit is the rock, the same in both; what stands on it is not, and keeps clear of every mouth.
 #include <vector>
 
 #include "ar/games.hpp"
+#include "ar/lowpoly.hpp"
 
 namespace ar {
 
@@ -69,6 +74,10 @@ public:
     int run_end() const { return run_end_; }      // from this mouth
     bool in_stone(const Vec3& p) const;           // in the rock and in none of its tunnels, as they are drawn
     int tunnel_at(const Vec3& p, double wider = 0) const;   // -1: in none
+    const lowpoly::Props& props() const { return props_; }   // what stands on it, in the low-poly look
+    // The faces that look has painted, each a flat one with n corners.
+    int painted() const { return (int)art_.size(); }
+    int painted(int i, const Vec3** v) const { *v = &art_v_[art_[(size_t)i].first]; return art_[(size_t)i].n; }
     int corners() const { return (int)vert_.size(); }
     const Vec3& corner(int i) const { return vert_[(size_t)i]; }
 
@@ -86,7 +95,7 @@ protected:
     void say(double t, GameText* out) const override;
 
 private:
-    struct Tri { uint16_t v[3]; uint16_t first = 0, n = 0, first_new = 0, edge = 0, edges = 0; Vec3 normal, mid; float light = 0; };   // its pieces: what the mouths leave of it
+    struct Tri { uint16_t v[3]; uint16_t first = 0, n = 0, first_new = 0, edge = 0, edges = 0, art = 0, arts = 0; Vec3 normal, mid; float light = 0; };   // its pieces: what the mouths leave of it
     struct Piece { uint32_t first; uint8_t n; };
     struct Edge { Vec3 a, b; int16_t f[2]; };     // between two of them
     struct Item { double far; int16_t what; };    // drawn from the farthest to the nearest
@@ -100,7 +109,39 @@ private:
     void cut();
     void join();
     void light_next();
+    void mouth_planes(int which, int e, Vec3 at[kSides + 1], Vec3 out[kSides + 1]) const;
+
+    // The low-poly look (ar/sky_rock_art.cpp).
+    // Made a part for each picture before it comes up; false: there is more to do. By numbers of its own, begun
+    // from the game's: those go on as if it were not there.
+    bool dress();
+    void dress_faces(Rng& rng, int from, int to);
+    void dress_top(Rng& rng);
+    bool top_at(double x, double y, double* z) const;
+    void move_art(const Vec3& by);
+    Rgb struck(const Rgb& c, const Vec3& at, double t) const;
+    void paint_face(double t, const Pen& pen, const SceneState& st, int which) const;
+    void paint_top(double t, const Pen& pen, const SceneState& st) const;
+    void paint_props(double t, const Pen& pen, const SceneState& st) const;
+    void paint_fall(double t, const Pen& pen, const SceneState& st) const;
+    void paint_frame(double t, const Pen& pen, const SceneState& st, int which, int end, float seen) const;
+    Rgb mouth_colour(const SceneState& st, int which, int end) const;
     void hit(double t, const Vec3& at);
+
+    struct Facet { uint32_t first; uint8_t n; Rgb c; float far; };   // far: all of it within this of its first corner
+    struct Patch { Vec3 v[4]; Rgb c; };           // flat, lying on its top
+    int dress_ = -1;                              // the next part of it (-1: not begun)
+    Rng art_rng_;
+    std::vector<double> hem_;                     // how far under the grass's hem each corner is
+    std::vector<Facet> art_;                      // each face's, in the order of the faces
+    std::vector<Vec3> art_v_;
+    std::vector<float> art_k_;                    // how light each of those corners is
+    std::vector<Patch> path_, shadow_, stream_;
+    struct Fleck { Vec3 v[3]; Rgb c; };           // blades of grass and flowers, seen from near
+    std::vector<Fleck> fleck_;
+    lowpoly::Props props_;
+    int fall_ = -1;                               // the face its water falls down (-1: none),
+    Vec3 fall_top_, fall_foot_, fall_side_, fall_out_;   // from here to here, so wide to each side, and the way out of it
 
     struct Clip { int n = 0; Vec3 eye, normal[kSides]; };   // what is seen through a mouth
     void walls(double t, const Pen& pen, const SceneState& st, const Tunnel& u, int seg, const Clip* clip) const;
@@ -116,7 +157,7 @@ private:
     bool up_ = false, low_field_ = false, far_ = false, indoors_ = false, stuck_ = false, placed_ = false, crowded_ = false;
     int size_ = 0, tries_ = 0, bores_ = 0;
     bool bent_ = false;                           // it has a tunnel that is not just straight
-    double half_ = 0, high_ = 0;
+    double half_ = 0, high_ = 0, over_m_ = 0;     // (and what there is over it, under the ceiling)
     Vec3 o_, last_at_{ 1e9, 1e9, 0 };             // the middle of its top
     struct Box { float x0, x1, y0, y1, z0; };     // round each, to pass over most of them quickly
     std::vector<Vec3> vert_, piece_v_;
@@ -129,6 +170,9 @@ private:
     mutable std::vector<Item> order_;             // (kept, not to allocate while drawing)
     struct Cone { Vec3 way; double cosine = 1; int16_t what = 0; };
     mutable std::vector<Cone> cone_;
+    struct Cones { F4 x, y, z, cosine; };         // the same, four at a time
+    mutable std::vector<Cones> cones_;
+    enum : uint8_t { kAway, kBehind, kSeen, kDrawn };   // a face, in this picture
     mutable std::vector<uint8_t> drawn_;
     int n_ = 0;
     Tunnel tun_[kTunnels];

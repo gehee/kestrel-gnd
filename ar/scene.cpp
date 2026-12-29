@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "ar/lowpoly.hpp"
+
 namespace ar {
 
 namespace {
@@ -62,6 +64,12 @@ Hoop hoop_of(const GateNed& g) { return { g.c, g.right(), { 0, 0, -1 }, g.size /
 
 void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float pane_i, float flash, bool rim, double t,
                const SceneState& st, double thin) {
+    if (st.low_poly()) {   // solid, the opening clear; the one to fly shines, the ones after it less, the rest are stone
+        if (light > 0.9f) pen.ring(g, 1.12, 32, 0.9 * thin, 5.0f, 44, c, 0.30f * (1 + flash), Pen::kAdd);
+        lowpoly::hoop(pen, g, light > 0.5f ? c : mix(c, lowpoly::kCut, 0.55f), light > 0.9f ? 0.75f : light > 0.5f ? 0.45f : 0.0f, flash, thin);
+        if (flash > 0) pane(pen, g, c, 0.8f * flash);
+        return;
+    }
     // the pane, its rings sliding inwards, a small ring at its centre (no posts: the
     // gates are where they are in the air, nothing holds them up)
     if (pane_i > 0) {

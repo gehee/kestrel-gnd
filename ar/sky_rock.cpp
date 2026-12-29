@@ -5,8 +5,11 @@
 #include <cstdio>
 
 #include "ar/scene.hpp"
+#include "ar/solid.hpp"
 
 namespace ar {
+
+using namespace solid;
 
 namespace {
 constexpr int kMostColumns = 16;                 // of stone, round it
@@ -19,17 +22,6 @@ struct Size { double r, h; int want, least; };
 constexpr Size kSizes[] = { { 38, 28, 4, 3 }, { 30, 26, 4, 3 }, { 23, 24, 3, 3 }, { 17.5, 20, 3, 2 }, { 15, 16, 2, 2 } };
 constexpr double kLeastHigh = 16;
 constexpr int kMostBores = 160, kMostAsked = 3000;   // a shape is given up after so many; and so much work for one picture
-
-const Vec3 kUp{ 0, 0, -1 };
-Vec3 along(double heading) { return { std::cos(heading), std::sin(heading), 0 }; }
-Vec3 cross(const Vec3& a, const Vec3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
-Vec3 unit(const Vec3& a) { const double l = norm(a); return l > 1e-12 ? a * (1 / l) : Vec3{ 0, 0, 1 }; }
-
-double near_segment(const Vec3& a, const Vec3& b, const Vec3& p) {
-    const Vec3 d = b - a;
-    const double l = dot(d, d);
-    return norm(a + d * (l > 1e-9 ? std::clamp(dot(p - a, d) / l, 0.0, 1.0) : 0.0) - p);
-}
 
 // Where the ray from a along d meets the triangle, in lengths of d; negative: nowhere ahead.
 double meets(const Vec3& a, const Vec3& d, const Vec3& p, const Vec3& q, const Vec3& r) {
@@ -44,87 +36,14 @@ double meets(const Vec3& a, const Vec3& d, const Vec3& p, const Vec3& q, const V
     return v < 0 || u + v > 1 ? -1 : dot(f, g) / k;
 }
 
-// What of a flat shape is on the side of a plane its normal points to (keep > 0), or the other.
-constexpr int kMostSides = 40;
-struct Shape { int n = 0; Vec3 v[kMostSides]; };
-void clip(const Shape& in, const Vec3& at, const Vec3& normal, double keep, Shape* out) {
-    out->n = 0;
-    for (int i = 0; i < in.n; i++) {
-        const Vec3 &a = in.v[i], &b = in.v[(i + 1) % in.n];
-        const double da = dot(a - at, normal) * keep, db = dot(b - at, normal) * keep;
-        if (da >= 0 && out->n < kMostSides) out->v[out->n++] = a;
-        if ((da >= 0) != (db >= 0) && out->n < kMostSides) out->v[out->n++] = a + (b - a) * (da / (da - db));
-    }
-    if (out->n < 3) out->n = 0;
-}
-
 // ---- drawing
 
-float shown(double d) { return (float)(0.3 + 0.7 * std::clamp((d - 0.6) / 3.0, 0.0, 1.0)); }   // very near, more of the picture is seen through it
-
-struct Dot { Vec3 w; double d = 0; float x = 0, y = 0, a = 0; bool ok = false; };
-struct Paint {
-    const Pen& pen;
-    Rgb c;
-    float a;
-    Dot dot_at(const Vec3& w) const {
-        Dot o;
-        o.w = w;
-        double u = 0, v = 0;
-        o.ok = pen.point(w, &u, &v, &o.d);
-        o.x = (float)u;
-        o.y = (float)v;
-        o.a = a * shown(o.d);
-        return o;
-    }
-    // An edge is halved while the lens bends it, whichever of its two triangles asks: they meet without a crack.
-    bool bends(const Dot& p, const Dot& q) const {
-        const double l = norm(q.w - p.w);
-        return l > 0.4 && l > 0.34 * near_segment(p.w, q.w, pen.eye());
-    }
-    void tri(const Dot& p, const Dot& q, const Dot& r, int deep) const {
-        const float w = (float)pen.lens().w, h = (float)pen.lens().h;
-        if (p.ok && q.ok && r.ok &&
-            ((p.x < 0 && q.x < 0 && r.x < 0) || (p.x > w && q.x > w && r.x > w) || (p.y < 0 && q.y < 0 && r.y < 0) || (p.y > h && q.y > h && r.y > h))) return;
-        const bool pq = deep > 0 && bends(p, q), qr = deep > 0 && bends(q, r), rp = deep > 0 && bends(r, p);
-        if (!pq && !qr && !rp) {
-            if (!p.ok || !q.ok || !r.ok) return;
-            pen.vtx(p.x, p.y, c, p.a, Pen::kOver);
-            pen.vtx(q.x, q.y, c, q.a, Pen::kOver);
-            pen.vtx(r.x, r.y, c, r.a, Pen::kOver);
-            return;
-        }
-        if (!p.ok && !q.ok && !r.ok) {   // all of it behind the camera
-            const Vec3 m = (p.w + q.w + r.w) * (1 / 3.0);
-            const double b = std::max(norm(p.w - m), std::max(norm(q.w - m), norm(r.w - m)));
-            const Vec3 cam = pen.to_camera(m);
-            if (cam.z < 0 && norm(cam) > b * 1.5) return;
-        }
-        if (pq && qr && rp) {
-            const Dot a = dot_at((p.w + q.w) * 0.5), b = dot_at((q.w + r.w) * 0.5), e = dot_at((r.w + p.w) * 0.5);
-            tri(p, a, e, deep - 1); tri(a, q, b, deep - 1); tri(e, b, r, deep - 1); tri(a, b, e, deep - 1);
-        } else if (pq) {
-            const Dot a = dot_at((p.w + q.w) * 0.5);
-            tri(r, p, a, deep - 1); tri(r, a, q, deep - 1);
-        } else if (qr) {
-            const Dot a = dot_at((q.w + r.w) * 0.5);
-            tri(p, q, a, deep - 1); tri(p, a, r, deep - 1);
-        } else {
-            const Dot a = dot_at((r.w + p.w) * 0.5);
-            tri(q, r, a, deep - 1); tri(q, a, p, deep - 1);
-        }
-    }
-    void shape(const Vec3* v, int n) const {
-        if (n < 3) return;
-        const Dot first = dot_at(v[0]);
-        Dot last = dot_at(v[1]);
-        for (int i = 2; i < n; i++) {
-            const Dot next = dot_at(v[i]);
-            tri(first, last, next, 7);
-            last = next;
-        }
-    }
-};
+// A tunnel's wall in the low-poly look: warm rock, a sandy floor, darker the deeper it is.
+Rgb cave_rock(const Vec3& n, double day, double cut) {
+    const double up = dot(n, kUp);
+    const Rgb c = mix(mix(lowpoly::kDeepRock, lowpoly::kRock, 0.35f), lowpoly::kClay, (float)std::clamp(up * 1.3 - 0.2, 0.0, 0.8));
+    return mix({ 0.05f, 0.05f, 0.09f }, c, (float)std::clamp((0.62 + 0.2 * up + 1.3 * cut) * (0.35 + 0.65 * day), 0.0, 1.0));
+}
 
 // A straight edge, in as many pieces as the lens bends it from here.
 void edge(const Pen& pen, const Vec3& a, const Vec3& b, double width_m, float min_px, float max_px, const Rgb& c, float alpha, Pen::Mode mode) {
@@ -396,22 +315,24 @@ bool SkyRock::bore(Kind kind, double r, double h, double over_top) {
     return true;
 }
 
+// Round a mouth's collar, and behind it.
+void SkyRock::mouth_planes(int which, int e, Vec3 at[kSides + 1], Vec3 out[kSides + 1]) const {
+    const Tunnel& u = tun_[which];
+    const Vec3 m = u.mouth(e);
+    for (int k = 0; k < kSides; k++) {
+        at[k] = u.rim[e][k];
+        out[k] = unit(cross(u.rim[e][(k + 1) % kSides] - u.rim[e][k], u.out[e]));
+        if (dot(at[k] - m, out[k]) < 0) out[k] = out[k] * -1.0;
+    }
+    at[kSides] = inner_[which][e];
+    out[kSides] = u.out[e] * -1.0;
+}
+
 // The mouths out of its faces: each face in the pieces that are left of it, each edge likewise.
 void SkyRock::cut() {
     piece_.clear();
     piece_v_.clear();
     edge_.clear();
-    auto planes = [&](int which, int e, Vec3 at[kSides + 1], Vec3 out[kSides + 1]) {   // round a mouth's collar, and behind it
-        const Tunnel& u = tun_[which];
-        const Vec3 m = u.mouth(e);
-        for (int k = 0; k < kSides; k++) {
-            at[k] = u.rim[e][k];
-            out[k] = unit(cross(u.rim[e][(k + 1) % kSides] - u.rim[e][k], u.out[e]));
-            if (dot(at[k] - m, out[k]) < 0) out[k] = out[k] * -1.0;
-        }
-        at[kSides] = inner_[which][e];
-        out[kSides] = u.out[e] * -1.0;
-    };
     std::vector<Shape> now, next;
     for (Tri& t : tri_) {
         Shape whole;
@@ -421,7 +342,7 @@ void SkyRock::cut() {
         for (int w = 0; w < n_; w++)
             for (int e = 0; e < 2; e++) {
                 Vec3 at[kSides + 1], out[kSides + 1];
-                planes(w, e, at, out);
+                mouth_planes(w, e, at, out);
                 bool beside = false;         // (most faces are nowhere near it)
                 for (int k = 0; k <= kSides && !beside; k++) {
                     beside = true;
@@ -466,7 +387,7 @@ void SkyRock::cut() {
         for (int w = 0; w < n_; w++)
             for (int e = 0; e < 2; e++) {
                 Vec3 at[kSides + 1], out[kSides + 1];
-                planes(w, e, at, out);
+                mouth_planes(w, e, at, out);
                 double lo = 0, hi = 1;
                 for (int k = 0; k <= kSides; k++) {
                     const double f = dot(A - at[k], out[k]), g = dot(D, out[k]);
@@ -583,6 +504,7 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
     auto by_quad = [&](const Vec3& c, double half) { return near_segment(s.b, s.b + Vec3{ s.v.x, s.v.y, 0 }, { c.x, c.y, s.b.z }) < half + kClearM; };
     if (placed_ && by_quad(o_, half_)) placed_ = false;
     if (!placed_) {
+        dress_ = -1;
         crowded_ = false;
         const double least = f.low + kOverLowM;
         low_field_ = f.top() - least < kLeastHigh;
@@ -631,7 +553,7 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
     // Shapes, and in each tunnel after tunnel until it has all it is to have; no more of that for one picture than it has time for.
     const Size& z = kSizes[size_];
     const double over = f.top() - -o_.z;
-    for (asked_ = 0;;) {
+    for (asked_ = 0; dress_ < 0;) {
         if (asked_ > kMostAsked) return kNotYet;
         if (!bores_) {
             n_ = 0;
@@ -646,14 +568,21 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
         // (Asking for less the longer it takes.)
         const int least = std::max(tries_ < 60 ? z.least : 2, z.want - tries_ / 3);
         tries_++;
-        if (n_ >= least && bent_) break;
+        if (n_ < least || !bent_) continue;
+        cut();
+        over_m_ = over;
+        dress_ = 0;
+        art_rng_ = rng_;
+        return kNotYet;
     }
-    cut();
+    if (!dress()) return kNotYet;
+    dress_ = -1;
     // From here on where it hangs.
     const Vec3 sun = unit({ -0.35, 0.5, -0.8 });
     for (Vec3& v : vert_) v = v + o_;
     bound();
     for (Vec3& v : piece_v_) v = v + o_;
+    move_art(o_);
     for (Edge& e : edge_) { e.a = e.a + o_; e.b = e.b + o_; }
     for (Tri& t : tri_) {
         t.mid = t.mid + o_;
@@ -808,8 +737,14 @@ void SkyRock::walls(double t, const Pen& pen, const SceneState& st, const Tunnel
                 for (int i = 0; i < c->n && s.n; i++) { clip(s, c->eye, c->normal[i], 1, &part); s = part; }
                 if (!s.n) continue;
             }
-            const double light = (0.4 + 0.32 * dot(n, kUp) + 0.07 * ((k * 5 + seg * 3 + half) % 4 - 1.5)) * day;
-            Paint{ pen, stone(st, light, face, t), st.covers(0.8f) }.shape(s.v, s.n);
+            const double cut = 0.07 * ((k * 5 + seg * 3 + half) % 4 - 1.5);
+            float light_at[kMostSides];                       // (not one flat colour each: worn, and darker by turns)
+            for (int i = 0; i < s.n && st.low_poly(); i++) {
+                const Vec3 p = s.v[i] - u.mouth(0);
+                light_at[i] = 1 + 0.17f * (float)(std::sin(p.x * 1.1 + p.z * 0.7) * std::cos(p.y * 1.3 - p.z * 0.5));
+            }
+            const double light = (0.4 + 0.32 * dot(n, kUp) + cut) * day;
+            Paint{ pen, st.low_poly() ? struck(cave_rock(n, day, cut), face, t) : stone(st, light, face, t), st.covers(st.low_poly() ? 0.92f : 0.8f) }.shape(s.v, s.n, st.low_poly() ? light_at : nullptr);
         }
     }
 }
@@ -823,6 +758,21 @@ void SkyRock::rings(double t, const Pen& pen, const SceneState& st, int which, i
     const int from = run ? run_end_ : lit_end_, at = from ? u.n - 1 - seg : seg;
     const double wave = std::fmod(t * 1.6 - at * 0.16 + 100, 1.0);
     const float light = on ? 0.5f + 0.5f * (float)std::max(0.0, 1 - wave * 2.5) : 0.35f;
+    if (st.low_poly()) {                     // a rib of stone round it, painted in the lit one
+        if (!on) return;
+        Vec3 q[kSides], r[kSides];
+        for (int k = 0; k < kSides; k++) { q[k] = u.at[seg] + (u.wall[seg][k] - u.at[seg]) * 0.99; r[k] = u.at[seg] + (u.wall[seg][k] - u.at[seg]) * 0.92; }
+        for (int k = 0; k < kSides; k++) {
+            const int m = (k + 1) % kSides;
+            Shape s, part;
+            s.n = 4;
+            s.v[0] = q[k]; s.v[1] = q[m]; s.v[2] = r[m]; s.v[3] = r[k];
+            for (int i = 0; c && i < c->n && s.n; i++) { clip(s, c->eye, c->normal[i], 1, &part); s = part; }
+            const Rgb tone = mix(st.pal.next, { 0, 0, 0 }, 0.55f - 0.5f * light + 0.08f * (float)(k * 3 % 4));
+            Paint{ pen, tone, 0.95f }.shape(s.v, s.n);
+        }
+        return;
+    }
     if (!c) {
         Vec3 q[kSides];
         for (int k = 0; k < kSides; k++) q[k] = u.at[seg] + (u.wall[seg][k] - u.at[seg]) * 0.96;
@@ -849,11 +799,17 @@ void SkyRock::rings(double t, const Pen& pen, const SceneState& st, int which, i
 bool SkyRock::hidden(const Vec3& eye, const Vec3& p) const {
     const Vec3 d = p - eye;
     const double l = norm(d);
-    for (const Cone& c : cone_) {            // (the faces this side of it, each seen from here as a round one: most are elsewhere)
-        if (dot(c.way, d) < c.cosine * l) continue;
-        const Tri& t = tri_[(size_t)c.what];
-        const double k = meets(eye, d, vert_[t.v[0]], vert_[t.v[1]], vert_[t.v[2]]);
-        if (k > 0 && k < 0.99) return true;
+    const float x = (float)d.x, y = (float)d.y, z = (float)d.z, far = (float)l;
+    for (size_t i = 0; i < cones_.size(); i++) {   // (the faces this side of it, each seen from here as a round one: most are elsewhere)
+        const Cones& c = cones_[i];
+        const I4 in = c.x * x + c.y * y + c.z * z >= c.cosine * far;
+        if (!any4(in)) continue;
+        for (size_t j = 0; j < 4 && i * 4 + j < cone_.size(); j++) {
+            if (!in[j]) continue;
+            const Tri& t = tri_[(size_t)cone_[i * 4 + j].what];
+            const double k = meets(eye, d, vert_[t.v[0]], vert_[t.v[1]], vert_[t.v[2]]);
+            if (k > 0 && k < 0.99) return true;
+        }
     }
     return false;
 }
@@ -867,12 +823,18 @@ void SkyRock::collar(double t, const Pen& pen, const SceneState& st, int which, 
     const Vec3 n = unit(mid - u.mouth(end));
     if (dot(pen.eye() - mid, n) <= 0) return;
     if (hidden(pen.eye(), mid)) return;
+    if (st.low_poly()) {
+        const Rgb made = mix(lowpoly::kCut, mouth_colour(st, which, end), 0.12f);
+        Paint{ pen, struck(mix(lowpoly::shade(made, n), lowpoly::kHaze, lowpoly::haze(norm(mid - pen.eye()))), mid, t), st.covers(0.94f) }.shape(q, 4);
+        return;
+    }
     Paint{ pen, stone(st, 0.34 + 0.4 * dot(n, kUp) + 0.05 * (k % 3 - 1), mid, t), st.covers(0.86f) }.shape(q, 4);
     edge(pen, q[0], q[3], 0.03, 1.0f, 3, st.pal.after, 0.35f, Pen::kAdd);
 }
 
 // The light round a mouth.
 void SkyRock::frame(double t, const Pen& pen, const SceneState& st, int which, int end, float seen) const {
+    if (st.low_poly()) { paint_frame(t, pen, st, which, end, seen); return; }
     const Tunnel& u = tun_[which];
     const Vec3* in = u.wall[end ? u.n - 1 : 0];
     const bool lit = run_ < 0 && which == lit_ && end == lit_end_;
@@ -904,6 +866,10 @@ void SkyRock::mouth(double t, const Pen& pen, const SceneState& st, int which, i
         const int seg = end ? u.n - 2 - i : i;
         walls(t, pen, st, u, seg, &c);
         rings(t, pen, st, which, end ? seg + 1 : seg, &c);
+    }
+    if (st.low_poly()) {
+        paint_frame(t, pen, st, which, end, 1);
+        return;
     }
     const bool lit = run_ < 0 && which == lit_ && end == lit_end_;
     const Rgb face = stone(st, 0.42 + 0.3 * dot(u.out[end], kUp) + (lit ? 0.1 : 0), m, t);
@@ -939,6 +905,12 @@ void SkyRock::pointer(double t, const Pen& pen, const SceneState& st, float seen
         const Vec3 stem[4] = { tip + kUp * (0.5 * s) + x * (0.16 * s + g), tip + kUp * (s + g) + x * (0.16 * s + g), tip + kUp * (s + g) - x * (0.16 * s + g), tip + kUp * (0.5 * s) - x * (0.16 * s + g) };
         p.shape(head, 3);
         p.shape(stem, 4);
+        if (pass && st.low_poly()) {         // cut: its far half in the shade
+            const Paint dark{ pen, mix(st.pal.next, { 0, 0, 0 }, 0.32f), 0.95f * near };
+            const Vec3 h2[3] = { head[0], tip + kUp * (0.5 * s), head[2] }, s2[4] = { tip + kUp * (0.5 * s), tip + kUp * s, stem[2], stem[3] };
+            dark.shape(h2, 3);
+            dark.shape(s2, 4);
+        }
     }
 }
 
@@ -970,7 +942,6 @@ void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
         } else {
             order_.clear();
             cone_.clear();
-            enum : uint8_t { kAway, kBehind, kSeen, kDrawn };
             for (int i = 0; i < (int)tri_.size(); i++) {
                 const Tri& f = tri_[(size_t)i];
                 drawn_[(size_t)i] = kAway;
@@ -980,12 +951,25 @@ void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
                 c.what = (int16_t)i;
                 c.cosine = 1;
                 for (uint16_t v : f.v) c.cosine = std::min(c.cosine, dot(c.way, unit(vert_[v] - eye)));
-                c.cosine -= 1e-6;
+                c.cosine -= 1e-5;
                 cone_.push_back(c);
+            }
+            cones_.assign((cone_.size() + 3) / 4, Cones{ all4(0), all4(0), all4(0), all4(2) });
+            for (size_t i = 0; i < cone_.size(); i++) {
+                Cones& c = cones_[i / 4];
+                c.x[i % 4] = (float)cone_[i].way.x;
+                c.y[i % 4] = (float)cone_[i].way.y;
+                c.z[i % 4] = (float)cone_[i].way.z;
+                c.cosine[i % 4] = (float)cone_[i].cosine;
             }
             // Those of them that a nearer column is before are left out.
             for (const Cone& c : cone_) {
                 const Tri& f = tri_[(size_t)c.what];
+                if (st.low_poly()) {                 // (out of the picture: the water down one of them hangs out over it)
+                    double r2 = 0;
+                    for (uint16_t v : f.v) r2 = std::max(r2, dot(vert_[v] - f.mid, vert_[v] - f.mid));
+                    if (pen.misses(f.mid, std::sqrt(r2) + (c.what == fall_ || c.what == fall_ - 1 ? 7.0 : 1.0))) { drawn_[(size_t)c.what] = kBehind; continue; }
+                }
                 bool seen = !hidden(eye, f.mid);
                 for (int k = 0; k < 3 && !seen; k++) seen = !hidden(eye, lerp(vert_[f.v[k]], f.mid, 0.12)) || !hidden(eye, lerp(lerp(vert_[f.v[k]], vert_[f.v[(k + 1) % 3]], 0.5), f.mid, 0.12));
                 drawn_[(size_t)c.what] = seen ? kSeen : kBehind;
@@ -1011,9 +995,13 @@ void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
                 }
             };
             mouths(true);
+            // (On its top: seen from over it after its faces, from under its edge before them: those hide their feet.)
+            const bool over_it = st.low_poly() && -eye.z > top() - 0.06 * high_;
+            if (st.low_poly() && !over_it) paint_props(t, pen, st);
             const bool lit_hides = run_ < 0 && lit_ >= 0 && behind[lit_ * 2 + lit_end_];
             for (const Item& o : order_) {
                 const Tri& f = tri_[(size_t)o.what];
+                if (st.low_poly()) { paint_face(t, pen, st, o.what); drawn_[(size_t)o.what] = kDrawn; continue; }
                 const Paint paint{ pen, stone(st, f.light, f.mid, t, (float)std::clamp((dot(f.normal, kUp) - 0.5) * 1.6, 0.0, 0.7)), st.covers(0.86f) };
                 for (int k = 0; k < f.n; k++) {
                     const Piece& p = piece_[(size_t)(f.first + k)];
@@ -1029,7 +1017,9 @@ void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
                     edge(pen, e.a, e.b, rim ? 0.07 : 0.035, rim ? 1.5f : 1.0f, rim ? 6 : 3, rim ? st.pal.after : mix(st.pal.other, st.pal.after, 0.4f), rim ? 0.6f : 0.16f, Pen::kAdd);
                 }
             }
+            if (over_it) paint_top(t, pen, st);
             mouths(false);
+            if (over_it) paint_props(t, pen, st);
             if (lit_hides) frame(t, pen, st, lit_, lit_end_, 0.4f);   // on its other side: seen through it, faintly
             if (run_ < 0 && lit_ >= 0) pointer(t, pen, st, lit_hides ? 0.45f : 1);
         }

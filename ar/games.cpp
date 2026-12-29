@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "ar/air_race.hpp"
+#include "ar/lowpoly.hpp"
 #include "ar/scene.hpp"
 #include "ar/sky_rock.hpp"
 #include "ar/snake.hpp"
@@ -764,6 +765,11 @@ void CoinRun::draw(double t, const Pen& pen, const SceneState& st) const {
         const double r = std::max(0.7, 9.0 * pen.scale() * d / pen.lens().f), a = t * 2 + near[k].i;
         const Hoop h{ c, { std::cos(a), std::sin(a), 0 }, { 0, 0, -1 }, r };
         const Rgb col = k ? mix(st.pal.next, st.pal.after, 0.25f) : st.pal.next;
+        if (st.low_poly()) {
+            if (!k) pen.glow((float)u, (float)v, (float)(pen.lens().f * r / d * 1.9), col, 0.5f);
+            lowpoly::coin(pen, h, k ? Rgb{ 1.0f, 0.76f, 0.26f } : col, k ? 0.35f : 0.65f);
+            continue;
+        }
         double x[6], y[6];
         bool ok = true;
         for (int j = 0; j < 6; j++) ok = ok && pen.point(h.at(std::cos(j * kPi / 3), std::sin(j * kPi / 3)), &x[j], &y[j]);

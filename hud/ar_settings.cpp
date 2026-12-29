@@ -51,6 +51,10 @@ constexpr Item kItems[] = {
       "The height of the Ceiling, counted from the take-off. The games stay under it. By country: the limit for flying for fun in the country set on "
       "the goggles, where one is known. Check the rules where you fly.",
       "m", { 30, 150, 5 }, "0=By country", "120=Set the height", nullptr, false },
+    { "look", &s::ar_style, nullptr, "Art style",
+      "What the AR is made of. Neon: dark walls and lines of light. Low poly: solid and lit by a sun, with an island of grass, rock, pines and houses. "
+      "What is solid, what is open and the scores are the same in both.",
+      nullptr, {}, nullptr, nullptr, "0=Neon|1=Low poly", false },
     { "look", &s::ar_glow_alpha, nullptr, "Brightness of the AR lines",
       "How strongly the lines and rings cover the picture. Lower lets more of the picture through; higher is easier to see in sunlight.",
       "%", { 20, 100, 5 }, nullptr, nullptr, nullptr, false },

@@ -361,6 +361,7 @@ public:
     void set_look(const Palette& pal, bool day, bool line, bool ghost);
     void set_add_alpha(float a) { scene_.add_alpha = a; }
     void set_cover(float k) { scene_.cover = k; }
+    void set_style(Look l) { scene_.look = l; }
     // The camera's uptilt (when it is learned again) and the lens (the picture's size).
     void set_tilt(double deg);
     void set_lens(const Lens& lens) { cfg_.lens = lens; pic_w_ = 0; }

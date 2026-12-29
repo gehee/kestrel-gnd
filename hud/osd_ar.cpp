@@ -48,8 +48,16 @@
 #include "system/gnd/link_range.hpp"
 #include "motion/imu_stream.hpp"
 #include "base/fc_answers.hpp"
+#ifdef KESTREL_AR_REPLAY
+#include "base/replay_clock.hpp"
+#include "hud/ar_replay.hpp"
+#endif
 
 struct ArState {
+#ifdef KESTREL_AR_REPLAY
+    std::unique_ptr<hud::ArReplay> replay;
+    bool replay_asked = false;
+#endif
     ar::Session s;
     uint32_t trick_seq = motion::Tricks::kFromNow;   // the tricks already given to it
     ar::Scene scene;
@@ -545,6 +553,7 @@ void OSD::ar_page_taken() {
     pthread_mutex_lock(&osd_mutex);
     ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
     ar_gyro_ = std::clamp(settings_.get(hud::setting::ar_gyro), 0, 2);
+    ar_style_ = std::clamp(settings_.get(hud::setting::ar_style), 0, 1);
     ar_race_level_ = std::clamp(settings_.get(hud::setting::ar_air_race_level), 0, 2);
     ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), 0, 100);
     if (!quads.empty()) arl_quad_id_ = "?";   // (read again)
@@ -610,6 +619,38 @@ void OSD::draw_ar(Frame& f) {
         a.s.set_picture(a.lens_w, a.lens_h, share);
     }
     a.s.set_tilt(msp_osd.cam_tilt_deg());
+
+#ifdef KESTREL_AR_REPLAY
+    if (const char* poses = getenv("KESTREL_AR_REPLAY")) {
+        if (!a.replay_asked) {
+            a.replay_asked = true;
+            a.replay = std::make_unique<hud::ArReplay>();
+            if (!a.replay->load(poses)) { a.replay.reset(); printf("ar replay: %s cannot be used\n", poses); }
+        }
+        const base::ReplayClock& clock = base::ReplayClock::get();
+        const uint64_t start = clock.start_us, period = clock.period_us;
+        std::shared_ptr<DecodedUnit> shown = dev->shown_picture();
+        const uint64_t cap = shown ? shown->recv_ts : 0;   // when it was handed over
+        if (!a.replay || !start || !period || cap + period < start) return;
+        const HudTheme& th = hud_theme_current();
+        ar::SceneState st;
+        st.pal.next = rgb(th.accent);
+        st.pal.after = rgb(th.data);
+        st.pal.other = rgb(th.quiet);
+        st.pal.ground = rgb(th.ground);
+        st.pal.text = rgb(th.text);
+        st.add_alpha = a.glow_alpha;
+        st.cover = a.cover;
+        st.look = (ar::Look)ar_style_;
+        a.replay->frame(clock.pass, (int)((cap + period / 4 - std::min(cap, start)) / period), a.lens_w, a.lens_h, st, &a.scene);
+        draw_ar_scene(f, a, true);
+        l.unlock();
+        ar_flips_.store(true, std::memory_order_relaxed);      // as over the live picture
+        phase_lock_.store(true, std::memory_order_relaxed);
+        signal_render(prof::kWakeAnim);
+        return;
+    }
+#endif
 
     // The picture on the screen: its capture, on the air unit's clock and on ours.
     std::shared_ptr<DecodedUnit> pic = dev->shown_picture();
@@ -887,6 +928,7 @@ void OSD::draw_ar(Frame& f) {
     a.s.set_look(pal, true, true, true);
     a.s.set_add_alpha(a.glow_alpha);
     a.s.set_cover(a.cover);
+    a.s.set_style((ar::Look)ar_style_);
     // Drawn for the picture this frame will go up with, not the one shown now (HudLead).
     double lead = 0;
     if (air && !stale) {
@@ -979,17 +1021,18 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
     const float top = (float)(H - py - ph);
     const float sx = (float)pw / (float)a.lens_w, sy = (float)ph / (float)a.lens_h;
     px_begin(W, H, 0, 0, 1.0f, 1.0f);
-    const std::vector<float>& v = a.scene.mesh.v;
-    a.buf.resize(v.size());
-    for (size_t i = 0; i + 6 <= v.size(); i += 6) {
-        a.buf[i] = (float)px + v[i] * sx;
-        a.buf[i + 1] = (float)H - (top + v[i + 1] * sy);   // GL's y, up
-        a.buf[i + 2] = v[i + 2];
-        a.buf[i + 3] = v[i + 3];
-        a.buf[i + 4] = v[i + 4];
-        a.buf[i + 5] = v[i + 5];
+    // By the matrix, not vertex by vertex: x to px + x sx, y to GL's, up: H - top - y sy.
+    float m[16];
+    for (int k = 0; k < 4; k++) {
+        m[k] = px_mvp_[k] * sx;
+        m[4 + k] = px_mvp_[4 + k] * -sy;
+        m[8 + k] = px_mvp_[8 + k];
+        m[12 + k] = px_mvp_[12 + k] + px_mvp_[k] * (float)px + px_mvp_[4 + k] * ((float)H - top);
     }
-    if (!a.buf.empty()) canvas_->triangles(a.buf.data(), (int)(a.buf.size() / 6), px_mvp_);
+    if (a.scene.mesh.vertices()) {
+        canvas_->triangles(a.scene.mesh.v.data(), a.scene.mesh.vertices(), m);
+        canvas_->set_transform(px_mvp_);
+    }
 
     // The next two gates' numbers, on plates of the theme's ground.
     for (const ar::Plate& p : a.scene.plates) {
