@@ -4,7 +4,7 @@
 // pressed as the buttons would, and each screen it draws written to OUTDIR as
 // a PNG, with a digest of its pixels:
 //
-//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog | ar] [render node]
+//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog | ar | idle] [render node]
 //
 // canopy (the default) takes the idle screen, the HUD, every tab of the
 // menu and the channel page, and with HUD_SHOT_DVR the gallery; the other
@@ -16,6 +16,10 @@
 //
 // ar draws what is flown over the picture beside the gates (ar/games, the ghost, the ceiling, the
 // mini-map) as a made-up quad flies it (tools/test/ar_pilot.hpp), a .png over black and a .pam each.
+//
+// idle draws the idle screen as its wordmark comes in and floats, a picture
+// each half second for eight seconds, then the zoom out of it
+// (HUD_SHOT_ZOOM_MS in: 150).
 //
 // canopy then draws, and scenes draws alone, the UI simulator's scenes
 // (ui/sim_scenes.hpp: the same states kestrel-ui-shot draws on the AR9311s'
@@ -673,14 +677,14 @@ int main(int argc, char** argv) {
     // anything asks platform::caps().
     setenv("KESTREL_SIM_REFRESH_SYNC", "1", 1);
     if (argc < 2) {
-        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|ar] [render node]\n", argv[0]);
+        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|ar|idle] [render node]\n", argv[0]);
         return 2;
     }
     const std::string style = argc > 2 ? argv[2] : "canopy";
     const char* node = argc > 3 ? argv[3] : "/dev/dri/renderD128";
     const bool scenes_only = style == "scenes";
-    const bool analog = style == "analog", ar_only = style == "ar";
-    const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog || ar_only) ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
+    const bool analog = style == "analog", ar_only = style == "ar", idle_only = style == "idle";
+    const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog || ar_only || idle_only) ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
     if (overlay < 0) { fprintf(stderr, "unknown style %s\n", style.c_str()); return 2; }
     const char* hs = getenv("HUD_SHOT_HEIGHT");
     const int screen_h = hs && atoi(hs) == 720 ? 720 : 1080, screen_w = screen_h == 720 ? 1280 : 1920;
@@ -771,6 +775,20 @@ int main(int argc, char** argv) {
     // (the hold has its own tests: ui/preferences_tests.cpp, flight_replay_test).
     osd.set_figure_hold_us(0);
 
+    if (idle_only) {
+        for (int i = 0; i < 17; i++) {
+            char name[32];
+            snprintf(name, sizeof name, "idle_%04d", i * 500);
+            r.scene_shot(name, 0);
+            for (int k = 0; k < 14; k++) { osd.test_frame(); std::this_thread::sleep_for(std::chrono::milliseconds(33)); }
+        }
+        for (int i = 0; i < 400 && !osd.test_zooming(); i++) r.video(16);
+        // (one picture of it: writing one takes longer than the zoom does)
+        const char* at = getenv("HUD_SHOT_ZOOM_MS");
+        std::this_thread::sleep_for(std::chrono::milliseconds(at ? atoi(at) : 150));
+        r.scene_shot("zoom", 0);
+        return 0;
+    }
     if (ar_only) {
         ar_scenes(r);
         return 0;

@@ -10,6 +10,7 @@
 #include "ui/menu_rows.hpp"
 #include "ui/right_panel_text.hpp"
 #include "ui/battery_alarm.hpp"
+#include "ui/idle_float.hpp"
 #include "ui/idle_screen.hpp"
 #include "ui/video_reveal.hpp"
 #include "ui/frame_rate.hpp"
@@ -560,6 +561,28 @@ int main() {
             check(mode(864, 120, 864, 60, false) == "864p", "rate: none while no pictures arrive");
             check(mode(864, 120, 0, 0, false) == "--", "rate: no picture yet");
             check(rate_line(0, 0, -1, nullptr, 0, 0, 0) == "--" + dot + "--" + dot + "--", "rate: nothing known");
+        }
+        // The VRX Pro's wordmark and octagon, floating (ui/idle_float.hpp).
+        {
+            namespace fl = kestrel_ui::idle_float;
+            const fl::Pose start = fl::pose(0);
+            check(start.word_h == 0.663f && start.word_x == 0 && start.word_y == 0.08f && start.in == 0,
+                  "starts as the boot splash left it: its size and place, no octagon");
+            float jump = 0, reach = 0, side = 0, apart = 0;
+            fl::Pose was = start;
+            for (int i = 1; i < 30 * 600; ++i) {
+                const fl::Pose p = fl::pose(i / 30.0f);
+                if (i > 90) jump = std::max({jump, std::abs(p.word_x - was.word_x), std::abs(p.word_y - was.word_y), std::abs(p.ring_x - was.ring_x)});
+                for (const auto& at : fl::ring(p, fl::kOuter)) {
+                    reach = std::max(reach, std::abs(p.ring_y + at.y * p.ring_scale));
+                    side = std::max(side, std::abs(p.ring_x + at.x * p.ring_scale));
+                }
+                apart = std::max(apart, std::abs(p.word_x - p.ring_x));
+                was = p;
+            }
+            check(jump * 540 < 1.0f, "slow: under a pixel a frame at 30 a second");
+            check(reach < 0.85f && side < 1.0f, "never off the screen, a 4:3 one's either");
+            check(apart > 0.05f, "the two drift apart");
         }
         // The idle screen and the bind words, as every receiver says them (ui/idle_screen.hpp).
         {

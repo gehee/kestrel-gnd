@@ -13,6 +13,7 @@
 
 void OSD::render_frame() {
     if (!layer_ready_) return;
+    idle_floats_ = false;          // draw_backdrop says so, frame by frame
     frame_timers();                // whatever is on the screen, the gallery too
     Frame f;
     if (!frame_begin(f)) return;   // the gallery took the frame

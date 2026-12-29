@@ -241,9 +241,12 @@ class OSD : public display::VideoListener {
         render::ImageId idle_title_os_tex_ = 0;   // "OS", drawn in the theme accent
         int    idle_title_w_   = 0;
         int    idle_title_h_   = 0;
+        uint64_t idle_since_us_ = 0;     // when the idle screen came up (0: it is not up)
+        double   idle_seconds_  = 0;     // how long its wordmark has floated (ui/idle_float.hpp)
+        bool     idle_floats_   = false; // floating with no background video to redraw for it
 
 
-        void draw_bg_png(float fw, float fh, const float* mvp, float warp_t = 0.0f);
+        void draw_bg_png(float fw, float fh, const float* mvp, float warp_t, float dim);
         void draw_bg_video(float fw, float fh, const float* mvp, float warp_t);
         // Import a player's newest decoded picture (an NV12 DMA-BUF) as the
         // external texture `tex`, without a copy. False when there is no new one.
@@ -720,7 +723,8 @@ class OSD : public display::VideoListener {
         int menu_tab = 0; // 0: Video, 1: RF
 
         bool show_all_adapters = false; // Default OFF
-        bool bg_video_enabled = true;   // Default ON — use background.mp4
+        bool bg_video_there_ = false;   // the assets have a background.mp4 (the image has none: an owner's own)
+        bool bg_video_enabled = false;  // and the setting has it on
         // AR panel > AR Gates (osd_ar.cpp). ar_mu_ guards the session: the keys' thread
         // commands it, the HUD's draws it.
         bool ar_gates_ = false;
@@ -1146,6 +1150,7 @@ class OSD : public display::VideoListener {
         void air_pwr_text(const gnd::LinkStats& link, char* out, size_t n) const;
         void draw_backdrop(Frame& f);            // hud_idle.cpp
         void draw_idle_title(Frame& f);
+        void draw_idle_ring(const float* mvp, float cx, float cy, float k, float alpha);
         // The idle screen's label: the receiver ("HD", white) and its state
         // ("Ready", the theme's accent; a state in the quiet grey while it is
         // not ready).
@@ -1390,6 +1395,7 @@ class OSD : public display::VideoListener {
         void set_figure_hold_us(uint64_t us) { canopy_hold_.set_hold_us(us); }
         void test_init();
         void test_frame();
+        bool test_zooming() const { return reveal_.state() == VideoState::Transition; }
         void set_frame_hook(std::function<void(int w, int h)> fn) { frame_hook_ = std::move(fn); }
         // Its preferences taken whole, as the menu takes them, with no saving
         // and nothing they set going (the card's logs).

@@ -18,9 +18,14 @@
 # which has no Sync Margin to set, so the VRX Pro has a row more. (Below
 # Best Settings, UI Scaling, HUD Height and HUD Inset.)
 *_display*      *  0,0.66,0.34,0.77   AR9311: Frame Mode a fixed FULL DECODE (whole pictures only), and no Sync Margin (the lock trims the pixel clock)
-# DISPLAY > Background Video: the AR9311s have no video to put behind the idle screen.
-*_display*      *  0,0.25,0.34,0.29  AR9311: no video behind the idle screen, Background Video a fixed OFF
-row_display_02  *  0,0.88,0.34,1       AR9311: no video behind the idle screen, Background Video a fixed OFF
+# The idle screen: the VRX Pro's wordmark floats over an octagon and a darker
+# picture (ui/idle_float.hpp); the AR9311s' is one still picture.
+idle            *  all                 AR9311: a still idle picture, no floating wordmark and octagon
+*_lost          *  all                 AR9311: a still idle picture, no floating wordmark and octagon
+vtx_camera_off_t* *  all                 AR9311: a still idle picture, no floating wordmark and octagon
+link_drop_t3000 *  all                 AR9311: a still idle picture, no floating wordmark and octagon
+link_drop_t6400 *  all                 AR9311: a still idle picture, no floating wordmark and octagon
+link_up_t5800   *  all                 AR9311: a still idle picture, no floating wordmark and octagon
 # DVR: the AR9311s start recordings and open the gallery from the menu, and
 # format the whole card; the VRX Pro formats only its recordings partition
 # (ui/menu_rows_tests.cpp: DVR on each).

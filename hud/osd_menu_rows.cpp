@@ -488,7 +488,9 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     ar_controls(b);
 
     // DISPLAY: the screen's.
-    setting("bg_video", bg_video_enabled ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, false);
+    // (the image has no background video since 2026-12: only with a file of the
+    // owner's own; without one the row reads OFF, as on the other receivers)
+    if (bg_video_there_) setting("bg_video", bg_video_enabled ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, false);
     {
         Choices sizes;
         for (int v = 60; v <= 100; v += 5) sizes.push_back({v, text("%d%%", v)});
@@ -743,7 +745,7 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         printf("menu: DVR > Format: %s\n", said.c_str());
         return true;
     }
-    if (id == "wifi") { wifi_set(WifiMode(value)); return true; }   // for this session only
+    if (id == "wifi") { wifi_set(WifiMode(value)); return true; }   // kept: so again after a boot
     if (id == "calibrate_screen") { open_cal_intro("", 0); return true; }
     if (id == "screen_mode" || id == "Video Mode") { open_best(false, id == "Video Mode"); return true; }
     return false;

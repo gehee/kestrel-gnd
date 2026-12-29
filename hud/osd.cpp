@@ -1,4 +1,5 @@
 // The OSD: its construction, the HUD's thread (run) and how often it draws.
+#include <unistd.h>
 #include "hud/osd_detail.hpp"
 
 // ---------------------------------------------------------------------------
@@ -89,7 +90,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     dvr_on_loss_ = settings_.get(dvr::setting::dvr_on_loss) != 0 ? 1 : 0;
     dvr_dir_ = settings_.get(dvr::setting::dvr_dir);
     show_all_adapters = true;
-    bg_video_enabled = settings_.get(hud::setting::bg_video_enabled);
+    bg_video_there_ = access(osd_asset("background.mp4").c_str(), R_OK) == 0;
+    bg_video_enabled = bg_video_there_ && settings_.get(hud::setting::bg_video_enabled);
     no_signal_ = settings_.get(base::setting::no_signal);
     ar_load();   // AR (osd_ar_menu.cpp)
     if (!ar_on()) ar_power_ = false;   // (nothing of it chosen: Up turns it on)
@@ -366,6 +368,7 @@ uint64_t OSD::next_render_interval_us() {
     bool anim = anim_pending_;
     pthread_mutex_unlock(&osd_mutex);
     if (anim) return 16667;                                  // animating: 60 Hz
+    if (idle_floats_) return 33333;                          // the wordmark's slow drift: 30 Hz, as with a background video
 
     uint64_t us = (uint64_t)refresh_frequency_ms * 1000;    // idle: 1 s
     // (The HUD moving with the craft asks for frames itself while its spring

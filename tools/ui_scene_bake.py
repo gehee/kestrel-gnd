@@ -28,7 +28,8 @@ def main():
     if not fc.FcConfigAppFontAddFile(None, bytes(args.font.resolve())):
         parser.error('Could not register the source font')
     args.output.mkdir(parents=True, exist_ok=True)
-    # Keep identical to render_idle_title() in hud/osd_images.cpp. Separate
+    # As render_idle_title() in hud/osd_images.cpp (whose image is twice as
+    # high, for its larger wordmark). Separate
     # alpha masks let the active theme color fpv and OS independently.
     w, h = 2048, 256
     for part, name in enumerate(('idle-fpv.kui', 'idle-os.kui')):

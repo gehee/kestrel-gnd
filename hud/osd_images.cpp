@@ -52,7 +52,7 @@ static cairo_surface_t* s_bg_surface    = nullptr; // decoded background.png (nu
 // word exactly - no second layout to keep in step with the first.
 static cairo_surface_t* s_title_surface    = nullptr; // "fpv"
 static cairo_surface_t* s_title_os_surface = nullptr; // "OS"
-static const int        s_title_w = 2048, s_title_h = 256;
+static const int        s_title_w = 2048, s_title_h = 512;
 static const char*      kTitleHead = "fpv";
 static const char*      kTitleTail = "OS";
 
@@ -237,7 +237,9 @@ void OSD::present_frame() {
 // warp_t == 0: static full-frame display.
 // warp_t in (0,1]: same zoom + alpha-fade curves as the warp shader so the
 // PNG participates in the BACKGROUND→LIVE transition identically to the video.
-void OSD::draw_bg_png(float fw, float fh, const float* mvp, float warp_t) {
+// dim: how much darker (0..1), in the same pass: another over the whole screen
+// is a good part of what an idle frame costs this GPU.
+void OSD::draw_bg_png(float fw, float fh, const float* mvp, float warp_t, float dim) {
     if (!bg_tex) return;
 
     // Mirror the warp shader's curves exactly:
@@ -258,7 +260,7 @@ void OSD::draw_bg_png(float fw, float fh, const float* mvp, float warp_t) {
 
     canvas_->set_transform(mvp);
     canvas_->set_fade(alpha);
-    canvas_->image_quad(bg_tex, verts, 1.0f, 1.0f, 1.0f, 1.0f);
+    canvas_->image_quad(bg_tex, verts, 1.0f - dim, 1.0f - dim, 1.0f - dim, 1.0f);
     canvas_->set_fade(1.0f);   // opaque again for what follows
 }
 

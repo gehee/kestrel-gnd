@@ -202,7 +202,9 @@ static int pick_mode_index(drmModeConnector* conn, const struct kms_edid_caps* c
 // by reproducing osd.cpp's GL texture-quad math (that sizes a fixed-aspect
 // texture with its own headroom, from a frustum height this program has no
 // equivalent of): a capture of the live idle screen at 1920x1080 puts the
-// word at 29% of the frame width, vertically centred at 45% down.
+// word at 29% of the frame width, vertically centred at 45% down. That is where
+// the idle screen starts; it then grows the word and brings an octagon in
+// behind it (ui/idle_float.hpp).
 static double draw_title(cairo_t* cr, int W, int H) {
     static const char* head = "fpv";
     static const char* tail = "OS";
