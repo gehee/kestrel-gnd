@@ -44,12 +44,16 @@ struct Prompt {
     // of them (Calibrate Screen's), one panel whose words change. The room
     // not used is left at the bottom, not between the words.
     int min_lines = 0;
+    // 0..1: a bar on its way across the picture, above the panel, and a mark in
+    // each of its corners - a picture that stopped or went is seen at once
+    // (Calibrate Screen's steps). Under 0: none.
+    float sweep = -1;
     // Best Settings' card, in place of all of it but the keys.
     Fusion fusion{};
     bool empty() const { return title.empty(); }
     bool operator==(const Prompt& o) const {
         return title == o.title && subject == o.subject && lines == o.lines && keys == o.keys && countdown == o.countdown && footer == o.footer && items == o.items &&
-               min_lines == o.min_lines && fusion == o.fusion;
+               min_lines == o.min_lines && sweep == o.sweep && fusion == o.fusion;
     }
     bool operator!=(const Prompt& o) const { return !(*this == o); }
 };
@@ -68,6 +72,9 @@ struct CardPrompt {
     bool visible() const { return motion.visible(); }
     bool moving() const { return motion.moving(); }
 };
+
+// Prompt::sweep at a time: across in 2 s, over and over.
+inline float sweep_at(uint64_t now_us) { return float(now_us % 2000000) / 2000000.0f; }
 
 // A colour an op keeps: a theme's, or one mixed for the panel.
 struct PromptRgb {
@@ -111,6 +118,9 @@ std::vector<PromptOp> prompt_layout(const Prompt& p, float cx, float cy, float u
         const float u0 = max_h / 0.94f / 1080;   // a 1080p pixel of the picture, without UI Scaling
         return card_layout<PromptOp, PromptRgb>(p.fusion, p.keys, cx, cy, u0, max_w / 0.92f / u0, u / u0, T, measure);
     }
+    // The picture, and its strip for the bar: the panel leaves room for it.
+    const float sw = max_w / 0.92f, sh = max_h / 0.94f, u0 = sh / 1080, strip = 30 * u0;
+    if (p.sweep >= 0) max_h = std::min(max_h, sh - 2 * (strip + 26 * u0));
     // Laid out again smaller where it would be taller than max_h.
     for (int pass = 0; pass < 3; pass++) {
         ops.clear();
@@ -168,6 +178,16 @@ std::vector<PromptOp> prompt_layout(const Prompt& p, float cx, float cy, float u
             PromptOp o; o.text = true; o.s = s; o.x = sx; o.y = sy; o.size = size; o.align = align; o.rgb = c; o.alpha = a;
             ops.push_back(o);
         };
+        if (p.sweep >= 0) {
+            const float l = cx - sw / 2, t = cy - sh / 2, r = l + sw, b = t + sh, len = 54 * u0, thick = 6 * u0;
+            for (const float cy_ : {t, b - thick}) for (const float cx_ : {l, r - len}) fill(cx_, cy_, len, thick, T.text, 1);
+            for (const float cy_ : {t, b - len}) for (const float cx_ : {l, r - thick}) fill(cx_, cy_, thick, len, T.text, 1);
+            // In at the left edge, out at the right.
+            const float sy = std::max(t + 12 * u0, y0 - 24 * u0 - strip), bar = 110 * u0, at = l - bar + p.sweep * (sw + bar);
+            fill(l, sy, sw, strip, T.ground, 0.80f);
+            const float from = std::max(l, at), to = std::min(r, at + bar);
+            if (to - from >= 1) fill(from, sy, to - from, strip, T.accent, 1);
+        }
         fill(x, y0, w, h, T.ground, 0.96f);
         fill(x, y0, w, 4 * u, T.accent, 1);
         float y = y0 + pad + f_title;

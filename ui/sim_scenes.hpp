@@ -75,6 +75,7 @@ struct Scene {
     // Best Settings at a step of its flow (tools/test/best_scene.hpp);
     // the HUD's out-of-step sign.
     int best = 0;
+    int calibrate = 0;   // Calibrate Screen at a step (tools/test/cal_scene.hpp)
     bool out_of_step = false;
     bool usb_storage = false;  // DVR > USB Storage on: the card shared, its panel up
     // The menu: -1 closed; else its tab (Model::tab_name's numbers: 0 VIDEO,

@@ -32,8 +32,10 @@ The EDID rules out what it says the screen cannot take.
 
 In the menu, on DISPLAY > Calibrate Screen itself - no restart, and the same
 on every engine that draws the menu. Each mode goes on the screen in turn
-with a beep, and the row asks about it: seeing the question is seeing the
-mode. Enter: seen. Back: not. No answer in 15 s: not (a black screen cannot
+with a beep, and a panel asks about it: seeing the question is seeing the
+mode. Above it a bar crosses the whole picture every 2 s, so one that froze,
+went black or blinks is seen at once, and a mark stands in each corner of the
+picture. Enter: the bar keeps moving. Back: not. No answer in 15 s: not (a black screen cannot
 be answered from). An arrow stops it, nothing saved; so does arming.
 The modes the EDID lists come first, then the others. Once a FAST timing
 is seen at a rate, the rest at that rate are skipped.
@@ -81,7 +83,8 @@ convert a 100 Hz input to their panel's 120 Hz, a frame shown twice now and
 then, which LEAD cannot help. A motion test for it (a bar stepping each
 refresh) was tried and dropped: inside the HUD the overlay changes only with
 the video's frames, not each refresh, and a grey patch swapped each refresh
-flickered on native modes too.
+flickered on native modes too. The bar above the panel is not that test: it
+moves with the HUD's frames, so a small stutter in it says nothing.
 
 ## On the AR9311 receivers
 

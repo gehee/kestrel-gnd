@@ -1360,15 +1360,16 @@ void View::update(uint64_t now) {
     auto clock=replay?(model_.hud_visible() && model_.clock?model_.backend.playback_clock:std::string()):model_.clock_text(std::time(nullptr),now);
     auto hud_data = controller_.hud_data(now);
     if (model_.prompt != prompt_shown_ || (!prompt_shown_.empty() && prompt_theme_ != model_.theme)) {
-        const bool was_card = prompt_shown_.fusion.on, same_theme = prompt_theme_ == model_.theme;
+        const auto moves = [&] { return prompt_shown_.fusion.on || prompt_shown_.sweep >= 0; };   // a frame at a time
+        const bool was_moving = moves(), same_theme = prompt_theme_ == model_.theme;
         prompt_shown_ = model_.prompt; prompt_theme_ = model_.theme;
         hidden(prompt_object_, prompt_shown_.empty());
         // Over everything, the HUD's objects included (made again as its layout changes).
         if (!prompt_shown_.empty() && lv_obj_get_index(prompt_object_) != int(lv_obj_get_child_count(screen_)) - 1) lv_obj_move_foreground(prompt_object_);
         auto ops = layout_prompt();
-        // Best Settings' card moves: only what changed since is painted again.
+        // Best Settings' card moves, and Calibrate Screen's bar: only what changed since is painted again.
         // Anything else is a panel come, gone or worded anew.
-        if (same_theme && prompt_shown_.fusion.on && was_card) {
+        if (same_theme && moves() && was_moving) {
             // (In a few areas: past 32 of them LVGL paints the whole screen.)
             std::vector<lv_area_t> dirty;
             auto size = [](const lv_area_t& r) { return int64_t(r.x2 - r.x1 + 1) * (r.y2 - r.y1 + 1); };

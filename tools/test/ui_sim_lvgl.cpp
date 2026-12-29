@@ -11,6 +11,7 @@
 #include "radio/ar8030_sky.hpp"
 #include "ui/format_card_flow.hpp"
 #include "best_scene.hpp"
+#include "cal_scene.hpp"
 #include "screen/best_facts.hpp"
 #include "ui/usb_storage_flow.hpp"
 #include "ui/sim_scenes.hpp"
@@ -162,6 +163,7 @@ int main(int argc, char** argv) {
             usb_storage.control(model.backend);
             // Its panel, as app/ascent_main.cpp puts it up.
             model.prompt = usb_storage.prompt();
+            if (state.calibrate) model.prompt = cal_scene::prompt(state.calibrate);
             if (state.best) model.prompt = best_scene::prompt(state.best);
             model.backend.out_of_step = state.out_of_step;
             controller.tick(now); view.update(now); lv_tick_inc(40); lv_refr_now(display.lv_display());

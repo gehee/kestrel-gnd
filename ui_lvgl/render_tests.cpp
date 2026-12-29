@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include "tools/test/best_scene.hpp"
+#include "tools/test/cal_scene.hpp"
 #include "ui/controller.hpp"
 #include "ui/hud_theme.hpp"
 #include <cstdio>
@@ -460,6 +461,25 @@ int main(int argc, char** argv) {
                 }
                 if (!model.prompt.empty()) throw std::runtime_error("Best Settings' card did not go");
                 std::printf("Best Settings' card: %d frames as a full draw, %.0f kpx a frame, %.0f at most\n", frames, all / 1000.0 / frames, most / 1000.0);
+            }
+            {
+                // Calibrate Screen's bar: across and in again, a few areas a frame.
+                uint64_t most = 0;
+                for (int i = 0; i < 70; ++i) {
+                    now += 40000;
+                    model.prompt = cal_scene::prompt(1, kestrel_ui::sweep_at(now));
+                    controller.tick(now); view.update(now); lv_tick_inc(40);
+                    display.take_damage();
+                    lv_refr_now(display.lv_display());
+                    uint64_t px = 0;
+                    for (const auto& d : display.take_damage()) px += uint64_t(d.width) * d.height;
+                    if (i > 1) most = std::max(most, px);
+                    check_incremental();
+                }
+                if (most > 60000) throw std::runtime_error("Calibrate Screen's bar repaints too much: " + std::to_string(most));
+                std::printf("Calibrate Screen's bar: %.0f kpx a frame at most\n", most / 1000.0);
+                model.prompt = {}; now += 40000;
+                controller.tick(now); view.update(now); lv_refr_now(display.lv_display()); check_incremental();
             }
             {
                 // The renderer's two slots, drawn alternately: a region unchanged

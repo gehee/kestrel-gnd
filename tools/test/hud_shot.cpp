@@ -55,6 +55,7 @@
 #include <GLES2/gl2.h>
 
 #include "best_scene.hpp"
+#include "cal_scene.hpp"
 #include "base/settings.hpp"
 #include "display/drm.hpp"
 #include "display/settings.hpp"
@@ -891,7 +892,7 @@ int main(int argc, char** argv) {
                 if (!was || was->usb_storage != s.usb_storage)
                     osd.test_usb_storage(s.usb_storage ? "on SD card, 31.9 GB" : "off turned off");
                 wifi_ap_test_force(s.wifi);
-                osd.test_prompt(best_scene::prompt(s.best), s.out_of_step);
+                osd.test_prompt(s.calibrate ? cal_scene::prompt(s.calibrate) : best_scene::prompt(s.best), s.out_of_step);
                 if (!was || was->theme != s.theme || was->hud != s.hud ||
                     was->bf_osd != s.bf_osd || was->debug != s.debug || was->resources != s.resources ||
                     was->hud_height != s.hud_height || was->hud_inset != s.hud_inset)

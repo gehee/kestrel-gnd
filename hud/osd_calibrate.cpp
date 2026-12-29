@@ -241,11 +241,12 @@ void OSD::calibration_tick() {
 kestrel_ui::Prompt OSD::calibration_prompt() {
     const uint64_t t = steady_ms() - cal_step_ms_;
     const int left = (int)((cal_run_->answer_ms() - std::min<uint64_t>(t, cal_run_->answer_ms()) + 999) / 1000);
+    const float sweep = kestrel_ui::sweep_at(kestrel_ui::monotonic_us());
     if (cal_run_->stage() == display::CalibrationRun::Stage::Follow)
         return screen::cal_follow(*cal_run_, cal_follow_on_, cal_follow_sim_ ? (cal_camera_fps_ > 0 ? cal_camera_fps_ : 100) : 0,
-                                  t >= (uint64_t)display::CalibrationRun::kFollowSettleMs, left);
-    if (cal_run_->stage() == display::CalibrationRun::Stage::Check) return screen::cal_check(*cal_run_, left);
-    return screen::cal_step(*cal_run_, left);
+                                  t >= (uint64_t)display::CalibrationRun::kFollowSettleMs, left, sweep);
+    if (cal_run_->stage() == display::CalibrationRun::Stage::Check) return screen::cal_check(*cal_run_, left, sweep);
+    return screen::cal_step(*cal_run_, left, sweep);
 }
 
 // Under osd_mutex. save: what it found becomes the screen's profile, Screen

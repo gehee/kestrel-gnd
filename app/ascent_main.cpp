@@ -112,9 +112,10 @@ kestrel_ui::Prompt cal_prompt(const display::AscentCalibration& cal, uint64_t no
     if (cal.phase == Phase::Run && cal.run) {
         const uint64_t window = uint64_t(cal.run->answer_ms()) * 1000;
         const int left = int((window - std::min(t, window) + 999999) / 1000000);
-        if (cal.in_follow()) return screen::cal_follow(*cal.run, cal.follow_on, 0, cal.follow_on, left, true);
-        if (cal.run->stage() == display::CalibrationRun::Stage::Check) return screen::cal_check(*cal.run, left);
-        return screen::cal_step(*cal.run, left);
+        const float sweep = kestrel_ui::sweep_at(now);
+        if (cal.in_follow()) return screen::cal_follow(*cal.run, cal.follow_on, 0, cal.follow_on, left, sweep, true);
+        if (cal.run->stage() == display::CalibrationRun::Stage::Check) return screen::cal_check(*cal.run, left, sweep);
+        return screen::cal_step(*cal.run, left, sweep);
     }
     if (cal.stuck) return screen::cal_stuck(cal.run.get(), cal.stuck_after, cal.stuck_skipped);
     if (cal.stopped) return screen::cal_stopped(cal.run.get());

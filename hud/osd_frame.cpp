@@ -474,6 +474,7 @@ void OSD::frame_take(Frame& f) {
         const int back_to = best_return_;
         best_return_ = returning ? card.menu.side : -1;
         if (returning && best_card_.moving()) menu_moving = true;
+        if (cal_run_) menu_moving = true;   // its bar, every frame
         if (best_card_.visible() && (best_card_.moving() || !best_.showing())) menu_moving = true;
         follow(ui_wake_, menu_open ? 1.0f : 0.0f, canopy::kWakeTau);
         for (int i = 0; i < 2; i++) {

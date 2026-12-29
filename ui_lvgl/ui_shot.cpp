@@ -327,9 +327,9 @@ int main(int argc, char** argv) {
             model.prompt={"CALIBRATE SCREEN  -  NEW SCREEN","",
                 {"Each mode below is tried in turn, with a beep.",
                  "The screen can go black for a few seconds while it switches.",
-                 "Then: ENTER if the picture is stable, BACK if not, an arrow stops."},{{"ENTER","Start"},{"BACK","Not now"}},"18 s","Then it closes by itself",list({}),3};
+                 "Then: ENTER if the bar keeps moving, BACK if not, an arrow stops."},{{"ENTER","Start"},{"BACK","Not now"}},"18 s","Then it closes by itself",list({}),3};
             shot("prompt_calibrate_intro");
-            model.prompt={"CALIBRATE SCREEN  -  TEST 3 OF 6","",{"Is the picture stable?","The screen can take a few seconds to show a new mode."},
+            model.prompt={"CALIBRATE SCREEN  -  TEST 3 OF 6","",{"Does the bar keep moving, with no black or blinking?","Small stutters are fine. A new mode can take a few seconds to show."},
                 {{"ENTER","Yes"},{"BACK","No"},{"ARROW","Stop"}},"11 s","No answer counts as no",
                 list({{"FAIL",PI::Bad},{"PASS",PI::Good},{"TESTING",PI::Now}}),3};
             shot("prompt_calibrate_step");
@@ -344,7 +344,7 @@ int main(int argc, char** argv) {
                     {"1920x1080 @ 60 Hz, FOLLOW","TESTING",PI::Now}};
                 model.prompt={"CALIBRATE SCREEN  -  REFRESH SYNC FOLLOW","",
                     {"FOLLOW now moves the screen's clock, as it does for a camera.",
-                     "Does the picture stay steady, with no blinking and no black frames?"},
+                     "Does the bar keep moving, with no blinking and no black frames?"},
                     {{"ENTER","Steady"},{"BACK","Blinked"},{"ARROW","Stop"}},"12 s","No answer counts as blinked",v,3};
                 shot("prompt_calibrate_follow_clock");
             }

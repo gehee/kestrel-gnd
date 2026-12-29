@@ -433,6 +433,15 @@ std::vector<Scene> make() {
             s.best = ++step;
             v.push_back(s);
         }
+        // Calibrate Screen's steps, the bar on its way across.
+        step = 0;
+        for (const auto& [name, title] : {std::pair{"calibrate_step", "Calibrate Screen: a mode on trial, the bar on its way"},
+                                          {"calibrate_check", "Calibrate Screen: is the picture back, the bar at the right edge"},
+                                          {"calibrate_follow", "Calibrate Screen: Refresh Sync FOLLOW, the bar at the left edge"}}) {
+            Scene s = linked(name, title);
+            s.calibrate = ++step;
+            v.push_back(s);
+        }
         Scene s = linked("out_of_step", "The out-of-step sign beside WiFi and Debug, disarmed");
         s.arm = 0; s.out_of_step = s.wifi = s.debug = true;
         v.push_back(s);

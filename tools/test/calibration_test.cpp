@@ -2,6 +2,7 @@
 // skips, what it keeps and the Screen Mode it leaves.
 #include <cstdio>
 #include "display/calibration.hpp"
+#include "cal_scene.hpp"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -179,6 +180,25 @@ int main() {
         f.set_skip({});
         CHECK(f.stage() == Stage::Mode && f.showing() == "1920x1080@120");
     }
+    // The bar: in at the left edge, out at the right, always clear of the panel,
+    // the rest standing still.
+    for (const auto& [w, h, scale] : {std::array<float, 3>{1920, 1080, 1}, {1920, 1080, 2}, {1280, 720, 1}, {1536, 864, 0.5f}})
+        for (int step = 1; step <= 3; step++) {
+            const auto draw = [&, w = w, h = h, scale = scale](float at) {
+                return kestrel_ui::prompt_layout(cal_scene::prompt(step, at), w / 2, h / 2, h / 1080 * scale, w * 0.92f, h * 0.94f, hud_theme_at(0),
+                                                 [](const std::string& s, float size) { return float(s.size()) * size * 0.5f; });
+            };
+            // Eight fills of the marks, the strip, the bar, the panel.
+            const auto a = draw(0.25f), b = draw(0.75f);
+            CHECK(a.size() == b.size() && a.size() > 11);
+            size_t moved = 0;
+            for (size_t i = 0; i < a.size(); i++) moved += !(a[i] == b[i]);
+            CHECK(moved == 1 && b[9].x > a[9].x + w * 0.4f);
+            CHECK(a[8].x == 0 && a[8].w == w && a[8].y >= 0);
+            CHECK(a[8].y + a[8].h <= a[10].y && a[10].y + a[10].h <= h);
+            CHECK(draw(0.02f)[9].x == 0 && draw(0.99f)[9].x + draw(0.99f)[9].w == w);
+        }
+    CHECK(kestrel_ui::sweep_at(4000000) == 0 && kestrel_ui::sweep_at(5000000) == 0.5f);
     std::printf(fails ? "calibration_test: %d FAILED\n" : "calibration_test: all passed\n", fails);
     return fails != 0;
 }
