@@ -243,7 +243,8 @@ int main(int argc, char **argv)
 
     // Live video in a browser: http://<goggle>/ on the USB link or WiFi.
     WebStream::instance().set_radio(&radio_model.radio());
-    wifi_ap_set_page_port(g_settings.get(httpd::setting::web_port));
+    wifi_set_page_port(g_settings.get(httpd::setting::web_port));
+    wifi_start_kept(6000);   // left on, it comes back on
     if (g_settings.get(httpd::setting::web_stream))
         WebStream::instance().start(g_settings.get(httpd::setting::web_port));
 

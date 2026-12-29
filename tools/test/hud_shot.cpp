@@ -893,7 +893,7 @@ int main(int argc, char** argv) {
                 DvrRecorder::instance().test_force_recording(s.recording, s.rec_direct);
                 if (!was || was->usb_storage != s.usb_storage)
                     osd.test_usb_storage(s.usb_storage ? "on SD card, 31.9 GB" : "off turned off");
-                wifi_ap_test_force(s.wifi);
+                wifi_test_force(s.wifi);
                 osd.test_prompt(s.calibrate ? cal_scene::prompt(s.calibrate) : best_scene::prompt(s.best), s.out_of_step);
                 if (!was || was->theme != s.theme || was->hud != s.hud ||
                     was->bf_osd != s.bf_osd || was->debug != s.debug || was->resources != s.resources ||

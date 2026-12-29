@@ -276,7 +276,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
             else if (row.id == "build") result.push_back(reading("build", row.name, build, row.help));
             else if (row.id == "version") result.push_back(reading("version", row.name, version, row.help));
             else if (row.id == "decoder") result.push_back(reading("decoder", row.name, decoder, row.help));
-            else if (row.id == "wifi") result.push_back(reading("wifi", row.name, "N/A", "The native Ascent image has no WiFi AP or spectator video service."));
+            else if (row.id == "wifi") result.push_back(reading("wifi", row.name, "N/A", "This receiver has no WiFi or spectator video service."));
             else result.push_back(unavailable(row.id, row.name, row.help));
         }
         return result;

@@ -336,7 +336,7 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
     std::vector<MenuRow> rows;
     auto heading = [&](const char* name) { MenuRow h; h.id = h.name = name; h.heading = true; rows.push_back(h); };
     auto at = [&](const char* id) { return hud_choice(p, id, hud); };
-    rows.push_back(external("wifi", "WiFi AP", "The VRX's own WiFi access point, for the phone view."));
+    rows.push_back(external("wifi", "WiFi", "The VRX's own WiFi access point, or a network to join, for the phone view."));
     rows.push_back(choice("stick_menu", "RC Stick control", at("stick_menu"), off_on(),
         "Your radio's sticks work this menu while disarmed. Turn on Betaflight's STICK COMMANDS DISABLE mode, then hold "
         "both sticks in their outer bottom corners for 1 s to open or close it; right stick moves, yaw right is OK, yaw "

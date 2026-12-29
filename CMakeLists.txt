@@ -243,7 +243,7 @@ kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display pl
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_best.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp hud/osd_ar_launcher.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_settings.cpp
+            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_settings.cpp hud/wifi_page.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines
@@ -429,6 +429,7 @@ if(KESTREL_TESTS)
     kestrel_test(ar_air_race_test ar)
     kestrel_test(ar_area_test ar)
     kestrel_test(ar_settings_test hud)   # the Companion's AR page
+    kestrel_test(wifi_page_test hud)     # and its Wi-Fi page
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)

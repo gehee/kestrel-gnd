@@ -38,6 +38,7 @@
 #include "ui/canopy.hpp"
 #include "ui/remote_config.hpp"
 #include "hud/ar_settings.hpp"
+#include "hud/wifi_page.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
 #include "hud/gallery.hpp"
@@ -601,7 +602,7 @@ class OSD : public display::VideoListener {
         kestrel_ui::LinkDetails rec_link_;
         bool test_local_ = false;   // test_set_local()
         kestrel_ui::BatteryAlarms battery_alarms_;   // battery_alarm(): the front buttons' thread only
-        bool     hud_wifi_on_ = false;      // wifi_ap_on(), read once a second for the HUD
+        bool     hud_wifi_on_ = false;      // wifi_mode() not off, read once a second for the HUD
         uint64_t hud_wifi_us_ = 0;
         // Arm-transition wipe: the frame line is redrawn in the new state's
         // colour from one end, and back the other way on disarm. -2 means
@@ -741,6 +742,7 @@ class OSD : public display::VideoListener {
         bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_lines_ || ar_ceiling_ || ar_map_; }
         std::unique_ptr<ArSettings> ar_page_;   // the Companion's AR page (hud/ar_settings.hpp)
         void ar_page_start();
+        std::unique_ptr<WifiPage> wifi_page_;   // the Companion's Wi-Fi page (hud/wifi_page.hpp)
         void ar_page_taken();           // it changed something
         void ar_load();                 // from the settings: at start, and as AR goes on or off
         void ar_controls(kestrel_ui::BackendState& b); // what the strip and the panel show
@@ -1055,7 +1057,7 @@ class OSD : public display::VideoListener {
             // (see Ar8030Link::vrx_volts). 0 = not read yet / unavailable,
             // and the HUD draws nothing rather than inventing a reading.
             float vrx_volts  = 0.0f;
-            // The goggle's WiFi access point is on (SYSTEM > WiFi AP).
+            // The goggle's WiFi is on, its access point or joined (SYSTEM > WiFi).
             bool  wifi_on    = false;
             bool  out_of_step = false;   // the camera and the screen, and need not be (StepSign)
         };

@@ -4,8 +4,10 @@
 // does not run; and which of the list a goggle's Video Mode row offers
 // (system/air/unit.hpp's video_mode_offered), listed or not.
 //   cmake -DKESTREL_TESTS=ON ... && ctest -R sky_modes_test
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "radio/ar8030_sky.hpp"
 #include "system/air/unit.hpp"
@@ -159,6 +161,29 @@ int main() {
         p[29] = 0x08; p[30] = 0;   // stock: 0x0800 = 2048, standby by the field, not the camera
         const auto s = sky::period_status(p, false);
         CHECK(!s.camera_hot && s.low_power);
+    }
+
+    // The air's messages (sky::Frames), a long one among short ones: whole however the reads cut them;
+    // with its middle lost on the air it is dropped, and those behind it are not.
+    {
+        sky::Proto proto;
+        std::vector<uint8_t> info(1000);
+        for (size_t i = 0; i < info.size(); i++) info[i] = uint8_t('a' + i % 26);
+        const auto small = proto.build_u8(0x51, 7), big = proto.build(0x50, info.data(), info.size());
+        std::vector<uint8_t> all;
+        for (const auto* m : {&small, &big, &small, &big, &small}) all.insert(all.end(), m->begin(), m->end());
+        for (size_t step : {size_t(1), size_t(7), size_t(512), size_t(1024), all.size()}) {
+            sky::Frames f;
+            std::vector<std::vector<uint8_t>> got;
+            for (size_t i = 0; i < all.size(); i += step) f.add(all.data() + i, std::min(step, all.size() - i), got);
+            CHECK(got.size() == 5 && got[0] == small && got[1] == big && got[3] == big && got[4] == small && !f.bad());
+        }
+        auto cut = all;
+        cut.erase(cut.begin() + long(small.size()) + 14, cut.begin() + long(small.size()) + 214);
+        sky::Frames f;
+        std::vector<std::vector<uint8_t>> got;
+        for (size_t i = 0; i < cut.size(); i += 512) f.add(cut.data() + i, std::min(size_t(512), cut.size() - i), got);
+        CHECK(got.size() == 4 && got[0] == small && got[1] == small && got[2] == big && got[3] == small && f.bad() == 1);
     }
 
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

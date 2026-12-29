@@ -20,7 +20,7 @@
 // ui_scale) in `current` talks to a receiver from before them.
 //
 // Pages (Page, below): settings a part of the app describes itself, for the
-// configurator to draw. `current` then names them ("pages: ar"), and nothing
+// configurator to draw. `current` then names them ("pages: ar,wifi"), and nothing
 // more: a reply is 4000 bytes at most (receiver.c CONFIG_MAX). A request of one
 // line, "show: ar 1", puts the first part of a page in `current` instead,
 // headed "page: ar 1 3" (which, and of how many), "show: ar 2" the next, all
@@ -57,13 +57,16 @@ public:
     virtual Check check(const std::string& key, const std::string& value, std::string& error) = 0;
     // One change of a request that was checked whole. False: it could not be kept.
     virtual bool take(const std::string& key, const std::string& value) = 0;
+    // The request's last change was taken. "": all is well; else why it is not, 63 characters at most.
+    virtual std::string done() { return ""; }
 };
 
 // "key: value" lines, checked: each key one the configurator may set, given
 // once, with a value it takes ("default": the receiver's own). False and why
 // on the first that is not.
-// The page's keys too, where there is one.
-bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error, Page* page = nullptr);
+// The pages' keys too, where there are any.
+bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error,
+           const std::vector<Page*>& pages = {});
 // The configurator's view of `p`: the format, each key and its value, the
 // HUD place's ranges, then the fields each kind of spot takes
 // ("fields.figure: voltage,current,...").
@@ -75,7 +78,7 @@ class Watcher {
 public:
     explicit Watcher(Settings& settings, std::string dir = kDir);
     // A page besides the HUD's settings; outlives this. Before the first publish().
-    void add_page(Page* page) { page_ = page; }
+    void add_page(Page* page) { pages_.push_back(page); }
     // A request waiting? Takes it, applies it to the settings (written to the
     // file at once) and answers it. True when the settings changed: the caller
     // reloads its preferences, then publishes them. Looks at most every 250 ms.
@@ -88,13 +91,15 @@ private:
     bool show(const std::string& text, uint64_t now_us);   // a "show" request: answered; false: not one
     void write_current(const std::string& text);
     Settings& settings_;
-    Page* page_ = nullptr;
+    std::vector<Page*> pages_;
     std::string current_;                // as publish() last had it
     std::vector<std::string> parts_;     // the page being read
+    std::string shown_;                  // which one that is
     uint64_t shown_until_ = 0;           // a part of it is in `current` until then; 0: none is
     std::string dir_;
     uint64_t last_us_ = 0;
-    bool looked_ = false, answer_pending_ = false, not_kept_ = false;
+    bool looked_ = false, answer_pending_ = false;
+    std::string refused_;                // a page's answer to the request being taken
 };
 
 }  // namespace kestrel_ui::remote_config

@@ -289,4 +289,24 @@ bool Proto::parse(const uint8_t* buf, size_t len,
     return true;
 }
 
+void Frames::add(const uint8_t* d, size_t n, std::vector<std::vector<uint8_t>>& out) {
+    rx_.insert(rx_.end(), d, d + n);
+    size_t i = 0;
+    const size_t have = rx_.size();
+    while (have - i >= 6) {
+        const uint8_t* b = rx_.data() + i;
+        if (b[0] != 0xFE || b[1] != 0xA5 || (uint8_t)(b[3] + b[4] + b[5]) != b[2]) { i++; continue; }
+        const size_t body = (size_t)((b[4] | (b[5] << 8)) >> 4);   // the message: its type and payload
+        if (body < 1 || body > 0xFFA) { i++; continue; }
+        const size_t len = 6 + body + 1 + 4;
+        if (have - i < len) break;                                 // the rest is still on its way
+        const uint32_t want = (uint32_t)b[len - 4] | ((uint32_t)b[len - 3] << 8) |
+                              ((uint32_t)b[len - 2] << 16) | ((uint32_t)b[len - 1] << 24);
+        if (Proto::crc32c(b, len - 4) != want) { bad_++; i++; continue; }
+        out.emplace_back(b, b + len);
+        i += len;
+    }
+    rx_.erase(rx_.begin(), rx_.begin() + (long)i);
+}
+
 }  // namespace sky

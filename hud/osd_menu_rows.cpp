@@ -552,14 +552,15 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         usb_storage_.control(b);
     }
 
-    // SYSTEM: the build, and the WiFi AP (its name, password and channel the help).
+    // SYSTEM: the build, and the WiFi (its name, password and channel, or the network joined, the help).
     reading("build", KESTREL_GND_BUILD_TIME);
     // The version and the source it was built from, as on the AR9311s.
     reading("version", std::string(KESTREL_GND_VERSION) + " (" + KESTREL_GND_GIT_HASH + ")");
     reading("decoder", decoder_name);
     if (platform::caps().wifi_ap) {
-        ReceiverControl& w = setting("wifi", wifi_ap_on() ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, false);
-        w.help = wifi_ap_describe();
+        ReceiverControl& w = setting("wifi", int(wifi_mode()), {{0, "OFF"}, {1, "ACCESS POINT"}}, false);
+        if (wifi_can_join()) w.choices.push_back({2, "JOIN NETWORK"});
+        w.help = wifi_describe();
         w.warning = "Warning: Before enabling, plug an external antenna to the wifi uFL connector.";
     } else reading("wifi", "N/A");
     {
@@ -742,7 +743,7 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         printf("menu: DVR > Format: %s\n", said.c_str());
         return true;
     }
-    if (id == "wifi") { wifi_ap_set(value != 0); return true; }   // for this session only
+    if (id == "wifi") { wifi_set(WifiMode(value)); return true; }   // for this session only
     if (id == "calibrate_screen") { open_cal_intro("", 0); return true; }
     if (id == "screen_mode" || id == "Video Mode") { open_best(false, id == "Video Mode"); return true; }
     return false;

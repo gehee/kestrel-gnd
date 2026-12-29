@@ -66,7 +66,8 @@ bool write_file(const std::string& path, const std::string& text) {
 }
 }  // namespace
 
-bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error, Page* page) {
+bool parse(const std::string& text, std::vector<std::pair<std::string, std::string>>& out, std::string& error,
+           const std::vector<Page*>& pages) {
     out.clear();
     if (text.size() > kMaxRequest) { error = "request too long"; return false; }
     std::istringstream in(text);
@@ -85,7 +86,9 @@ bool parse(const std::string& text, std::vector<std::pair<std::string, std::stri
         canopy::Slot slot;
         const Place* place = place_of(key);
         const bool ours = place || spot_of(key, slot);
-        const Page::Check theirs = !ours && page ? page->check(key, value, error) : Page::Check::NotMine;
+        Page::Check theirs = Page::Check::NotMine;
+        for (Page* page : pages)
+            if (!ours && theirs == Page::Check::NotMine) theirs = page->check(key, value, error);
         if (theirs == Page::Check::Bad) return false;
         if (!ours && theirs == Page::Check::NotMine) { error = "not a setting the configurator can change: " + key; return false; }
         if (!seen.insert(key).second) { error = "given twice: " + key; return false; }
@@ -163,8 +166,11 @@ bool Watcher::show(const std::string& text, uint64_t now_us) {
         return true;
     }
     in >> part;
-    if (!page_ || id != page_->id() || in.fail() || in >> more) { answer("error: no such page"); return true; }
-    if (part == 1) parts_ = split(page_->text());
+    Page* page = nullptr;
+    for (Page* p : pages_) if (id == p->id()) page = p;
+    if (!page || in.fail() || in >> more) { answer("error: no such page"); return true; }
+    if (part == 1) { parts_ = split(page->text()); shown_ = id; }
+    if (id != shown_) parts_.clear();   // (parts of one, asked for as another's)
     if (part < 1 || part > int(parts_.size())) { answer("error: no such part of it"); return true; }
     write_current("format: " + std::to_string(kFormat) + "\npage: " + id + " " + std::to_string(part) + " " +
                   std::to_string(parts_.size()) + "\n" + parts_[size_t(part - 1)]);
@@ -193,7 +199,7 @@ bool Watcher::poll(uint64_t now_us) {
     if (st.st_size <= off_t(kMaxRequest) && show(text, now_us)) return false;
     std::vector<std::pair<std::string, std::string>> changes;
     std::string error;
-    if (st.st_size > off_t(kMaxRequest) || !parse(text, changes, error, page_)) {
+    if (st.st_size > off_t(kMaxRequest) || !parse(text, changes, error, pages_)) {
         if (error.empty()) error = "request too long";
         std::fprintf(stderr, "configurator: refused: %s\n", error.c_str());
         answer("error: " + error);
@@ -201,14 +207,18 @@ bool Watcher::poll(uint64_t now_us) {
     }
     for (const auto& [key, value] : changes) {
         std::string why;
-        if (page_ && page_->check(key, value, why) != Page::Check::NotMine) {
-            if (!page_->take(key, value)) not_kept_ = true;
+        Page* page = nullptr;
+        for (Page* p : pages_) if (!page && p->check(key, value, why) != Page::Check::NotMine) page = p;
+        if (page) {
+            if (!page->take(key, value)) refused_ = "not all of it could be written on the goggles";
             continue;
         }
         const auto setting = setting_of(key);
         if (value == "default") settings_.remove(setting);
         else settings_.set(setting, stored(key, value));
     }
+    for (Page* p : pages_)
+        if (const std::string why = p->done(); refused_.empty()) refused_ = why;
     settings_.flush();   // the unit may be switched off as soon as the page says done
     std::printf("configurator: %zu setting%s changed\n", changes.size(), changes.size() == 1 ? "" : "s");
     answer_pending_ = true;   // once publish() has the new values out
@@ -216,11 +226,13 @@ bool Watcher::poll(uint64_t now_us) {
 }
 
 void Watcher::publish(const UiPreferences& p) {
-    current_ = snapshot(p) + (page_ ? "pages: " + page_->id() + "\n" : "");
+    current_ = snapshot(p);
+    for (size_t i = 0; i < pages_.size(); ++i) current_ += (i ? "," : "pages: ") + pages_[i]->id();
+    if (!pages_.empty()) current_ += "\n";
     shown_until_ = 0; parts_.clear();
     write_current(current_);
-    if (answer_pending_) { answer_pending_ = false; answer(not_kept_ ? "error: not all of it could be written on the goggles" : "ok"); }
-    not_kept_ = false;
+    if (answer_pending_) { answer_pending_ = false; answer(refused_.empty() ? "ok" : "error: " + refused_); }
+    refused_.clear();
 }
 
 }  // namespace kestrel_ui::remote_config

@@ -156,30 +156,32 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
             px_text(line[k], x + pad, help_top + lh * (float)k + f_help * 0.9f, f_help, 0, line_col[k], 1.0f);
     }
 
-    // ---- SYSTEM > WiFi AP while the access point is up: a phone's camera
+    // ---- SYSTEM > WiFi while it is up (joined to a network: the second alone): a phone's camera
     // joins the network from the first code and opens the page from the
     // second. Above the help; the rows stop above them.
     float list_bottom = help_top - 20 * u;
-    if (n && items[sel].id == "wifi" && !editing && !v.pending[sel] && wifi_ap_on()) {
+    if (n && items[sel].id == "wifi" && !editing && !v.pending[sel] && wifi_mode() != WifiMode::Off) {
         static Qr qr_join, qr_page;
         // The network's name and password from their file, once a second.
         static std::string join_text, page_url;
         static std::chrono::steady_clock::time_point read_at;
         const auto now = std::chrono::steady_clock::now();
-        if (join_text.empty() || now - read_at > std::chrono::seconds(1)) {
+        if (page_url.empty() || now - read_at > std::chrono::seconds(1)) {
             read_at = now;
             join_text = wifi_ap_join_text();
-            page_url = wifi_ap_page_url();
+            page_url = wifi_page_url();
         }
-        const Qr& a = qr_for(qr_join, join_text);
-        const Qr& b = qr_for(qr_page, page_url);
+        static const Qr none;
+        const bool own = !join_text.empty();
+        const Qr& a = own ? qr_for(qr_join, join_text) : none;
+        const Qr& b = page_url.empty() ? none : qr_for(qr_page, page_url);
         const float gap = 24 * u, f_lab = 17 * u, lab_h = f_lab * 1.8f;
         // As big as the blade's width allows, leaving three rows above them.
         float side_px = (w - 2 * pad - gap) * 0.5f;
         const float room = list_bottom - lab_h - (list_top + 3 * row_h + 20 * u);
         if (side_px > room) side_px = room;
         // At least 2 pixels a module, or no code: a camera cannot read 1.
-        const bool fit = a.n && b.n && std::floor(side_px / (float)(a.n + 6)) >= 2 &&
+        const bool fit = b.n && (!own || (a.n && std::floor(side_px / (float)(a.n + 6)) >= 2)) &&
                          std::floor(side_px / (float)(b.n + 6)) >= 2;
         if (fit) {
             const float top = list_bottom - lab_h - side_px;
@@ -204,8 +206,8 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
                 px_text(label, cx, top + side_px + lab_h * 0.75f, f_lab, 1, T.text, 1.0f);
             };
             const float c0 = x + pad + side_px * 0.5f, c1 = x + w - pad - side_px * 0.5f;
-            draw_qr(a, c0, "1  JOIN THE WIFI");
-            draw_qr(b, c1, "2  WATCH");
+            if (own) draw_qr(a, c0, "1  JOIN THE WIFI");
+            draw_qr(b, own ? c1 : x + w * 0.5f, own ? "2  WATCH" : "WATCH, ON THE SAME WIFI");
             list_bottom = top - 20 * u;
         }
     }

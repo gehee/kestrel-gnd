@@ -351,7 +351,7 @@ own licences, unchanged:
 
 - `third_party/qrcodegen.c`, `third_party/qrcodegen.h`: the QR Code generator library by
   Project Nayuki (<https://www.nayuki.io/page/qr-code-generator-library>),
-  MIT License. It draws the QR codes on SYSTEM › WiFi AP that join a phone to
+  MIT License. It draws the QR codes on SYSTEM › WiFi that join a phone to
   the goggle's network and open the spectator page. The licence text is at
   the top of both files.
 - `include/rga/`: the im2d API headers of Rockchip's librga, Apache License

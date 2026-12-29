@@ -323,6 +323,31 @@ int main() {
                 check(ask("ar_x: on\n").first, "One that cannot be written");
                 pw.publish(load_preferences(ps));
                 check(text("/result").rfind("error: ", 0) == 0, "...is not called done");
+                struct Second : Page {   // Another beside it, which can turn a request down once it has all of it.
+                    std::string has, says;
+                    std::string id() const override { return "wifi"; }
+                    std::string text() override { return "wifi_x: " + has + "\n"; }
+                    Check check(const std::string& k, const std::string&, std::string&) override { return k == "wifi_x" ? Check::Ok : Check::NotMine; }
+                    bool take(const std::string&, const std::string& v) override { has = v; return true; }
+                    std::string done() override { return says; }
+                } second;
+                page.keeps = true;
+                pw.add_page(&second);
+                pw.publish(load_preferences(ps));
+                check(text("/current").find("pages: ar,wifi\n") != std::string::npos, "Both pages named");
+                check(ask("show: wifi 1\n").second == "ok\n" && text("/current") == "format: 1\npage: wifi 1 1\nwifi_x: \n", "The second page shown");
+                check(ask("show: ar 2\n").second.rfind("error: ", 0) == 0, "A part of the other page, not begun: said");
+                check(ask("wifi_x: a\nar_x: on\n").first && second.has == "a" && page.has == "on", "Each page's setting to its page");
+                pw.publish(load_preferences(ps));
+                check(text("/result") == "ok\n", "...answered ok");
+                second.says = "give the name first";
+                check(ask("wifi_x: b\n").first, "One the page turns down");
+                pw.publish(load_preferences(ps));
+                check(text("/result") == "error: give the name first\n", "...is answered with its reason");
+                ask("ar_x: off\n");
+                second.says.clear();
+                ask("wifi_x: c\n");
+                pw.publish(load_preferences(ps));
             }
             for (const char* f : {"/current", "/result"}) unlink((rc + f).c_str());
             rmdir(rc.c_str());

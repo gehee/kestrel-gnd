@@ -241,6 +241,18 @@ class Proto {
         uint8_t seq_ = 1;
 };
 
+// The air unit's messages out of the bytes the socket gives: put together across
+// reads, only those whose header and checksum are right. After a damaged one it
+// goes on at the next that is whole, those inside the bad one's length included.
+class Frames {
+public:
+    void add(const uint8_t* d, size_t n, std::vector<std::vector<uint8_t>>& out);
+    unsigned long long bad() const { return bad_; }
+private:
+    std::vector<uint8_t> rx_;
+    unsigned long long bad_ = 0;
+};
+
 }  // namespace sky
 
 #endif

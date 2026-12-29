@@ -1154,7 +1154,7 @@ void OSD::draw_canopy(Frame& f) {
                                                                  prefs_.voltage_offset_mv) / 1000.0f;
         {
             const uint64_t t = get_time_us();
-            if (t - hud_wifi_us_ > 1000000) { hud_wifi_us_ = t; hud_wifi_on_ = wifi_ap_on(); }
+            if (t - hud_wifi_us_ > 1000000) { hud_wifi_us_ = t; hud_wifi_on_ = wifi_mode() != WifiMode::Off; }
             canopy.wifi_on = hud_wifi_on_;
             canopy.out_of_step = test_sign_ >= 0 ? test_sign_ != 0 : best_sign_.on();
         }
