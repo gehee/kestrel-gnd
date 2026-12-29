@@ -4,7 +4,8 @@
 //     # name COURSE 3
 //     # recorded 1796441912
 //     # best 13.690
-// (best: its best lap, seconds, once one has been flown.)
+// (best: its best lap, seconds, once one has been flown.) Other comment lines, such as the fpvOS
+// Companion's "# takeoff lat lon" and "# class wing", stay as they are.
 // Listed by where they are, so the AR page offers the ones near you.
 #include <cstdint>
 #include <string>
@@ -44,6 +45,18 @@ public:
     bool remove(const std::string& id);
     // Its best lap, kept in its file (written whole to a new file, then renamed over it).
     bool set_best(const std::string& id, double best_s);
+    // For the fpvOS Companion (hud/ar_courses_page): a course's file as it is, "" if there is none
+    // (or it is no file a course has), and a mark of what is in it, another when anything changes.
+    std::string file(const std::string& id) const;
+    static std::string mark(const std::string& text);
+    // A course made elsewhere, from its file's text; id: put in that one's place, "": a new one, its
+    // id then in `made`. Every line is checked, and one that is wrong refuses all of it; why is short
+    // (63 characters: what the updater passes on). Only a name, numbers and the comment lines above are
+    // kept. A best lap in it is not taken: it was not flown here. The one flown here stays with its
+    // course while the gates are the same ones.
+    std::string put(const std::string& id, const std::string& text, int64_t now_s, std::string* made = nullptr);
+    static bool id_ok(const std::string& id);   // letters, numbers, - and _: 48 at most
+    static constexpr int kMost = 200;           // courses put() goes up to
     // The older single course file, brought in as a course of its own, once: when the
     // folder has none and that file has gates. True if it was.
     bool import(const std::string& old_file, int64_t now_s);

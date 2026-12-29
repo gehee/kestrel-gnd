@@ -4,12 +4,15 @@
 
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
+#include <utility>
 
 namespace ar {
 
@@ -37,6 +40,42 @@ void read_header(const std::string& path, std::string* name, int64_t* recorded, 
         }
     }
     std::fclose(f);
+}
+
+// A comment line of the file that is the library's own to write, or ar/course's.
+bool ours(const std::string& line) {
+    for (const char* k : { "# name ", "# recorded ", "# best ", "# marker ", "# lat lon height heading size" })
+        if (line.compare(0, std::strlen(k), k) == 0) return true;
+    return false;
+}
+
+constexpr size_t kLineMax = 250;   // (load_course reads 255 at a time)
+constexpr int kExtraMax = 8;
+
+// The comment lines before the first gate that somebody else wrote, whole: kept as they are.
+std::string others(const std::string& text) {
+    std::istringstream in(text);
+    std::string line, out;
+    int n = 0;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        if (line[0] != '#') break;
+        const bool plain = std::all_of(line.begin(), line.end(), [](unsigned char c) { return c >= 0x20 && c <= 0x7e; });
+        if (ours(line) || !plain || line.size() > kLineMax || n >= kExtraMax) continue;
+        out += line + "\n";
+        n++;
+    }
+    return out;
+}
+
+std::string header_of(const std::string& name, int64_t recorded, double best_s, const std::string& more) {
+    char at[96];
+    std::string h = "# name " + name + "\n";
+    std::snprintf(at, sizeof(at), "# recorded %lld\n", (long long)recorded);
+    h += at;
+    if (best_s > 0) { std::snprintf(at, sizeof(at), "# best %.3f\n", best_s); h += at; }
+    return h + more;
 }
 
 int number_of(const std::string& id) {
@@ -134,9 +173,112 @@ bool Library::set_best(const std::string& id, double best_s) {
     std::string name = id;
     int64_t recorded = 0;
     read_header(path(id), &name, &recorded);
-    char header[160];
-    std::snprintf(header, sizeof(header), "# name %s\n# recorded %lld\n# best %.3f\n", name.c_str(), (long long)recorded, best_s);
-    return save_course(path(id), g, header, m);
+    return save_course(path(id), g, header_of(name, recorded, best_s, others(file(id))), m);
+}
+
+bool Library::id_ok(const std::string& id) {
+    return !id.empty() && id.size() <= 48 && std::all_of(id.begin(), id.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+}
+
+std::string Library::file(const std::string& id) const {
+    if (!id_ok(id)) return "";
+    FILE* f = std::fopen(path(id).c_str(), "r");
+    if (!f) return "";
+    std::string text(65536, 0);
+    text.resize(std::fread(&text[0], 1, text.size(), f));
+    const bool whole = std::fgetc(f) == EOF;
+    std::fclose(f);
+    return whole ? text : "";
+}
+
+std::string Library::mark(const std::string& text) {
+    uint32_t h = 2166136261u;   // FNV-1a
+    for (unsigned char c : text) h = (h ^ c) * 16777619u;
+    char s[9];
+    std::snprintf(s, sizeof(s), "%08x", h);
+    return s;
+}
+
+std::string Library::put(const std::string& id, const std::string& text, int64_t now_s, std::string* made) {
+    std::string was;
+    if (!id.empty() && (was = file(id)).empty()) return "that course is not on the goggles";
+    std::vector<Gate> gates;
+    std::vector<MarkerGeo> markers;
+    std::string name;
+    int64_t recorded = 0;
+    std::istringstream in(text);
+    std::string line;
+    for (int n = 1; std::getline(in, line); n++) {
+        const std::string at = "line " + std::to_string(n);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.size() > kLineMax) return at + " is too long";
+        for (unsigned char c : line) if (c < 0x20 || c > 0x7e) return at + " is not plain text";
+        if (line.empty()) continue;
+        if (line[0] == '#') {
+            MarkerGeo m;
+            if (!line.compare(0, 7, "# name ")) {
+                const size_t a = line.find_first_not_of(' ', 7);
+                if (a != std::string::npos) name = line.substr(a, 24);
+            } else if (!line.compare(0, 11, "# recorded ")) {
+                recorded = std::strtoll(line.c_str() + 11, nullptr, 10);
+            } else if (!line.compare(0, 9, "# marker ")) {
+                if (markers.size() >= 16 || !read_marker(line.c_str(), &m)) return at + " is not a marker the goggles take";
+                markers.push_back(m);
+            }
+            continue;
+        }
+        double v[6] = { 0, 0, 0, 0, 6, 0 };
+        std::istringstream words(line);
+        int k = 0;
+        bool ok = true;
+        for (std::string w; ok && words >> w; k++) {
+            char* end = nullptr;
+            ok = k < 6 && w.find_first_not_of("+-.0123456789eE") == std::string::npos;
+            if (!ok) break;
+            v[k] = std::strtod(w.c_str(), &end);
+            ok = !*end && std::isfinite(v[k]);
+        }
+        ok = ok && k >= 4;
+        if (!ok) return at + " is not a gate";
+        if (std::fabs(v[0]) > 90 || std::fabs(v[1]) > 180) return at + ": no such place";
+        if (v[4] < 1 || v[4] > 100) return at + ": a gate is 1 to 100 m across";
+        if (v[2] < -500 || v[2] + v[4] / 2 > kMaxGateTopM + 0.05) return at + ": its top is over 120 m, or it is too low";
+        if (std::fabs(v[3]) > 720 || v[5] < 0 || v[5] >= 200) return at + " is not a gate";
+        if ((int)gates.size() >= kMaxGates) return "more than 32 gates";
+        Gate g;
+        g.lat = v[0]; g.lon = v[1]; g.height = v[2]; g.heading = std::fmod(std::fmod(v[3], 360) + 360, 360); g.size = v[4]; g.over = v[5];
+        gates.push_back(g);
+    }
+    if (gates.empty()) return "no gates in it";
+    // Far apart: a wrong number, and the goggles place gates on a flat map around the first fix.
+    for (const Gate& g : gates)
+        if (distance_m(gates[0].lat, gates[0].lon, g.lat, g.lon) > 20000) return "gates more than 20 km apart";
+    if (recorded <= 0 || recorded > 99999999999LL) recorded = now_s;
+    std::string to = id;
+    double best = 0;
+    if (id.empty()) {
+        mkdir(dir_.c_str(), 0755);
+        const std::vector<CourseInfo> all = list();
+        if ((int)all.size() >= kMost) return "200 courses are kept: delete one first";
+        int n = 0;
+        for (const CourseInfo& c : all) n = std::max(n, number_of(c.id));
+        // (a file with no gates is not listed, and not written over)
+        do { to = kPrefix + std::to_string(++n); } while (!access(path(to).c_str(), F_OK));
+        if (name.empty()) name = "COURSE " + std::to_string(n);
+    } else {
+        std::vector<Gate> old;
+        std::string old_name = id;
+        int64_t old_recorded = 0;
+        double old_best = 0;
+        read_header(path(id), &old_name, &old_recorded, &old_best);
+        if (name.empty()) name = old_name;
+        if (load(id, &old) && same_gates(old, gates)) best = old_best;
+    }
+    if (!save_course(path(to), gates, header_of(name, recorded, best, others(text)), markers)) return "it could not be written on the goggles";
+    if (made) *made = to;
+    return "";
 }
 
 bool Library::import(const std::string& old_file, int64_t now_s) {

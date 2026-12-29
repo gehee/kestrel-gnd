@@ -223,6 +223,11 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   a gate where the aircraft is; held 2 s, the course is finished, its gates turned
   to face along it. While a course is being raced a press does nothing. Courses are kept by place (`ar_courses_dir`), each with its
   best lap; the page lists the courses near you.
+- **A course from the computer:** the fpvOS Companion's Course Builder sends one over USB, and opens or deletes
+  the ones here (`hud/ar_courses_page.hpp`). Every line is checked, and one that is wrong refuses all of it.
+  Nothing is changed while the aircraft is armed or a course is being recorded. A best lap stays with a course
+  for as long as its gates are the same; one that comes with a sent file is not taken. The Companion's own
+  comment lines (`# takeoff`, `# class`) are kept through a new best lap.
 - **The race:** a pass is the gate's plane crossed within a margin, with streaks
   across the picture. Laps from gate 1, the delta to the best, the lap counter top
   right, and the flight's summary (best, average, last) for 15 s after landing.

@@ -26,6 +26,11 @@
 // headed "page: ar 1 3" (which, and of how many), "show: ar 2" the next, all
 // of them as things were at the first; "show: hud", a change, or kShowUs
 // without another "show" puts the usual `current` back.
+//
+// Files (Files, below): what a part of the app keeps as files of its own (AR's courses), named beside
+// the pages ("pages: ar,courses"). "show: courses 1" puts the list in `current` as a page,
+// "show: courses/ID 1" one file; "courses: <what to do>" on a request's first line, a file's text on
+// those after it, changes them. Answered at once, done whole or not at all.
 #include "base/settings.hpp"
 #include "ui/model.hpp"
 #include <cstdint>
@@ -74,11 +79,23 @@ std::string snapshot(const UiPreferences& p);
 // A page's text in parts of whole lines, each kMaxPart at most.
 std::vector<std::string> split(const std::string& text, size_t most = kMaxPart);
 
+// What a part of the app keeps as files (AR's courses: hud/ar_courses_page.hpp).
+class Files {
+public:
+    virtual ~Files() = default;
+    virtual std::string id() const = 0;
+    // The list (which: ""), or one of them. False: there is no such one.
+    virtual bool text(const std::string& which, std::string* out) = 0;
+    // A change: what to do, and the file's text. "": done; else why not, 63 characters at most.
+    virtual std::string change(const std::string& what, const std::string& body) = 0;
+};
+
 class Watcher {
 public:
     explicit Watcher(Settings& settings, std::string dir = kDir);
     // A page besides the HUD's settings; outlives this. Before the first publish().
     void add_page(Page* page) { pages_.push_back(page); }
+    void add_files(Files* files) { files_ = files; }   // likewise
     // A request waiting? Takes it, applies it to the settings (written to the
     // file at once) and answers it. True when the settings changed: the caller
     // reloads its preferences, then publishes them. Looks at most every 250 ms.
@@ -89,9 +106,11 @@ public:
 private:
     void answer(const std::string& text);
     bool show(const std::string& text, uint64_t now_us);   // a "show" request: answered; false: not one
+    bool files(const std::string& text);                    // a change to the files: likewise
     void write_current(const std::string& text);
     Settings& settings_;
     std::vector<Page*> pages_;
+    Files* files_ = nullptr;
     std::string current_;                // as publish() last had it
     std::vector<std::string> parts_;     // the page being read
     std::string shown_;                  // which one that is

@@ -545,6 +545,45 @@ void OSD::ar_page_start() {
         if (ar_) ar_->files.wait();
     };
     configurator_->add_page(ar_page_.get());
+    ar_courses_ = std::make_unique<ArCoursesPage>(settings_.get(hud::setting::ar_courses_dir));
+    ar_courses_->busy = [this]() -> std::string {
+        if (msp_osd.get_telem().arm == 1) return "not while the aircraft is armed";
+        std::lock_guard<std::mutex> l(ar_mu_);
+        if (!ar_) return "";
+        if (ar_->s.recording()) return "a course is being recorded on the goggles";
+        // A best lap just flown is written first: it is for the course as it is now.
+        std::string id;
+        double best = 0;
+        if (ar_->s.take_best(&id, &best))
+            ar_->files.run([dir = settings_.get(hud::setting::ar_courses_dir), id, best] { ar::Library(dir).set_best(id, best); });
+        ar_->files.wait();
+        return "";
+    };
+    ar_courses_->chosen = [this] {
+        std::lock_guard<std::mutex> l(ar_mu_);
+        return ar_ ? ar_->s.course_id() : settings_.get(hud::setting::ar_course_id);
+    };
+    ar_courses_->changed = [this](const std::string& id, bool gone) { ar_course_changed(id, gone); };
+    configurator_->add_files(ar_courses_.get());
+}
+
+// The Companion wrote or deleted a course: the one raced is read again, or put away.
+void OSD::ar_course_changed(const std::string& id, bool gone) {
+    pthread_mutex_lock(&osd_mutex);
+    arl_course_id_ = "?";   // (its name read again)
+    {
+        std::lock_guard<std::mutex> l(ar_mu_);
+        if (ar_ && ar_->s.course_id() == id) {
+            std::string reply;
+            ar_->s.command(ar_->last_t, gone ? "none" : "select " + id, &reply);
+            keep_course(*ar_, settings_);
+        } else if (!ar_ && gone && settings_.get(hud::setting::ar_course_id) == id) {
+            settings_.set(hud::setting::ar_course_id, std::string());
+        }
+    }
+    if (arp_open_) arp_refresh();
+    pthread_mutex_unlock(&osd_mutex);
+    signal_render(prof::kWakeOther);
 }
 
 // It changed something: taken now, but for what says it waits for the next start.

@@ -37,6 +37,7 @@
 #include "ui/stick_keys.hpp"
 #include "ui/canopy.hpp"
 #include "ui/remote_config.hpp"
+#include "hud/ar_courses_page.hpp"
 #include "hud/ar_settings.hpp"
 #include "hud/wifi_page.hpp"
 #include "msp/msp_osd.hpp"
@@ -741,7 +742,9 @@ class OSD : public display::VideoListener {
         bool ar_power_ = false;         // AR as a whole (Up, Down): off, the rest of these are off, their settings kept
         bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_lines_ || ar_ceiling_ || ar_map_; }
         std::unique_ptr<ArSettings> ar_page_;   // the Companion's AR page (hud/ar_settings.hpp)
+        std::unique_ptr<ArCoursesPage> ar_courses_;   // and its Course Builder's courses
         void ar_page_start();
+        void ar_course_changed(const std::string& id, bool gone);
         std::unique_ptr<WifiPage> wifi_page_;   // the Companion's Wi-Fi page (hud/wifi_page.hpp)
         void ar_page_taken();           // it changed something
         void ar_load();                 // from the settings: at start, and as AR goes on or off

@@ -57,6 +57,11 @@ bool load_course(const std::string& path, std::vector<Gate>* gates, std::vector<
 bool save_course(const std::string& path, const std::vector<Gate>& gates, const std::string& header = "",
                  const std::vector<MarkerGeo>& markers = {});
 
+// A marker's line, "# marker id size lat lon ...". False: it is none, or not one to use.
+bool read_marker(const char* line, MarkerGeo* m);
+// Whether the file keeps the two alike: the same gates, for a best lap.
+bool same_gates(const std::vector<Gate>& a, const std::vector<Gate>& b);
+
 // A gate kept lower than min_gate_centre (dropped before gates grew) is drawn that high.
 GateNed to_ned(const Geo& geo, const Gate& g);
 Gate to_gate(const Geo& geo, const GateNed& g);

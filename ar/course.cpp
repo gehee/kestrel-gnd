@@ -9,6 +9,27 @@
 
 namespace ar {
 
+bool read_marker(const char* line, MarkerGeo* m) {
+    return std::sscanf(line, "# marker %d %lf %lf %lf %lf %lf %lf %lf %lf", &m->id, &m->size, &m->lat, &m->lon, &m->height, &m->q.w, &m->q.x, &m->q.y, &m->q.z) == 9 &&
+           m->size > 0.02 && m->size < 10 && std::fabs(m->lat) <= 90 && std::fabs(m->lon) <= 180 && std::isfinite(m->height) && sane(m->q);
+}
+
+namespace {
+std::string gate_line(const Gate& g) {
+    char s[160];
+    int n = std::snprintf(s, sizeof(s), "%.8f %.8f %.1f %.1f %.1f", g.lat, g.lon, g.height, g.heading, g.size);
+    if (g.over > 0 && n > 0 && n < (int)sizeof(s)) std::snprintf(s + n, sizeof(s) - n, " %.2f", g.over);
+    return s;
+}
+}  // namespace
+
+bool same_gates(const std::vector<Gate>& a, const std::vector<Gate>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++)
+        if (gate_line(a[i]) != gate_line(b[i])) return false;
+    return true;
+}
+
 bool load_course(const std::string& path, std::vector<Gate>* gates, std::vector<MarkerGeo>* markers) {
     gates->clear();
     if (markers) markers->clear();
@@ -17,10 +38,7 @@ bool load_course(const std::string& path, std::vector<Gate>* gates, std::vector<
     char line[256];
     while (std::fgets(line, sizeof(line), f) && (int)gates->size() < kMaxGates) {
         MarkerGeo m;
-        if (markers && markers->size() < 16 &&
-            std::sscanf(line, "# marker %d %lf %lf %lf %lf %lf %lf %lf %lf", &m.id, &m.size, &m.lat, &m.lon, &m.height, &m.q.w, &m.q.x, &m.q.y, &m.q.z) == 9 &&
-            m.size > 0.02 && m.size < 10 && std::fabs(m.lat) <= 90 && std::fabs(m.lon) <= 180 && std::isfinite(m.height) && sane(m.q))
-            markers->push_back(m);
+        if (markers && markers->size() < 16 && read_marker(line, &m)) markers->push_back(m);
         if (char* hash = std::strchr(line, '#')) *hash = 0;
         Gate g;
         const int n = std::sscanf(line, "%lf %lf %lf %lf %lf %lf", &g.lat, &g.lon, &g.height, &g.heading, &g.size, &g.over);
@@ -43,11 +61,7 @@ bool save_course(const std::string& path, const std::vector<Gate>& gates, const 
     for (const MarkerGeo& m : markers)
         std::fprintf(f, "# marker %d %.4f %.8f %.8f %.3f %.6f %.6f %.6f %.6f\n", m.id, m.size, m.lat, m.lon, m.height, m.q.w, m.q.x, m.q.y, m.q.z);
     std::fprintf(f, "# lat lon height heading size, and over the ground (degrees, metres)\n");
-    for (const Gate& g : gates) {
-        std::fprintf(f, "%.8f %.8f %.1f %.1f %.1f", g.lat, g.lon, g.height, g.heading, g.size);
-        if (g.over > 0) std::fprintf(f, " %.2f", g.over);
-        std::fprintf(f, "\n");
-    }
+    for (const Gate& g : gates) std::fprintf(f, "%s\n", gate_line(g).c_str());
     const bool ok = std::fflush(f) == 0 && fsync(fileno(f)) == 0;
     std::fclose(f);
     if (!ok) { std::remove(tmp.c_str()); return false; }
