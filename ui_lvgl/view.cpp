@@ -694,11 +694,31 @@ void View::draw_channel(lv_layer_t* layer) {
     label("LEFT / RIGHT  Select     UP  Quietest     DOWN  Current     OK  Apply     BACK  Close",pad,height_-46*u,20,theme.text);
     label(!scan.fresh?"Scan stale; waiting for radio":model_.feedback,pad,height_-17*u,18,theme.quiet);
 }
+std::vector<PromptOp> View::layout_prompt() {
+    return prompt_layout(prompt_shown_, width_ / 2.0f, height_ / 2.0f, unit(), width_ * 0.92f, height_ * 0.94f, hud_theme_at(model_.theme),
+                         [&](const std::string& s, float size) { return text_.canvas_advance(s, size); });
+}
+lv_area_t View::op_area(const PromptOp& o) {
+    auto area = [](float x1, float y1, float x2, float y2) {
+        return lv_area_t{int32_t(std::floor(x1)), int32_t(std::floor(y1)), int32_t(std::ceil(x2)), int32_t(std::ceil(y2))};
+    };
+    if (o.tri) return area(std::min({o.p[0], o.p[2], o.p[4]}) - 1, std::min({o.p[1], o.p[3], o.p[5]}) - 1,
+                           std::max({o.p[0], o.p[2], o.p[4]}) + 1, std::max({o.p[1], o.p[3], o.p[5]}) + 1);
+    if (!o.text) return area(o.x, o.y, o.x + o.w - 1, o.y + o.h - 1);
+    const float w = text_.canvas_advance(o.s, o.size), x = o.x - (o.align == 1 ? w / 2 : o.align == 2 ? w : 0);
+    return area(x - 3, o.y - o.size * 1.1f, x + w + 3, o.y + o.size * 0.4f);
+}
 void View::draw_prompt(lv_layer_t* layer) {
-    const float u = unit();
-    auto measure = [&](const std::string& s, float size) { return text_.canvas_advance(s, size); };
-    for (const PromptOp& o : prompt_layout(prompt_shown_, width_ / 2.0f, height_ / 2.0f, u, width_ * 0.92f, height_ * 0.94f,
-                                           hud_theme_at(model_.theme), measure)) {
+    const lv_area_t& clip = layer->_clip_area;
+    for (const PromptOp& o : prompt_ops_) {
+        const lv_area_t at = op_area(o);
+        if (at.x2 < clip.x1 || at.x1 > clip.x2 || at.y2 < clip.y1 || at.y1 > clip.y2) continue;
+        if (o.tri) {
+            lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t);
+            for (int i = 0; i < 3; i++) t.p[i] = {lv_value_precise_t(o.p[size_t(i) * 2]), lv_value_precise_t(o.p[size_t(i) * 2 + 1])};
+            t.bg_color = color(o.rgb); t.bg_opa = opacity(o.alpha); lv_draw_triangle(layer, &t);
+            continue;
+        }
         if (!o.text) { rect(layer, int(o.x), int(o.y), std::max(1, int(o.w)), std::max(1, int(o.h)), o.rgb, o.alpha); continue; }
         if (o.align == 1) text_.canvas(layer, o.s, o.x - text_.canvas_advance(o.s, o.size) / 2, o.y, o.size, false, o.rgb, o.alpha);
         else text_.canvas(layer, o.s, o.x, o.y, o.size, o.align == 2, o.rgb, o.alpha);
@@ -1340,12 +1360,67 @@ void View::update(uint64_t now) {
     auto clock=replay?(model_.hud_visible() && model_.clock?model_.backend.playback_clock:std::string()):model_.clock_text(std::time(nullptr),now);
     auto hud_data = controller_.hud_data(now);
     if (model_.prompt != prompt_shown_ || (!prompt_shown_.empty() && prompt_theme_ != model_.theme)) {
+        const bool was_card = prompt_shown_.fusion.on, same_theme = prompt_theme_ == model_.theme;
         prompt_shown_ = model_.prompt; prompt_theme_ = model_.theme;
         hidden(prompt_object_, prompt_shown_.empty());
         // Over everything, the HUD's objects included (made again as its layout changes).
-        if (!prompt_shown_.empty()) lv_obj_move_foreground(prompt_object_);
-        lv_obj_invalidate(prompt_object_);
+        if (!prompt_shown_.empty() && lv_obj_get_index(prompt_object_) != int(lv_obj_get_child_count(screen_)) - 1) lv_obj_move_foreground(prompt_object_);
+        auto ops = layout_prompt();
+        // Best Settings' card moves: only what changed since is painted again.
+        // Anything else is a panel come, gone or worded anew.
+        if (same_theme && prompt_shown_.fusion.on && was_card) {
+            // (In a few areas: past 32 of them LVGL paints the whole screen.)
+            std::vector<lv_area_t> dirty;
+            auto size = [](const lv_area_t& r) { return int64_t(r.x2 - r.x1 + 1) * (r.y2 - r.y1 + 1); };
+            auto both = [](const lv_area_t& l, const lv_area_t& r) {
+                return lv_area_t{std::min(l.x1, r.x1), std::min(l.y1, r.y1), std::max(l.x2, r.x2), std::max(l.y2, r.y2)};
+            };
+            auto add = [&](lv_area_t r) {
+                for (size_t i = 0; i < dirty.size();) {
+                    const lv_area_t u = both(dirty[i], r);
+                    if (size(u) > size(dirty[i]) + size(r)) { ++i; continue; }
+                    r = u; dirty.erase(dirty.begin() + long(i)); i = 0;
+                }
+                dirty.push_back(r);
+                if (dirty.size() <= 12) return;
+                size_t x = 0, y = 1;
+                int64_t least = INT64_MAX;
+                for (size_t i = 0; i < dirty.size(); ++i) for (size_t j = i + 1; j < dirty.size(); ++j)
+                    if (const int64_t more = size(both(dirty[i], dirty[j])) - size(dirty[i]) - size(dirty[j]); more < least) { least = more; x = i; y = j; }
+                dirty[x] = both(dirty[x], dirty[y]); dirty.erase(dirty.begin() + long(y));
+            };
+            auto changed = [&](const std::vector<PromptOp>& now, const std::vector<PromptOp>& before) {
+                for (const PromptOp& o : now) if (std::find(before.begin(), before.end(), o) == before.end()) add(op_area(o));
+            };
+            changed(ops, prompt_ops_);
+            changed(prompt_ops_, ops);
+            // A triangle whole or not at all: LVGL sets a slanted edge's pixels a
+            // little differently where an area's side cuts through it.
+            const size_t drawn = dirty.size();
+            for (size_t i = 0; i < drawn; ++i) {
+                lv_area_t r = dirty[i];
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (const PromptOp& o : ops) {
+                        if (!o.tri) continue;
+                        const lv_area_t t = op_area(o), u = both(r, t);
+                        if (t.x2 < r.x1 || t.x1 > r.x2 || t.y2 < r.y1 || t.y1 > r.y2 || size(u) == size(r)) continue;
+                        r = u; grew = true;
+                    }
+                }
+                dirty[i] = r;
+            }
+            for (const lv_area_t& r : dirty) lv_obj_invalidate_area(prompt_object_, &r);
+        } else lv_obj_invalidate(prompt_object_);
+        prompt_ops_ = std::move(ops);
     }
+    // The card is drawn out of the blade it was opened from, in its place.
+    // On its way back into it too; the blade is there as that ends.
+    const auto& card = prompt_shown_.fusion;
+    const bool returning = card.on && card.pose.returning;
+    if (card.on && card.pose.from_menu && (returning || !model_.menu_open)) { menu_progress_ = 0; wake_ = 0; }
+    else if (card_returning_ && model_.menu_open && model_.stage != MenuStage::Pick) { menu_progress_ = 0.99f; wake_ = 1; }
+    card_returning_ = returning;
     if(clock!=clock_text_ || old_theme_!=model_.theme) {
         clock_text_=clock; lv_obj_invalidate(clock_);
     }
@@ -1482,7 +1557,9 @@ void View::update(uint64_t now) {
     const bool fresh = t.fresh(now), valid = t.link_valid(now);
     const bool hud_visible = model_.hud_visible();
     for (size_t i = 0; i < hud_objects_.size(); ++i)
-        hidden(hud_objects_[i], !hud_visible || hud_layout_.regions[i].role == hud_ipc::Role::Status);
+        hidden(hud_objects_[i], !hud_visible || hud_layout_.regions[i].role == hud_ipc::Role::Status ||
+                                    (prompt_shown_.fusion.covers_hud() && (hud_layout_.regions[i].role == hud_ipc::Role::LeftWing ||
+                                                                           hud_layout_.regions[i].role == hud_ipc::Role::RightWing)));
     const bool appearance = !initialized_ || old_theme_ != model_.theme || old_fresh_ != fresh || old_valid_ != valid || old_hud_visible_ != hud_visible;
     const bool data = !initialized_ || model_.backend.flight_version != flight_version_ || flight_fresh != old_flight_fresh_ ||
         t.connected != presented_.connected || t.mcs != presented_.mcs ||

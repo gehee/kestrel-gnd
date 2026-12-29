@@ -8,13 +8,14 @@ on the goggle), and checks what each key did in kestrel-gnd's log:
   * every setting row of every tab: each value applied in turn (Enter), the
     row's own log line seen, kestrel-gnd still running, video still flowing;
     then the row's original value put back;
-  * rows that restart something (Screen Mode, VRX Radio Firmware) and the
-    trials (Screen Mode, Refresh Sync), the channel page (a move and back);
+  * the row that restarts something (VRX Radio Firmware), Refresh Sync's
+    trial, the channel page (a move and back);
   * at the end the settings file is compared with the one at the start.
 
 Never sent: KEY_VOLUMEUP (binds, menu open or not), Tab, Esc on the live
 screen (it opens the gallery, where Down, Right, Enter deletes a clip).
-Never pressed Enter on: RADIO > Bind, DVR > Format DVR, DISPLAY > Calibrate Screen. The channel page is
+Never pressed Enter on: RADIO > Bind, DVR > Format DVR, DISPLAY > Calibrate Screen,
+DISPLAY > Screen Mode and VIDEO > Video Mode (they open Best Settings). The channel page is
 entered only by its own test.
 
   python3 menu_test.py [--host 192.168.3.1] [--only HUD,DISPLAY] [--skip-restarts]
@@ -342,7 +343,7 @@ class MenuTest:
         return ok, why
 
     def handle_restart_row(self, tab, row, val, old_pid):
-        """Screen Mode / VRX Radio Firmware: kestrel-gnd restarts with the value."""
+        """VRX Radio Firmware: kestrel-gnd restarts with the value."""
         if not self.wait_restart(old_pid):
             self.note(tab, row, val, False, "kestrel-gnd did not restart")
             return False
@@ -368,7 +369,7 @@ class MenuTest:
         self.goto_tab(blade, index)
         last = None
         if 0 in skip_rows:
-            # Row 0 must never be entered (RADIO: Channel, or Bind unlinked),
+            # Row 0 must never be entered (RADIO: Channel, or Bind unlinked; Best Settings' rows),
             # and Down wraps from the last row onto it: learn the last row
             # first (Up from row 0 wraps to it) and stop the walk there.
             self.g.keys("UP")
@@ -428,50 +429,6 @@ VIDEO_WAIT = {
 SKIP_ROWS = {}
 # Rows that reset the ones after them: restored together, in this order.
 DEPENDENT = {"SYSTEM": ["Area", "Country", "Timezone"]}
-
-
-def screen_mode(t, tab, row, v0, blade, index, pos):
-    """Each other mode on trial, turned down (Back), back to v0 each time."""
-    if t.args.skip_restarts:
-        t.note(tab, row, v0, True, "skipped (--skip-restarts)")
-        return
-    tried = 0
-    for k in range(1, 12):
-        t.goto_tab(blade, index)
-        t.g.keys(*(["DOWN"] * pos))
-        p = t.probe()
-        if not p or p[1] != row:
-            t.note(tab, row, "?", False, "row not found")
-            return
-        t.g.keys(*(["DOWN"] * k))
-        old = t.g.kestrel_pid()
-        t.g.set_mark()
-        t.g.keys("ENTER")
-        m = t.g.wait(r"menu: screen mode (.+?) on trial", 8)
-        if not m:
-            t.back()
-            break   # back on v0: every mode seen
-        mode = m.group(1)
-        if mode == v0 or (tried and mode in t.screen_modes_seen):
-            t.back()
-            break
-        t.screen_modes_seen.add(mode)
-        if not t.wait_restart(old, 90):
-            t.note(tab, row, mode, False, "no restart into the trial")
-            return
-        ok = t.video_ok(40)
-        old = t.g.kestrel_pid()
-        t.g.set_mark()
-        t.g.keys("ESC")   # turn the mode down: back to the previous one
-        back = t.g.wait(r"turned down - restarting in the previous one", 6)
-        restarted = t.wait_restart(old, 90)
-        t.note(tab, row, mode, ok and bool(back) and restarted,
-               "on trial, video %s; turned down %s" % ("ok" if ok else "MISSING", "ok" if back and restarted else "FAILED"))
-        if not restarted:
-            return
-        tried += 1
-    ok, why = t.healthy(restarted=True, video_timeout=40)
-    t.note(tab, row, v0, ok, "back on the kept mode " + why)
 
 
 def refresh_sync(t, tab, row, v0, blade, index, pos):
@@ -555,7 +512,7 @@ def radio_firmware(t, tab, row, v0, blade, index, pos):
     t.note(tab, row, m.group(1) if m else "?", ok and m and m.group(1) == v0, "back, link and video " + (why or "ok"))
 
 
-SPECIAL_ROWS = {"Screen Mode": screen_mode, "Refresh Sync": refresh_sync, "VRX Radio Firmware": radio_firmware}
+SPECIAL_ROWS = {"Refresh Sync": refresh_sync, "VRX Radio Firmware": radio_firmware}
 
 
 def test_channel(t):
@@ -634,7 +591,7 @@ def main():
     ap.add_argument("--password", default="fpvos")
     ap.add_argument("--keysd", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "keysd"))
     ap.add_argument("--only", default="", help="comma list of tabs (VIDEO,RADIO,HUD,DISPLAY,DVR,SYSTEM,INFO,SERIAL,CHANNEL)")
-    ap.add_argument("--skip-restarts", action="store_true", help="no Screen Mode trials, no radio firmware switch")
+    ap.add_argument("--skip-restarts", action="store_true", help="no radio firmware switch")
     ap.add_argument("--max-values", type=int, default=0, help="at most N values a row (0: all)")
     ap.add_argument("--report", default="")
     args = ap.parse_args()
@@ -668,9 +625,10 @@ def main():
         for i, name in enumerate(("HUD", "DISPLAY", "DVR", "SYSTEM")):
             if only and name not in only:
                 continue
-            # Format DVR (DVR's 4th row) and Calibrate Screen (DISPLAY's 6th,
-            # past the ADVANCED header): never Enter there.
-            skip = {"DVR": (3,), "DISPLAY": (5,)}.get(name, ())
+            # Format DVR (DVR's 4th row), Screen Mode (DISPLAY's first, Best
+            # Settings) and Calibrate Screen (its 9th, past the ADVANCED
+            # header): never Enter there.
+            skip = {"DVR": (3,), "DISPLAY": (0, 8)}.get(name, ())
             t.walk_tab("L", i, name, skip_rows=skip, rows_max=8 if name == "DVR" else 24)
         # Right blade: [VIDEO], RADIO, SERIAL, INFO.
         right = (["VIDEO"] if t.video_tab else []) + ["RADIO", "SERIAL", "INFO"]
@@ -678,7 +636,8 @@ def main():
             if only and name not in only:
                 continue
             # RADIO row 0 is Channel (linked) or Bind (not): never probed here.
-            skip = (0,) if name == "RADIO" else ()
+            # VIDEO row 0 is Video Mode: Best Settings.
+            skip = (0,) if name in ("RADIO", "VIDEO") else ()
             if name == "RADIO" and not t.linked():
                 t.note("RADIO", "-", "-", False, "not linked: RADIO not walked (Bind would be row 0)")
                 continue

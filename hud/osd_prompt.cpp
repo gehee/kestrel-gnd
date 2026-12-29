@@ -1,6 +1,6 @@
 // The panel in the middle of the screen (ui/prompt.hpp): what asks, the keys
 // it takes, and its drawing over everything. One at a time, in this order:
-// Calibrate Screen running, its intro, its result, a screen mode on trial,
+// Calibrate Screen running, its intro, its result, Best Settings, a screen mode on trial,
 // Refresh Sync on trial. While one shows it has every key: Enter and Back
 // answer it, the rest do nothing (calibration: stop it).
 #include "hud/osd_detail.hpp"
@@ -36,6 +36,11 @@ kestrel_ui::Prompt OSD::prompt_now() {
         return screen::cal_intro(cal_plan_.get(), cal_intro_reason_, left, cal_skipped_, cal_retry_);
     }
     if (!cal_result_.empty()) return cal_result_;
+    if (best_.showing() || best_card_.visible()) {
+        const uint64_t now = kestrel_ui::monotonic_us();
+        return best_card_.frame(best_.view(now), now);
+    }
+    if (!test_prompt_.empty()) return test_prompt_;
     if (screen_confirm_) {
         if (screen_modes_stale_) refill_screen_modes();
         const int i = screen_mode_saved();
@@ -69,7 +74,15 @@ bool OSD::prompt_key(int key) {
         return true;
     }
     if (!cal_result_.empty()) {
-        if (enter || back) close_cal_panel();
+        if (enter || back) {
+            const bool best = enter && cal_found_;
+            close_cal_panel();
+            if (best) open_best(true);   // what it found, put to use
+        }
+        return true;
+    }
+    if (best_.showing()) {
+        best_key(key);
         return true;
     }
     if (screen_confirm_) {
@@ -133,6 +146,7 @@ void OSD::draw_prompt(int W, int H) {
     auto measure = [&](const std::string& s, float size) { return px_text_w(s.c_str(), size); };
     for (const kestrel_ui::PromptOp& o : kestrel_ui::prompt_layout(p, cx, cy, u, pw * 0.92f, ph * 0.94f, hud_theme_current(), measure)) {
         if (o.text) px_text(o.s.c_str(), o.x, o.y, o.size, o.align, o.rgb, o.alpha);
+        else if (o.tri) px_poly(o.p.data(), 3, o.rgb, o.alpha);
         else px_fill(o.x, o.y, o.w, o.h, o.rgb, o.alpha);
     }
     px_flush();

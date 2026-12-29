@@ -16,13 +16,11 @@
 # pictures only, so Frame Mode is a fixed reading there (FULL DECODE) where
 # the VRX Pro offers three; and their lock trims the screen's pixel clock,
 # which has no Sync Margin to set, so the VRX Pro has a row more. (Below
-# UI Scaling, HUD Height and HUD Inset.)
-*_display*      *  0,0.655,0.34,0.77   AR9311: Frame Mode a fixed FULL DECODE (whole pictures only), and no Sync Margin (the lock trims the pixel clock)
-# DISPLAY > Screen Mode: on the AR9311s a mode, never Auto (app/ascent_main.cpp: sync facts has_auto false).
-*_display*      *  0.25,0.575,0.34,0.62  AR9311: Screen Mode is a mode, never Auto
+# Best Settings, UI Scaling, HUD Height and HUD Inset.)
+*_display*      *  0,0.66,0.34,0.77   AR9311: Frame Mode a fixed FULL DECODE (whole pictures only), and no Sync Margin (the lock trims the pixel clock)
 # DISPLAY > Background Video: the AR9311s have no video to put behind the idle screen.
-*_display*      *  0,0.205,0.34,0.245  AR9311: no video behind the idle screen, Background Video a fixed OFF
-row_display_01  *  0,0.88,0.34,1       AR9311: no video behind the idle screen, Background Video a fixed OFF
+*_display*      *  0,0.25,0.34,0.29  AR9311: no video behind the idle screen, Background Video a fixed OFF
+row_display_02  *  0,0.88,0.34,1       AR9311: no video behind the idle screen, Background Video a fixed OFF
 # DVR: the AR9311s start recordings and open the gallery from the menu, and
 # format the whole card; the VRX Pro formats only its recordings partition
 # (ui/menu_rows_tests.cpp: DVR on each).
@@ -145,3 +143,15 @@ link_drop_t1400  *  0.82,0.88,0.96,0.95  Simulator: the VRX Pro sim's frame rate
 # without a picture, ui/link_warning.hpp): the VRX Pro sim's real-time shot
 # lands either side of it.
 link_drop_t1400  *  0.76,0.8,0.99,0.88   Simulator: the shot is at the 400 ms edge where VIDEO turns red - the VRX Pro sim's real time lands either side
+# Best Settings' card: a letter's stem, or a slanted edge, a pixel apart.
+best_low_latency   1080 0.344,0.894,0.352,0.906  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_list_rate     1080 0.611,0.405,0.623,0.432  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_list_rate     1080 0.615,0.302,0.623,0.313  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_list_priority 1080 0.660,0.687,0.685,0.698  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_list_priority 720  0.667,0.665,0.690,0.713  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_list_bitrate  1080 0.627,0.376,0.635,0.402  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_list_bitrate  1080 0.615,0.479,0.627,0.506  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture
+best_free          1080 0.327,0.568,0.335,0.602  a slanted edge: LVGL's triangles are smoothed, the VRX Pro's are not
+best_follow        1080 0.485,0.554,0.506,0.595  a slanted edge: LVGL's triangles are smoothed, the VRX Pro's are not
+best_follow        720  0.485,0.576,0.508,0.591  a slanted edge: LVGL's triangles are smoothed, the VRX Pro's are not
+best_no_air        1080 0.173,0.887,0.190,0.906  a glyph's stem edge: the AR9311's native glyph against the VRX Pro's scaled 40 px texture

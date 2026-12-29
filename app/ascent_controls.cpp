@@ -1,4 +1,5 @@
 #include "app/ascent_controls.hpp"
+#include "screen/best_rows.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
 
@@ -17,22 +18,7 @@ void Controls::menu_caps(kestrel_ui::Model& model, bool beeper) {
 void Controls::update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t now) {
     auto& b = model.backend;
     receiver.update(b, now);
-    {
-        auto& c = b.controls["screen_mode"];
-        c = {}; c.known = true; c.enabled = true;
-        c.value = f.screen_mode_id;
-        if (f.mode_pending) {
-            c.action = true;
-            c.text = "KEEP " + model.screen_mode;
-            c.reason = "Press OK to keep. Reverting in " +
-                       std::to_string((f.mode_deadline_us > now ? f.mode_deadline_us - now : 0) / 1000000 +
-                                      (f.mode_deadline_us > now ? 1 : 0)) + " seconds.";
-        } else {
-            c.text = model.screen_mode;
-            c.choices = f.screen_choices;
-            if (c.choices.size() < 2) c.reason = "Additional modes require compatible firmware, monitor and compiled assets.";
-        }
-    }
+    if (f.best) screen::best::best_rows(b, *f.best, !f.mode_pending && !f.calibrating);
     {
         auto& c = b.controls["calibrate_screen"];
         c = {}; c.known = true; c.action = true;

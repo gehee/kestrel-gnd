@@ -10,6 +10,8 @@
 #include "tools/test/fake_parts.hpp"
 #include "radio/ar8030_sky.hpp"
 #include "ui/format_card_flow.hpp"
+#include "best_scene.hpp"
+#include "screen/best_facts.hpp"
 #include "ui/usb_storage_flow.hpp"
 #include "ui/sim_scenes.hpp"
 #include "ui_lvgl/display.hpp"
@@ -81,14 +83,19 @@ int main(int argc, char** argv) {
         FormatCardFlow<SimCard> format_card;
         UsbStorageFlow<SimUsb> usb_storage;
         ascent::ControlFacts facts;
-        // The modes a 1080p60 screen offers here (display::AscentMode ids), as
-        // the VRX Pro sim's screen lists them (tools/test/hud_shot.cpp).
-        {
-            const int lo = h == 1080 ? 720 : 1080;
-            facts.screen_mode_id = h * 1000 + 60;
-            facts.screen_choices = {{h * 1000 + 60, model.screen_mode}, {h * 1000 + 50, std::to_string(h) + "p50"},
-                                    {lo * 1000 + 60, std::to_string(lo) + "p60"}};
-        }
+        // The modes a 1080p60 screen offers here, as the VRX Pro sim's screen
+        // lists them (tools/test/hud_shot.cpp), for Screen Mode and Video Mode.
+        screen::best::Flow best;
+        const auto video_modes = sky::menu_modes();
+        const auto best_rows = [&](bool linked) {
+            screen::best::Facts f;
+            screen::best::air_facts(f, video_modes, camera.state(), unit.state(), encoder.state(), radio.state(), linked);
+            for (const auto& [sh, hz] : {std::pair{1080, 60}, std::pair{1080, 50}, std::pair{720, 60}})
+                f.screens.push_back({std::to_string(sh) + "p" + std::to_string(hz), sh * 16 / 9, sh, hz, true});
+            f.screen_now = std::to_string(h) + "p60";
+            best.facts(f);
+        };
+        facts.best = &best;
         // A screen with no EDID ID, as the VRX Pro sim's (it reads none).
         facts.screen_has_id = false;
         facts.sync.clock_follow = true; facts.sync.has_auto = false; facts.sync.camera_fps = 60;
@@ -146,6 +153,7 @@ int main(int argc, char** argv) {
             model.backend.service.provider_connected = cur && state.link != Link::None;
             facts.recording = model.backend.media.recording;
             facts.video_fresh = model.backend.media.video_fresh(now);
+            best_rows(cur && state.link == Link::Up);
             controls.update(model, facts, now);
             const bool dvr_tab = model.menu_open && model.side == 0 && model.tab == 4;
             format_card.update(dvr_tab, false, now);
@@ -154,6 +162,8 @@ int main(int argc, char** argv) {
             usb_storage.control(model.backend);
             // Its panel, as app/ascent_main.cpp puts it up.
             model.prompt = usb_storage.prompt();
+            if (state.best) model.prompt = best_scene::prompt(state.best);
+            model.backend.out_of_step = state.out_of_step;
             controller.tick(now); view.update(now); lv_tick_inc(40); lv_refr_now(display.lv_display());
         };
         // The scene's state put on the model (first: all of it; a step's

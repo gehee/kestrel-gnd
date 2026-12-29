@@ -247,8 +247,8 @@ void OSD::capture_overlay(Frame& f) {
     math::rotateY(rest_l, 0.26f);
     math::rotateY(rest_r, -0.26f);
     math::rotateY(ident, 0.0f);
-    rest_l[13] = ui_lift_[0] * canopy::kLiftHalfHeights * f.frustum_h - std::max(ui_open_[0], ui_band_) * 0.9f * f.frustum_h;
-    rest_r[13] = ui_lift_[1] * canopy::kLiftHalfHeights * f.frustum_h - std::max(ui_open_[1], ui_band_) * 0.9f * f.frustum_h;
+    rest_l[13] = ui_lift_[0] * canopy::kLiftHalfHeights * f.frustum_h - std::max({ui_open_[0], ui_band_, card_away_[0]}) * 0.9f * f.frustum_h;
+    rest_r[13] = ui_lift_[1] * canopy::kLiftHalfHeights * f.frustum_h - std::max({ui_open_[1], ui_band_, card_away_[1]}) * 0.9f * f.frustum_h;
     auto keep = [&] {   // each group as the last redraw left it, nothing changed in it
         for (auto& t : o.groups_) {
             t.drawn = t.kept;

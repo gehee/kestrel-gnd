@@ -63,6 +63,10 @@ struct AscentCalibration {
     std::vector<std::string> skipped;   // the intro: modes an earlier run left the screen stuck at
     bool retry = false;                 // ... tried this time too
     bool menu_was_open = false;
+    std::string reason;            // the intro: why it is offered ("New screen"; "" from the menu)
+    uint64_t offer_until_us = 0;   // ... and gone by itself then (0: never)
+    bool offered = false;          // offered by itself once this run
+    bool found = false;            // the result: a run done and saved (Best Settings next)
     bool follow_on = false;        // FOLLOW's step: the screen's clock moving (after kFollowSettleMs)
     bool saved = false;            // the result: what it found kept
 
@@ -86,6 +90,9 @@ struct AscentCalibration {
         }
         phase = Phase::Intro;
         since_us = now;
+        reason.clear();
+        offer_until_us = 0;
+        found = false;
         stopped = false;
         stuck = false;
         stuck_after.clear();
@@ -146,7 +153,7 @@ struct AscentCalibration {
         // seen, else LEAD.
         settings.set(setting::display_lock(screen_id), sync_verified::kAuto);
         settings.flush();
-        saved = true;
+        saved = found = true;
         printf("calibrate: done - shown [%s], not [%s]\n", ScreenProfile::join(run->seen()).c_str(),
                ScreenProfile::join(run->not_seen()).c_str());
         finish(false, mode, now);

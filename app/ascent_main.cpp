@@ -15,6 +15,9 @@
 #include "display/ascent_kms_mode.hpp"
 #include "screen/refresh_sync_menu.hpp"
 #include "screen/calibration_panel.hpp"
+#include "screen/best_facts.hpp"
+#include "screen/best_store.hpp"
+#include "ui/card_menu.hpp"
 #include "base/camera_lead.hpp"
 #include "base/frame_mode.hpp"
 #include "dvr/format_card.hpp"
@@ -100,10 +103,12 @@ volatile sig_atomic_t interrupted = 0, menu_requested = 0;
 // DISPLAY > Calibrate Screen's panel (display/ascent_calibration.hpp), in the
 // VRX Pro's words (hud/osd_calibrate.cpp, hud/osd_prompt.cpp): its intro, each
 // step, the result, the list of modes and how each went throughout.
-kestrel_ui::Prompt cal_prompt(const display::AscentCalibration& cal, uint64_t now) {
+kestrel_ui::Prompt cal_prompt(const display::AscentCalibration& cal, uint64_t now, bool best) {
     using Phase = display::AscentCalibration::Phase;
     const uint64_t t = now > cal.since_us ? now - cal.since_us : 0;
-    if (cal.phase == Phase::Intro) return screen::cal_intro(cal.run.get(), "", -1, cal.skipped, cal.retry);
+    if (cal.phase == Phase::Intro)
+        return screen::cal_intro(cal.run.get(), cal.reason, !cal.offer_until_us ? -1 :
+                                 int(((cal.offer_until_us > now ? cal.offer_until_us - now : 0) + 999999) / 1000000), cal.skipped, cal.retry);
     if (cal.phase == Phase::Run && cal.run) {
         const uint64_t window = uint64_t(cal.run->answer_ms()) * 1000;
         const int left = int((window - std::min(t, window) + 999999) / 1000000);
@@ -118,7 +123,7 @@ kestrel_ui::Prompt cal_prompt(const display::AscentCalibration& cal, uint64_t no
                             : display::sync_verified::kLead;
     return screen::cal_done(cal.run.get(), seen, all,
         {"Screen Mode: " + cal.back_to.label() + ", as before.",
-         screen::sync_text("Refresh Sync: AUTO, running %s", screen::refresh_sync_label(run))});
+         screen::sync_text("Refresh Sync: AUTO, running %s", screen::refresh_sync_label(run))}, best && cal.found);
 }
 // Copies each UI frame's damage to the overlay plane on the other core while
 // LVGL draws the next frame into its other buffer. The only overlay producer.
@@ -318,7 +323,8 @@ Options options(int argc, char **argv) {
 
 constexpr useconds_t kRescueBeepUs = 500000;   // two beeps heard before a mode change
 
-display::SessionResult run_session(Options o, Settings& settings, display::ModeTrial& mode, display::AscentCalibration& cal) {
+display::SessionResult run_session(Options o, Settings& settings, display::ModeTrial& mode, display::AscentCalibration& cal,
+                                   screen::best::Flow& best, bool& best_checked) {
     try {
         platform::StatusLed status_led;
         // The screen, by the ID in its EDID - or, for a built-in panel
@@ -754,6 +760,91 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             f.shown=saved_sync();
             return f;
         };
+        // Best Settings (screen/best_flow.hpp): what it picks from,
+        // and how each part of a pick is put on. The flow lives in main,
+        // across sessions: a screen mode is on trial as Screen Mode's are.
+        auto linked_now=[&]{
+            const auto g=radio_model.radio().state();
+            return g.link.active && g.link.state==gnd::kLinkUp;
+        };
+        const auto video_modes=sky::menu_modes();
+        auto best_unit=[&]{return radio_model.radio().state().peer;};   // linked now or last
+        auto best_facts=[&]{
+            screen::best::Facts f;
+            screen::best::air_facts(f,video_modes,radio_model.camera().state(),radio_model.air_unit().state(),
+                                    radio_model.encoder().state(),radio_model.radio().state(),linked_now());
+            screen::best::stored_facts(f,settings,screen);
+            f.calibrated=screen_profile.calibrated();
+            f.can_sync=g_camera_lead_mfps.load(std::memory_order_relaxed)!=0 ||
+                       (screen_profile.follow_ok() && board.pixel_clock_trim);
+            for(const auto& c:screen_choices) if(c.value) {
+                const auto m=display::AscentMode::from_id(c.value);
+                f.screens.push_back({m.name(),m.width(),m.height,m.hz,
+                                     !screen_profile.converted(display::ascent_cal_key(m,receiver.screen->lists_mode(m)))});
+            }
+            f.screen_now=mode.current.name();
+            const auto t=kestrel_ui::monotonic_us();
+            const auto m=stats.measured(t-std::min<uint64_t>(t,5000000));
+            if(m.pictures>=30) f.latency_ms=m.latency_ms;
+            return f;
+        };
+        best.port.camera=[&](int i){radio_model.camera().set_mode(i);};
+        best.port.link=[&](int v){radio_model.radio().set_link_profile(v);};
+        best.port.kbps=[&](int v){radio_model.encoder().set_max_bitrate(v);};
+        best.port.frame=[](int){};   // FULL DECODE always here
+        best.port.sync_auto=[&]{receiver.screen->set_sync_mode(display::sync_verified::kAuto,screen_profile.follow_ok());};
+        best.port.screen=[&](const std::string& key){
+            const auto m=display::ascent_mode_of_key(key);
+            if(!m) return false;
+            mode.select(*m);
+            if(mode.restart) model.quit=true;
+            return mode.restart;
+        };
+        best.port.restore=[&]{
+            if(mode.pending) {mode.revert(); model.quit=true; return true;}
+            receiver.screen->set_sync_mode(saved_sync(),screen_profile.follow_ok());
+            return false;
+        };
+        best.port.keep=[&](int goal,const screen::best::Pick& t,bool){
+            if(mode.pending) {mode.keep(); save_mode();}
+            if(!screen.empty()) settings.set(display::setting::display_lock(screen),display::sync_verified::kAuto);
+            screen::best::store_kept(settings,best_unit(),screen,goal,t);
+            settings.flush();
+            printf("best settings: %s kept for %s\n",screen::best::goal_label(goal),screen.empty()?"this screen":screen.c_str());
+        };
+        best.port.record=[&](const std::string& r){
+            if(r.empty()) settings.remove(hud::setting::best_try); else settings.set(hud::setting::best_try,r);
+            settings.flush();
+        };
+        best.port.measure=[&](uint64_t since){return stats.measured(since);};
+        best.port.measured=[&](const std::vector<screen::best::Result>& v){screen::best::store_measured(settings,best_unit(),v);};
+        best.port.unit=[&]{screen::best::store_unit(settings,best_unit());};
+        // Once a run: what an earlier one left half done.
+        if(!best_checked) {
+            best_checked=true;
+            best.resume(settings.get(hud::setting::best_try),"",best_facts(),kestrel_ui::monotonic_us());
+        }
+        // This session is the one a screen mode of its is tried in.
+        if(best.phase()==screen::best::Flow::Phase::Keep) best.port.sync_auto();
+        screen::best::Facts best_now;
+        screen::best::StepSign step_sign;
+        uint64_t best_facts_next=0;
+        kestrel_ui::CardPrompt best_card;
+        auto open_best=[&](bool calibrated,int side=0){
+            best_now=best_facts();
+            best.menu_was_open=!calibrated && model.menu_open;
+            best.open(best_now,kestrel_ui::monotonic_us(),calibrated,side);
+            kestrel_ui::CardMenu from;
+            if(kestrel_ui::card_menu(model,kestrel_ui::monotonic_us(),float(model.ui_scale)/10,from)) best_card.motion.from_menu(std::move(from));
+            model.menu_open=false;
+        };
+        // Closed: the menu again, on the row it was opened from.
+        auto back_to_menu=[&]{
+            best_card.motion.to_menu();
+            model.menu_open=true;
+            model.scene=kestrel_ui::SceneMode::Live;
+            ++model.menu_version;
+        };
         // DVR > Format Card: what the firmware would erase, checked again when
         // the DVR tab opens; a first OK arms it, a second within 5 s starts it.
         kestrel_ui::FormatCardFlow<dvr::format_card::Card> format_card;
@@ -792,6 +883,12 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                                          controller.armed(t)?"Disarm first":
                                          format_card.formatting()?"Wait for the format to finish":
                                          mode.pending?"Keep or revert the new screen mode first":"");
+            }
+            if(id=="screen_mode" || id=="Video Mode") {
+                if(mode.pending)throw std::runtime_error("Keep or revert the new screen mode first");
+                if(cal.phase!=display::AscentCalibration::Phase::Off)throw std::runtime_error("Calibrate Screen is running");
+                if(!best.showing()) open_best(false,id=="Video Mode");
+                return std::string();
             }
             if(id=="calibrate_screen") {
                 if(cal.phase!=display::AscentCalibration::Phase::Off) return std::string();
@@ -833,32 +930,6 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 if(!screen.empty()) {settings.set(display::setting::display_lock(screen),value);settings.flush();}
                 printf("menu: refresh sync %s\n",screen::refresh_sync_label(value));
                 return std::string();
-            }
-            if(id=="screen_mode") {
-                if(cal.phase!=display::AscentCalibration::Phase::Off)throw std::runtime_error("Calibrate Screen is running");
-                if(mode.pending) {
-                    mode.keep();
-                    save_mode();
-                    return std::string("Screen mode saved");
-                }
-                if(recorder.is_recording() || recorder.state().finishing || player.state().busy || player.state().deleting)
-                    throw std::runtime_error("Wait for recording, playback or deletion to finish before changing screen mode");
-                if(std::none_of(screen_choices.begin(),screen_choices.end(),[&](const auto& choice){return choice.value==value;}))
-                    throw std::runtime_error("Screen mode or compiled assets unavailable");
-                if(value==0) {
-                    // Auto: the screen's own mode forgotten; a mode it lists,
-                    // so no trial. A restart only if that is another mode.
-                    settings.remove(display::setting::screen_mode(screen));
-                    settings.flush();
-                    mode.automatic=true; mode.recovered=false; mode.rescued.reset();
-                    const auto pick=auto_pick();
-                    printf("menu: screen mode Auto%s\n",pick?(" - "+pick->label()).c_str():"");
-                    if(pick && *pick!=mode.current) {mode.current=mode.confirmed=*pick; mode.restart=true; model.quit=true;}
-                    else model.screen_mode="Auto";
-                    return std::string("Screen mode: Auto");
-                }
-                mode.select(display::AscentMode::from_id(value)); model.quit=mode.restart;
-                return std::string("Testing screen mode");
             }
             if(id=="no_signal") {
                 if(value!=base::kNoSignalIdle && value!=base::kNoSignalLast)throw std::runtime_error("No Signal is IDLE SCREEN or LAST PICTURE");
@@ -1016,6 +1087,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         }
         // A mode on trial asks in the middle of the screen (below), menu shut.
         uint64_t drawn = 0, frame_deadline=start;
+        uint64_t cal_offer_video=0;   // the pictures coming since (0: not)
         bool was_browsing=false,was_gallery=false; int recording_listed=0;
         std::shared_ptr<const media::Thumbnail> live_tile_frozen; bool live_tile_sampling=false;
         std::string recording_listed_file;
@@ -1076,11 +1148,11 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 printf("menu: screen mode %s kept (armed)\n",mode.current.label().c_str());
             }
             if(mode.pending && mode.deadline && now>=mode.deadline && controller.armed(now)) mode.deadline=now+1000000;
-            if(mode.tick(now)) break;
+            if(!best.changing() && mode.tick(now)) break;   // Best Settings counts its own
             // Another screen plugged in, or its EDID there at last: the session
             // again, in that screen's own mode - not in flight, nor over
             // something that a restart would cut short.
-            if(screen_watch && screen_watch->changed() && !controller.armed(now) && !mode.pending &&
+            if(screen_watch && screen_watch->changed() && !controller.armed(now) && !mode.pending && !best.changing() &&
                cal.phase==display::AscentCalibration::Phase::Off && !recorder.is_recording() && !recorder.state().finishing &&
                !player.state().busy && !player.state().deleting && !format_card.formatting() && !usb_storage.active()) {
                 mode.arrived=screen_watch->changed_id();
@@ -1115,6 +1187,53 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 if(mode.restart) break;
             } else if(cal.phase==display::AscentCalibration::Phase::Result && now-cal.since_us>=cal.kResultUs) {
                 cal.close();
+            } else if(cal.phase==display::AscentCalibration::Phase::Intro && cal.offer_until_us &&
+                      (now>=cal.offer_until_us || controller.armed(now))) {
+                printf("menu: screen calibration offer gone (%s)\n",controller.armed(now)?"armed":"no answer");
+                cal.close();
+            }
+            // A screen never calibrated, the pictures coming for 5 s: the
+            // calibration offered by itself, once a run, as on the VRX Pro
+            // (OSD::startup_cal_offer).
+            if(model.reveal.state()!=kestrel_ui::VideoReveal::State::Live) cal_offer_video=0;
+            else if(!cal_offer_video) cal_offer_video=now;
+            else if(!cal.offered && now-cal_offer_video>=5000000 && !controller.armed(now) && !model.menu_open && !model.stats_open &&
+                    model.scene==kestrel_ui::SceneMode::Live && !mode.pending && !best.showing() && !usb_storage.showing() &&
+                    cal.phase==display::AscentCalibration::Phase::Off && !recorder.is_recording()) {
+                cal.offered=true;
+                if(!screen.empty() && !built_in && !screen_profile.calibrated()) try {
+                    controller.apply_receiver("calibrate_screen",0);
+                    cal.reason="New screen"; cal.offer_until_us=now+20000000;
+                    printf("menu: new screen %s - calibration offered\n",screen.c_str());
+                } catch(const std::exception& e) {printf("menu: calibration not offered: %s\n",e.what());}
+            }
+            // Best Settings: its facts a few times a second, its steps, and
+            // the HUD's out-of-step sign.
+            {
+                if(now>=best_facts_next) {
+                    best_facts_next=now+(best.showing() || best.recovering()?250000:1000000);
+                    best_now=best_facts();
+                    best.facts(best_now);
+                }
+                screen::best::Live l;
+                const auto g=radio_model.radio().state();
+                screen::best::air_live(l,best_now,g,linked_now());
+                l.armed=controller.armed(now);
+                l.pictures=l.linked && model.backend.media.video_fresh(now);
+                l.camera_fps=float(g_camera_fps.load(std::memory_order_relaxed));
+                l.hz=float(mode.current.hz);
+                l.holding=receiver.screen->sync_status().holding;
+                l.busy=recorder.is_recording() || recorder.state().finishing?"Stop recording first.":
+                       player.state().busy || player.state().deleting?"Wait for playback or deletion to finish.":
+                       format_card.formatting()?"Wait for the format to finish.":"";
+                l.free=!model.menu_open && !model.stats_open && model.scene==kestrel_ui::SceneMode::Live && !mode.pending &&
+                       !usb_storage.showing() && cal.phase==display::AscentCalibration::Phase::Off;
+                const bool was=best.showing();
+                best.tick(l,now);
+                if(was && !best.showing() && best.menu_was_open && !l.armed) back_to_menu();
+                if(model.quit) break;
+                model.backend.out_of_step=step_sign.update(best.out_of_step(),l,best.showing() || best.recovering() || mode.pending ||
+                    cal.phase!=display::AscentCalibration::Phase::Off,now);
             }
             air::FcChunk chunk;
             while(radio_model.fc().take(chunk)) {
@@ -1276,7 +1395,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             model.backend.service.connected = o.radio;
             model.backend.service.provider_connected = telemetry.fresh(now);
             if(cal.phase!=display::AscentCalibration::Phase::Off) {
-                model.prompt=cal_prompt(cal,now);
+                model.prompt=cal_prompt(cal,now,linked_now());
+            } else if(best.showing() || best_card.visible()) {
+                model.prompt=best_card.frame(best.view(now),now);
             } else if(mode.pending) {
                 const int left=int((mode.deadline>now?mode.deadline-now:0)+999999)/1000000;
                 model.prompt={"KEEP THIS SCREEN MODE?",mode.current.label(),
@@ -1421,9 +1542,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             {
                 // Every row of the receiver's own, from what it is doing now.
                 ascent::ControlFacts f;
-                f.screen_mode_id=mode.automatic && !mode.pending ? 0 : mode.current.id();
-                f.screen_choices=screen_choices;
-                f.mode_pending=mode.pending; f.mode_deadline_us=mode.deadline;
+                f.best=&best;
+                f.mode_pending=mode.pending;
                 f.calibrating=cal.phase!=display::AscentCalibration::Phase::Off;
                 f.calibrated=screen_profile.calibrated();
                 f.screen_has_id=!screen.empty();
@@ -1498,7 +1618,15 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                     if(enter || back) {if(!cal.in_follow() || cal.follow_on) cal.answer(enter,mode,settings,now);}
                     else cal.stop(mode,now);
                 } else if(cal.phase==Phase::Result) {
-                    if(enter || back) {cal.close(); if(cal.menu_was_open) controller.open_menu();}
+                    const bool next=enter && cal.found && linked_now();
+                    if(enter || back) {cal.close(); if(cal.menu_was_open && !next) controller.open_menu();}
+                    if(next) open_best(true);   // what it found, put to use
+                } else if(best.showing()) {
+                    using K=screen::best::Flow::Key;
+                    best.key(enter?K::Enter:back?K::Back:key==kestrel_ui::Key::Left?K::Left:
+                             key==kestrel_ui::Key::Right?K::Right:key==kestrel_ui::Key::Up?K::Up:
+                             key==kestrel_ui::Key::Down?K::Down:K::Other,now);
+                    if(!best.showing() && best.menu_was_open) back_to_menu();
                 } else if(mode.pending && enter) {
                     mode.keep();
                     save_mode();
@@ -1859,9 +1987,11 @@ int main(int argc, char **argv) {
         if(!selected.valid()) selected={};
         display::ModeTrial mode(selected);
         display::AscentCalibration cal;
+        screen::best::Flow best;   // DISPLAY > Best Settings, across sessions as cal is
+        bool best_checked=false;
         for(;;) {
             mode.restart=false;
-            const auto result=run_session(o,settings,mode,cal);
+            const auto result=run_session(o,settings,mode,cal,best,best_checked);
             const int status=result==display::SessionResult::Stopped?0:1;
             if(interrupted)return status;
             // Calibrate Screen's mode could not be set: a no, and on.

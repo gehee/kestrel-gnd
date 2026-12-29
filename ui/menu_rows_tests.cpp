@@ -114,14 +114,14 @@ int main() {
         check(hud_choice(arena, "hud", ar) == 1, "ARENA where there is none: the HUD on");
         // DISPLAY: the VRX Pro's rows as its menu had them, the AR9311s' as theirs.
         DisplayCaps vrx_screen{true, true, true};
-        check(names(display_rows(p, vrx_screen)) == "Theme, Background Video, Picture Size, UI Scaling, "
-                                                    "HUD Height, HUD Inset, No Signal, ADVANCED, Screen Mode, Refresh Sync, Sync Margin, Frame Mode",
+        check(names(display_rows(p, vrx_screen)) == "Screen Mode, Theme, Background Video, Picture Size, UI Scaling, "
+                                                    "HUD Height, HUD Inset, No Signal, ADVANCED, Refresh Sync, Sync Margin, Frame Mode",
               "The VRX Pro's DISPLAY tab, in its order");
         vrx_screen.sync_margin = false;
         check(!find(display_rows(p, vrx_screen), "sync_margin"), "Sync Margin only with Refresh Sync on");
         const auto screen = display_rows(p, DisplayCaps{});
-        check(names(screen) == "Theme, Background Video, Picture Size, UI Scaling, HUD Height, HUD Inset, ADVANCED, "
-                               "Screen Mode, Frame Mode",
+        check(names(screen) == "Screen Mode, Theme, Background Video, Picture Size, UI Scaling, HUD Height, HUD Inset, ADVANCED, "
+                               "Frame Mode",
               "The AR9311s' DISPLAY tab, in its order");
         check(find(screen, "ADVANCED")->heading && find(screen, "screen_mode")->external, "A heading, and the screen's own rows");
         check(find(screen, "ui_scale")->value == "1.0x" && find(screen, "ui_scale")->options.size() == 16, "UI Scaling 0.5x .. 2.0x");
@@ -234,8 +234,8 @@ int main() {
         SystemCaps web; web.web_region = true;
         check(find(system_rows(-1, web), "area")->help.find("web page") != std::string::npos, "The VRX Pro's web page in Area's help");
         DisplayCaps cal; cal.calibrate_screen = true;
-        check(names(display_rows(p, cal)).find("ADVANCED, Calibrate Screen, Screen Mode") != std::string::npos,
-              "The VRX Pro: Calibrate Screen under ADVANCED, above Screen Mode");
+        check(names(display_rows(p, cal)).find("ADVANCED, Calibrate Screen, Frame Mode") != std::string::npos,
+              "The VRX Pro: Calibrate Screen first under ADVANCED");
         // The region's steps, as the VRX Pro's menu took them.
         const auto at = region_choices(-1, false);
         check(!at.at("country").enabled && at.at("area").choices.front().label == "NOT SET", "No area: Country waits for one");
@@ -252,15 +252,13 @@ int main() {
         check(refused, "No country without an area");
         // VIDEO: the format block, then the camera's rows; Scene only where the camera has scenes.
         VideoCaps all_video{true, true, true, true};
-        check(names(video_rows(all_video)) == "Video Mode, Max Bitrate, Strips, Max Exposure, Anti-Flicker, Rotate, Scene, EV, "
+        check(names(video_rows(all_video)) == "Video Mode, Strips, Max Exposure, Anti-Flicker, Rotate, Scene, EV, "
                                              "White Balance, Saturation, Contrast, Sharpness, 3D DNR, Focus Mode",
               "VIDEO with everything an air unit can have");
-        check(names(video_rows(VideoCaps{false, true, false, false})) == "Video Mode, Max Bitrate, Max Exposure, Rotate, EV, "
+        check(names(video_rows(VideoCaps{false, true, false, false})) == "Video Mode, Max Exposure, Rotate, EV, "
               "White Balance, Saturation, Contrast, Sharpness, 3D DNR, Focus Mode", "VIDEO on a P1 Air without strips: no Scene");
         VideoCaps with_4x3; with_4x3.aspect = true;
-        check(names(video_rows(with_4x3)).rfind("Video Mode, Aspect Ratio, Max Bitrate, Rotate", 0) == 0, "Aspect Ratio under Video Mode, where the camera has 4:3");
-        with_4x3.field_of_view = true;
-        check(names(video_rows(with_4x3)).rfind("Video Mode, Aspect Ratio, Field of View, Max Bitrate", 0) == 0, "Field of View under them, where the air unit says it");
+        check(names(video_rows(with_4x3)).rfind("Video Mode, Aspect Ratio, Rotate", 0) == 0, "Aspect Ratio under Video Mode, where the camera has 4:3");
         // RADIO: the VRX Pro's order on both.
         RadioCaps radio;
         check(names(radio_rows(radio)) == "Bind, VRX Radio Firmware", "RADIO unlinked: Bind and the firmware");
@@ -268,7 +266,7 @@ int main() {
         check(names(radio_rows(radio)) == "Receiver, Bind, VRX Radio Firmware", "Receiver first, linked or not");
         radio.analog = false; radio.linked = true; radio.max_mcs = radio.link_profile = radio.open8030 = true;
         check(names(radio_rows(radio)) == "Channel, Channel Hop, TX Power Mode, TX Power, Max MCS, Max Bandwidth, VRX Radio Firmware, "
-                                          "Link Profile, Auto Standby", "RADIO linked on Open8030");
+                                          "Radio Priority, Auto Standby", "RADIO linked on Open8030");
         check(find(radio_rows(radio), "max_bw")->help.find("no restart") != std::string::npos, "Max Bandwidth's help on Open8030");
         radio.max_mcs = radio.link_profile = radio.open8030 = false; radio.channel = false;
         check(names(radio_rows(radio)) == "TX Power Mode, TX Power, Max Bandwidth, VRX Radio Firmware, Auto Standby",

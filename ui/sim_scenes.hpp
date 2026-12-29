@@ -72,6 +72,10 @@ struct Scene {
     bool rec_direct = false;   // ...of the stream as it comes: a hollow dot
     bool wifi = false;
     bool debug = false;
+    // Best Settings at a step of its flow (tools/test/best_scene.hpp);
+    // the HUD's out-of-step sign.
+    int best = 0;
+    bool out_of_step = false;
     bool usb_storage = false;  // DVR > USB Storage on: the card shared, its panel up
     // The menu: -1 closed; else its tab (Model::tab_name's numbers: 0 VIDEO,
     // 1 RADIO, 2 HUD, 3 DISPLAY, 4 DVR, 5 SYSTEM, 6 INFO, 7 SERIAL, 8 ALERTS),

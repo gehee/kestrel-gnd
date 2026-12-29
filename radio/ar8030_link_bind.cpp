@@ -577,7 +577,8 @@ void Ar8030Link::identify_peer() {
     }
     char key[32];
     snprintf(key, sizeof(key), "sky_%02X%02X%02X%02X", p[0], p[1], p[2], p[3]);
-    settings_.set(radio::setting::ar8030_last_peer, (int)(((unsigned)p[0] << 24) | ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3]));
+    last_peer_ = ((unsigned)p[0] << 24) | ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
+    settings_.set(radio::setting::ar8030_last_peer, (int)last_peer_.load());
     if (sky_cfg_key == key) return;
     // Another aircraft: its FC screen starts over (belt and braces: its
     // link-up has started a session already).

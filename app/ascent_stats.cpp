@@ -55,6 +55,18 @@ void Stats::take(display::PlaneScreen& screen, const gnd::RadioState& link, air:
     while (!resends_.empty() && resends_.front().t_us < cutoff) resends_.pop_front();
 }
 
+screen::best::Measured Stats::measured(uint64_t since_us) const {
+    screen::best::Measured m;
+    std::vector<float> v;
+    for (auto p = pics_.rbegin(); p != pics_.rend() && p->t_us >= since_us; ++p) {
+        m.pictures++;
+        m.skipped += p->skipped;
+        if (p->air) v.push_back(p->enc + p->rf + p->dec + p->disp);
+    }
+    screen::best::set_latency(m, v);
+    return m;
+}
+
 void Stats::closed() {
     std::vector<StatsFrame>().swap(frames_);
     std::vector<StatsResend>().swap(win_resends_);

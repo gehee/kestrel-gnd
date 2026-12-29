@@ -146,6 +146,7 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     left.recording = !recording_time(now).empty();   // ALERTS > Recording's SCREEN
     left.rec_direct = left.recording && m.backend.media.recording_direct;
     left.wifi = m.backend.wifi_ap;
+    left.out_of_step = m.backend.out_of_step;
     left.debug = m.debug && m.menu.hud.card_logs;   // only where Debug is offered
     left.rec_dot = left.recording && (!was_recording_ || now < recording_since_ || (now - recording_since_) / 500000 % 2 == 0);
     {

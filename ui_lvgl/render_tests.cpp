@@ -4,6 +4,7 @@
 #include "hud_buffer.hpp"
 #include <cstring>
 #include <memory>
+#include "tools/test/best_scene.hpp"
 #include "ui/controller.hpp"
 #include "ui/hud_theme.hpp"
 #include <cstdio>
@@ -47,7 +48,7 @@ int main(int argc, char** argv) {
                 lv_refr_now(display.lv_display());
                 if (view.text_cache_bytes() > 1500 * 1024) throw std::runtime_error("Projected text cache exceeded its frame budget");
             }
-            model.menu_open = true; model.side = 0; model.tab = 3; model.selected = 0;
+            model.menu_open = true; model.side = 0; model.tab = 3; model.selected = 1;
             model.stage = kestrel_ui::MenuStage::Browse;
             controller.key(kestrel_ui::Key::Enter);
             for (int frame = 0; frame < 24; ++frame) {
@@ -435,6 +436,30 @@ int main(int argc, char** argv) {
                 if(amber_hi-amber_lo<50 || amber_changes>60) throw std::runtime_error("Amber did not breathe as red does");
                 model.backend.playback_warning=0; model.link_edge_warning=false;
                 for(int i=0;i<60;++i) frame();
+            }
+            {
+                // Best Settings' card: painted where it changed only, through the
+                // opening, another goal, the change, the lock, the bar and the end.
+                model.menu_open = false; model.theme = 0;
+                kestrel_ui::CardPrompt card;
+                kestrel_ui::CardMenu menu;
+                menu.rows = {{"Screen Mode", "1080p 120 Hz"}, {"Theme", "KESTREL"}, {"UI Scaling", "1.0x"}, {"Refresh Sync", "AUTO"}};
+                menu.tabs = {"HUD", "DISPLAY"}; menu.tab = 1;
+                card.motion.from_menu(menu);
+                uint64_t most = 0, all = 0; int frames = 0;
+                for (int step : {1, 2, 5, 8, 12, 10, 3, 4, 0}) for (int i = 0; i < 80; ++i) {
+                    now += 40000;
+                    model.prompt = card.frame(step ? best_scene::prompt(step) : kestrel_ui::Prompt(), now);
+                    controller.tick(now); view.update(now); lv_tick_inc(40);
+                    display.take_damage();
+                    lv_refr_now(display.lv_display());
+                    uint64_t px = 0;
+                    for (const auto& d : display.take_damage()) px += uint64_t(d.width) * d.height;
+                    most = std::max(most, px); all += px; ++frames;
+                    if (i < 30 || i == 79) check_incremental();
+                }
+                if (!model.prompt.empty()) throw std::runtime_error("Best Settings' card did not go");
+                std::printf("Best Settings' card: %d frames as a full draw, %.0f kpx a frame, %.0f at most\n", frames, all / 1000.0 / frames, most / 1000.0);
             }
             {
                 // The renderer's two slots, drawn alternately: a region unchanged

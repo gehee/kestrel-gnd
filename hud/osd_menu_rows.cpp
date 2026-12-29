@@ -6,6 +6,7 @@
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
+#include "screen/best_rows.hpp"
 #include "ui/channel_controls.hpp"
 #include "ui/bind_guard.hpp"
 #include "hud/analog_rows.hpp"
@@ -155,6 +156,12 @@ int OSD::screen_rescue() {
 
 void OSD::begin_screen_mode_confirm(const std::string& mode) {
     pthread_mutex_lock(&osd_mutex);
+    if (best_resume(mode)) {   // Best Settings': its own panel asks (hud/osd_best.cpp)
+        render_requested = true;
+        hud_wake_.poke();
+        pthread_mutex_unlock(&osd_mutex);
+        return;
+    }
     screen_confirm_ = true;
     screen_confirm_mode_ = mode;
     // Long enough to find the button once the picture is back; short enough
@@ -250,7 +257,6 @@ kestrel_ui::VideoCaps OSD::video_caps() const {
     caps.anti_flicker = feat & kAirAntiFlickerFeat;
     caps.scene = cam_row_ok(2);
     caps.aspect = feat & air::kFeat4x3;
-    caps.field_of_view = ui_.backend.controls.count("Field of View");   // receiver_controls lists it
     return caps;
 }
 
@@ -380,7 +386,7 @@ void OSD::startup_cal_offer(int arm) {
     if (!cal_offer_video_ms_) cal_offer_video_ms_ = now;
     if (cal_offer_fps_checked_ || now < cal_offer_video_ms_ + 5000) return;
     if (arm == 1 || menu_open || gallery_.active() || screen_confirm_ || sync_confirm_ || cal_intro_ || cal_run_ ||
-        !cal_result_.empty())
+        !cal_result_.empty() || best_.showing())
         return;
     cal_offer_fps_checked_ = fps;   // once a run
     if (screen_id_.empty()) return;
@@ -493,37 +499,7 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         setting("picture_size", std::min(100, std::max(60, dev ? dev->picture_scale() / 5 * 5 : 100)), sizes, true);
     }
     kestrel_ui::no_signal_control(b, no_signal_.load(), analog_offered());   // SNOW where the analog receiver is
-    {
-        const std::vector<ScreenModeOpt>& modes = screen_modes();
-        std::string help = kestrel_ui::kScreenModeHelp;
-        // The camera's rate on no listed mode, but on an unlisted one: say so -
-        // the smooth way on screens that take no Refresh Sync (with LEAD on it).
-        const int fps = g_camera_fps.load(std::memory_order_relaxed);
-        if (dev && dev->has_output() && fps > 0 && !display::in_step(dev->mode().hz, fps)) {
-            bool listed = false;
-            for (const ScreenModeOpt& o : modes)
-                if (!o.unlisted && o.hz == fps && o.h == dev->mode().h) listed = true;
-            for (const ScreenModeOpt& o : modes)
-                if (!listed && o.unlisted && !o.fast && o.hz == fps && o.h == dev->mode().h) {
-                    help += text(" The camera runs %d fps: %dx%d @ %d Hz* may show it smoothly.", fps, o.w, o.h, o.hz);
-                    break;
-                }
-        }
-        if (modes.empty()) reading("screen_mode", "--", help);
-        else {
-            Choices c{{0, "Auto"}};
-            for (size_t i = 0; i < modes.size(); i++) c.push_back({(int)i + 1, screen_mode_label((int)i + 1)});
-            ReceiverControl& sm = setting("screen_mode", screen_mode_saved(), c, false);
-            sm.help = help;
-            // A timing the screen does not list says so while it is picked.
-            sm.choice_help.assign(c.size(), "");
-            for (size_t i = 0; i < modes.size(); i++)
-                if (modes[i].fast)
-                    sm.choice_help[i + 1] = "*FAST: drawn in that many ms at a faster listed mode's speed. OK tries it.";
-                else if (modes[i].unlisted)
-                    sm.choice_help[i + 1] = "*: a standard timing this screen does not list. OK tries it.";
-        }
-    }
+    screen::best::best_rows(b, best_, true);
     {
         const display::RefreshSync rs = refresh_sync();
         // Applied on OK, not as it is stepped: from OFF to LEAD would put the
@@ -686,22 +662,6 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         if (parts_.analog) parts_.analog->set_no_signal(value);   // the running receiver told too
         return true;
     }
-    if (id == "screen_mode") {
-        // Only a trial: main.cpp applies it at the restart and asks
-        // (begin_screen_mode_confirm); the screen's screen_mode is written
-        // once it is kept.
-        if (value == screen_mode_saved()) return true;
-        std::string v = "auto";
-        if (value > 0 && value <= (int)screen_modes().size()) {
-            const ScreenModeOpt& o = screen_modes()[value - 1];
-            // "!": its standard timing, which the screen does not list.
-            v = o.key();
-        }
-        settings_.set(display::setting::screen_mode_try, (screen_id_.empty() ? std::string("-") : screen_id_) + " " + v);
-        printf("menu: screen mode %s on trial - restarting to apply it\n", v.c_str());
-        kestrel_request_restart();
-        return true;
-    }
     if (id == "refresh_sync") {
         // The screen's own, like its mode. FOLLOW picked by hand goes on trial
         // (sync_confirm_): live at once, kept on Enter, the kept value back
@@ -784,5 +744,6 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
     }
     if (id == "wifi") { wifi_ap_set(value != 0); return true; }   // for this session only
     if (id == "calibrate_screen") { open_cal_intro("", 0); return true; }
+    if (id == "screen_mode" || id == "Video Mode") { open_best(false, id == "Video Mode"); return true; }
     return false;
 }

@@ -139,10 +139,12 @@ inline kestrel_ui::Prompt cal_follow(const display::CalibrationRun& run, bool on
 
 // Done and saved: how many modes were shown, and what the screen is set to.
 inline kestrel_ui::Prompt cal_done(const display::CalibrationRun* run, size_t seen, size_t all,
-                                   std::vector<std::string> then) {
+                                   std::vector<std::string> then, bool best = false) {
     std::vector<std::string> lines = {sync_text("%zu of %zu modes shown.", seen, all)};
     for (std::string& l : then) lines.push_back(std::move(l));
-    return cal_panel("SCREEN CALIBRATED", std::move(lines), {{"ENTER", "Close"}}, run);
+    return cal_panel("SCREEN CALIBRATED", std::move(lines),
+                     best ? std::vector<kestrel_ui::PromptKey>{{"ENTER", "Best Settings"}, {"BACK", "Close"}}
+                          : std::vector<kestrel_ui::PromptKey>{{"ENTER", "Close"}}, run);
 }
 
 // Stopped (an arrow, M): nothing saved.

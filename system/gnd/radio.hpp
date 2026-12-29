@@ -117,6 +117,7 @@ struct RadioState {
     int bind_state = 0;        // BindState
     int bind_secs_left = 0;
     unsigned bind_peer = 0;    // peer MAC, packed big-endian
+    unsigned peer = 0;         // the air unit linked now or last, its MAC likewise (0: none yet)
     uint32_t taken = 0;        // the last change carried out (Ticket::seq)
 };
 

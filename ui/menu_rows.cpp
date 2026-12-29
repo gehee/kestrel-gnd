@@ -299,6 +299,9 @@ std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& cap
     std::vector<std::string> themes, scales;
     for (int i = 0; i < hud_theme_count(); ++i) themes.push_back(hud_theme_at(i).name);
     for (int i = 5; i <= 20; ++i) scales.push_back(std::to_string(i / 10) + "." + std::to_string(i % 10) + "x");
+    // Opens the card of the screen's and the camera's settings together, as
+    // VIDEO > Video Mode does (screen/best_flow.hpp).
+    rows.push_back(external("screen_mode", "Screen Mode", "The screen's size and refresh rate, with the camera's."));
     rows.push_back(choice("theme", "Theme", display_choice(p, "theme"), std::move(themes), "Which hues carry which meaning."));
     rows.push_back(external("bg_video", "Background Video", "Play the idle scene when nothing is linked."));
     rows.push_back(external("picture_size", "Picture Size", "Shrink the whole picture if your optics clip the edges."));
@@ -317,12 +320,11 @@ std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& cap
     if (caps.no_signal) rows.push_back(external("no_signal", "No Signal", "What the screen shows when the video stops."));
     MenuRow advanced; advanced.id = advanced.name = "ADVANCED"; advanced.heading = true;
     rows.push_back(advanced);
-    // Runs over the picture (hud/osd_calibrate.cpp); Screen Mode Auto and Refresh
+    // Runs over the picture (hud/osd_calibrate.cpp); Screen Mode and Refresh
     // Sync then use what it confirmed.
     if (caps.calibrate_screen)
         rows.push_back(external("calibrate_screen", "Calibrate Screen",
             "Finds the refresh rates this screen shows, so the video can be in step with the camera."));
-    rows.push_back(external("screen_mode", "Screen Mode", "The screen's resolution and refresh rate."));
     if (caps.refresh_sync) rows.push_back(external("refresh_sync", "Refresh Sync", "The screen's refresh timed to the camera's pictures."));
     if (caps.refresh_sync && caps.sync_margin)
         rows.push_back(external("sync_margin", "Sync Margin", "Refresh Sync's refresh this much later."));
@@ -387,20 +389,13 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
 
 std::vector<MenuRow> video_rows(const VideoCaps& caps) {
     std::vector<MenuRow> rows;
-    rows.push_back(external("Video Mode", "Video Mode", "The size of the picture the air unit sends, and how many it sends a second. 50 is for a 100 Hz screen, which "
-        "shows each picture twice."));
+    rows.push_back(external("Video Mode", "Video Mode", "The size of the picture the air unit sends and how many it sends a second, with the screen's. Its field of "
+        "view and Max Bitrate are there too."));
     if (caps.aspect)
         rows.push_back(external("Aspect Ratio", "Aspect Ratio",
             "16:9: the camera's whole width. 4:3: the middle of it at full height, with black bars at the sides: fewer "
             "pixels to send each picture. The camera restarts, about a second without video, and Video Mode "
             "then lists the modes of the shape picked."));
-    if (caps.field_of_view)
-        rows.push_back(external("Field of View", "Field of View",
-            "How much of the camera's view the Video Mode above keeps. 100%: all of it. Less: the middle of it, "
-            "so things look closer. The sides 4:3 leaves out are not counted."));
-    rows.push_back(external("Max Bitrate", "Max Bitrate",
-        "Cap on the video bitrate. AUTO follows the link. A cap below it gives a steadier picture and less time "
-        "on the air per frame. fpvOS air units only."));
     if (caps.strips)
         rows.push_back(external("Strips", "Strips",
             "Each picture sent as strips of rows, the top one out of the air unit's encoder sooner: lower latency. "
@@ -476,10 +471,11 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
               "less range. 20 reaches further. Enter applies it: the radio restarts, the picture is back in ~10 s."));
     rows.push_back(firmware);
     if (caps.link_profile)
-        rows.push_back(external("link_profile", "Link Profile",
-            "LOW LATENCY drops the rate at the first errored frames: steady latency, a softer picture indoors. "
-            "QUALITY follows the signal and lets resends repair what is lost: the most picture, latency varies "
-            "more. BALANCED, the default: as QUALITY, at most MCS 8 at 40 MHz. Applied at once, no restart."));
+        rows.push_back(external("link_profile", "Radio Priority",
+            "STEADY drops the rate at the first errored frames: the fewest late pictures, a softer picture indoors. "
+            "BITRATE follows the signal and lets resends repair what is lost: the most picture, more of them "
+            "late. BALANCED, the default: as BITRATE, at most MCS 8 at 40 MHz. The range is the same for all three. "
+            "Applied at once, no restart."));
     rows.push_back(external("standby", "Auto Standby", "Force the air unit's low-power standby on or off for now."));
     return rows;
 }

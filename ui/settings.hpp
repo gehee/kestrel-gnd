@@ -67,6 +67,14 @@ inline constexpr Setting<int> rx_voltage_offset_mv{"rx_voltage_offset_mv", 0};
 // (motion/tricks.hpp); and the best flight's score, kept for the next.
 inline constexpr Setting<int> trick_mode{"trick_mode", 1};   // 0 OFF 1 AUTO (armed only) 2 ON (armed or not)
 inline constexpr Setting<int> trick_best{"trick_best", 0};
+// DISPLAY > Best Settings (screen/best_flow.hpp): the goal kept last (-1 none
+// yet), and while one is tried, what to put back should the receiver go down
+// before it is answered (best::Record).
+inline constexpr Setting<int> best_goal{"best_goal", -1};
+inline constexpr Setting<std::string> best_try{"best_try", ""};
+// The air unit (its radio's MAC) whose settings are on; what is kept for each
+// is screen/best_store.hpp's.
+inline constexpr Setting<int> best_unit{"best_unit", 0};
 // What each of the canopy's spots shows: canopy_<left|right>_<spot>, a field's
 // id or "none" (ui/canopy_slots.hpp), set from the fpvOS configurator.
 inline MadeSetting<std::string> canopy_slot(int side, canopy::Slot slot) {

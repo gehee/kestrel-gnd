@@ -98,6 +98,7 @@ void OSD::close_cal_panel() {
     cal_intro_deadline_ms_ = 0;
     cal_plan_.reset();
     cal_result_ = {};
+    cal_found_ = false;
     if (cal_menu_was_open_) menu_open = true;
     cal_menu_was_open_ = false;
     render_requested = true;
@@ -270,9 +271,10 @@ void OSD::end_calibration(bool save) {
         const size_t seen = cal_run_->seen().size(), all = seen + cal_run_->not_seen().size();
         cal_summary_ = text("Calibrated: %zu of %zu modes shown. Screen Mode %s, Refresh Sync AUTO (%s).", seen, all,
                             pick.empty() ? "Auto" : cal_run_->label(pick).c_str(), refresh_sync_label(run));
+        cal_found_ = osd_vars.radio_link.state == 2;   // its camera modes decide the best settings
         cal_result_ = screen::cal_done(cal_run_.get(), seen, all,
                                        {"Screen Mode: " + (pick.empty() ? std::string("Auto") : cal_run_->label(pick)),
-                                        text("Refresh Sync: AUTO, running %s", refresh_sync_label(run))});
+                                        text("Refresh Sync: AUTO, running %s", refresh_sync_label(run))}, cal_found_);
         printf("calibrate: done - shown [%s], not [%s]; Screen Mode %s, Refresh Sync AUTO runs %s\n",
                display::ScreenProfile::join(cal_run_->seen()).c_str(),
                display::ScreenProfile::join(cal_run_->not_seen()).c_str(), pick.empty() ? "Auto" : pick.c_str(),

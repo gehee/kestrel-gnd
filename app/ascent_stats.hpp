@@ -10,6 +10,7 @@
 // it opens on the last three minutes; the view is worked out only while it is
 // open.
 #include "display/plane_screen.hpp"
+#include "screen/best_flow.hpp"
 #include "ui/gallery_stats.hpp"
 #include "system/air/radio.hpp"
 #include "system/gnd/radio.hpp"
@@ -32,6 +33,9 @@ public:
     std::shared_ptr<const StatsView> view(int window, uint64_t now, const display::PlaneScreen& screen,
                                           const gnd::RadioState& link, bool resend_known, float vtx_temp_c,
                                           float vrx_temp_c);
+    // The pictures shown since then: their median latency, and how many never
+    // were (DISPLAY > Best Settings).
+    screen::best::Measured measured(uint64_t since_us) const;
     // The screen's mode (it does not change while the app runs): for the page's SCREEN MODE.
     void screen_mode(int w, int h, float hz) { screen_w_ = w; screen_h_ = h; screen_mode_hz_ = hz; }
     // The page closed: the scratch the views were cut from let go of.

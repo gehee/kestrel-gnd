@@ -183,8 +183,8 @@ std::vector<Scene> make() {
     }
     {
         // A P1 Air in 720p100, saying each mode's field of view (fov=):
-        // Video Mode, the tab's first row, reads "720p100", Field of View under it.
-        Scene s = linked("menu_video_fov", "Menu: AIR UNIT > VIDEO, a P1 Air in 720p100 with its field of view");
+        // Video Mode, the tab's first row, reads "720p 100 fps" (its field of view is on the card).
+        Scene s = linked("menu_video_fov", "Menu: AIR UNIT > VIDEO, a P1 Air in 720p100");
         s.menu_tab = 0;
         s.p1_fov = true;
         v.push_back(s);
@@ -407,6 +407,34 @@ std::vector<Scene> make() {
         // DVR > USB Storage on: its panel over the picture.
         Scene s = linked("usb_storage", "DVR > USB Storage on: the card on the computer");
         s.usb_storage = true;
+        v.push_back(s);
+    }
+    {
+        // Best Settings (Screen Mode, Video Mode), step by step.
+        const std::pair<const char*, const char*> steps[] = {
+            {"best_choose", "Best Settings: opened from VIDEO > Video Mode, in step"},
+            {"best_low_latency", "Best Settings: low latency, on a weak link with Max MCS set"},
+            {"best_keep", "Best Settings: put on, in step, kept or not"},
+            {"best_done", "Best Settings: measured"},
+            {"best_list_rate", "Best Settings: the camera's rates, the screen following"},
+            {"best_list_priority", "Best Settings: Radio Priority"},
+            {"best_list_bitrate", "Best Settings: Max Bitrate, further down its list"},
+            {"best_free", "Best Settings: the rates free, out of step"},
+            {"best_opening", "Best Settings: on its way from the ground unit's menu to the card"},
+            {"best_changing", "Best Settings: the camera and the link changing"},
+            {"best_opening_air", "Best Settings: on its way from the air unit's menu to the card"},
+            {"best_follow", "Best Settings: the screen's rate changed, the camera following"},
+            {"best_no_air", "Best Settings: no air unit, the screen alone"},
+            {"best_720p_screen", "Best Settings: a 720p screen, the camera's sizes"},
+            {"best_apply", "Best Settings: a Max Bitrate set, CUSTOM, on APPLY"}};
+        int step = 0;
+        for (const auto& [name, title] : steps) {
+            Scene s = linked(name, title);
+            s.best = ++step;
+            v.push_back(s);
+        }
+        Scene s = linked("out_of_step", "The out-of-step sign beside WiFi and Debug, disarmed");
+        s.arm = 0; s.out_of_step = s.wifi = s.debug = true;
         v.push_back(s);
     }
     {

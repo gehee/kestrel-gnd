@@ -10,7 +10,7 @@
 
 namespace canopy {
 
-enum class StatusIcon { Wifi, Debug };
+enum class StatusIcon { Wifi, Debug, OutOfStep };
 
 struct IconPoint { float x, y; };
 // A polyline of `width`, round-capped; one point is a dot that wide.
@@ -40,6 +40,14 @@ inline IconShape status_icon(StatusIcon which) {
             {4.8f, false, {{16.0f, 24.0f}}},
             {2.8f, false, icon_arc(16.0f, 24.0f, 7.5f, 7.5f, -0.75f * pi, -0.25f * pi, 10)},
             {2.8f, false, icon_arc(16.0f, 24.0f, 13.0f, 13.0f, -0.75f * pi, -0.25f * pi, 16)},
+        }};
+    }
+    if (which == StatusIcon::OutOfStep) {
+        // A warning triangle with its mark: the camera and the screen out of step.
+        return {3.6f, 4.6f, 24.8f, 22.8f, {
+            {2.6f, true, {{16.0f, 6.2f}, {26.8f, 26.0f}, {5.2f, 26.0f}}},
+            {2.8f, false, {{16.0f, 13.0f}, {16.0f, 18.6f}}},
+            {3.2f, false, {{16.0f, 22.6f}}},
         }};
     }
     // A bug: a head, a body split down its back, three legs a side.

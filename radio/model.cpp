@@ -192,6 +192,7 @@ void Model::held(const State& h) {
     held_ = h;
     radio_s_.radio_fw = h.radio_fw;
     radio_s_.link_profile = h.link_profile;
+    radio_s_.peer = h.peer;
     radio_s_.max_mcs = h.max_mcs;
     radio_s_.frame_mode = h.frame_mode;
     radio_s_.max_bw_mhz = h.max_bw_mhz;

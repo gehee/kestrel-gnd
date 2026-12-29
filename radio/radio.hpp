@@ -120,6 +120,7 @@ struct State {
     int bind_state = 0;            // gnd::BindState
     int bind_secs_left = 0;
     unsigned bind_peer = 0;        // peer MAC, packed big-endian
+    unsigned peer = 0;             // the air unit linked now or last, its MAC likewise (0: none yet)
     // The last command the radio has carried out (CommandMsg::seq): the menu
     // shows what it asked for until then.
     uint32_t commands_taken = 0;
@@ -130,7 +131,7 @@ inline bool operator==(const State& a, const State& b) {
            a.tx_power_want_mw == b.tx_power_want_mw && a.max_mcs == b.max_mcs &&
            a.frame_mode == b.frame_mode && a.max_kbps == b.max_kbps && a.max_exp_us == b.max_exp_us && a.antiflicker_hz == b.antiflicker_hz && a.strips == b.strips && a.max_bw_mhz == b.max_bw_mhz &&
            a.steady == b.steady && a.chan_auto == b.chan_auto && a.chan_hop == b.chan_hop &&
-           a.bind_state == b.bind_state && a.bind_secs_left == b.bind_secs_left && a.bind_peer == b.bind_peer &&
+           a.bind_state == b.bind_state && a.bind_secs_left == b.bind_secs_left && a.bind_peer == b.bind_peer && a.peer == b.peer &&
            a.commands_taken == b.commands_taken && a.resend_known == b.resend_known;
 }
 inline bool operator!=(const State& a, const State& b) { return !(a == b); }

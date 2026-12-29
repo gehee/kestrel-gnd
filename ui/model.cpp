@@ -171,7 +171,6 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         caps.max_exposure = backend.controls.count("Max Exposure");
         caps.anti_flicker = backend.controls.count("Anti-Flicker");
         caps.aspect = backend.controls.count("Aspect Ratio");
-        caps.field_of_view = backend.controls.count("Field of View");
         caps.scene = !backend.controls.count("Rotate") || backend.controls.count("Scene");
         }
         std::vector<MenuRow> result;
@@ -229,7 +228,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
                     : reading("picture_size", row.name, "FULL", "Picture Size needs this receiver's own control."));
             else if (row.id == "screen_mode")
                 result.push_back(backend.controls.count("screen_mode")
-                    ? unavailable("screen_mode", row.name, kScreenModeHelp)
+                    ? unavailable("screen_mode", row.name, row.help)
                     : reading("screen_mode", row.name, screen_mode, "The current HDMI output mode."));
             else if (row.id == "frame_mode")
                 result.push_back(reading("frame_mode", row.name, "FULL DECODE", "The decoder receives whole pictures; only complete decoded frames are displayed."));

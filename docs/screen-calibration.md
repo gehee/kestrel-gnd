@@ -45,6 +45,12 @@ for the screen to lock on, then FOLLOW on and Enter if the picture
 stayed steady. One panel in the middle of the screen throughout, listing
 every step and how it went (PASS, FAIL), the list again at the end.
 
+Run through with the air unit there, the list's Enter goes on to
+[Best Settings](best-settings.md), which picks the camera and screen modes from
+what was found. A screen never calibrated is offered the calibration by itself,
+once a run, after 5 s of live pictures, disarmed with no menu open - on every
+receiver but those with a built-in panel; it goes away after 20 s.
+
 ### A screen that gets stuck
 
 Some screens, given a mode they do not take, stop showing anything until
@@ -119,7 +125,8 @@ it is that key.
 - The standard HDMI timing goes out whether the screen lists it or not: what
   the screen lists, or was picked from it, is what left it black.
 - Kept at once as that screen's Screen Mode ("1280x720@60!"), with no trial:
-  nobody can answer a prompt on a black screen. Screen Mode > Auto undoes it.
+  nobody can answer a prompt on a black screen. Another mode
+  picked in Screen Mode replaces it.
 - Refused while armed, while Calibrate Screen runs, while the card is being
   formatted, and on a built-in panel, which takes one mode only.
 - From the front panel only: a radio's keys send presses, not holds.

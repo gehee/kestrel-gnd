@@ -656,7 +656,8 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         // not take the 0.75 of a stale flight controller.
         const float sdim = f_block * idle_dim;
         struct StatusMark { bool on; VecIcon icon; canopy::StatusIcon shape; const float* rgb; float w; };
-        StatusMark marks[2] = {
+        StatusMark marks[3] = {
+            {in.out_of_step, VecIcon::OutOfStep, canopy::StatusIcon::OutOfStep, canopy::kAlertAmber, 0.0f},
             {in.wifi_on, VecIcon::Wifi, canopy::StatusIcon::Wifi, TH.accent, 0.0f},
             {prefs_.debug, VecIcon::Debug, canopy::StatusIcon::Debug, canopy::kAlertAmber, 0.0f},
         };
@@ -1155,6 +1156,7 @@ void OSD::draw_canopy(Frame& f) {
             const uint64_t t = get_time_us();
             if (t - hud_wifi_us_ > 1000000) { hud_wifi_us_ = t; hud_wifi_on_ = wifi_ap_on(); }
             canopy.wifi_on = hud_wifi_on_;
+            canopy.out_of_step = test_sign_ >= 0 ? test_sign_ != 0 : best_sign_.on();
         }
         canopy.bf             = msp_osd.get_telem();
         canopy.dist_m = dist_shown();

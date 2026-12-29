@@ -240,7 +240,7 @@ target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 kestrel_module(screen FOLDERS screen DEPS display ui)
 kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display platform dvr region system
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
-            hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
+            hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_best.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp hud/osd_ar_launcher.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
             hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_settings.cpp
@@ -369,6 +369,7 @@ if(KESTREL_TESTS)
     kestrel_test(race_next_test)      # display/race_next.hpp: header only
     kestrel_test(calibration_test)  # display/calibration.hpp: header only
     kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only
+    kestrel_test(best_settings_test ui)  # screen/best_settings.hpp, best_flow.hpp, best_store.hpp; ui/best_card.hpp
     kestrel_test(ascent_board_test)     # bsp/ascent_board.hpp: header only
     kestrel_test(gallery_stats_test ui)
     kestrel_test(link_view_test hud)

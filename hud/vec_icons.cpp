@@ -84,6 +84,7 @@ void path_status(cairo_t* cr, canopy::StatusIcon which) {
     }
 }
 void path_wifi(cairo_t* cr)  { path_status(cr, canopy::StatusIcon::Wifi); }
+void path_step(cairo_t* cr)  { path_status(cr, canopy::StatusIcon::OutOfStep); }
 void path_debug(cairo_t* cr) { path_status(cr, canopy::StatusIcon::Debug); }
 Ink status_ink(canopy::StatusIcon which) {
     const auto s = canopy::status_icon(which);
@@ -103,7 +104,9 @@ const Def& def_for(VecIcon which) {
     static const Def kDistance = { path_distance, { 2.4,  8.8, 27.2, 14.4 } };
     static const Def kWifi     = { path_wifi,  status_ink(canopy::StatusIcon::Wifi) };
     static const Def kDebug    = { path_debug, status_ink(canopy::StatusIcon::Debug) };
+    static const Def kStep     = { path_step,  status_ink(canopy::StatusIcon::OutOfStep) };
     switch (which) {
+        case VecIcon::OutOfStep: return kStep;
         case VecIcon::Wifi:     return kWifi;
         case VecIcon::Debug:    return kDebug;
         case VecIcon::Goggles:  return kGoggles;

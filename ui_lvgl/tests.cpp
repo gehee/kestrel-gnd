@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
         controller.key(Key::Right); check(model.side == 1, "Pick air unit");
         controller.key(Key::Left); controller.key(Key::Enter);
         check(model.stage == MenuStage::Browse && model.tab == 2, "Open the ground HUD blade");
-        controller.key(Key::Right); // DISPLAY > Theme
+        controller.key(Key::Right); controller.key(Key::Down); // DISPLAY > Theme
         controller.key(Key::Enter); controller.key(Key::Down);
         check(model.stage == MenuStage::Edit && model.theme == 1, "Preview local theme in an edit transaction");
         controller.key(Key::Back);
@@ -277,13 +277,13 @@ int main(int argc, char** argv) {
         controller.key(Key::Back); check(!model.menu_open, "Back then closes the canopy");
         controller.key(Key::Enter); controller.key(Key::Enter);
         check(model.tab == 3, "Reopening remembers DISPLAY on the selected side");
-        controller.key(Key::Enter); controller.key(Key::Down); check(model.theme == 2, "Theme preview");
+        controller.key(Key::Down); controller.key(Key::Enter); controller.key(Key::Down); check(model.theme == 2, "Theme preview");
         model.tab = 2; controller.key(Key::Enter);
         check(model.theme == 1 && model.stage == MenuStage::Browse, "Changing rows during editing cancels; it cannot activate another action");
         // (No Signal, the row before the heading: after UI Scaling, HUD Height and HUD Inset.)
-        model.tab = 3; model.selected = 5; controller.key(Key::Down);
-        check(model.selected == 7, "Navigation skips the ADVANCED group heading");
-        model.selected = 1; controller.key(Key::Enter);
+        model.tab = 3; model.selected = 6; controller.key(Key::Down);
+        check(model.selected == 8, "Navigation skips the ADVANCED group heading");
+        model.selected = 2; controller.key(Key::Enter);
         check(model.stage == MenuStage::Browse, "Unavailable controls cannot start editing");
         model.tab = 2; model.selected = 0; controller.key(Key::Enter); controller.key(Key::Up); controller.key(Key::Enter);
         check(!model.show_hud && controller.hud_data(2300000).panels[0].visible, "HUD visibility setting applies");
@@ -297,7 +297,7 @@ int main(int argc, char** argv) {
         pending_controller.save_preferences = [&](const UiPreferences& p) { saved = p; };
         pending_controller.key(Key::Enter); pending_controller.key(Key::Enter);
         pending_controller.key(Key::Enter); pending_controller.key(Key::Up); pending_controller.key(Key::Back);
-        pending_controller.key(Key::Right); pending_controller.key(Key::Enter);
+        pending_controller.key(Key::Right); pending_controller.key(Key::Down); pending_controller.key(Key::Enter);
         pending_controller.key(Key::Down); pending_controller.key(Key::Enter);
         check(saved.hud && saved.theme == 1 && pending_model.pending("hud"), "Applying Theme does not save pending HUD OFF");
         pending_controller.key(Key::Left); pending_controller.key(Key::Enter); pending_controller.key(Key::Enter);
@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
         Model failure;
         Controller failure_controller(failure);
         failure_controller.save_preferences = [](const UiPreferences&) { throw std::runtime_error("read-only config"); };
-        failure_controller.key(Key::Enter); failure_controller.key(Key::Enter); failure_controller.key(Key::Right); failure_controller.key(Key::Enter); failure_controller.key(Key::Down); failure_controller.key(Key::Enter);
+        failure_controller.key(Key::Enter); failure_controller.key(Key::Enter); failure_controller.key(Key::Right); failure_controller.key(Key::Down); failure_controller.key(Key::Enter); failure_controller.key(Key::Down); failure_controller.key(Key::Enter);
         check(failure.theme == 0 && failure.feedback.find("Save failed") != std::string::npos, "Failed persistence rolls back the preview");
         Key parsed;
         check(parse_key(" OK\n", parsed) && parsed == Key::Enter && !parse_key("bind", parsed), "Named controls are restricted to UI keys");

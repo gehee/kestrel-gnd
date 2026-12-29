@@ -30,6 +30,7 @@ struct HudPanelData {
     // Beside REC, outboard: the WiFi AP on, and Debug on (logs to the card),
     // as icons (ui/status_icons.hpp).
     bool wifi = false, debug = false;
+    bool out_of_step = false;   // the camera and the screen, and need not be (screen::best::StepSign)
     std::string rec_failed;
     int state_alert = 0;            // 0 normal, 1 warn, 2 crit: LOW BATT / LAND NOW
     bool primary_blink_dim = false; // the pack's critical blink, this frame (the state word dims with it)

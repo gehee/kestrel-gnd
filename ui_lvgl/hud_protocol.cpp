@@ -57,6 +57,8 @@ constexpr uint8_t kContentVersion = 1;
 // shows its HUD in an older build and in the Companion's export (which refuse
 // a field added at the end).
 constexpr char kRecDirect[] = "REC direct";
+// ... and out_of_step, in the second, likewise.
+constexpr char kOutOfStep[] = "OUT OF STEP";
 void write_content(Writer& w, const canopy::PanelContent& c) {
     auto small = [&](int v, int max) {
         if (v < 0 || v > max) throw std::runtime_error("Invalid HUD spot");
@@ -209,7 +211,7 @@ std::vector<uint8_t> encode(const HudData& data) {
     }
     w.u(data.text_scale,1);
     for (const auto& p : data.panels) {
-        w.text(p.rec_direct ? kRecDirect : std::string()); w.text({}); w.text(p.rec_failed); w.text(p.state_old);
+        w.text(p.rec_direct ? kRecDirect : std::string()); w.text(p.out_of_step ? kOutOfStep : std::string()); w.text(p.rec_failed); w.text(p.state_old);
         w.flag(p.recording); w.flag(p.rec_dot); w.flag(p.wifi); w.flag(p.debug);
         // The arm wipe's front, over the frame (-kBleed..kFrameEnd, ui/canopy.hpp).
         w.fraction(std::clamp((p.arm_front + canopy::kBleed) / (canopy::kFrameEnd + canopy::kBleed), 0.0f, 1.0f));
@@ -275,6 +277,8 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
         for (auto* text : {&l.detail1_tail, &l.detail2_tail, &p.rec_failed, &p.state_old}) *text = r.text();
         p.rec_direct = l.detail1_tail == kRecDirect;
         if (p.rec_direct) l.detail1_tail.clear();
+        p.out_of_step = l.detail2_tail == kOutOfStep;
+        if (p.out_of_step) l.detail2_tail.clear();
         p.recording = r.flag(); p.rec_dot = r.flag(); p.wifi = r.flag(); p.debug = r.flag();
         p.arm_front = r.fraction() * (canopy::kFrameEnd + canopy::kBleed) - canopy::kBleed;
         for (auto* alert : {&l.detail1_alert, &l.detail2_alert, &l.lower_alert, &l.supply_alert, &l.primary_alert, &l.upper_alert, &p.state_alert}) {

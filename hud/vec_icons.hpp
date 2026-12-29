@@ -20,6 +20,7 @@ enum class VecIcon {
     Goggles,    // twin-lens FPV goggle
     Distance,   // span marker, |<->|
     Wifi,       // the WiFi AP on: a dot and two waves (ui/status_icons.hpp)
+    OutOfStep,  // the camera and the screen out of step: a warning triangle (ui/status_icons.hpp)
     Debug,      // Debug on: a bug (ui/status_icons.hpp)
 };
 

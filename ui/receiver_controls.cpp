@@ -139,18 +139,6 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
     // 4x3=). Each choice is a mode: the same size in that shape, else its largest.
     if(linked && (u.features & air::kFeat4x3))
         choice("Aspect Ratio",now_4x3,c.mode_n && c.video_mode >= 0,true,{{0,"16:9"},{1,"4:3"}});
-    // Field of View, a reading: how far the mode it runs zooms in, where the air
-    // unit says the share of the sensor's width it takes (fov=). The sides 4:3
-    // leaves out are its shape, not a zoom: there it is the share of what 4:3 of
-    // the 16:9 sensor could take, 3/4 of the width (73% -> 98%).
-    if (linked && std::any_of(std::begin(u.mode_fov), std::end(u.mode_fov), [](uint8_t f) { return f > 0; })) {
-        const int wide = known && c.mode_n && c.video_mode < 32 ? u.mode_fov[c.video_mode] : 0;
-        auto& view = controls_["Field of View"];
-        view.known = wide > 0;
-        if (view.known) view.text = std::to_string(std::min(100, now_4x3 ? (wide * 4 + 2) / 3 : wide)) + "%";
-    }
-    choice("Max Bitrate",e.max_kbps,true,u.info.kestrel,table(air::kArMaxBrVals,air::kArMaxBrLabels,air::kArMaxBrCount),
-           "Requires an fpvOS air unit.");
     // Strips: only where both ends can (the feature bit), not listed otherwise.
     if(linked && (u.features & air::kFeatStrips))
         choice("Strips",e.strips,true,true,table(air::kArStripsVals,air::kArStripsLabels,air::kArStripsCount));
@@ -187,15 +175,15 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
     std::vector<ReceiverChoice> mcs{{-1,"AUTO"}};
     for(int i=0;i<12;++i) mcs.push_back({i,"MCS "+std::to_string(i)});
     choice("max_mcs",g.max_mcs,true,g.radio_fw==1,mcs,"Requires Open8030.");
-    choice("link_profile",g.link_profile,true,g.radio_fw==1,{{0,"LOW LATENCY"},{1,"BALANCED"},{2,"QUALITY"}},"Requires Open8030.");
-    controls_["link_profile"].help="How this receiver's radio trades picture for steady latency.";
+    choice("link_profile",g.link_profile,true,g.radio_fw==1,{{0,"STEADY"},{1,"BALANCED"},{2,"BITRATE"}},"Requires Open8030.");
+    controls_["link_profile"].help="What the radio puts first as the signal drops. The range is the same for all three.";
     controls_["link_profile"].choice_help={
-        "The radio drops its rate at the first errored frames, so few resends and steady latency; "
+        "The radio drops its rate at the first errored frames: few resends and the fewest late pictures; "
         "indoors the picture can get soft. OK applies it, no restart.",
         "The rate follows the signal, at most MCS 8 at 40 MHz, and resends repair what is lost: more "
-        "picture than LOW LATENCY, steadier than QUALITY. The default. OK applies it, no restart.",
-        "The rate follows the signal and resends repair what is lost: the most picture, latency "
-        "varies more. OK applies it, no restart."};
+        "picture than STEADY, fewer late than BITRATE. The default. OK applies it, no restart.",
+        "The rate follows the signal and resends repair what is lost: the most picture, more "
+        "of them late. OK applies it, no restart."};
     if(!controls_["link_profile"].enabled) controls_["link_profile"].choice_help.clear();
     auto& fw=controls_["radio_firmware"]; fw.known=true; fw.text=g.radio_fw?"OPEN8030":"STOCK";
     fw.reason="Native SDIO firmware is supplied by fpvOS; live firmware replacement is not supported.";
@@ -239,8 +227,7 @@ std::string ReceiverControls::apply(const std::string& id,int value,uint64_t now
     if(!at->second.action && std::none_of(at->second.choices.begin(),at->second.choices.end(),[&](const auto& x){return x.value==value;}))
         throw std::invalid_argument("Unsupported control value");
     if(id=="bind") {ground_.bind();return "Binding requested";}
-    if(id=="Max Bitrate") encoder_.set_max_bitrate(value);
-    else if(id=="Strips") encoder_.set_strips(value);
+    if(id=="Strips") encoder_.set_strips(value);
     else if(id=="Max Exposure") encoder_.set_max_exposure(value);
     else if(id=="Anti-Flicker") encoder_.set_antiflicker(value);
     else if(id=="Video Mode") camera_.set_mode(value);

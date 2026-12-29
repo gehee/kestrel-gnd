@@ -28,6 +28,7 @@
 #include "ui/idle_screen.hpp"
 #include "ui/prompt.hpp"
 #include "screen/refresh_sync_menu.hpp"
+#include "screen/best_flow.hpp"
 #include "ui/battery_alarm.hpp"
 #include "ui/frame_rate.hpp"
 #include "ui/resources.hpp"
@@ -550,6 +551,30 @@ class OSD : public display::VideoListener {
         uint64_t           cal_result_until_ms_ = 0;
         void close_cal_panel();
         void toggle_cal_retry();
+        bool cal_found_ = false;               // that result is a run done and saved
+        // DISPLAY > Best Settings (hud/osd_best.cpp, screen/best_flow.hpp):
+        // its panel and what it is doing, the facts it picks from (read a few
+        // times a second), and the HUD's out-of-step sign.
+        screen::best::Flow best_;
+        screen::best::Facts best_facts_;
+        screen::best::StepSign best_sign_;
+        kestrel_ui::Prompt best_view_;         // as last drawn
+        kestrel_ui::CardPrompt best_card_;     // its card, moved a frame at a time
+        int   best_return_ = -1;               // the side whose blade it folds back into
+        bool  best_from_menu_ = false;         // just opened out of the menu's blade: that one is gone at once
+        float card_away_[2] = { 0.0f, 0.0f };  // a wing of the HUD sunk under it, as ui_open_ sinks one
+        uint64_t best_facts_us_ = 0, best_drawn_us_ = 0;
+        bool best_checked_ = false;            // what the last run left looked at
+        bool best_trial_run_ = false;          // this run started in the screen mode it tries
+        screen::best::Facts best_facts();
+        screen::best::Measured best_measured(uint64_t since_us);
+        void best_wire();
+        bool best_resume(const std::string& trial);
+        void open_best(bool calibrated, int side = 0);
+        void best_tick(int arm);
+        void best_key(int key);
+        void best_closed(bool menu);
+        kestrel_ui::Prompt test_prompt_;       // the simulator's (test_prompt)
         // The panel in the middle of the screen (hud/osd_prompt.cpp): the one
         // asking now, its keys (true: taken), and drawn over everything.
         kestrel_ui::Prompt prompt_now();
@@ -1035,6 +1060,7 @@ class OSD : public display::VideoListener {
             float vrx_volts  = 0.0f;
             // The goggle's WiFi access point is on (SYSTEM > WiFi AP).
             bool  wifi_on    = false;
+            bool  out_of_step = false;   // the camera and the screen, and need not be (StepSign)
         };
         void draw_canopy_hud(const CanopyIn& in);
         // The canopy awake (osd.cpp), and the blades' names while a side is
@@ -1369,6 +1395,11 @@ class OSD : public display::VideoListener {
         void test_usb_storage(const std::string& line) {
             pthread_mutex_lock(&osd_mutex); usb_storage_.test_status(line); pthread_mutex_unlock(&osd_mutex);
         }
+        // A panel as given, and the out-of-step sign (the UI simulator's).
+        void test_prompt(const kestrel_ui::Prompt& p, bool sign) {
+            pthread_mutex_lock(&osd_mutex); test_prompt_ = p; test_sign_ = sign ? 1 : 0; render_requested = true; pthread_mutex_unlock(&osd_mutex);
+        }
+        int test_sign_ = -1;   // -1: its own (best_sign_)
         // The renderer's measured picture rate (update_stats), for tools with no
         // renderer.
         void test_set_framerate(int fps) { osd_vars.current_framerate = fps; }

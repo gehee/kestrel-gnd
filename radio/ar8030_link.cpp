@@ -54,6 +54,7 @@ Ar8030Link::Ar8030Link(radio::Model& model, const Ar8030Config& cfg,
         printf("ar8030: paired air units: %s\n", names.empty() ? "none" : names.c_str());
     }
     accum.reserve(AR_READ_CHUNK * 2);
+    last_peer_ = unsigned(settings_.get(radio::setting::ar8030_last_peer));
     link_st_last_.bw_step = -1;          // not known, as each publish starts it
 }
 
@@ -169,6 +170,7 @@ radio::State Ar8030Link::held() const {
     radio::State s;
     s.radio_fw = radio_fw;
     s.link_profile = link_profile;
+    s.peer = last_peer_;
     s.tx_power_mw = tx_power_mw;
     s.tx_power_want_mw = tx_power_want_mw;
     s.max_mcs = max_mcs;

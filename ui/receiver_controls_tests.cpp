@@ -82,8 +82,8 @@ int main() {
             unit.value.features=0x4000; changed();
             check(offered()=="1080p100 1080p60 720p100 720p90 720p60 " && stands()=="8 7 3 2 1 ","Video Mode adds 720p90 where the air unit has it");
             unit.value.features=0x20040; unit.value.mode_fov[9]=97; camera.value.video_mode=9; changed();
-            check(offered()=="1080p120 1080p100 1080p60 864p120 720p100 720p60 " && stands()=="9 8 7 4 3 1 " && state.controls.at("Field of View").text=="97%",
-                  "Video Mode adds 1080p120 on a Lite+, its field of view under it");
+            check(offered()=="1080p120 1080p100 1080p60 864p120 720p100 720p60 " && stands()=="9 8 7 4 3 1 ",
+                  "Video Mode adds 1080p120 on a Lite+");
             camera.value.video_mode=8; changed();
             check(offered()=="1080p120 1080p100 1080p60 864p120 720p100 720p60 ","The list does not change with the mode it runs");
             std::memset(unit.value.mode_fov,0,sizeof(unit.value.mode_fov));
@@ -120,18 +120,9 @@ int main() {
                   "Video Mode offers a P1 Air its two modes");
             check(refused(1) && refused(3) && refused(8),"A P1 Air is not asked for 720p60, 720p100 or 1080p100");
             check(refused(0) && refused(6),"A P1 Air is not asked for 50 fps");
-            // With its faster clock 720p100 too, and each mode's field of view
-            // where it says it (fov=): the 720p modes are its centre 1280 columns.
-            unit.value.video_modes=1u<<2|1u<<3|1u<<7; unit.value.mode_fov[2]=67; unit.value.mode_fov[3]=67;
-            unit.value.mode_fov[7]=100; changed();
-            check(offered()=="1080p60 720p100 720p90 " && stands()=="7 3 2 " && state.controls.at("Field of View").text=="100%" &&
-                  !state.controls.at("Field of View").enabled,"Field of View reads the running mode's, where the air unit says it");
-            camera.value.video_mode=3; changed();
-            check(state.controls.at("Field of View").text=="67%","A P1 Air's 720p100 is its centre: 67%");
-            camera.value.video_mode=7;
-            std::memset(unit.value.mode_fov,0,sizeof(unit.value.mode_fov));
-            unit.value.video_modes=1u<<2|1u<<7; changed();
-            check(offered()=="1080p60 720p90 " && !state.controls.count("Field of View"),"No Field of View where none is said");
+            // With its faster clock 720p100 too.
+            unit.value.video_modes=1u<<2|1u<<3|1u<<7; changed();
+            check(offered()=="1080p60 720p100 720p90 " && stands()=="7 3 2 ","A P1 Air with its faster clock");
             // A P1 Air whose sensor driver has no 720p modes: 1080p60 alone,
             // named, with nothing to pick.
             unit.value.video_modes=1u<<7; unit.value.features=0; changed();
@@ -170,9 +161,6 @@ int main() {
             camera.value.video_mode=2; look(); both.apply("Aspect Ratio",1,now);
             check(camera.last==4,"864p, which 4:3 has not here -> its largest");
             camera.value.video_mode=4; look();
-            unit.value.mode_fov[4]=73; look();
-            check(st.controls.at("Field of View").text=="98%","4:3: the sides it leaves out are not counted");
-            std::memset(unit.value.mode_fov,0,sizeof(unit.value.mode_fov)); look();
             check(st.controls.at("Aspect Ratio").value==1 && modes()=="1080p120 1080p100 " && st.controls.at("Video Mode").enabled,
                   "4:3: its own modes only");
             unit.value.video_modes=1u<<4; look();
@@ -184,7 +172,7 @@ int main() {
         }
         {
             // Strips: listed only where both ends can (the feature bit), after
-            // Max Bitrate, the air unit's count by value.
+            // Video Mode, the air unit's count by value.
             check(!state.controls.count("Strips"),"Strips not listed without the feature bit");
             unit.value.features=air::kFeatStrips; encoder.value.strips=2; ++unit.revision; ++encoder.revision;
             controls.update(state,now);
@@ -193,13 +181,13 @@ int main() {
                   "Strips offers OFF/2/3/4 where both ends can");
             model.tab=0;
             const auto rows=model.rows(now);
-            check(rows[2].id=="Strips" && rows[2].value=="2" && rows[2].editable,"Strips follows Max Bitrate and shows the count");
+            check(rows[1].id=="Strips" && rows[1].value=="2" && rows[1].editable,"Strips follows Video Mode and shows the count");
             controls.apply("Strips",3,now);
             check(encoder.calls==1 && encoder.last==3,"Strips asks the encoder for the count");
             encoder.calls=0; unit.value.features=0; ++unit.revision; controls.update(state,now);
             check(!state.controls.count("Strips"),"Strips goes when the bit does");
             // Max Exposure: listed only where the air unit takes it live, after
-            // Max Bitrate and Strips, in us on the wire.
+            // Video Mode and Strips, in us on the wire.
             check(!state.controls.count("Max Exposure"),"Max Exposure not listed without maxexp=1");
             unit.value.features=air::kFeatStrips|air::kFeatMaxExp; encoder.value.max_exp_us=4000;
             ++unit.revision; ++encoder.revision; controls.update(state,now);
@@ -207,12 +195,12 @@ int main() {
             check(exp.enabled && exp.choices.size()==9 && exp.choices[3].value==4000 && exp.choices[8].label=="OFF",
                   "Max Exposure offers 1 to 10 ms and OFF");
             const auto rows2=model.rows(now);
-            check(rows2[2].id=="Strips" && rows2[3].id=="Max Exposure" && rows2[3].value=="4 ms" && rows2[3].editable,
+            check(rows2[1].id=="Strips" && rows2[2].id=="Max Exposure" && rows2[2].value=="4 ms" && rows2[2].editable,
                   "Max Exposure follows Strips and shows the cap");
             controls.apply("Max Exposure",2000,now);
             check(encoder.calls==1 && encoder.last==2000,"Max Exposure asks the encoder for the cap in us");
             encoder.calls=0; unit.value.features=air::kFeatMaxExp; ++unit.revision; controls.update(state,now);
-            check(model.rows(now)[2].id=="Max Exposure","Max Exposure follows Max Bitrate without Strips");
+            check(model.rows(now)[1].id=="Max Exposure","Max Exposure follows Video Mode without Strips");
             unit.value.features=0; ++unit.revision; controls.update(state,now);
             check(!state.controls.count("Max Exposure"),"Max Exposure goes when maxexp does");
             // Anti-Flicker: listed only where the air unit takes it live, after
@@ -225,16 +213,15 @@ int main() {
                   af.choices[1].value==50 && af.choices[1].label=="50 Hz" &&
                   af.choices[2].value==60 && af.choices[2].label=="60 Hz","Anti-Flicker offers OFF, 50 Hz and 60 Hz");
             const auto rows3=model.rows(now);
-            check(rows3[2].id=="Max Exposure" && rows3[3].id=="Anti-Flicker" && rows3[3].value=="50 Hz" && rows3[3].editable,
+            check(rows3[1].id=="Max Exposure" && rows3[2].id=="Anti-Flicker" && rows3[2].value=="50 Hz" && rows3[2].editable,
                   "Anti-Flicker follows Max Exposure and shows the frequency");
             controls.apply("Anti-Flicker",60,now);
             check(encoder.calls==1 && encoder.last==60,"Anti-Flicker asks the encoder for the frequency in Hz");
             encoder.calls=0; unit.value.features=air::kFeatAntiFlicker; ++unit.revision; controls.update(state,now);
-            check(model.rows(now)[2].id=="Anti-Flicker","Anti-Flicker follows Max Bitrate without the others");
+            check(model.rows(now)[1].id=="Anti-Flicker","Anti-Flicker follows Video Mode without the others");
             unit.value.features=0; ++unit.revision; controls.update(state,now);
             check(!state.controls.count("Anti-Flicker"),"Anti-Flicker goes when antiflicker does");
         }
-        check(state.controls.at("Max Bitrate").enabled,"P1 bitrate is supported");
         {
             // The VRX Pro's tables, by the value on the wire: an air unit
             // whose info lists no camera settings (the Lite) takes them all.
@@ -245,8 +232,6 @@ int main() {
             const auto& wb=state.controls.at("White Balance").choices;
             check(wb.size()==32 && wb.front().label=="Auto" && wb[1].value==4000 && wb.back().value==7000 && wb.back().label=="7000K",
                   "White balance is Auto plus 4000-7000 K");
-            const auto& rates=state.controls.at("Max Bitrate").choices;
-            check(rates.size()==13 && rates.front().label=="AUTO" && rates.back().value==40000,"Bitrate list is the VRX Pro's");
             check(state.controls.at("Scene").enabled && state.controls.at("Focus Mode").enabled,
                   "An air unit that lists no camera settings takes every one");
             // Focus Mode as the air unit takes it: 0 is its Auto, 2 its off.
@@ -288,8 +273,8 @@ int main() {
         // Link Profile: the radio config's profile index, sent live.
         check(has_row("link_profile") && state.controls.at("link_profile").choices.size()==3 &&
               state.controls.at("link_profile").value==1,"Native radio menu offers the three link profiles, BALANCED by default");
-        controls.apply("link_profile",2,now); check(ground.last==2,"QUALITY sends profile 2");
-        controls.apply("link_profile",0,now); check(ground.last==0,"LOW LATENCY sends profile 0");
+        controls.apply("link_profile",2,now); check(ground.last==2,"BITRATE sends profile 2");
+        controls.apply("link_profile",0,now); check(ground.last==0,"STEADY sends profile 0");
         bool bad_profile=false;
         try {controls.apply("link_profile",3,now);} catch(const std::invalid_argument&) {bad_profile=true;}
         check(bad_profile,"Reject an unknown link profile");
@@ -336,10 +321,11 @@ int main() {
               "Disconnected radio cannot apply power or bandwidth");
         ground.value.link.active=true;++ground.revision;controls.update(state,now);
         ground.calls=0;air.calls=0;
-        controls.apply("Max Bitrate",18000,now);
-        check(encoder.calls==1 && encoder.last==18000,"Bitrate uses kbps, not an option index");
+        unit.value.features|=air::kFeatMaxExp;encoder.value.max_exp_us=10000;++unit.revision;++encoder.revision;controls.update(state,now);
+        controls.apply("Max Exposure",2000,now);
+        check(encoder.calls==1 && encoder.last==2000,"Max Exposure uses us, not an option index");
         bool rejected=false;
-        try {controls.apply("Max Bitrate",18,now);} catch(const std::invalid_argument&) {rejected=true;}
+        try {controls.apply("Max Exposure",18,now);} catch(const std::invalid_argument&) {rejected=true;}
         check(rejected && encoder.calls==1,"Invalid value must not reach transport");
         // Its info's cam_ctrl=, and the camera settings the link reads in it
         // (Ar8030Link::note_air_info: all of them where it has none).
@@ -405,24 +391,24 @@ int main() {
         state.vrx.connected=true; state.vrx.mcs=5; state.vrx.stamp_us=now;
         model.menu_open=true; model.side=1; model.tab=0; model.selected=1; model.stage=MenuStage::Browse;
         controller.apply_receiver=[&](const std::string& id,int v){return controls.apply(id,v,monotonic_us());};
-        controller.key(Key::Enter); controller.key(Key::Down); controller.key(Key::Back);
-        check(encoder.calls==1 && model.pending("Max Bitrate"),"Arrows and Back stage without sending");
+        controller.key(Key::Enter); controller.key(Key::Up); controller.key(Key::Back);
+        check(encoder.calls==1 && model.pending("Max Exposure"),"Arrows and Back stage without sending");
         controller.key(Key::Enter); controller.key(Key::Enter);
-        check(encoder.calls==2 && encoder.last==6000 && !model.pending("Max Bitrate"),"OK applies actual value exactly once");
-        check(model.rows(now)[1].value=="AUTO","Queued request is not a hardware readback");
+        check(encoder.calls==2 && encoder.last==8000 && !model.pending("Max Exposure"),"OK applies actual value exactly once");
+        check(model.rows(now)[1].value=="10 ms","Queued request is not a hardware readback");
         controller.key(Key::Enter); controller.key(Key::Down);
         ground.value.link.active=false; ++ground.revision; controls.update(state,now);
         controller.tick(now);
-        check(model.stage==MenuStage::Browse && !model.pending("Max Bitrate"),"Disconnect cancels pending remote edit");
+        check(model.stage==MenuStage::Browse && !model.pending("Max Exposure"),"Disconnect cancels pending remote edit");
         check(encoder.calls==2,"Disconnect must not send a stale setting");
         ground.value.link.active=true; ++ground.revision; controls.update(state,now);
-        check(model.rows(now)[1].value=="AUTO","Reconnect follows live value without stale preview");
+        check(model.rows(now)[1].value=="10 ms","Reconnect follows live value without stale preview");
         controller.apply_receiver=[](const std::string&,int)->std::string {throw std::runtime_error("transport down");};
         controller.key(Key::Enter); controller.key(Key::Down); controller.key(Key::Enter);
-        check(!model.pending("Max Bitrate") && model.rows(now)[1].value=="AUTO","Failed apply clears preview");
+        check(!model.pending("Max Exposure") && model.rows(now)[1].value=="10 ms","Failed apply clears preview");
         check(model.feedback.find("transport down")!=std::string::npos,"Apply error is visible");
         controls.update(state,now+6000001);
-        check(!state.controls.at("Max Bitrate").enabled && state.air_info.empty(),"Stale radio data disables controls and identity");
+        check(!state.controls.count("Max Exposure") && !state.controls.at("EV").enabled && state.air_info.empty(),"Stale radio data disables controls and identity");
         ground.value.link.active=false; ++ground.revision; controls.update(state,now);
         controls.apply("bind",0,now);
         check(ground.calls==1,"Binding available without an air connection");

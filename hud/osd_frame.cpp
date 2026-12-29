@@ -315,6 +315,7 @@ void OSD::frame_timers() {
         render_requested = true;
     }
     calibration_tick();
+    best_tick(arm);
     startup_cal_offer(arm);
     // The trials' countdowns on their panel.
     if (screen_confirm_ || sync_confirm_) {
@@ -459,12 +460,29 @@ void OSD::frame_take(Frame& f) {
         };
         const bool band = menu_open && (menu_scan_open || achan_open_);   // HD's page or the analog one
         const bool lib = menu_open && (lib_open_ || arp_open_ || arl_open_);
+        // Best Settings' card is drawn out of the blade it was opened from, in
+        // its place, and the HUD's wings make room for it.
+        if (best_from_menu_) {
+            best_from_menu_ = false;
+            for (int i = 0; i < 2; i++) card_away_[i] = ui_open_[i];
+            ui_open_[0] = ui_open_[1] = ui_wake_ = 0.0f;
+        }
+        const kestrel_ui::Fusion& card = test_prompt_.empty() ? best_card_.shown.fusion : test_prompt_.fusion;
+        for (float& v : card_away_) follow(v, card.covers_hud() ? 1.0f : 0.0f, 0.09f);
+        // On its way back into the blade that one is held away; it is there, whole, as it ends.
+        const bool returning = best_card_.visible() && card.pose.returning;
+        const int back_to = best_return_;
+        best_return_ = returning ? card.menu.side : -1;
+        if (returning && best_card_.moving()) menu_moving = true;
+        if (best_card_.visible() && (best_card_.moving() || !best_.showing())) menu_moving = true;
         follow(ui_wake_, menu_open ? 1.0f : 0.0f, canopy::kWakeTau);
         for (int i = 0; i < 2; i++) {
             const bool picking = menu_open && ui_stage_ == 0 && !lib;
             follow(ui_lift_[i], canopy::pick_lift_target(picking, ui_side_ == i), canopy::kLiftTau);
             follow(ui_open_[i], (menu_open && ui_stage_ == 1 && ui_side_ == i && !(band && i == 1) && !lib) ? 1.0f : 0.0f, 0.09f);
         }
+        if (returning) ui_open_[0] = ui_open_[1] = ui_wake_ = 0.0f;
+        else if (back_to >= 0 && menu_open && ui_stage_ == 1 && ui_side_ == back_to) ui_open_[back_to] = ui_wake_ = card_away_[back_to] = 1.0f;
         follow(ui_band_, band ? 1.0f : 0.0f, 0.09f);
         follow(ui_lib_, menu_open && lib_open_ ? 1.0f : 0.0f, 0.09f);
         ar_strip_tick(t_us);
@@ -617,9 +635,9 @@ void OSD::frame_wings(Frame& f) {
         // the channel band, which takes the whole bottom) sinks out of the way
         // under them, since what unfolds is that blade.
         const float lift_l = ui_lift_[0] * canopy::kLiftHalfHeights * frustum_h -
-                             std::max(ui_open_[0], ui_band_) * 0.9f * frustum_h;
+                             std::max({ui_open_[0], ui_band_, card_away_[0]}) * 0.9f * frustum_h;
         const float lift_r = ui_lift_[1] * canopy::kLiftHalfHeights * frustum_h -
-                             std::max(ui_open_[1], ui_band_) * 0.9f * frustum_h;
+                             std::max({ui_open_[1], ui_band_, card_away_[1]}) * 0.9f * frustum_h;
         model_l[12] = hud_dx;
         model_l[13] = hud_dy + lift_l;
         math::multiply(mvp_l, model_l, f.vp_l);

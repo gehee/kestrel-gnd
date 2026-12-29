@@ -228,6 +228,7 @@ struct BackendState : ReceiverState {
     Resources resources;
     // This receiver's WiFi AP up (none on the Ascent image yet).
     bool wifi_ap=false;
+    bool out_of_step=false;   // DISPLAY > Best Settings' sign (screen::best::StepSign)
     ChannelState channels;
     TrickState tricks;
     std::shared_ptr<const std::vector<TrickLibraryMove>> trick_library;

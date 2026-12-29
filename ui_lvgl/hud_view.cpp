@@ -56,7 +56,7 @@ float HudView::arm_line_reach() const {
     const float state_x = 14 + text_.design_advance("00.00", canopy::kTextBig) + text_.design_advance("V", canopy::kTextUnit)
                         + space + text_.design_advance("\xe2\x80\xa2", canopy::kTextUnit) + space;
     float icons = 0;
-    for (auto shape : {canopy::StatusIcon::Wifi, canopy::StatusIcon::Debug}) {
+    for (auto shape : {canopy::StatusIcon::OutOfStep, canopy::StatusIcon::Wifi, canopy::StatusIcon::Debug}) {
         const auto s = canopy::status_icon(shape);
         icons += canopy::kStatusIconH * s.ink_w / s.ink_h * col + canopy::kStatusSp;
     }
@@ -348,7 +348,8 @@ void HudView::panel(lv_layer_t* layer, bool left) {
     // An icon is kStatusIconH rows tall; its width is in columns, which are
     // narrower than rows (as hud/hud_canopy.cpp: * U / UX).
     const float row_col = frame.U / frame.UX;
-    const StatusMark marks[2] = {{left && p.wifi, canopy::StatusIcon::Wifi, th.accent},
+    const StatusMark marks[3] = {{left && p.out_of_step, canopy::StatusIcon::OutOfStep, canopy::kAlertAmber},
+                                 {left && p.wifi, canopy::StatusIcon::Wifi, th.accent},
                                  {left && p.debug, canopy::StatusIcon::Debug, canopy::kAlertAmber}};
     float icons_w = 0;
     for (const auto& m : marks)

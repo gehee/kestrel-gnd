@@ -7,6 +7,7 @@
 // player each frame; the UI simulator (ui_lvgl/ui_shot.cpp) hands in a
 // scene's, so the menus it draws are the app's. What a row does when
 // changed stays in the app (it moves the screen, the recorder, the card).
+#include "screen/best_flow.hpp"
 #include "screen/refresh_sync_menu.hpp"
 #include "ui/channel_controls.hpp"
 #include "ui/model.hpp"
@@ -20,11 +21,9 @@
 namespace ascent {
 
 struct ControlFacts {
-    // DISPLAY > Screen Mode: the mode now, the ones offered, a trial running.
-    int screen_mode_id = 0;
-    std::vector<kestrel_ui::ReceiverChoice> screen_choices;
+    // DISPLAY > Screen Mode and VIDEO > Video Mode; a screen mode on trial.
+    const screen::best::Flow* best = nullptr;
     bool mode_pending = false;
-    uint64_t mode_deadline_us = 0;
     // DISPLAY > Calibrate Screen and Refresh Sync.
     bool calibrating = false;
     bool calibrated = false;

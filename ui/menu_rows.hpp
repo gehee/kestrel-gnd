@@ -13,10 +13,6 @@
 
 namespace kestrel_ui {
 
-// DISPLAY > Screen Mode: a new mode is tried and kept only if confirmed (the
-// AR9311s: app/ascent_controls; the VRX Pro: begin_screen_mode_confirm).
-inline constexpr const char* kScreenModeHelp =
-    "Select the HDMI output resolution and refresh rate. Confirm the new picture within 15 seconds or it will revert.";
 // DISPLAY > Calibrate Screen on a screen that sends no EDID ID.
 inline constexpr const char* kNoScreenIdWarning = "This screen sends no EDID ID, so nothing found could be kept for it.";
 

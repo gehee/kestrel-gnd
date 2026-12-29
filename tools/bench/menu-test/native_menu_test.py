@@ -13,14 +13,12 @@ and in the radio's own log lines ("set ... = ...", "TX power ...", "caps: ...").
     Enter); the change seen in a settings file or the log; kestrel-gnd
     still running; with a link, video still flowing; until the settings
     are back where the row started;
-  * Screen Mode: each other mode on trial (the session restarts into it),
-    not kept, so it reverts by itself after 15 s;
   * RADIO > Channel (with a link): the page, one channel away and back;
   * at the end both settings files compared with the ones at the start,
     then put back from the copies (the menu cannot restore Area, Country,
     Timezone alone, and AUTO on the channel page leaves a channel pinned).
 
-Never: Enter on Bind, Record, Gallery, Format SD Card, the channel page
+Never: Enter on Screen Mode and Video Mode (Best Settings), Bind, Record, Gallery, Format SD Card, the channel page
 outside its own test; Back on the live screen (gallery); the link, bind or
 upgrade keys (not on the socket anyway).
 
@@ -43,8 +41,9 @@ STATUS_RE = re.compile(r"OK open=(\d) stage=(\w+) side=(\w+) tab=(\w+) row=(\d+)
 # Settings that change by themselves.
 VOLATILE = re.compile(r"^(camera_period_us_|ar8030_last_peer|screen_clock|frame_clock|.*_ppb|sky_[0-9A-F]+_(air|prj))")
 # Rows Enter must never be pressed on, by (tab, row index). RADIO row 0 is
-# Channel linked, Bind unlinked; DVR's are actions (record, gallery, format).
-ACTIONS = {"RADIO": {0}, "DVR": {1, 2, 5}}
+# Channel linked, Bind unlinked; DISPLAY's and VIDEO's first open Best
+# Settings (Screen Mode, Video Mode); DVR's are actions (record, gallery, format).
+ACTIONS = {"DISPLAY": {0}, "VIDEO": {0}, "RADIO": {0}, "DVR": {1, 2, 5}}
 TABS = {"ground": ["HUD", "DISPLAY", "DVR", "SYSTEM"], "air": ["VIDEO", "RADIO", "SERIAL", "INFO"]}
 # Rows not saved anywhere (only a log line): walked this many values, which
 # brings them back. Auto Standby: OFF/ON, momentary.
@@ -217,8 +216,6 @@ class NativeTest:
                 raise Fail("Enter on %s row %d left the menu at %r" % (tab, row, s))
             return
         self.u.key("back")              # out of edit: it was only the probe
-        if tab == "DISPLAY" and row == 6:
-            return self.screen_mode(side, tab, row, start)
         history = []
         for step in range(80):
             s = self.goto(side, tab, row)
@@ -279,33 +276,6 @@ class NativeTest:
                     self.note(tab, row, shown, False, "cycled without returning to the first value")
                 break
             history.append(key)
-        self.close()
-
-    def screen_mode(self, side, tab, row, start):
-        if self.args.skip_restarts:
-            self.note(tab, row, "-", True, "skipped (--skip-restarts)")
-            return
-        for k in range(1, 8):
-            self.goto(side, tab, row)
-            self.u.key("enter")
-            for _ in range(k):
-                self.u.key("down")
-            mark = self.u.log_size()
-            self.u.key("enter")
-            time.sleep(3)
-            lines = "\n".join(self.u.log_since(mark))
-            if "source starting" not in lines and "display presentations" not in lines:
-                self.u.key("back")
-                self.note(tab, row, "mode +%d" % k, True, "the running mode again: every mode tried")
-                break
-            # On trial: not kept, so the session reverts by itself after 15 s.
-            video = self.video_ok(25)
-            time.sleep(18)
-            ok, why = self.healthy(True)
-            same = self.u.conf().get("ascent_screen_hz") == start.get("ascent_screen_hz") and \
-                self.u.conf().get("ascent_screen_height") == start.get("ascent_screen_height")
-            self.note(tab, row, "mode +%d" % k, video and ok and same,
-                      "on trial with video %s, reverted %s %s" % ("ok" if video else "MISSING", "ok" if same else "NOT", why))
         self.close()
 
     def channel(self):

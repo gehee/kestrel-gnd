@@ -81,7 +81,11 @@ private:
     // A question in the middle of the screen (ui/prompt.hpp), over everything.
     lv_obj_t* prompt_object_=nullptr;
     Prompt prompt_shown_;
+    std::vector<PromptOp> prompt_ops_;        // it laid out, as drawn last
+    std::vector<PromptOp> layout_prompt();
+    lv_area_t op_area(const PromptOp& o);     // the pixels an op may touch
     int prompt_theme_=-1;
+    bool card_returning_=false;
     // SYSTEM > Debug's figures, as drawn, and what it was made from.
     std::vector<ResourceLine> resource_lines_;
     bool res_on_=false, res_rec_=false;

@@ -7,6 +7,7 @@
 #include "ui/hud_theme.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -26,6 +27,10 @@ struct PromptItem {
     bool operator==(const PromptItem& o) const { return label == o.label && mark == o.mark && tone == o.tone; }
 };
 
+}  // namespace kestrel_ui
+#include "ui/best_card.hpp"   // Fusion: what Best Settings shows
+namespace kestrel_ui {
+
 struct Prompt {
     std::string title;               // the heading, small, in the accent; empty: no prompt
     std::string subject;             // what it is about, large (a mode); may be empty
@@ -39,24 +44,59 @@ struct Prompt {
     // of them (Calibrate Screen's), one panel whose words change. The room
     // not used is left at the bottom, not between the words.
     int min_lines = 0;
+    // Best Settings' card, in place of all of it but the keys.
+    Fusion fusion{};
     bool empty() const { return title.empty(); }
     bool operator==(const Prompt& o) const {
         return title == o.title && subject == o.subject && lines == o.lines && keys == o.keys && countdown == o.countdown && footer == o.footer && items == o.items &&
-               min_lines == o.min_lines;
+               min_lines == o.min_lines && fusion == o.fusion;
     }
     bool operator!=(const Prompt& o) const { return !(*this == o); }
 };
 
-// One thing to draw: a fill (x, y, w, h, from the top left) or a string
-// (its left, centre or right at x by align 0/1/2, its baseline at y, size
-// pixels high).
+// Best Settings' prompt with its card moved on: p the flow's (screen/best_flow.hpp),
+// empty once it closed, which fades what was shown.
+struct CardPrompt {
+    CardMotion motion;
+    Prompt shown;
+    const Prompt& frame(Prompt p, uint64_t now) {
+        Fusion f = motion.frame(std::move(p.fusion), now);
+        if (!p.empty()) shown = std::move(p);
+        if (f.on) shown.fusion = std::move(f); else shown = {};
+        return shown;
+    }
+    bool visible() const { return motion.visible(); }
+    bool moving() const { return motion.moving(); }
+};
+
+// A colour an op keeps: a theme's, or one mixed for the panel.
+struct PromptRgb {
+    float v[3] = {0, 0, 0};
+    PromptRgb() = default;
+    PromptRgb(const float* c) : v{c[0], c[1], c[2]} {}
+    operator const float*() const { return v; }
+};
+inline PromptRgb prompt_mix(const float* a, const float* b, float t) {
+    PromptRgb c;
+    for (int i = 0; i < 3; i++) c.v[i] = a[i] + (b[i] - a[i]) * t;
+    return c;
+}
+
+// One thing to draw: a fill (x, y, w, h, from the top left), a triangle
+// (p: its corners' x and y, on whole pixels) or a string (its left, centre or
+// right at x by align 0/1/2, its baseline at y, size pixels high).
 struct PromptOp {
-    bool text = false;
+    bool text = false, tri = false;
+    std::array<float, 6> p{};
     float x = 0, y = 0, w = 0, h = 0, size = 0;
     int align = 0;
     std::string s;
-    const float* rgb = nullptr;
+    PromptRgb rgb;
     float alpha = 1;
+    bool operator==(const PromptOp& o) const {
+        return text == o.text && tri == o.tri && p == o.p && x == o.x && y == o.y && w == o.w && h == o.h && size == o.size && align == o.align &&
+               s == o.s && alpha == o.alpha && rgb.v[0] == o.rgb.v[0] && rgb.v[1] == o.rgb.v[1] && rgb.v[2] == o.rgb.v[2];
+    }
 };
 
 // The panel centred on (cx, cy), u pixels to a 1080p pixel, no wider than
@@ -67,6 +107,10 @@ std::vector<PromptOp> prompt_layout(const Prompt& p, float cx, float cy, float u
                                     const HudTheme& T, Measure measure) {
     std::vector<PromptOp> ops;
     if (p.empty()) return ops;
+    if (p.fusion.on) {
+        const float u0 = max_h / 0.94f / 1080;   // a 1080p pixel of the picture, without UI Scaling
+        return card_layout<PromptOp, PromptRgb>(p.fusion, p.keys, cx, cy, u0, max_w / 0.92f / u0, u / u0, T, measure);
+    }
     // Laid out again smaller where it would be taller than max_h.
     for (int pass = 0; pass < 3; pass++) {
         ops.clear();

@@ -93,7 +93,7 @@ atlas. Menu fonts are baked at integer pixel sizes 8 through 48 and loaded on
 demand. Refresh rates reuse the same resolution assets. Legacy flat 1080p asset
 directories still work.
 
-SYSTEM > Screen Mode supports 720p50/60/100/120 and 1080p50/60. It offers
+DISPLAY > Screen Mode ([Best Settings](best-settings.md)) supports 720p50/60/100/120 and 1080p50/60. It offers
 only modes accepted by the installed DRM driver, advertised by the connected
 monitor, and backed by compiled resolution assets. Each candidate receives a
 test-only atomic commit, including the fixed 1080p-to-720p video path.
