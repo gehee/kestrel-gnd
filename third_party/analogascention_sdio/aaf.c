@@ -179,7 +179,7 @@ struct aaf {
     // (lf_ver: the model, 1 = colourfix-lf's, 2 = refitted on the known-source bench (explore/picolour); lf_gver the grid's)
     int lf_on, lf_ver, lf_gver, lf_tpal, lf_gpal, lf_m1; float lf_n0, lf_n1; float lf_fblk, lf_mpl, lf_fb, lf_tb, lf_tm, lf_tfb; int16_t lf_c[256], lf_s1[256], lf_s2[256], lf_t[256][4];   // (lf_t: c, -s1, s2, c side by side)
    
-    float lf_G[241][2]; uint64_t lf_builds; int lf_wq;   // (lf_wq: how much of the fix this line takes, Q15: the colour gate's weight)
+    float lf_G[241][2]; uint64_t lf_builds; int lf_row0, lf_wq;   // (lf_wq: how much of the fix this line takes, Q15: the colour gate's weight)
     int16_t lco[NPH][8][24] AL16;       // luma filter per grid position and pixel of the burst, Q15
     int tab_pal, tab_colour, tab_sharp, tab_detail;
     // colour
@@ -1706,7 +1706,10 @@ static void lf_build(aaf_t *d) {
     // (U and V as sent: V is made smaller by cg_v / cg_u, so a turn of the subcarrier is a turn of (Cb, Cr / r))
     const double r = fabs((double)d->cg_v / (double)(fabsf(d->cg_u) > 1e-6f ? d->cg_u : -1e-6f)), w1 = d->kn_w1, w2 = d->kn_w2;
     const double c1 = d->kn_c1 / 32768.0, c2 = d->kn_c2 / 32768.0, a1 = 1 - c1, a2 = 1 - c1 - c2 > 0.02 ? 1 - c1 - c2 : 0.02;
-    for (int b = 0; b < 256; b++) {
+    // (The curve is smooth against a level's 0.02 MHz: every 4th level worked out, the three between on a line. Not with a
+    // gamma, whose levels are not evenly spaced.)
+    const int st = d->lut_on ? 1 : 4; double k0r = 0, k0i = 0;
+    for (int b = 0; b < 256 + st - 1; b += st) {
         double o = b;
         if (d->lut_on) { int lo = 0, hi = 255; while (lo < 255 && d->lut[lo + 1] <= b) lo++; while (hi > 0 && d->lut[hi - 1] >= b) hi--; o = 0.5 * (lo + hi); }
         const double v = 32.0 * o + 16.0, h1 = w1, h2 = w2 - c1 * (w2 - w1);    // (the knee undone: its two corners as drawn)
@@ -1720,15 +1723,23 @@ static void lf_build(aaf_t *d) {
         const double k2 = kr * kr + ki * ki;
         if (k2 > LF_GMAX * LF_GMAX) { const double s = LF_GMAX / sqrt(k2); kr *= s; ki *= s; }
         else if (k2 < 0.0625) { const double s = 0.25 / sqrt(k2 > 1e-12 ? k2 : 1e-12); kr *= s; ki *= s; }
-        d->lf_c[b] = (int16_t)lrint(4096.0 * kr); d->lf_s1[b] = (int16_t)lrint(4096.0 * ki / r); d->lf_s2[b] = (int16_t)lrint(4096.0 * ki * r);
+        for (int j = b ? b - st + 1 : 0; j <= b && j < 256; j++) {
+            const double w = (double)(b - j) / st, xr = 4096.0 * (kr + w * (k0r - kr)), xi = 4096.0 * (ki + w * (k0i - ki));
+            d->lf_c[j] = (int16_t)lrint(xr); d->lf_s1[j] = (int16_t)lrint(xi / r); d->lf_s2[j] = (int16_t)lrint(xi * r);
+        }
+        k0r = kr; k0i = ki;
     }
     for (int b = 0; b < 256; b++) { d->lf_t[b][0] = d->lf_t[b][3] = d->lf_c[b]; d->lf_t[b][1] = (int16_t)-d->lf_s1[b]; d->lf_t[b][2] = d->lf_s2[b]; }
     d->lf_tb = d->lf_fblk; d->lf_tm = d->lf_mpl; d->lf_tfb = d->lf_fb; d->lf_tpal = d->pal; d->lf_builds++;
 }
-// A row's colour, the table's mean over each cell's four pixels divided out (around the colour's zero, ou / ov)
+// A row's colour, the radio's gain at the mean level of each cell's four pixels divided out (around the colour's zero,
+// ou / ov). (The mean of the four pixels' own entries before: four times the look-ups for the same colours.)
 static void lf_row(aaf_t *d, int row, uint8_t *pc, int ou, int ov) {
     if (!(d->lf_mpl > 0)) return;
-    if (fabsf(d->lf_fblk - d->lf_tb) > 0.03f || fabsf(d->lf_mpl - d->lf_tm) > 0.01f * d->lf_mpl || fabsf(d->lf_fb - d->lf_tfb) > 0.03f || d->lf_tpal != d->pal) lf_build(d);
+    // (The levels as read move by a few 10 kHz from line to line: the table was made about 40 times a field for that, more
+    // than two Cortex-A53 have time for. Now by the field's first row, and within it only where they have really moved.)
+    const float tol = row <= d->lf_row0 ? 1.0f : 5.0f; d->lf_row0 = row;
+    if (fabsf(d->lf_fblk - d->lf_tb) > 0.03f * tol || fabsf(d->lf_mpl - d->lf_tm) > 0.01f * tol * d->lf_mpl || fabsf(d->lf_fb - d->lf_tfb) > 0.03f * tol || d->lf_tpal != d->pal || !(d->lf_tm > 0)) lf_build(d);
     const uint8_t *y = d->field[row]; const int wq = d->lf_wq;
     if (wq <= 0) return;
     int i = 0;
@@ -1737,15 +1748,13 @@ static void lf_row(aaf_t *d, int row, uint8_t *pc, int ou, int ov) {
         const int16_t (*const T)[4] = (const int16_t (*)[4])d->lf_t; const int32x4_t w = vdupq_n_s32(wq);
         const int16x8_t o = vreinterpretq_s16_s32(vdupq_n_s32((int32_t)((uint32_t)(uint16_t)ou | (uint32_t)(uint16_t)ov << 16)));
         for (; i + 4 <= NC; i += 4) {
-            const uint8_t *p = y + 4 * i; const uint16x8_t c0 = vreinterpretq_u16_u8(vld1q_u8(pc + 4 * i));
+            const uint32x4_t m = vrshrq_n_u32(vpaddlq_u16(vpaddlq_u8(vld1q_u8(y + 4 * i))), 2); const uint16x8_t c0 = vreinterpretq_u16_u8(vld1q_u8(pc + 4 * i));
             const int16x8_t uv = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(vreinterpret_u8_u16(vget_low_u16(vuzp1q_u16(c0, c0))))), o);
             const int32x4_t a = vmovl_s16(vget_low_s16(uv)), b = vmovl_high_s16(uv);
-#define M4(q) vaddw_s16(vaddw_s16(vaddl_s16(vld1_s16(T[(q)[0]]), vld1_s16(T[(q)[1]])), vld1_s16(T[(q)[2]])), vld1_s16(T[(q)[3]]))
-#define UV2(x, n) vreinterpretq_s32_s64(vdupq_laneq_s64(vreinterpretq_s64_s32(x), n))
-            const int32x4_t x0 = vmulq_s32(M4(p), UV2(a, 0)), x1 = vmulq_s32(M4(p + 4), UV2(a, 1)), x2 = vmulq_s32(M4(p + 8), UV2(b, 0)), x3 = vmulq_s32(M4(p + 12), UV2(b, 1));
-#undef UV2
-#undef M4
-            int32x4_t n0 = vrshrq_n_s32(vpaddq_s32(x0, x1), 14), n1 = vrshrq_n_s32(vpaddq_s32(x2, x3), 14);
+#define X1(n) vmull_s16(vld1_s16(T[vgetq_lane_u32(m, n)]), vreinterpret_s16_s32(vdup_laneq_s32(vreinterpretq_s32_s16(uv), n)))
+            const int32x4_t x0 = X1(0), x1 = X1(1), x2 = X1(2), x3 = X1(3);
+#undef X1
+            int32x4_t n0 = vrshrq_n_s32(vpaddq_s32(x0, x1), 12), n1 = vrshrq_n_s32(vpaddq_s32(x2, x3), 12);
             if (wq < 32767) { n0 = vaddq_s32(a, vrshrq_n_s32(vmulq_s32(vsubq_s32(n0, a), w), 15)); n1 = vaddq_s32(b, vrshrq_n_s32(vmulq_s32(vsubq_s32(n1, b), w), 15)); }
             const uint16x4_t r = vreinterpret_u16_u8(vqmovun_s16(vaddq_s16(vmovn_high_s32(vmovn_s32(n0), n1), o)));
             vst1q_u8(pc + 4 * i, vreinterpretq_u8_u16(vcombine_u16(vzip1_u16(r, r), vzip2_u16(r, r))));
@@ -1754,9 +1763,8 @@ static void lf_row(aaf_t *d, int row, uint8_t *pc, int ou, int ov) {
 #endif
     for (; i < NC; i++) {
         const uint8_t *p = y + 4 * i;
-        const int32_t C = d->lf_c[p[0]] + d->lf_c[p[1]] + d->lf_c[p[2]] + d->lf_c[p[3]], S1 = d->lf_s1[p[0]] + d->lf_s1[p[1]] + d->lf_s1[p[2]] + d->lf_s1[p[3]];
-        const int32_t S2 = d->lf_s2[p[0]] + d->lf_s2[p[1]] + d->lf_s2[p[2]] + d->lf_s2[p[3]], u = pc[4 * i] - ou, v = pc[4 * i + 1] - ov;
-        int nu = (C * u - S1 * v + 8192) >> 14, nv = (S2 * u + C * v + 8192) >> 14;
+        const int m = (p[0] + p[1] + p[2] + p[3] + 2) >> 2; const int32_t C = d->lf_c[m], S1 = d->lf_s1[m], S2 = d->lf_s2[m], u = pc[4 * i] - ou, v = pc[4 * i + 1] - ov;
+        int nu = (C * u - S1 * v + 2048) >> 12, nv = (S2 * u + C * v + 2048) >> 12;
         if (wq < 32767) { nu = u + (((nu - u) * wq + 16384) >> 15); nv = v + (((nv - v) * wq + 16384) >> 15); }   // (a noisy burst: less of the fix)
         nu += ou; nv += ov;
         nu = nu < 0 ? 0 : nu > 255 ? 255 : nu; nv = nv < 0 ? 0 : nv > 255 ? 255 : nv;

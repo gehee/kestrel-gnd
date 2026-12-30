@@ -68,6 +68,11 @@ Changed here, on top of PandoraOS's:
   drawn moves with the slots. It did not: the rest of that line came out up to 20 levels darker. On one thread that is
   in the vertical blanking; on two the move comes some packs later, a dark line in the picture (rows 15 - 32 with 2
   packs, 49 - 68 with 4).
+- `aaf.c`: the level colour fix costs an AR9311 no measurable time (it took every second field before). Its table was
+  made again about 40 times a field for a few 10 kHz of noise in the levels: now by the field's first row, and within it
+  only where they moved by 0.15 MHz (about 8 times). Every 4th level of it is worked out, and a colour cell takes the
+  entry at its four pixels' mean level instead of the mean of four entries. Against the old way: 0.3 - 0.7 levels mean.
+  On a colour chart the hue error went from 33 to 16 degrees rms with the fix.
 
 kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
 radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where

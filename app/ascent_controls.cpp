@@ -105,7 +105,7 @@ void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
     auto& caps = model.menu.analog;
     caps.on = on;
     caps.hold_antenna = s.can_hold_antenna;
-    caps.diversity = caps.fusion = caps.low_delay = caps.channel_page = caps.level_fix = false;
+    caps.diversity = caps.fusion = caps.low_delay = caps.channel_page = false;
     caps.hue = !(s.pal && s.locked);
     // The air unit's tabs become the receiver's own, and back: the menu stays
     // where it was asked from.
