@@ -64,6 +64,10 @@ Changed here, on top of PandoraOS's:
 - `aaf_split.inc`: the packs under way between the decoder's two threads are 2 to 8 (`AAF_PACKS` in the environment, 2 as
   before when it is not set). kestrel-gnd runs with 4: with the HUD and the display's work on the same two cores, the
   first stage waited for the second with 2.
+- `aaf.c`, `aaf_split.inc`: where the windows' top moves (`T1`, up to once a field), the black level of the line being
+  drawn moves with the slots. It did not: the rest of that line came out up to 20 levels darker. On one thread that is
+  in the vertical blanking; on two the move comes some packs later, a dark line in the picture (rows 15 - 32 with 2
+  packs, 49 - 68 with 4).
 
 kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
 radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where
