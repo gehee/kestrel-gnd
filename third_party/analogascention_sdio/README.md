@@ -76,6 +76,11 @@ Changed here, on top of PandoraOS's:
 - `aaf.c`: on a strong signal a line's start is where its sync edge is half way, by the line's own two levels, no longer
   the share of sync level in the 24 slots around it: the radio's notch at the LO and an AC coupled carrier moved that by
   up to 0.37 us down a field, and the picture's top bent sideways. Now 0.014 us at most on five recordings.
+- `aaf.c`, with `AAF_JOIN=1` (kestrel-gnd sets it on the AR9311; off by default): where the radio's reads stretch by a few
+  clock steps, the stretch goes to the join of two blocks unless the next block's first reads clearly say otherwise, and
+  that is settled before the block's end is decoded; a step back followed by a stretch is no longer netted off; the whole
+  block's check comes right after a block without a stamp or a long stretch, not up to 63 blocks later. The coloured
+  and white dashes on a plain wall: 173 -> 18 and 481 -> 50 in two 0.45 s recordings. About 5 % more decoder time.
 
 kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
 radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where
