@@ -1,0 +1,75 @@
+// Test of app/ascent_controls.cpp, the AR9311s' menu controls, for the analog
+// receiver's rows: there after every update, whatever the HD link does in
+// between (any change of its state makes the other controls anew), and their
+// change shown at the next one.
+//   cmake -DKESTREL_TESTS=ON ... && ctest
+#include <cstdio>
+
+#include "app/ascent_controls.hpp"
+#include "tools/test/fake_parts.hpp"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+struct FakeAnalog : gnd::Analog {
+    gnd::AnalogState st;
+    gnd::AnalogState state() const override { return st; }
+    uint32_t version() const override { return 0; }
+    void watch(bus::Waker*) override {}
+    void set_analog(bool on) override { st.mode = on ? gnd::ANALOG_ENTERING : gnd::ANALOG_LEAVING; }
+    void tune(int mhz) override { st.freq_mhz = mhz; }
+    void set_antenna(int m) override { st.ant_mode = m; }
+    void set_standard(int m) override { st.standard = m; }
+    void set_sharpness(int l) override { st.sharpness = l; }
+    void set_noise_reduction(bool on) override { st.noise_reduction = on; }
+    void set_colour(bool on) override { st.colour = on; }
+    void set_no_signal(int) override {}
+    void search() override {}
+    void search_cancel() override {}
+};
+
+int main() {
+    fake_parts::FakeCamera camera; fake_parts::FakeEncoder encoder; fake_parts::FakeAirRadio air;
+    fake_parts::FakeUnit unit; fake_parts::FakeRadio radio;
+    ascent::Controls controls(camera, encoder, air, unit, radio, {});
+    kestrel_ui::Model model;
+    FakeAnalog analog;
+    ascent::ControlFacts f;
+    f.analog = &analog;
+    uint64_t now = 1000000;
+    auto& rows = model.backend.controls;
+
+    // HD: the receiver's row at every turn, the link's state new at each.
+    for (const bool open : {false, true}) {
+        model.menu_open = open;
+        int missing = 0;
+        for (int i = 0; i < 200; i++, now += 5000) {
+            radio.publish();
+            controls.update(model, f, now);
+            const auto at = rows.find("analog_rx");
+            if (at == rows.end() || !at->second.known || !at->second.enabled || at->second.choices.size() != 2) missing++;
+        }
+        CHECK(missing == 0);
+    }
+    // Switched: seen at the next turn, not to be changed while the radio restarts.
+    analog.set_analog(true);
+    controls.update(model, f, now += 5000);
+    CHECK(rows["analog_rx"].value == 1 && !rows["analog_rx"].enabled);
+    analog.st.mode = gnd::ANALOG_ON;
+    controls.update(model, f, now += 5000);
+    CHECK(rows["analog_rx"].value == 1 && rows["analog_rx"].enabled);
+    // ANALOG: its other rows stay as well, and a change shows at the next turn.
+    int missing = 0;
+    for (int i = 0; i < 200; i++, now += 5000) {
+        if (i % 3 == 0) radio.publish();
+        controls.update(model, f, now);
+        if (!rows.count("analog_channel") || !rows.count("analog_reset") || rows["analog_colour"].choices.size() != 2) missing++;
+    }
+    CHECK(missing == 0);
+    const int was = rows["analog_colour"].value;
+    controls.apply("analog_colour", was ? 0 : 1, model, now);
+    controls.update(model, f, now += 5000);
+    CHECK(rows["analog_colour"].value == (was ? 0 : 1));
+    if (!fails) std::printf("ascent_controls_test: ok\n");
+    return fails != 0;
+}
