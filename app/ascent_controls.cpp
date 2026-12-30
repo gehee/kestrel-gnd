@@ -96,8 +96,9 @@ void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
     // Made again at every turn of the main loop the rows took 7 % of a core,
     // which the decoder needs. A changed setting, the receiver on or off and
     // the menu opened are seen at once, the readings 10 times a second in the
-    // menu and twice with it closed.
-    if (analog_made_us_ && s.mode == analog_mode_ && model.menu_open == analog_open_ &&
+    // menu and twice with it closed. And at once where the rows are gone: any
+    // change of the HD link makes all of the menu's controls anew without them.
+    if (analog_made_us_ && b.controls.count("analog_rx") && s.mode == analog_mode_ && model.menu_open == analog_open_ &&
         now - analog_made_us_ < (model.menu_open ? 100000u : 500000u)) return;
     analog_made_us_ = now; analog_mode_ = s.mode; analog_open_ = model.menu_open;
     hud::analog_controls(b, s);
