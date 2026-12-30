@@ -67,6 +67,12 @@ SystemPaths ar9311_paths(const std::string& runtime);
 // The analog radio image a session loads: image_dma where it is installed,
 // else image.
 std::string radio_image(const SystemPaths& p = SystemPaths());
+
+// AR9311: the threads that take the radio's packets off the SDIO bus (the
+// kernel's ksdioirqd of the bus, arlink's reader) on core 0, where their
+// interrupt is. For the driver as it is loaded now: HD's is loaded anew.
+// How many were found.
+int bus_threads_to_core0(const std::string& proc = "/proc");
 // That image is the DMA stream's: the engine's sample path 1.
 bool dma_stream(const SystemPaths& p = SystemPaths());
 // An analog image is installed and the HD config is there: analog can be offered.

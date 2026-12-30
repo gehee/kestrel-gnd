@@ -901,6 +901,10 @@ void Receiver::run(const std::atomic<bool>& stop) {
         return;
     }
     running_ = true;
+    // Free, they mostly ran on the other core: 2000 wake-ups a second across.
+    // On core 0 a point and a half of the CPU less (P1 Nano VRX); on core 1
+    // the decoder's second stage did not keep up.
+    if (paths_.ar9311) bus_threads_to_core0();
     apply_settings();
     publish([](gnd::AnalogState& s) { s.mode = gnd::ANALOG_ON; s.fusion = aa_fusion_active() != 0; });
     printf("analog: receiving (%s, %s)\n", lowest_delay_ ? "lowest delay: lines as they come"
