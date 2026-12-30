@@ -3,11 +3,16 @@
 #include "base/shell.hpp"
 
 #include <dirent.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -231,6 +236,23 @@ SystemPaths ar9311_paths(const std::string& runtime) {
 
 std::string radio_image(const SystemPaths& p) {
     return !p.image_dma.empty() && exists(p.firmware_dir + "/" + p.image_dma) ? p.image_dma : p.image;
+}
+
+int bus_threads_to_core0(const std::string& proc) {
+    int n = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(proc, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string pid = it->path().filename().string();
+        if (pid.empty() || !std::isdigit((unsigned char)pid[0])) continue;
+        const std::string name = trim(read_file(proc + "/" + pid + "/comm"));
+        if (name != "arlink-sdio-rx" && name != "ksdioirqd/mmc1") continue;
+        cpu_set_t one;
+        CPU_ZERO(&one);
+        CPU_SET(0, &one);
+        if (sched_setaffinity(atoi(pid.c_str()), sizeof one, &one) == 0) n++;
+        else fprintf(stderr, "analog: %s on core 0: %s\n", name.c_str(), strerror(errno));
+    }
+    return n;
 }
 
 bool dma_stream(const SystemPaths& p) { return radio_image(p) == p.image_dma; }

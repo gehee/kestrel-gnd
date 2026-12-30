@@ -67,6 +67,11 @@ public:
 private:
     void analog_rows(kestrel_ui::Model& model, uint64_t now);
     gnd::Analog* analog_ = nullptr;
+    // What the analog rows were last made from, and when (analog_rows; 0: to be
+    // made again at once).
+    uint64_t analog_made_us_ = 0;
+    int analog_mode_ = -1;
+    bool analog_open_ = false;
 };
 
 }  // namespace ascent

@@ -93,6 +93,13 @@ void Controls::update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t 
 void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
     auto& b = model.backend;
     const gnd::AnalogState s = analog_->state();
+    // Made again at every turn of the main loop the rows took 7 % of a core,
+    // which the decoder needs. A changed setting, the receiver on or off and
+    // the menu opened are seen at once, the readings 10 times a second in the
+    // menu and twice with it closed.
+    if (analog_made_us_ && s.mode == analog_mode_ && model.menu_open == analog_open_ &&
+        now - analog_made_us_ < (model.menu_open ? 100000u : 500000u)) return;
+    analog_made_us_ = now; analog_mode_ = s.mode; analog_open_ = model.menu_open;
     hud::analog_controls(b, s);
     auto& rx = b.controls["analog_rx"];
     if (s.mode == gnd::ANALOG_ENTERING || s.mode == gnd::ANALOG_LEAVING) {
@@ -144,6 +151,7 @@ void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
 }
 
 std::string Controls::apply(const std::string& id, int value, kestrel_ui::Model& model, uint64_t now) {
+    analog_made_us_ = 0;   // (the rows show it at the next turn)
     if (analog_ && analog_->state().mode == gnd::ANALOG_ON) {
         if (id == "analog_channel") {
             if (value >= 0 && value < gnd::kAnalogBandCount * 8) analog_->tune(gnd::analog_channel_mhz(value / 8, value % 8));
