@@ -76,6 +76,10 @@ typedef struct { int on, nb, n, line, i0, i1, b1; double L; } acq_f_t;   // a st
 // purpose (aa_shed.h) and some lost besides (a longer one ends the lock, and the next one may put the picture at another
 // height: 3.6 ms before 1.13-t4, 25 ms in it, 71 ms in t5, where one of four fields left 11 ms for lost ones), 3.6 ms without, 1 ms without a lock.
 #define GAP_MAX 3000000
+// AAD1 byte 25 bit 7 (the AR9311's radio image): both a frame's units in one transfer, so between them no more than a burst's
+// gap, and not the two slots the radio needs to fetch its next transfer. d->one: such a stream; the slots from a unit's start to the next's:
+#define SEAM(d, idx) ((d)->one && !(idx) ? 2 : 0)
+#define USPAN(d, idx) (2270 - SEAM(d, idx))
 #define GAP_OK(locked, vlock) (168 * (int64_t)((locked) ? (vlock) ? GAP_MAX : 60000 : 16000))
 #define FB_KEEP 896                     // ... of them kept from unit to unit while locked
 #define NPH 8                           // pixel grid positions against the bursts
@@ -200,6 +204,8 @@ struct aaf {
     int16_t cu[2][NC + 2 * CM + 16], cv[2][NC + 2 * CM + 16]; int cprev_ok; uint64_t cprev_line;
     int rs_quiet; double rs_until;       // (after aaf_restart_soft: the raster without a lock counts its rows and draws none)
     int rs_pend, rs_pal, rs_row, rs_tog, fmc_ok; double rs_ls, rs_L; uint32_t fmc_prev; uint64_t ns_hist;
+    int one, seam;      // (SEAM; this unit's end)
+    float hm_h[2][2][NBUR], hm_n[2][2]; int hm_b[2][2];   // (AAF_JOIN: where the stretches of 1 and 2 steps lie, by the frame's unit; at_home)
     int join, chk_soon;       // (AAF_JOIN: the timeline for a radio that stamps every unit, 1; the whole unit's check is due in the next unit that can have it)
     int drift, dr_dir, dr_P; uint32_t dr_last;   // (the read phase's drift looked for on a unit's tail every drift units: AAF_DRIFT; 0 only every CHECK units, as before. dr_*: its steps' way and spacing, so as to look only where the next is due)
     int pair, pair_acq, pr_on, pr_rest, early, prl_on, prl_found, tc_n[2]; int32_t tc_avg[2]; int bk_on, bk_C[2], bk_rest[2], bk_b[2], bk_agree[2], bk_try[2]; uint64_t bk_u[2]; struct unit prl_un; struct unit hu; const uint8_t *hraw;   // (one unit without a stamp: the pair's stretch from the stamps around it, AAF_PAIR=0 as before; hu: a unit held for the stamp two on)
@@ -1224,15 +1230,46 @@ static int tl_place2(const aaf_t *d, int v0, int base, int C, int exact, int sta
     return nj;
 }
 // (two units on: un's stamp to n2's, the unit between having none)
-static int stamp_C2(const struct unit *un, const struct unit *n2) {
+// (AAF_JOIN: the AR9311's image delays a read by one or two steps at the same burst of every frame's unit - 5, 8 and 93 on the
+// bench -, and one step's evidence, some 150 a burst, is less than a single unit's noise: found 1 to 5 bursts off, each a dot
+// or two, half of all that were left. So the place found most often of late is taken, where this unit's evidence is not
+// clearly against it; and where a step's gain was too small to be found at all, it is asked for there.)
+#define HOME_D 8                        // bursts from it
+#define HOME_L 612                      // what the unit's evidence may be against it
+static int at_home(aaf_t *d, int idx, jump_t *jmp, int nj, int *rest) {
+    idx &= 1;
+    if (!nj && (*rest == 1 || *rest == 2) && d->hm_b[idx][*rest - 1]) {
+        const int c = *rest, h = d->hm_b[idx][c - 1]; int ph = (d->tl_v + 12 * h) % 125; int32_t g = 0, a, m;
+        for (int b = h; b < NBUR; b++) { bcosts(d, b, ph, 1, &a); bcosts(d, b, (ph + 14 * c) % 125, 1, &m); g += a - m; ph += 12; ph -= 125 & -(ph >= 125); }
+        if (g > 0) { jmp[0].b = h; jmp[0].c = c; *rest = 0; return 1; }
+        return 0;
+    }
+    int before = 0;
+    for (int i = 0; i < nj; before += jmp[i++].c) {
+        const int c = jmp[i].c, b0 = jmp[i].b; if (c < 1 || c > 2) continue;
+        float *const H = d->hm_h[idx][c - 1]; const int h = d->hm_b[idx][c - 1];
+        if (h && h != b0 && abs(h - b0) <= HOME_D && (!i || jmp[i - 1].b < h) && (i + 1 == nj || jmp[i + 1].b > h)) {
+            const int lo = h < b0 ? h : b0, hi = h < b0 ? b0 : h; int ph = (d->tl_v + 14 * before + 12 * lo) % 125; int32_t g = 0, a, m;
+            for (int b = lo; b < hi; b++) { bcosts(d, b, ph, 1, &a); bcosts(d, b, (ph + 14 * c) % 125, 1, &m); g += h < b0 ? m - a : a - m; ph += 12; ph -= 125 & -(ph >= 125); }
+            if (g < HOME_L) jmp[i].b = h;
+        }
+        H[b0] += 1; d->hm_n[idx][c - 1] += 1;                    // (the place found, not the one taken: a place that moved is seen)
+        if (d->hm_n[idx][c - 1] >= 128) { for (int b = 0; b < NBUR; b++) H[b] *= 0.5f; d->hm_n[idx][c - 1] *= 0.5f; }
+        int bm = 1; for (int b = 2; b < NBUR; b++) if (H[b] > H[bm]) bm = b;
+        float near = 0; for (int b = bm > 5 ? bm - 4 : 1; b <= bm + 4 && b < NBUR; b++) near += H[b];
+        d->hm_b[idx][c - 1] = d->hm_n[idx][c - 1] >= 16 && near > 0.5f * d->hm_n[idx][c - 1] ? bm : 0;
+    }
+    return nj;
+}
+static int stamp_C2(const aaf_t *d, const struct unit *un, const struct unit *n2) {
     if (un->r >= U || n2->r >= U) return NOSTAMP;
-    const int32_t nom = 24 * ((SLq[U - 1] - SLq[un->r]) + 4 + 2270 + SLq[n2->r]);
+    const int32_t nom = 24 * ((SLq[U - 1] - SLq[un->r]) + 4 + 2270 - (d->one ? 2 : 0) + SLq[n2->r]);
     const int32_t c = (int32_t)(n2->mc - un->mc) - nom;
     return (c & 1) || c < -16 || c >= 8000 ? NOSTAMP : c / 2;
 }
-static int stamp_C(const struct unit *un, const struct unit *nx) {
+static int stamp_C(const aaf_t *d, const struct unit *un, const struct unit *nx) {
     if (un->r >= U || nx->r >= U) return NOSTAMP;
-    const int32_t nom = 24 * ((SLq[U - 1] - SLq[un->r]) + 4 + SLq[nx->r]);
+    const int32_t nom = 24 * ((SLq[U - 1] - SLq[un->r]) + 4 - SEAM(d, un->idx) + SLq[nx->r]);
     const int32_t c = (int32_t)(nx->mc - un->mc) - nom;
     return (c & 1) || c < -16 || c >= 8000 ? NOSTAMP : c / 2;
 }
@@ -4005,7 +4042,7 @@ HOT static void unit_run(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int 
         d->dm_init = 1; d->hol_hi = 0; memset(d->hol_hi4, 0, sizeof d->hol_hi4); d->locked = 0; d->ln_on = 0; d->ln_emit = d->ln_cuse = 0; d->hr_n = 0; d->trk_at = 0;
     } else if (d->T1w != d->T1) retune(d);
     const int64_t Gu = pos0n - (pos0 + 168 * (int64_t)(U - 1 + NBUR - 1) + 14 * (int64_t)sumc);
-    const int reset = Gu > GAP_OK(d->locked, d->vlock && !d->vprov) || Gu < 336, Ge = reset ? 672 : (int)Gu, nxh = Ge > 672 + 84 ? (Ge - 672 + 84) / 168 : 0;
+    const int reset = Gu > GAP_OK(d->locked, d->vlock && !d->vprov) || Gu < (d->seam ? 300 : 336), Ge = reset ? 672 - 168 * d->seam : (int)Gu, nxh = d->seam ? (Ge - 336 + 84) / 168 - 2 : Ge > 672 + 84 ? (Ge - 672 + 84) / 168 : 0;
     fb_room(d, 2270 + nxh + 64);
     double tp = d->prof ? now_ns() : 0;
 #define LAP(f) do { if (d->prof) { const double tn = now_ns(); d->st.f += tn - tp; tp = tn; } } while (0)
@@ -4050,7 +4087,8 @@ HOT static void unit_run(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int 
                 if (m < 7) { pn = P[0][m + 1]; st_a3(P, m + 1, d->T1, d0_at(dl0, jmp, nj, b0 + m + 1), an); }
                 demod_fix(d, P, m, d0_at(dl0, jmp, nj, b0 + m), 336 + 14 * jmp[j].c, 0, pn, an, d->e8c, F);
             }
-            if (g == 31 && !demod_hole(d, P, d0_at(dl0, jmp, nj, 251), Ge, ant == antn, p0n, a3n, d->e8c, F)) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, 1, p0n, a3n, d->e8c, F);
+            if (g == 31 && d->seam) { if (Ge != 336 || ant != antn) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, ant != antn, p0n, a3n, d->e8c, F); d->hx[0] = d->hx[1] = F[8][7]; }
+            else if (g == 31 && !demod_hole(d, P, d0_at(dl0, jmp, nj, 251), Ge, ant == antn, p0n, a3n, d->e8c, F)) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, 1, p0n, a3n, d->e8c, F);
         }
         // out in time order: at a unit's ends and around jumps (single pixels), where the tracker looks (the next
         // line's start, the middle of the line before), and all of it while the lines are not sure
@@ -4310,7 +4348,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
     }
     d->tl_stale = !live;
     const int gap = !(nx->seq == un->seq + (un->idx ? 1u : 0u) && nx->idx == (un->idx ^ 1));
-    int C = gap ? NOSTAMP : stamp_C(un, nx); int known = C != NOSTAMP, tailk = 0;
+    int C = gap ? NOSTAMP : stamp_C(d, un, nx); int known = C != NOSTAMP, tailk = 0;
     // (AAF_JOIN: a step back and, a unit later, a stretch. Taken off the stretch, as below, the unit between them was a step
     // off its place from end to end: 30 to 40 dashes. Its first bursts say whether the step back was one.)
     if (d->join && known && live && C > 0 && d->tl_pend < 0 && d->tl_pend >= -4) {
@@ -4379,14 +4417,14 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
     const int prl = d->prl_on; d->prl_on = 0;
     if (!known && !gap && live && d->pair && __builtin_popcountll(d->ns_hist) < 16) {
         if (un->r < U && nx->r >= U && n2 && n2->r < U && n2->seq == nx->seq + (nx->idx ? 1u : 0u) && n2->idx == (nx->idx ^ 1)) {
-            pT = stamp_C2(un, n2);
+            pT = stamp_C2(d, un, n2);
             if (pT != NOSTAMP && pT <= 3000) { pair1 = 1; pT += d->tl_pend; d->tl_pend = 0; if (pT < 0) { d->tl_pend = pT; pT = 0; } d->st.tl_pair++; }
         // (a steady picture only, as where the unit is held: on a weak one the search without a total counts noise -
         // recording same_a, the lock lost 68 times for 57 - and the phase from the next unit's own signal is what holds it)
         } else if (un->r < U && nx->r >= U && !n2 && d->pair > 1 && FS(vlock) && !FS(vprov) && !d->wkv) { pair1 = late = 1; pT = PMAX; d->st.tl_pair++; }
         else if (un->r >= U && nx->r < U && prr >= 0) { C = prr; known = 1; pair2 = 1; }
         else if (un->r >= U && nx->r < U && prl && nx->seq == d->prl_un.seq + 1 && nx->idx == d->prl_un.idx) {
-            const int T = stamp_C2(&d->prl_un, nx);
+            const int T = stamp_C2(d, &d->prl_un, nx);
             if (T != NOSTAMP && T <= 3000) { C = T - d->prl_found + d->tl_pend; d->tl_pend = 0; if (C < 0) { d->tl_pend = C; C = 0; } known = 1; pair2 = 1; }
         }
     }
@@ -4582,6 +4620,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         if (getenv("AAF_TLSTAT")) { fprintf(stderr, "tl u %lld field %llu line %d C %d nj %d rest %d :", (long long)d->ucount, (unsigned long long)d->st.fields, d->field_line, C, nj, rest); for (int i = 0; i < nj; i++) fprintf(stderr, " %d/%d", jmp[i].b, jmp[i].c); fprintf(stderr, "\n"); }
 #endif
     }
+    if (d->join && live && known && C > 0 && C <= 4 && !early && fjb <= 0) nj = at_home(d, un->idx, jmp, nj, &rest);
     if (fjb > 0) {                                               // (the known jump among the found ones, in burst order)
         int i = 0; while (i < nj && jmp[i].b < fjb) i++;
         if (i < nj && jmp[i].b == fjb) jmp[i].c += fjc;
@@ -4600,7 +4639,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         const int hb = nx->r < U ? nx->r / 8 : 0; int at = 0;
         if (hb >= 1 && hb < NBUR - 2) {
             phases_unit(d, rawn, d->PBs, 0, NGRP, nx->ant); pb_an(d, d->PBs); tl_evidence(d);
-            int32_t c0[40], c1[40]; const int n = hb + 2 > 40 ? 40 : hb + 2; int ph = (int)((d->pos0 + 168 * (int64_t)2270 + 14 * (int64_t)(sumc - early)) % 125);
+            int32_t c0[40], c1[40]; const int n = hb + 2 > 40 ? 40 : hb + 2; int ph = (int)((d->pos0 + 168 * (int64_t)USPAN(d, un->idx) + 14 * (int64_t)(sumc - early)) % 125);
             for (int b = 0; b < n; b++) { bcosts(d, b, ph, 1, &c0[b]); bcosts(d, b, (ph + 14 * carry) % 125, 1, &c1[b]); ph += 12; ph -= 125 & -(ph >= 125); }
             int64_t cur = 0, best; for (int b = 0; b < n; b++) cur += c1[b];
             best = cur - SURE;
@@ -4609,7 +4648,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         if (!at) carry = 0;
     }
     d->tl_carry = carry;
-    int64_t pos0n = d->pos0 + 168 * (int64_t)2270 + 14 * (int64_t)(sumc + rest - carry - early);
+    int64_t pos0n = d->pos0 + 168 * (int64_t)USPAN(d, un->idx) + 14 * (int64_t)(sumc + rest - carry - early);
     if (!known) {
         // (PandoraOS: the place behind a hole is the stamps' too, not the signal's. The next unit's own signal used to have the
         // last word on it, all 125 phases asked - and the unit most often behind a hole is a frame's first, the one with the
@@ -4621,13 +4660,13 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         if (gap) {
             d->st.seq_gaps++;
             const uint32_t du = (nx->seq - un->seq) * 2u + nx->idx - un->idx;
-            pos0n = d->pos0 + 168 * (int64_t)2270 * (du ? du : 1);
+            pos0n = d->pos0 + 168 * ((int64_t)2270 * (du ? du : 1) - (d->one ? 2 * (int64_t)(((du ? du : 1) + !un->idx) / 2) : 0));
             const int own = un->r < U, two = nx->r >= U && !nx->idx && n2 && n2->idx == 1 && n2->seq == nx->seq && n2->r < U;
             if (du < 4000 && (own || (d->anc_ok && !d->old_gap)) && (nx->r < U || (two && !d->old_gap))) {
                 // (un without one: the last unit's that had one, the units since then counted on from there)
                 const uint32_t mc0 = own ? un->mc : d->anc_m32, dm = (nx->r < U ? nx->mc : n2->mc) - mc0;
                 const int64_t b0 = own ? d->pos0 + 168 * (int64_t)SLq[un->r] : d->anc_bin;
-                const int64_t at = b0 + 7 * (int64_t)dm - 168 * (int64_t)(nx->r < U ? SLq[nx->r] : 2270 + SLq[n2->r]);
+                const int64_t at = b0 + 7 * (int64_t)dm - 168 * (int64_t)(nx->r < U ? SLq[nx->r] : USPAN(d, nx->idx) + SLq[n2->r]);
                 // (Both with a stamp of their own: the stamps' time, however far from the count of frames - a hole need not be whole frames
                 // long, and one 202 us longer than its count cost the line lock for as long as the count was believed. Only a place
                 // told by a neighbour's stamp has to agree with the count.)
@@ -4677,6 +4716,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         d->anc_bin = d->pos0 + 168 * (int64_t)SLq[un->r]; d->anc_ok = 1;
     }
     if (d->hold_ms > 0) fade_scan(d, rawn, nx->ant, pos0n);     // (the next unit's: a line begun in this one ends there at the latest, and line_begin has to know)
+    d->seam = SEAM(d, un->idx);
     if (d->sp) sp_unit(d, raw, rawn, un->ant, nx->ant, d->pos0, pos0n, jmp, nj); else unit_run(d, raw, rawn, un->ant, nx->ant, d->pos0, pos0n, jmp, nj);
     hole_scan(d, raw, un->ant, d->pos0);                        // (after it: the reads are in the cache then)
     d->pos0 = pos0n; d->tl_v = (int)(pos0n % 125);
@@ -4711,6 +4751,7 @@ static int aaf_frame_(aaf_t *d, const uint8_t *p, size_t len) {
     if (d->pf_live) aaf_restart(d);                              // (pair frames before: a new stream)
     if (d->au_pairs) { d->au_pairs = 0; if (d->au_on) au_weights(d); }   // (the sound's weights mode 59's again)
     if (p8 != d->p8) { aaf_restart(d); d->p8 = p8; d->p8_w[0] = d->p8_w[1] = 0; d->atab_ok[0] = d->atab_ok[1] = 0; }
+    { const int one = !p8 && p[25] >> 7 & 1; if (one != d->one) { aaf_restart(d); d->one = one; } }
     const uint8_t *s = p + 78; const int ub = p8 ? AAP8_UNIT : 2 * U;
     uint32_t fmc; memcpy(&fmc, p + 16, 4);
     if (d->pu.valid && seq - d->pu.seq - 0u > 2000u) { if (seq < 8) aaf_restart_soft(d); else aaf_restart(d); }   // (the count went back, or far on: another stream; from 0 again: asked for anew)

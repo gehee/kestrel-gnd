@@ -208,7 +208,7 @@ HOT static void sp_unit(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int a
     if (k->init) { memset(d->e8c, 0, sizeof d->e8c); d->dm_init = 1; sp->shift = 0; }
     k->shift = sp->shift; sp->shift = 0;
     const int64_t Gu = pos0n - (pos0 + 168 * (int64_t)(U - 1 + NBUR - 1) + 14 * (int64_t)sumc);
-    const int reset = Gu > GAP_OK(d->fs.locked, d->fs.vlock && !d->fs.vprov) || Gu < 336, Ge = reset ? 672 : (int)Gu, nxh = Ge > 672 + 84 ? (Ge - 672 + 84) / 168 : 0;
+    const int reset = Gu > GAP_OK(d->fs.locked, d->fs.vlock && !d->fs.vprov) || Gu < (d->seam ? 300 : 336), Ge = reset ? 672 - 168 * d->seam : (int)Gu, nxh = d->seam ? (Ge - 336 + 84) / 168 - 2 : Ge > 672 + 84 ? (Ge - 672 + 84) / 168 : 0;
     k->Ge = Ge; k->nxh = nxh;
     if (!d->ph_done && !d->pn_ok) phases_k(d, raw, 0, d->P2[0], ant);
     int ji = 0, dg = dl0, amp = 0;
@@ -257,7 +257,8 @@ HOT static void sp_unit(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int a
                 if (m < 7) { pn = P[0][m + 1]; st_a3(P, m + 1, d->T1, d0_at(dl0, jmp, nj, b0 + m + 1), an); }
                 demod_fix(d, P, m, d0_at(dl0, jmp, nj, b0 + m), 336 + 14 * jmp[j].c, 0, pn, an, d->e8c, F);
             }
-            if (g == 31 && !demod_hole(d, P, d0_at(dl0, jmp, nj, 251), Ge, ant == antn, p0n, a3n, d->e8c, F)) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, 1, p0n, a3n, d->e8c, F);
+            if (g == 31 && d->seam) { if (Ge != 336 || ant != antn) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, ant != antn, p0n, a3n, d->e8c, F); d->hx[0] = d->hx[1] = F[8][7]; }
+            else if (g == 31 && !demod_hole(d, P, d0_at(dl0, jmp, nj, 251), Ge, ant == antn, p0n, a3n, d->e8c, F)) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, 1, p0n, a3n, d->e8c, F);
         }
     }
     {
