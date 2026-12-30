@@ -174,6 +174,7 @@ Receiver::Receiver(Settings& settings, const hal::Scanout* scanout, bool lowest_
         // reads' places: coloured dots, lines shifted, four times the colour noise.
         // 7: every unit is stamped, messages or not.
         setenv("AA_D53_GST", "7", 0);
+        setenv("AAF_JOIN", "1", 0);
         fields_ = std::make_unique<I420Fields>();
     }
     st_.freq_mhz = settings_.get(setting::analog_freq_mhz);

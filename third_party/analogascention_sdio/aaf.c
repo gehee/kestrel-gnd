@@ -88,6 +88,7 @@ typedef struct { int on, nb, n, line, i0, i1, b1; double L; } acq_f_t;   // a st
 #define NOSTAMP (-100000)
 #define LAM 612                         // a jump's price (0.6 turn in evidence units: 1020 a turn)
 #define LAM_UC 153
+#define SURE 1000                      // (AAF_JOIN: what a stretch has to gain to lie inside a unit, not at its start)
 #define CHECK 64                        // units between phase checks
 #define AL16 __attribute__((aligned(16)))
 // the work per group and line: no stack check at each call (a distribution's compiler adds one to every function with an array)
@@ -199,6 +200,7 @@ struct aaf {
     int16_t cu[2][NC + 2 * CM + 16], cv[2][NC + 2 * CM + 16]; int cprev_ok; uint64_t cprev_line;
     int rs_quiet; double rs_until;       // (after aaf_restart_soft: the raster without a lock counts its rows and draws none)
     int rs_pend, rs_pal, rs_row, rs_tog, fmc_ok; double rs_ls, rs_L; uint32_t fmc_prev; uint64_t ns_hist;
+    int join, chk_soon;       // (AAF_JOIN: the timeline for a radio that stamps every unit, 1; the whole unit's check is due in the next unit that can have it)
     int drift, dr_dir, dr_P; uint32_t dr_last;   // (the read phase's drift looked for on a unit's tail every drift units: AAF_DRIFT; 0 only every CHECK units, as before. dr_*: its steps' way and spacing, so as to look only where the next is due)
     int pair, pair_acq, pr_on, pr_rest, early, prl_on, prl_found, tc_n[2]; int32_t tc_avg[2]; int bk_on, bk_C[2], bk_rest[2], bk_b[2], bk_agree[2], bk_try[2]; uint64_t bk_u[2]; struct unit prl_un; struct unit hu; const uint8_t *hraw;   // (one unit without a stamp: the pair's stretch from the stamps around it, AAF_PAIR=0 as before; hu: a unit held for the stamp two on)
     // (the fade hold, aaf_set_fade_hold: fd_ref the running level (power), fd_us the fade so far, fd_s / fd_q the held
@@ -4309,6 +4311,14 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
     d->tl_stale = !live;
     const int gap = !(nx->seq == un->seq + (un->idx ? 1u : 0u) && nx->idx == (un->idx ^ 1));
     int C = gap ? NOSTAMP : stamp_C(un, nx); int known = C != NOSTAMP, tailk = 0;
+    // (AAF_JOIN: a step back and, a unit later, a stretch. Taken off the stretch, as below, the unit between them was a step
+    // off its place from end to end: 30 to 40 dashes. Its first bursts say whether the step back was one.)
+    if (d->join && known && live && C > 0 && d->tl_pend < 0 && d->tl_pend >= -4) {
+        EV();
+        const int k = -d->tl_pend, dN = 500 - 14 * k; int ph = d->tl_v; int64_t gain = 0;
+        for (int b = 0; b < 20; b++) { int32_t a, m; bcosts(d, b, ph, 1, &a); bcosts(d, b, (ph + dN) % 125, 1, &m); gain += a - m; ph += 12; ph -= 125 & -(ph >= 125); }
+        if (gain > LAM) { d->tl_pend = 0; d->st.tl_early++; d->pos0 -= 14 * (int64_t)k; d->tl_v = (int)(d->pos0 % 125); slip_front(d, -14.0 * k); }
+    }
     if (known) { C += d->tl_pend; d->tl_pend = 0; if (C < 0) { d->tl_pend = C; C = 0; } } else d->st.tl_nostamp++;
     // A count under zero: the reads came a step early. Until 2026-12-11 that was kept for the next stretch to take
     // it off, as if the stamp had been read a cycle out - and with the gain being written (the automatic gain on a
@@ -4406,7 +4416,11 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         if (dv) { d->pos0 += dv; d->tl_v = (int)(d->pos0 % 125); slip_front(d, dv); if (fine) d->st.tl_drift++; if (K >= 7) d->st.tl_slip++; }
         C = K >= 7 ? 0 : K; known = 1; tailk = 1;
     }
-    if (live && known && C == 0 && !d->tl_carry && (d->ucount % CHECK) == CHECK - 1) {
+    // (AAF_JOIN: after a unit without a stamp or a long stretch the next one's start can be steps off, and stayed so until
+    // the check's turn, up to 63 units on: 265 dashes in one field. There the check comes with the next unit it can.)
+    if (d->join && (!known || C >= 8)) d->chk_soon = 1;
+    const int soon = d->chk_soon && live && known && C == 0 && !d->tl_carry; if (soon) d->chk_soon = 0;
+    if (live && known && C == 0 && !d->tl_carry && (soon || (d->ucount % CHECK) == CHECK - 1)) {
         // the phase against its neighbours (a slow drift of the two clocks) and against a jump missed or made up
         static const int cand[9] = {0, -1, 1, -2, 2, -14, 14, -28, 28};
         EV(); int bc = 0, bi = 0, c0 = 0, dv = 0;
@@ -4467,7 +4481,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
             int32_t c0[40], c1[40]; const int n = hb + 2 > 40 ? 40 : hb + 2; int ph = d->tl_v;
             for (int b = 0; b < n; b++) { bcosts(d, b, ph, 1, &c0[b]); bcosts(d, b, (ph + 14 * c) % 125, 1, &c1[b]); ph += 12; ph -= 125 & -(ph >= 125); }
             int64_t cur = 0, best; for (int b = 0; b < n; b++) cur += c1[b];
-            best = cur; at = 0;                                  // (at: the first burst after the jump; 0: the unit change)
+            best = cur - (d->join ? SURE : 0); at = 0;            // (at: the first burst after the jump; 0: the unit change)
             for (int b = 1; b <= hb && b < n; b++) { cur += c0[b - 1] - c1[b - 1]; if (cur <= best) { best = cur; at = b; } }
         }
         if (at) { fjb = at; fjc = c; d->st.tl_head++; }
@@ -4505,7 +4519,7 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
         // at the unit's end.
         if (known && !tailk && d->early && C >= 1 && C < 8 && rest == 0) {
             const int ta = un->ant & 1;                           // (each antenna's own mean: their levels differ)
-            if (d->tc_n[ta] >= 16 && d->tc_avg[ta] < -4000 && tc0 > d->tc_avg[ta] / 4) {
+            if (d->tc_n[ta] >= 16 && d->tc_avg[ta] < -4000 && (d->join || tc0 > d->tc_avg[ta] / 4)) {   // (AAF_JOIN: every such unit; a stretch of 2 with a step back read as 1 was 56 dashes)
                 jump_t j2[2 * PMAX + 4]; int r2; int32_t tc1; const int n2_ = tl_place(d, d->tl_v, C + 1, fjb, fjc, j2, &r2, &tc1); d->st.tl_dp++;
 #ifdef AAF_DEBUG
                 if (getenv("AAF_TLSTAT")) fprintf(stderr, "back u %lld C %d cost %d (mean %d), with a step more %d rest %d\n", (long long)d->ucount, C, tc0, d->tc_avg[ta], tc1, r2);
@@ -4577,7 +4591,23 @@ HOT static void process_unit(aaf_t *d, const struct unit *un, const struct unit 
     // the next unit's first read (what is left over goes with it, see above. A whole slot and more, 12 steps, stays at
     // the unit change: carried the same way, RO1 came out with more disturbed pixels, 5600 a field against 5347; where
     // those stretches lie is not known yet)
-    const int carry = known && !gap && rest > 0 && rest < 12 ? rest : 0;
+    int carry = known && !gap && rest > 0 && rest < 12 ? rest : 0;
+    // (AAF_JOIN, the AR9311: the stretch lies at the unit change nearly always, and the next unit's first bursts tell the few
+    // where it does not. Asked here, before this unit's end is decoded: carried over, that end had been drawn with the next
+    // unit's reads out of place, and the bursts' evidence, a sync or a flat wall giving next to none, put the stretch 1 to 3
+    // bursts late: a dash of 3 to 13 pixels at one unit change in forty.)
+    if (carry && live && d->join) {
+        const int hb = nx->r < U ? nx->r / 8 : 0; int at = 0;
+        if (hb >= 1 && hb < NBUR - 2) {
+            phases_unit(d, rawn, d->PBs, 0, NGRP, nx->ant); pb_an(d, d->PBs); tl_evidence(d);
+            int32_t c0[40], c1[40]; const int n = hb + 2 > 40 ? 40 : hb + 2; int ph = (int)((d->pos0 + 168 * (int64_t)2270 + 14 * (int64_t)(sumc - early)) % 125);
+            for (int b = 0; b < n; b++) { bcosts(d, b, ph, 1, &c0[b]); bcosts(d, b, (ph + 14 * carry) % 125, 1, &c1[b]); ph += 12; ph -= 125 & -(ph >= 125); }
+            int64_t cur = 0, best; for (int b = 0; b < n; b++) cur += c1[b];
+            best = cur - SURE;
+            for (int b = 1; b <= hb && b < n; b++) { cur += c0[b - 1] - c1[b - 1]; if (cur <= best) { best = cur; at = b; } }
+        }
+        if (!at) carry = 0;
+    }
     d->tl_carry = carry;
     int64_t pos0n = d->pos0 + 168 * (int64_t)2270 + 14 * (int64_t)(sumc + rest - carry - early);
     if (!known) {
@@ -4726,6 +4756,7 @@ aaf_t *aaf_new(aaf_field_cb cb, void *user) {
     d->hw_q = 0.1f; d->no_hw = getenv("AAF_NOHW") ? atoi(getenv("AAF_NOHW")) : 0; d->cb = cb; d->user = user; d->tl_v = -1; d->imode = getenv("AAF_INTERP") ? atoi(getenv("AAF_INTERP")) : 1; d->wk_mode = getenv("AAF_WEAK") ? atoi(getenv("AAF_WEAK")) : 1; d->cr_mode = getenv("AAF_CR") ? atoi(getenv("AAF_CR")) : 1; d->wsoft = getenv("AAF_WSOFT") ? atoi(getenv("AAF_WSOFT")) & 3 : 2; d->bk_on = getenv("AAF_BACKW") ? atoi(getenv("AAF_BACKW")) != 0 : 1; d->bk_C[0] = d->bk_C[1] = -1; d->wloop = getenv("AAF_WLOOP") ? atoi(getenv("AAF_WLOOP")) != 0 : 1; d->pair = getenv("AAF_PAIR") ? atoi(getenv("AAF_PAIR")) : 2;   /* 0 off, 1 where the unit can be held (mid-field), 2 everywhere */ d->pair_acq = getenv("AAF_PAIRACQ") ? atoi(getenv("AAF_PAIRACQ")) : 12; d->hold_ms = getenv("AAF_HOLD") ? atoi(getenv("AAF_HOLD")) : 0; d->cgate = getenv("AAF_CGATE") ? atoi(getenv("AAF_CGATE")) : 0; d->ns_tail = getenv("AAF_NSTAIL") ? atoi(getenv("AAF_NSTAIL")) : 1; cg_map(20, 35, &d->cg_l[0], &d->cg_h[0]); cg_map(5, 15, &d->cg_l[1], &d->cg_h[1]); d->cg_n0 = 0.1f; d->cg_n1 = 0.5f; d->cg_kt = 35.3f; if (getenv("AAF_CGTH")) { sscanf(getenv("AAF_CGTH"), "%f,%f,%f,%f", &d->cg_l[0], &d->cg_h[0], &d->cg_n0, &d->cg_n1); d->cg_l[1] = d->cg_l[0]; d->cg_h[1] = d->cg_h[0]; }   /* (AAF_CGTH: this gate's own measure, one gate at every level) */ d->old_gap = getenv("AAF_GAPOLD") && atoi(getenv("AAF_GAPOLD")); d->no_hole_fill = getenv("AAF_HOLEFILL") && !atoi(getenv("AAF_HOLEFILL")); d->nr_on = getenv("AAF_NR") ? atoi(getenv("AAF_NR")) != 0 : 0; d->fluid = getenv("AAF_FLUID") ? atoi(getenv("AAF_FLUID")) : 7; d->vdbg = getenv("AAF_VDBG") ? atoi(getenv("AAF_VDBG")) : 0; d->wkc = getenv("AAF_WKC") ? atoi(getenv("AAF_WKC")) : 1; d->lf_m1 = getenv("AAF_LFMODEL") && atoi(getenv("AAF_LFMODEL")) == 1; d->lf_n0 = 0.08f; d->lf_n1 = 0.30f; if (getenv("AAF_LFF")) sscanf(getenv("AAF_LFF"), "%f,%f", &d->lf_n0, &d->lf_n1); if (!(d->lf_n1 > d->lf_n0)) d->lf_n1 = d->lf_n0 + 0.01f; d->lvf = getenv("AAF_WKLF") ? atoi(getenv("AAF_WKLF")) : 12; d->pf_envm = getenv("AAF_PFENV") ? atoi(getenv("AAF_PFENV")) : 2; d->wk_pvr = -1; d->pf_vg = getenv("AAF_PFVG") ? atoi(getenv("AAF_PFVG")) : 11; d->pf_tw = getenv("AAF_PFTW") ? atoi(getenv("AAF_PFTW")) : 1; d->pf_top = getenv("AAF_PFTOP") ? atoi(getenv("AAF_PFTOP")) : 1; d->pf_twr = getenv("AAF_PFTWR") ? atoi(getenv("AAF_PFTWR")) : 1; d->tw_need = 3; d->tk_need = 3; d->tw_fault = getenv("AAF_TWFAULT") ? atof(getenv("AAF_TWFAULT")) : -1; d->tw_fault_k = getenv("AAF_TWFAULTK") ? atoi(getenv("AAF_TWFAULTK")) : 1; d->pf_ec = getenv("AAF_PFEC") ? (float)atof(getenv("AAF_PFEC")) : 1.0f; d->pf_ecn = getenv("AAF_PFECN") ? atoi(getenv("AAF_PFECN")) : 6; d->pf_ecq = getenv("AAF_PFECQ") ? (float)atof(getenv("AAF_PFECQ")) : 0.3f; d->pf_ecl = 1.0f; d->pf_eas = getenv("AAF_PFEAS") ? (float)atof(getenv("AAF_PFEAS")) : 1.5f; d->pf_eage = getenv("AAF_PFEAGE") ? atoi(getenv("AAF_PFEAGE")) : 8000; d->colour = 1; d->sharp = 2; d->csmooth = 1; d->cnz = 64; d->iq_mode = 2; iq_init(d);
     d->early = getenv("AAF_EARLY") ? atoi(getenv("AAF_EARLY")) : 1;   // (0: a count under zero waits for the next stretch, as before 2026-12-11)
     d->em_row = -1; d->lf_gpal = d->lf_tpal = -1;                 // (the level colour fix's model and table: none yet)
+    d->join = getenv("AAF_JOIN") ? atoi(getenv("AAF_JOIN")) : 0;
     d->drift = getenv("AAF_DRIFT") ? atoi(getenv("AAF_DRIFT")) : 2;   // (units between the tail's drift checks; 0: none, every CHECK units only, as before 2026-12-15)
     d->T1 = d->T1w = (int)(2.0 / 22.4 * 65536.0) & ~3; t1_tables(d);
     d->pic = (aaf_picture_t){0, -1, 0, 100, 100, 0, 100, 1, 100, 0, 0, 0};
