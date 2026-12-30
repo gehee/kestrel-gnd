@@ -8,6 +8,7 @@
 // scene's, so the menus it draws are the app's. What a row does when
 // changed stays in the app (it moves the screen, the recorder, the card).
 #include "screen/refresh_sync_menu.hpp"
+#include "system/gnd/analog.hpp"
 #include "ui/channel_controls.hpp"
 #include "ui/model.hpp"
 #include "ui/receiver_controls.hpp"
@@ -42,6 +43,7 @@ struct ControlFacts {
     std::string recordings_dir, recording_error;
     // HUD > Trick Score.
     int trick_mode = 0, trick_best = 0;
+    gnd::Analog* analog = nullptr;   // the analog receiver, where it is installed
 };
 
 class Controls {
@@ -61,6 +63,10 @@ public:
     kestrel_ui::ReceiverControls receiver;
     kestrel_ui::RegionControls region;
     kestrel_ui::ChannelControls channel;
+
+private:
+    void analog_rows(kestrel_ui::Model& model, uint64_t now);
+    gnd::Analog* analog_ = nullptr;
 };
 
 }  // namespace ascent

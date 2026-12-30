@@ -1,0 +1,69 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# An AR9311 receiver's radio (AR8030 on SDIO) onto the analog receiver's image,
+# and back (analog/analog_system.cpp, enter() and leave()).
+#
+#   radio-switch                      the unit's own HD firmware, as at power-on
+#   BB_FW=x.img BB_CFG=y.json ...     that image, with that configuration
+#                                     (in the firmware loader's extra directory)
+#
+# Only RAM is written: the next power-on has the HD firmware whatever happened
+# here. The steps are fpvOS's own reset (/etc/init.d/S44ar9311-radio): host off
+# the chip, driver out, reset line, host on, driver in. The analog image runs
+# with the SDIO bus's overclock, HD without. Never with a client on
+# /dev/arlink0: the driver then does not go, and nothing is changed.
+# After PandoraOS's radio-switch for the BETAFPV P1 (GPL-3.0-or-later).
+mmc=/sys/bus/platform/drivers/dwmmc_artosyn
+pwrseq=/sys/bus/platform/drivers/ar9311-radio-pwrseq
+host=1b00000.mmc
+start=/etc/init.d/S44ar9311-radio
+overclock=/sys/module/dw_mci_artosyn/parameters/sdio_overclock
+kept=/run/kestrel-radio.pwrseq
+ko_args="rx_queue_kb=4096 sock_queue_kb=4096"	# the stream is 30 MB/s
+
+exec 9> /run/kestrel-radio.lock || exit 1
+flock 9 || exit 1
+
+wait_ready() {
+	i=0
+	while [ "$i" -lt 150 ]; do
+		[ -c /dev/arlink0 ] && return 0
+		sleep 0.1
+		i=$((i + 1))
+	done
+	return 1
+}
+# $1: the overclock, 0 or 1, read by the host's driver as it is bound.
+reset_chip() {
+	dev=
+	for d in "$pwrseq"/*; do
+		[ -L "$d" ] && [ -e "$d/driver" ] && dev=${d##*/}
+	done
+	# (one cut off between the sequencer's unbind and bind left it unbound)
+	if [ -z "$dev" ] && [ -r "$kept" ]; then
+		dev=$(cat "$kept")
+		echo "$dev" > "$pwrseq/bind" 2>/dev/null
+	fi
+	[ -n "$dev" ] || { echo "radio-switch: no radio power sequencer bound" >&2; return 1; }
+	echo "$dev" > "$kept"
+	[ ! -e "$mmc/$host" ] || echo "$host" > "$mmc/unbind" || return 1
+	if grep -q '^arlink ' /proc/modules; then rmmod arlink || { echo "$host" > "$mmc/bind"; return 1; }; fi
+	[ ! -w "$overclock" ] || echo "$1" > "$overclock" || return 1
+	echo "$dev" > "$pwrseq/unbind" && echo "$dev" > "$pwrseq/bind" && echo "$host" > "$mmc/bind"
+}
+
+if [ -z "${BB_FW:-}" ]; then
+	reset_chip 0 || echo "radio-switch: the chip was not reset; its start script tries" >&2
+	"$start" start 9>&- && wait_ready || exit 1
+	echo "radio-switch: the HD firmware runs"
+	exit 0
+fi
+[ -r "/lib/firmware/$BB_FW" ] || { echo "radio-switch: no $BB_FW" >&2; exit 1; }
+for try in 1 2; do
+	reset_chip 1 && modprobe arlink fw_name="$BB_FW" cfg_name="$BB_CFG" $ko_args 9>&- && wait_ready && {
+		echo "radio-switch: $BB_FW runs"
+		exit 0
+	}
+	echo "radio-switch: $BB_FW did not start (try $try)" >&2
+done
+exit 1

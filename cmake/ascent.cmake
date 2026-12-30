@@ -47,6 +47,25 @@ add_library(kg_radio STATIC radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio
     radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp
     radio/strip_video.cpp)
 target_link_libraries(kg_radio PUBLIC kg_hal kg_region "${AR8030_LIB}" dl)
+# The analog receiver, on the radio's SDIO: AnalogAscention's engine as
+# PandoraOS changed it, its decoder in two stages for two cores
+# (third_party/analogascention_sdio/README.md). Its radio client is ar_libre's,
+# the HD link's: only one of the two receivers runs.
+set(_aa third_party/analogascention_sdio)
+set(_aa_srcs ${_aa}/aa_engine.c ${_aa}/ardsp.c ${_aa}/dma_tl.c ${_aa}/dma_tl4.c ${_aa}/aa_latdbg.c
+             ${_aa}/aa_rxlog.c ${_aa}/aa_fast.c ${_aa}/aa_fusion.c)
+set(_aa_cpu "")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    set(_aa_cpu " -mcpu=cortex-a53")
+endif()
+set_source_files_properties(${_aa_srcs} PROPERTIES COMPILE_FLAGS "-O3 -ffast-math -w -DAA_FAST -DAAF_PH32${_aa_cpu}")
+# (its reference arithmetic models half-precision floats exactly)
+set_source_files_properties(${_aa}/aaf.c PROPERTIES COMPILE_FLAGS "-O3 -fno-math-errno -w -DAAF_PH32${_aa_cpu}")
+set_source_files_properties(analog/picture_i420.cpp PROPERTIES COMPILE_FLAGS "-O3${_aa_cpu}")
+add_library(kg_analog STATIC analog/analog_system.cpp analog/receiver.cpp analog/i420_fields.cpp
+    analog/picture_i420.cpp ${_aa_srcs} ${_aa}/aaf.c)
+target_compile_definitions(kg_analog PRIVATE KESTREL_ANALOG_SDIO=1)
+target_link_libraries(kg_analog PUBLIC kg_hal "${AR8030_LIB}" pthread m)
 add_library(kg_display STATIC display/ar9311_screen.cpp display/screen_id.c)
 target_include_directories(kg_display PRIVATE "${DRM_UAPI_INCLUDE_DIR}")
 target_link_libraries(kg_display PUBLIC kg_hal)
@@ -71,9 +90,9 @@ if(TARGET lvgl_overlay_test)
     target_link_libraries(lvgl_overlay_test PRIVATE kg_dvr)
     target_compile_definitions(lvgl_overlay_test PRIVATE KESTREL_OVERLAY_FLIGHT=1)
 endif()
-add_executable(kestrel-gnd app/ascent_main.cpp app/ascent_stats.cpp app/ascent_controls.cpp radio/bb_sdk_shim.cpp)
+add_executable(kestrel-gnd app/ascent_main.cpp app/ascent_stats.cpp app/ascent_controls.cpp hud/analog_rows.cpp radio/bb_sdk_shim.cpp)
 target_include_directories(kestrel-gnd PRIVATE "${DRM_UAPI_INCLUDE_DIR}")   # display/ascent_kms_mode.hpp
-target_link_libraries(kestrel-gnd PRIVATE kg_platform kg_radio kg_lvgl_view kg_dvr kg_httpd kg_msp kg_version)
+target_link_libraries(kestrel-gnd PRIVATE kg_platform kg_radio kg_analog kg_lvgl_view kg_dvr kg_httpd kg_msp kg_version)
 # The native ar_libre API is intentionally linked, including optional fast-path
 # symbols when packaged as a static archive; no SDK runtime interposition needed.
 target_link_options(kestrel-gnd PRIVATE -Wl,-u,arlink_version)
@@ -126,11 +145,11 @@ if(KESTREL_TESTS)
     file(WRITE "${PROJECT_BINARY_DIR}/layers.txt"
         "utils: utils |\nbase: base | utils\nsystem: system | base\nhal: hal | base\n"
         "bsp: bsp | base\nregion: region | base\nrender: render | base\n"
-        "radio: radio | hal region system\ndisplay: display | hal\n"
+        "radio: radio | hal region system\nanalog: analog | hal system\ndisplay: display | hal\n"
         "platform: platform | hal bsp render display system\nui: ui | system region motion\nui_lvgl: ui_lvgl | ui system\n"
         "motion: motion | system\nmsp: msp | motion\n"
         "dvr: dvr | platform hal system\nhttpd: httpd | dvr\nscreen: screen | display ui\n"
-        "app: app | platform radio ui ui_lvgl region dvr httpd msp screen\n")
+        "app: app | platform radio analog ui ui_lvgl region dvr httpd msp screen\n")
     add_executable(battery_alarm_test tools/test/battery_alarm_test.cpp)
     target_include_directories(battery_alarm_test PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME battery_alarm COMMAND battery_alarm_test)

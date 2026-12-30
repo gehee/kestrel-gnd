@@ -1,6 +1,11 @@
 #include "app/ascent_controls.hpp"
+#include "hud/analog_rows.hpp"
+#include "system/gnd/analog_channels.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
+
+#include <cstdio>
+#include <stdexcept>
 
 namespace ascent {
 
@@ -79,9 +84,80 @@ void Controls::update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t 
     kestrel_ui::dvr_source_control(b, false, false);
     kestrel_ui::dvr_storage_controls(b, f.recordings_dir, f.free_bytes,
                                      f.storage_ready ? "" : "Storage unavailable or less than 64 MiB free.");
+    analog_ = f.analog;
+    if (analog_) analog_rows(model, now);
+}
+
+// RADIO > Receiver, and the analog receiver's tabs while it is on: the VRX
+// Pro's rows (hud/analog_rows), its channel page here a list.
+void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
+    auto& b = model.backend;
+    const gnd::AnalogState s = analog_->state();
+    hud::analog_controls(b, s);
+    auto& rx = b.controls["analog_rx"];
+    if (s.mode == gnd::ANALOG_ENTERING || s.mode == gnd::ANALOG_LEAVING) {
+        rx.enabled = false;
+        rx.reason = "The radio restarts.";
+    }
+    rx.warning = s.error;
+    const bool on = s.mode != gnd::ANALOG_OFF, was = model.menu.analog.on;
+    model.menu.radio.analog = true;
+    auto& caps = model.menu.analog;
+    caps.on = on;
+    caps.hold_antenna = s.can_hold_antenna;
+    caps.diversity = caps.fusion = caps.low_delay = caps.channel_page = caps.level_fix = false;
+    caps.hue = !(s.pal && s.locked);
+    // The air unit's tabs become the receiver's own, and back: the menu stays
+    // where it was asked from.
+    if (on != was) {
+        if (model.menu_open && model.side == 1) model.focus_row("analog_rx", now);
+        else ++model.menu_version;
+    }
+    if (!on) return;
+    {
+        auto& c = b.controls["analog_channel"];
+        c.action = false;
+        c.hint.clear();
+        int band = 0, ch = 0;
+        const bool named = gnd::find_analog_channel(s.freq_mhz, band, ch);
+        c.value = named ? band * 8 + ch : -1;
+        c.choices.clear();
+        if (!named) c.choices.push_back({-1, c.text});
+        for (int i = 0; i < gnd::kAnalogBandCount * 8; i++) {
+            char t[32];
+            snprintf(t, sizeof t, "%c%d  %d MHz", gnd::kAnalogBands[i / 8].letter, i % 8 + 1, gnd::kAnalogBands[i / 8].mhz[i % 8]);
+            c.choices.push_back({i, t});
+        }
+    }
+    auto action = [&](const char* id, const char* hint) -> kestrel_ui::ReceiverControl& {
+        auto& c = b.controls[id];
+        c = {}; c.known = c.enabled = c.action = true; c.hint = hint;
+        return c;
+    };
+    action("analog_reset", "ENTER: RESET");
+    const int preset = s.opt[gnd::kOptPreset];
+    const bool saved = s.presets_saved & (1u << (preset - 1));
+    action("analog_preset_save", "ENTER: SAVE").text = saved ? "REPLACE" : "";
+    auto& load = action("analog_preset_load", "ENTER: LOAD");
+    load.enabled = saved;
+    if (!saved) load.text = "EMPTY";
 }
 
 std::string Controls::apply(const std::string& id, int value, kestrel_ui::Model& model, uint64_t now) {
+    if (analog_ && analog_->state().mode == gnd::ANALOG_ON) {
+        if (id == "analog_channel") {
+            if (value >= 0 && value < gnd::kAnalogBandCount * 8) analog_->tune(gnd::analog_channel_mhz(value / 8, value % 8));
+            return "Analog channel tuned";
+        }
+        if (id == "analog_reset") { analog_->picture_reset(); return "Picture reset"; }
+        const int preset = analog_->state().opt[gnd::kOptPreset];
+        if (id == "analog_preset_save") { analog_->preset_save(preset); return "Preset " + std::to_string(preset) + " saved"; }
+        if (id == "analog_preset_load") {
+            if (!analog_->preset_load(preset)) throw std::runtime_error("This preset holds no picture");
+            return "Preset " + std::to_string(preset) + " loaded";
+        }
+        if (hud::analog_apply(id, value, *analog_)) return "Analog setting changed";
+    }
     if (region.owns(id)) return region.apply(id, value);
     if (id == "channel" || id == "channel_hop") return channel.apply(id, value, model.backend);
     return receiver.apply(id, value, now);

@@ -203,7 +203,7 @@ set_source_files_properties(${_aa_srcs} PROPERTIES COMPILE_FLAGS "${_aa_flags}")
 set_source_files_properties(third_party/analogascention/aaf.c PROPERTIES COMPILE_FLAGS "${_aaf_flags}")
 list(APPEND _aa_srcs third_party/analogascention/aaf.c)
 kestrel_module(analog FOLDERS analog DEPS hal system
-    SOURCES analog/analog_system.cpp analog/receiver.cpp ${_aa_srcs}
+    SOURCES analog/analog_system.cpp analog/receiver.cpp analog/i420_fields.cpp analog/picture_i420.cpp ${_aa_srcs}
     LIBS ${_ar8030_libs} pthread m)
 # The box's backends, each picked here: a file per box (KESTREL_BOARD), and
 # what the boxes with KMS and GLES share.

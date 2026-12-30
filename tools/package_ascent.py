@@ -48,6 +48,10 @@ def main():
             target = root/"bin"/name
             shutil.copy2(source, target)
             subprocess.run([args.strip, str(target)], check=True)
+        # The analog receiver's radio reload (analog/analog_system.hpp).
+        switch = root/"bin"/"radio-switch"
+        shutil.copy2(Path(__file__).resolve().parent/"ascent"/"radio-switch", switch)
+        switch.chmod(0o755)
         for profile in ("1280x720", "1920x1080", "menu-fonts"):
             source = args.build/"ui-assets"/profile
             if not source.is_dir():
