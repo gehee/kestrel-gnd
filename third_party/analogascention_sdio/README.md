@@ -72,6 +72,9 @@ Changed here, on top of PandoraOS's:
 kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
 radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where
 the radio's firmware waits was not found. The antenna still follows the signal, at the radio's own unit boundaries.
+With `AA_RDIV=0` goes `AA_D53_GST=7`, a time stamp every unit: at the default 5 the radio then stamps under 1 % of the
+units, and the decoder guesses the reads' places (burst noise 0.44 - 0.77 instead of 0.04, colour noise 15 - 17 levels
+instead of 4 - 5, on raw recordings of one transmitter at 33 dB; the decoder's load is the same).
 
 The rest is AnalogAscention's as it is. What kestrel-gnd needs (HD and analog in
 one process) is AnalogAscention's own now: each `aa_start()` starts from scratch (queue, sequence counters, threads,
