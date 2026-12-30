@@ -6,6 +6,8 @@
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_rows.hpp"
 #include "dvr/audio_encoder.hpp"
+#include "sound/live_sound.hpp"
+#include "sound/settings.hpp"
 #include "ui/menu_rows.hpp"
 #include "screen/best_rows.hpp"
 #include "ui/channel_controls.hpp"
@@ -263,6 +265,8 @@ kestrel_ui::DisplayCaps OSD::disp_caps() const {
     caps.refresh_sync = platform::caps().phase_lock;
     caps.sync_margin = refresh_sync().mode != 0;
     caps.calibrate_screen = true;   // with it OFF the margin does nothing
+    // The air unit's sound: none from an analog camera.
+    caps.hdmi_sound = sound::LiveSound::available() && !analog_on();
     return caps;
 }
 
@@ -489,6 +493,7 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     // (the image has no background video since 2026-12: only with a file of the
     // owner's own; without one the row reads OFF, as on the other receivers)
     if (bg_video_there_) setting("bg_video", bg_video_enabled ? 1 : 0, {{0, "OFF"}, {1, "ON"}}, false);
+    if (disp_caps().hdmi_sound) setting("hdmi_sound", hdmi_sound_, {{0, "OFF"}, {1, "ON"}}, true);
     {
         Choices sizes;
         for (int v = 60; v <= 100; v += 5) sizes.push_back({v, text("%d%%", v)});
@@ -663,6 +668,13 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         // Video and HUD shrink together, black all round: for optics that clip the frame.
         if (dev) dev->set_picture_scale(value);
         settings_.set(hud::setting::picture_scale, value);
+        return true;
+    }
+    if (id == "hdmi_sound") {
+        hdmi_sound_ = value != 0;
+        settings_.set(sound::setting::hdmi_sound, hdmi_sound_ != 0);
+        sound::LiveSound::instance().set_on(hdmi_sound_ != 0);
+        printf("menu: HDMI sound %s\n", hdmi_sound_ ? "ON" : "OFF");
         return true;
     }
     if (id == "no_signal") {

@@ -318,6 +318,10 @@ std::vector<MenuRow> display_rows(const UiPreferences& p, const DisplayCaps& cap
         "Bring the HUD in from the screen's edges, towards the centre, for optics that cut the edges off. "
         "Nothing changes size: Picture Size shrinks the whole picture instead."));
     if (caps.no_signal) rows.push_back(external("no_signal", "No Signal", "What the screen shows when the video stops."));
+    if (caps.hdmi_sound)
+        rows.push_back(external("hdmi_sound", "HDMI Sound",
+            "Play the air unit's microphone live on the HDMI screen: its speakers or headphones. The volume is the "
+            "screen's own. Needs an air unit with a microphone, on fpvOS."));
     MenuRow advanced; advanced.id = advanced.name = "ADVANCED"; advanced.heading = true;
     rows.push_back(advanced);
     // Runs over the picture (hud/osd_calibrate.cpp); Screen Mode and Refresh

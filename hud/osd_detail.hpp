@@ -26,6 +26,7 @@
 #include "base/sd_log.hpp"
 #include "display/settings.hpp"
 #include "dvr/settings.hpp"
+#include "sound/settings.hpp"
 #include "hud/settings.hpp"
 #include "base/frame_mode.hpp"
 #include "hud/osd.hpp"

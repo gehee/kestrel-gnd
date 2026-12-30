@@ -10,6 +10,8 @@
 #include "radio/ar8030_link.hpp"
 #include "radio/bb_watchdog.hpp"
 #include "radio/model.hpp"
+#include "sound/live_sound.hpp"
+#include "sound/settings.hpp"
 
 #include <chrono>
 #include <thread>
@@ -48,6 +50,12 @@ void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
         auto imu = std::make_unique<motion::ImuReader>(model.imu());
         DvrSink dvr_sink(codec, DvrRecorder::instance(), [osd] { return osd && osd->is_dvr_screen_enabled(); });
         link->add_video_sink(&dvr_sink);
+        // DISPLAY > HDMI Sound: the air unit's microphone, live on the HDMI
+        // screen while this link runs (sound/live_sound.hpp).
+        sound::LiveSound& live_sound = sound::LiveSound::instance();
+        live_sound.set_on(settings.get(sound::setting::hdmi_sound));
+        link->add_video_sink(&live_sound);
+        live_sound.start();
         // The unified recording (dvr/camera_track.hpp): each camera file's JSON
         // header, the same call as the AR9311s' (app/ascent_main.cpp).
         app::set_recording_header(DvrRecorder::instance().inbox(), settings, model, "vrx_pro", *link);
@@ -71,14 +79,15 @@ void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
                 }
             });
         }
-        // DVR > Audio Record: while a recording takes the air unit's sound,
-        // the air unit is asked to put it in the video (one that can says
-        // audio=1; the link asks again by itself after a lost link).
+        // DVR > Audio Record and DISPLAY > HDMI Sound: while a recording
+        // takes the air unit's sound, or it is played live, the air unit is
+        // asked to put it in the video (one that can says audio=1; the link
+        // asks again by itself after a lost link).
         std::atomic<bool> sound_quit{false};
         std::thread sound_thread([&] {
             bool asked = false;
             while (!sound_quit && !hd_stop) {
-                const bool want = DvrRecorder::instance().records_sound();
+                const bool want = DvrRecorder::instance().records_sound() || live_sound.wants_sound();
                 if (want != asked) {
                     asked = want;
                     link->set_audio_send(want, false);
@@ -90,6 +99,7 @@ void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
         link->run();
         sound_quit = true;
         sound_thread.join();
+        live_sound.stop();
         overlay_quit = true;
         if (overlay_thread.joinable()) overlay_thread.join();
         overlay.reset();

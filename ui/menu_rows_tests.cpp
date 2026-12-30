@@ -119,6 +119,11 @@ int main() {
               "The VRX Pro's DISPLAY tab, in its order");
         vrx_screen.sync_margin = false;
         check(!find(display_rows(p, vrx_screen), "sync_margin"), "Sync Margin only with Refresh Sync on");
+        check(!find(display_rows(p, vrx_screen), "hdmi_sound"), "no HDMI Sound where the receiver has no HDMI sound output");
+        vrx_screen.hdmi_sound = true;
+        check(names(display_rows(p, vrx_screen)) == "Screen Mode, Theme, Background Video, Picture Size, UI Scaling, "
+                                                    "HUD Height, HUD Inset, No Signal, HDMI Sound, ADVANCED, Refresh Sync, Frame Mode",
+              "HDMI Sound after No Signal");
         const auto screen = display_rows(p, DisplayCaps{});
         check(names(screen) == "Screen Mode, Theme, Background Video, Picture Size, UI Scaling, HUD Height, HUD Inset, ADVANCED, "
                                "Frame Mode",

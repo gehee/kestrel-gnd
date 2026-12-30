@@ -235,6 +235,10 @@ if(OPUS_LIB AND OPUS_INCLUDE_DIR)
 else()
     message(STATUS "libopus not found - no DVR > Audio Record, recordings are video-only")
 endif()
+# Live sound (DISPLAY > HDMI Sound): the air unit's microphone on the HDMI
+# screen, through the kernel's sound interface - no sound library.
+kestrel_module(sound FOLDERS sound DEPS dvr
+    SOURCES sound/pcm_out.cpp sound/live_sound.cpp)
 # The UI's model (ui/): the menu, the HUD's data and what it looks like,
 # engine-independent - no GPU, no toolkit. Two engines draw it, each on its
 # own GPU path and neither built on the other: the VRX Pro's (hud/, through
@@ -252,7 +256,7 @@ target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 # What every receiver's screen menus say alike (Refresh Sync, Calibrate
 # Screen), made from what its display reports: headers only.
 kestrel_module(screen FOLDERS screen DEPS display ui)
-kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display platform dvr region system
+kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display platform dvr sound region system
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_best.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp hud/osd_ar_launcher.cpp
@@ -446,6 +450,7 @@ if(KESTREL_TESTS)
     kestrel_test(ar_settings_test hud)   # the Companion's AR page
     kestrel_test(wifi_page_test hud)     # and its Wi-Fi page
     kestrel_test(ar_courses_page_test hud)   # its Course Builder's courses
+    kestrel_test(live_sound_test sound)  # DISPLAY > HDMI Sound: the resampler and the player's cushion
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)

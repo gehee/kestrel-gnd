@@ -39,6 +39,7 @@ struct DisplayCaps {
     bool refresh_sync = false;   // Refresh Sync: the display controller's frame length can be set
     bool sync_margin = false;    // Sync Margin: with Refresh Sync on
     bool calibrate_screen = false;   // Calibrate Screen: the HDMI screen's timings, asked over it
+    bool hdmi_sound = false;     // HDMI Sound: the air unit's microphone, live on the HDMI screen
 };
 
 // What a receiver's SYSTEM tab says besides the rows every one has.
