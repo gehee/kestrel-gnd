@@ -93,6 +93,12 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
             if (air_audio_) request_setting(radio::CAM_AUDIO_VIDEO, on ? 1 : 0);
             if (packets && (!air_audio_ || !on)) request_setting(radio::CAM_AUDIO_SEND, on ? 1 : 0);
         }
+        // DVR > Wind Filter changed (g_audio_wind, base/audio_wind.hpp): said
+        // to an air unit whose sound is being taken now; one asked later
+        // hears it with the request. Any thread.
+        void audio_wind_changed() {
+            if (air_audio_ && audio_want_) request_setting(radio::CAM_AUDIO_VIDEO, 1);
+        }
         // Strips (kestrel-air's KA_SLICE_STRIP, radio/strip_video): what makes
         // a strip's decoder and what joins the strips again. Without them the
         // air unit is never asked for strips. Before it runs.

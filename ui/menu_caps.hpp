@@ -74,6 +74,7 @@ struct DvrCaps {
     bool whole_card = false;     // Format erases the whole SD card, not the recordings partition
     bool on_loss = false;        // When Signal Lost: a screen recording paused while no picture comes
     bool audio_record = false;   // an Audio Record row: this receiver records the air unit's microphone
+    bool wind_filter = false;    // a Wind Filter row: this receiver records or plays that sound
 };
 // The analog receiver (the VRX Pro's AnalogAscention), where it is installed.
 // While it is on, the air unit's blade holds its tabs: VIDEO its picture,

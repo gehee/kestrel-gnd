@@ -20,6 +20,9 @@ inline constexpr Setting<bool> dvr_screen{"dvr_screen", kDvrScreenDefault};
 // Default off: off keeps the recording exactly as before (no audio
 // track in the unified file), and no audio packets are scanned for.
 inline constexpr Setting<bool> dvr_audio_record{"dvr_audio_record", false};
+// DVR > Wind Filter: the air unit's high-pass on its microphone (base/audio_wind.hpp),
+// for all that records or plays its sound.
+inline constexpr Setting<bool> wind_filter{"wind_filter", false};
 // A screen recording's codec ("h265" or "h264"), its ceiling in frames a
 // second, and its bitrate, kbps.
 inline constexpr Setting<std::string> dvr_screen_codec{"dvr_screen_codec", "h265"};

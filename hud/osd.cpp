@@ -89,6 +89,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     dvr_screen = settings_.get(dvr::setting::dvr_screen);
     dvr_on_loss_ = settings_.get(dvr::setting::dvr_on_loss) != 0 ? 1 : 0;
     dvr_audio_ = settings_.get(dvr::setting::dvr_audio_record) ? 1 : 0;
+    wind_filter_ = settings_.get(dvr::setting::wind_filter) ? 1 : 0;
+    g_audio_wind = wind_filter_ != 0;
     hdmi_sound_ = settings_.get(sound::setting::hdmi_sound) ? 1 : 0;
     dvr_dir_ = settings_.get(dvr::setting::dvr_dir);
     show_all_adapters = true;

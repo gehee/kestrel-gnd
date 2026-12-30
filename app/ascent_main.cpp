@@ -3,6 +3,7 @@
 #include <atomic>
 #include <malloc.h>
 // Shared native AR9311 composition root: existing radio, software HUD, platform media.
+#include "base/audio_wind.hpp"
 #include "base/ltrace.hpp"
 #include "base/no_signal.hpp"
 #include "base/scheduling_helper.hpp"
@@ -610,6 +611,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // itself - nothing is scanned for while it is off. Stock and
         // kestrel-air units speak the same fmt 3 G.726 packets.
         recorder.set_audio_enabled(settings.get(dvr::setting::dvr_audio_record));
+        g_audio_wind=settings.get(dvr::setting::wind_filter);   // DVR > Wind Filter, said with each request for the sound
         link.set_audio_sink([&recorder](const uint8_t* data,size_t len,int port) {
             recorder.feed_audio(data,len,port);
         });
@@ -964,6 +966,14 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 recorder.set_audio_enabled(value!=0);
                 printf("menu: audio record %s (next recording)\n",value?"ON":"OFF");
                 return std::string(value?"Audio Record ON (next recording)":"Audio Record OFF");
+            }
+            if(id=="wind_filter") {
+                settings.set(dvr::setting::wind_filter,value!=0);
+                settings.flush();
+                g_audio_wind=value!=0;
+                link.audio_wind_changed();
+                printf("menu: wind filter %s\n",value?"ON":"OFF");
+                return std::string(value?"Wind Filter ON":"Wind Filter OFF");
             }
             if(id=="format_card") {
                 const uint64_t t=kestrel_ui::monotonic_us();
@@ -1587,6 +1597,10 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 audiorec.known=audiorec.enabled=true;
                 audiorec.value=settings.get(dvr::setting::dvr_audio_record)?1:0;
                 audiorec.choices={{0,"OFF"},{1,"ON"}};
+                auto& windrow=model.backend.controls["wind_filter"]; windrow={};
+                windrow.known=windrow.enabled=true;
+                windrow.value=g_audio_wind.load()?1:0;
+                windrow.choices={{0,"OFF"},{1,"ON"}};
                 static bool audio_sent=false;
                 const bool want=recorder.is_recording() && recorder.audio_session();
                 if(want!=audio_sent) {

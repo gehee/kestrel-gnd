@@ -3,6 +3,7 @@
 #include "app/recording_header.hpp"
 
 #include "analog/receiver.hpp"
+#include "base/audio_wind.hpp"
 #include "dvr/dvr_sink.hpp"
 #include "dvr/dvr.hpp"
 #include "hud/osd.hpp"
@@ -79,19 +80,25 @@ void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
                 }
             });
         }
-        // DVR > Audio Record and DISPLAY > HDMI Sound: while a recording
+        // DVR > Audio Record, DISPLAY > HDMI Sound and DVR > Wind Filter: while a recording
         // takes the air unit's sound, or it is played live, the air unit is
         // asked to put it in the video (one that can says audio=1; the link
         // asks again by itself after a lost link).
         std::atomic<bool> sound_quit{false};
         std::thread sound_thread([&] {
             bool asked = false;
+            bool wind = g_audio_wind.load();
             while (!sound_quit && !hd_stop) {
                 const bool want = DvrRecorder::instance().records_sound() || live_sound.wants_sound();
                 if (want != asked) {
                     asked = want;
                     link->set_audio_send(want, false);
                     printf("audio: the air unit's sound in the video %s\n", want ? "asked for" : "no longer asked for");
+                }
+                // DVR > Wind Filter changed: said to the air unit now.
+                if (g_audio_wind.load() != wind) {
+                    wind = !wind;
+                    link->audio_wind_changed();
                 }
                 usleep(50000);
             }

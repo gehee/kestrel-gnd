@@ -296,6 +296,14 @@ int main() {
         ascent.audio_record = true;
         check(names(dvr_rows(ascent)) == "Source, Recording, Record on Arm, Audio Record, Gallery, Folder, Space Left, USB Storage, Format SD Card", "DVR on the AR9311s");
         check(!find(dvr_rows(dvr), "dvr_audio_record"), "no Audio Record where the receiver cannot record audio");
+        check(!find(dvr_rows(dvr), "wind_filter") && !find(dvr_rows(ascent), "wind_filter"), "no Wind Filter where the receiver takes no sound");
+        {
+            DvrCaps sound = ascent;
+            sound.wind_filter = true;
+            check(names(dvr_rows(sound)) == "Source, Recording, Record on Arm, Audio Record, Wind Filter, Gallery, Folder, Space Left, USB Storage, Format SD Card", "Wind Filter under Audio Record");
+            sound.audio_record = false;
+            check(find(dvr_rows(sound), "wind_filter") != nullptr, "Wind Filter where the sound is only played");
+        }
         {
             UiPreferences on; on.rec_on_arm = true;
             const std::vector<MenuRow> armed_rows = dvr_rows(ascent, on);   // kept: `row` points into it

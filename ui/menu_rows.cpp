@@ -489,6 +489,10 @@ std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p) {
     if (caps.audio_record)
         rows.push_back(external("dvr_audio_record", "Audio Record",
             "Record the air unit's microphone with the video. Takes effect at the next recording."));
+    if (caps.wind_filter)
+        rows.push_back(external("wind_filter", "Wind Filter",
+            "Cuts the wind's rumble out of the air unit's microphone, as much as the wind needs and no more: "
+            "motors and props stay. For everything that records or plays its sound."));
     if (caps.gallery)
         rows.push_back(external("gallery", "Gallery", "Browse and play recordings."));
     rows.push_back(external("folder", "Folder", "Where recordings are written."));

@@ -1,6 +1,7 @@
 // The AR8030 link and the air unit: the handshake and its config frame, the
 // air unit's status, version, info and announcements, its camera's settings
 // and the settings sent to it.
+#include "base/audio_wind.hpp"
 #include "base/ar_request.hpp"
 #include "base/camera_lead.hpp"
 #include "radio/ar8030_link_detail.hpp"
@@ -999,8 +1000,11 @@ void Ar8030Link::apply_pending_settings() {
             f = sky_proto.build_u8(cmd, (uint8_t)ar_said_);
         } else if (item.first == CAM_STANDBY || item.first == CAM_BW ||
                    item.first == CAM_MAX_BW || item.first == CAM_AIR_LOGS || item.first == CAM_STRIPS ||
-                   item.first == CAM_ANTIFLICKER || item.first == CAM_AUDIO_VIDEO) {
+                   item.first == CAM_ANTIFLICKER) {
             f = sky_proto.build_u8(cmd, (uint8_t)item.second);
+        } else if (item.first == CAM_AUDIO_VIDEO) {
+            // On or off, and with it DVR > Wind Filter as it is now.
+            f = sky_proto.build_u8(cmd, (uint8_t)(item.second ? 1 | (g_audio_wind.load(std::memory_order_relaxed) ? 2 : 0) : 0));
         } else if (item.first == CAM_CAM_LOCK) {
             // The display's grid as it is now (a resend carries the latest
             // too): u8 on, u32 a frame (us x 256), u32 a capture time on it.

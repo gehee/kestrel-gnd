@@ -280,6 +280,8 @@ kestrel_ui::DvrCaps OSD::dvr_caps() const {
     // Audio Record: where this build can encode it, and not for the analog
     // receiver's picture (no air unit of ours behind it).
     caps.audio_record = dvr::AudioEncoder::available() && !analog_on();
+    // Wind Filter: where that sound is recorded or played.
+    caps.wind_filter = (dvr::AudioEncoder::available() || sound::LiveSound::available()) && !analog_on();
     return caps;
 }
 
@@ -551,6 +553,8 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         setting("dvr_on_loss", dvr_on_loss_, {{0, "KEEP"}, {1, "PAUSE"}}, true);
     if (dvr_caps().audio_record)
         setting("dvr_audio_record", dvr_audio_, {{0, "OFF"}, {1, "ON"}}, true);
+    if (dvr_caps().wind_filter)
+        setting("wind_filter", wind_filter_, {{0, "OFF"}, {1, "ON"}}, true);
     kestrel_ui::dvr_storage_controls(b, dvr_dir_, dvr_free_bytes(dvr_dir_.c_str()));
     {
         const bool dvr_tab = ui_.menu_open && ui_.side == 0 && ui_.tab == kTabDvr;
@@ -622,6 +626,14 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
         dvr_audio_ = value != 0;
         settings_.set(dvr::setting::dvr_audio_record, dvr_audio_ != 0);
         printf("menu: audio record %s (from the next recording)\n", dvr_audio_ ? "ON" : "OFF");
+        return true;
+    }
+    if (id == "wind_filter") {
+        // The link's side (app/wiring.cpp) sees g_audio_wind change and tells the air unit.
+        wind_filter_ = value != 0;
+        settings_.set(dvr::setting::wind_filter, wind_filter_ != 0);
+        g_audio_wind = wind_filter_ != 0;
+        printf("menu: wind filter %s\n", wind_filter_ ? "ON" : "OFF");
         return true;
     }
     if (id == "dvr_on_loss") {
