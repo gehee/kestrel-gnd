@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "analog/analog_system.hpp"
+#include "analog/i420_fields.hpp"
 #include "base/no_signal.hpp"
 #include "base/settings.hpp"
 #include "hal/vdec.hpp"
@@ -147,6 +148,10 @@ private:
     void apply_picture();
     int opt(int id) const;
     std::atomic<bool> flip_{false};   // applied as each field is copied (on_field, on_line)
+    std::atomic<int> aspect_{0};      // kOptAspect, for the AR9311s' pictures
+    void log_cost();
+    uint64_t cost_us_ = 0, cost_fields_ = 0, cost_lost_ = 0;
+    std::unique_ptr<I420Fields> fields_;   // an AR9311: its pictures (null: the VRX Pro's, bufs_)
     // RADIO > Antennas FUSION (run()): asked for, and the pair stream's image
     // there; the pair stream failed this session (SELECT until asked again).
     bool fusion_wanted() const;

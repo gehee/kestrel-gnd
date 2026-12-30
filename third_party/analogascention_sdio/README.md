@@ -1,0 +1,80 @@
+# AnalogAscention's engine
+
+The analog 5.8 GHz receiver's engine from [AnalogAscention](https://github.com/abdukir/AnalogAscention)
+(GPL-3.0-or-later, `LICENSE`), at commit 98f4807 (2026-12-20, release v0.1.0-beta10, its `main`): `engine/aa_engine.{c,h}`,
+`engine/ardsp.{c,h}` as committed (its `frame_v3.inc` is not taken: `ardsp.c` has it spliced in, and at this commit
+`ardsp.c` is the newer of the two - the colour gate's strong-signal thresholds are only in `ardsp.c`), the DMA stream's
+stage 1 (`engine/frame_dma.inc`, `dma_wide.inc`, `dma_audio.inc`, `dma_l45.inc`, which `ardsp.c` includes, and
+`engine/dma_tl.{c,h}`, `dma_tl4.{c,h}`, `dma_l5.h`), the fast decoder (`engine/aa_fast.{c,h}`, `engine/aaf.{c,h}` and
+the table `aaf.c` includes, `engine/aaf_pairs.inc`), the two-antenna pair stream (`engine/aa_fusion.{c,h}`),
+`engine/aa_latdbg.{c,h}`, `engine/aa_rxlog.{c,h}` and `engine/arlink_uapi.h` (ar_libre's driver interface, unchanged).
+They are built as its Makefile builds them: `-O3 -ffast-math`, `aaf.c` without `-ffast-math` (its reference arithmetic
+models the CPU's half-precision floats exactly), but without `AA_FUSION` (see below).
+
+Since v0.1.0-beta9 (the copy before, at bcb07a7), as its `CHANGELOG.md` has it - in the fast decoder (`aaf.{c,h}`,
+`aa_fast.{c,h}`), `aa_engine.{c,h}`, `ardsp.h`, and three new files (`aa_fusion.{c,h}`, `aaf_pairs.inc`):
+- the level colour fix in the fast decoder, PAL and NTSC (`aa_picture_t.levelfix`, already in the API; the engine's
+  own default stays 0, OFF): bright colours come out as the camera sends them instead of pale or turned. It fades out
+  by itself on a weak signal (at pit-mode level the same picture as OFF) and costs the decoder 15 - 20 us a frame at a
+  strong signal, nothing at a weak one; no display delay. AnalogAscention's own receiver turns it ON by default from
+  this release on. The classic decoder does not take it;
+- no picture jump after a deep dip: the weak-signal stage below about 10 dB no longer moves the whole picture two rows
+  down while it is on (`AAF_WKC` in the environment, default 1; 0 the old stage), and the weak-signal level rule
+  follows a transmitter whose carrier moves with the picture's brightness;
+- the two-antenna pair stream (AnalogAscention's SIGNAL > RECEPTION > Antennas FUSION, experimental), which needs its
+  own radio image (`analogascention-dmafuse.img`). kestrel-gnd builds `aa_fusion.c` (the engine calls a few of its
+  functions) but not with `AA_FUSION`: the engine then has the do-nothing versions of the pair stream's radio side
+  and never starts it, whatever the environment says;
+- carrier placement that follows the picture's brightness, opt-in (`AA_PLACE=1`; off by default).
+`aa_engine.h` only gained `aa_fusion_active()` (0 here, always): nothing kestrel-gnd calls changed.
+
+Not taken: its copy of ar_libre's client library (`engine/arlink.c`). In PandoraOS the engine has a client of its own,
+ar_libre's source built into the program under other names (`third_party/ar_libre/README.md`): the HD link keeps the
+`libar8030_client.so` it always had. That source has the three calls AnalogAscention added to its copy
+(`arlink_post`, `arlink_set_heartbeat`, `arlink_devfd`) from ar_libre's `analog-native` branch on. `arlink.h` here is
+that library's header. The engine calls no other function of it than before. (Its copy's change since beta4 - its
+timed waits on the monotonic clock instead of the wall clock - is that library's business, not the engine's.)
+
+Changed for PandoraOS (each place is marked `PandoraOS:` in the code):
+- `ardsp.h`, `ardsp.c`, `dma_wide.inc`, `aa_engine.c`: three run-wide switches are variables (`ardsp_run_debug`,
+  `ardsp_run_sweep`, `ardsp_run_dmaw`) instead of environment variables set with `setenv` while the process has other
+  threads; the wide stage's switch follows each run instead of the first one of the process;
+- `aa_engine.{c,h}`: `aa_status_t.samples`;
+- `aa_engine.c`: the sharpness, detail and chroma gate setters do nothing without a running demodulator;
+- `aaf.c`, `aaf_split.inc`: holes in the stream (the radio threw samples away): the lines in them are neither found nor
+  missed, a picture is carried over up to 178 ms, and the rows in them keep the field before's luma and colour. Holes of
+  up to 10 lines are made again from the rows around them (`hole_span`), and holes without a lock are counted too;
+- `aa_level.h`, `aa_engine.c`: the P1's angle stream has its gain set for a smaller carrier (the VRX Pro's as before), and
+  `aa_set_level_trial()` compares the two in testers' builds;
+- `aaf.c`, `aaf_split.inc`: the step over the gap between two bursts is told by three steps on each side (`gap_weights`), and
+  the time stamps place a unit behind a hole or without a stamp before it (`tl_confirm`); `aa_fast.{c,h}`, `aaf.h`: counters of both;
+- `aaf.c`, `aaf_split.inc`: the reads' places, the medians and the slot rows with fewer instructions, the pictures bit for bit the same;
+- `aaf.c`, `aaf_split.inc`: the slots at a unit's change (147 a field) from the steps on both sides and the carrier's phase (`demod_hole`);
+  the noise threshold no longer lowers every colour (`cfirm`); the stage 2 row filter comes in later (`wk_eval`);
+- `aaf.{c,h}`, `aaf_split.inc`: a row whose picture is gone stays the field before's for two fields at most, by the clock
+  (`keep_row`; a longer loss shows the signal as it comes, as before), and a dip of a few lines on a strong signal gets the
+  weak signal's click repair, noise filter and median, those lines alone (`fade_scan`, `line_end`);
+- `aa_engine.c`: how much stronger the other antenna has to be follows the signal (`rdiv_hy`);
+- `aa_shed.h`: frames the radio threw away count in a field left out; `aa_way()` also gives the radio's own processor's time;
+- `aa_late.h`, `aa_engine.c`: mode 59 with the decoder on the reader's thread (the VRX Pro): frames that waited longer than
+  20 ms are thrown away instead of decoded, a decoder too slow for the stream leaves out whole fields, and
+  `aa_field_stale()`, `aa_way()` speak for that mode too. (The P1's angle stream: `aa_shed.h`.)
+
+Changed here, on top of PandoraOS's:
+- `aaf_split.inc`: the packs under way between the decoder's two threads are 2 to 8 (`AAF_PACKS` in the environment, 2 as
+  before when it is not set). kestrel-gnd runs with 4: with the HUD and the display's work on the same two cores, the
+  first stage waited for the second with 2.
+
+kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
+radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where
+the radio's firmware waits was not found. The antenna still follows the signal, at the radio's own unit boundaries.
+
+The rest is AnalogAscention's as it is. What kestrel-gnd needs (HD and analog in
+one process) is AnalogAscention's own now: each `aa_start()` starts from scratch (queue, sequence counters, threads,
+counters, gain, search, the receive filter, the AFC and the narrow filter's AUTO), `aa_stop()` closes the sample
+socket (without that, arlink.ko stays in use and the radio cannot be reloaded for HD), frees the demodulator, joins
+each thread once and may be called again, and a start that fails after connecting lets the radio go (see
+`aa_engine.h`). AnalogAscention tests it with `engine/tests/restart_test.c` (`make apptest`).
+
+kestrel-gnd's side is `analog/` (the receiver: the radio switch, the engine, its fields to the renderer) and
+`system/gnd/analog.hpp` (the part the HUD sees).

@@ -33,6 +33,7 @@
 #include "ui/resources.hpp"
 #include "hal/video_counts.hpp"
 #include "ui/hud_battery.hpp"
+#include "analog/receiver.hpp"
 #include "bsp/ascent_board.hpp"
 #include "bsp/bsp.hpp"
 #include "kestrel_gnd_config.h"
@@ -95,6 +96,49 @@
 #include <unistd.h>
 
 namespace {
+// The runtime this program is part of (bin/, ui/): /opt/kestrel on fpvOS.
+std::string runtime_dir() {
+    std::error_code e;
+    return std::filesystem::read_symlink("/proc/self/exe", e).parent_path().parent_path().string();
+}
+
+// The radio's thread where the analog receiver is installed: the HD link and
+// it in turns, as the VRX Pro's (app/wiring.cpp), until stop or until the link
+// ends by itself. hd_stop is the link's.
+void run_receivers(Ar8030Link& link, analog::Receiver& analog, radio::Model& model, hal::SourceDecoder& decoder,
+                   std::atomic<bool>& stop, std::atomic<bool>& hd_stop) {
+    while (!stop) {
+        if (analog.wants_analog()) {
+            model.link_state(0);
+            // The HD decoder's pictures hold most of the display's memory.
+            decoder.hold_live(true);
+            for (int i = 0; i < 40 && !decoder.live_released() && !stop; i++) usleep(50000);
+            if (!decoder.live_released()) fprintf(stderr, "analog: the HD decoder still holds its pictures\n");
+            analog.run(stop);
+            decoder.hold_live(false);
+            continue;
+        }
+        hd_stop = false;
+        std::atomic<bool> ended{false};
+        std::thread watch([&] {
+            while (!ended) {
+                if (stop || analog.wants_analog()) { hd_stop = true; return; }
+                usleep(50000);
+            }
+        });
+        try {
+            link.run();
+        } catch (...) {
+            ended = true;
+            watch.join();
+            throw;
+        }
+        ended = true;
+        watch.join();
+        if (!hd_stop) return;
+    }
+}
+
 volatile sig_atomic_t interrupted = 0, menu_requested = 0;
 
 // DISPLAY > Calibrate Screen's panel (display/ascent_calibration.hpp), in the
@@ -585,7 +629,19 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             [&](uint64_t pts){preview_sink->playback_floor=pts;source_decoder->restart_playback();},
             [&]{return preview_sink->decoded_pts.load();}});
         DvrSink recording_sink(codec,recorder,[decoded_rec]{return decoded_rec->available();});
-        Ar8030Link link(radio_model, o.link, settings, codec, receiver.decoder, &stop);
+        // The analog receiver (analog/), where fpvOS has its radio image and
+        // the board lets the radio's bus run at the rate it needs. It and the
+        // HD link take turns on the radio's thread; a session in ANALOG that
+        // ended without putting the radio back is cleaned up after here.
+        std::unique_ptr<analog::Receiver> analog_rx;
+        if (const auto paths = analog::ar9311_paths(runtime_dir()); o.radio && o.link.replay_path.empty() && analog::installed(paths)) {
+            analog_rx = std::make_unique<analog::Receiver>(settings, nullptr, false, paths);
+            analog_rx->set_sink(receiver.screen);
+        }
+        printf("analog: receiver %s\n", analog_rx ? "available (RADIO > Receiver)" : "not installed");
+        // The link's own stop: the session's, or ANALOG asked for.
+        std::atomic<bool> hd_stop{false};
+        Ar8030Link link(radio_model, o.link, settings, codec, receiver.decoder, analog_rx ? &hd_stop : &stop);
         link.add_video_sink(&recording_sink);
         link.add_video_sink(&decoded_rec_sei);
         // The unified recording (dvr/camera_track.hpp): each file's JSON
@@ -666,7 +722,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         if (o.radio) {
             workers.radio = std::thread([&] {
                 try {
-                    link.run();
+                    if (!analog_rx) link.run();
+                    else run_receivers(link, *analog_rx, radio_model, *source_decoder, stop, hd_stop);
                 } catch (const std::exception &e) {
                     fprintf(stderr, "radio: %s\n", e.what());
                     worker_failed = true;
@@ -863,6 +920,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if(id=="no_signal") {
                 if(value!=base::kNoSignalIdle && value!=base::kNoSignalLast)throw std::runtime_error("No Signal is IDLE SCREEN or LAST PICTURE");
                 no_signal=value;settings.set(base::setting::no_signal,value);settings.flush();
+                if(analog_rx) analog_rx->set_no_signal(value);
                 receiver.screen->keep_last_picture(value != base::kNoSignalIdle);
                 return std::string(value==base::kNoSignalIdle?"No Signal: idle screen":"No Signal: last picture");
             }
@@ -884,7 +942,20 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 return format_card.enter(t,busy?"Stop recording and playback before formatting":
                                          controller.armed(t)?"Disarm before formatting":"");
             }
+            if(id=="analog_rx" && analog_rx) {
+                const int now_in=analog_rx->state().mode;
+                if(now_in==gnd::ANALOG_ENTERING || now_in==gnd::ANALOG_LEAVING)throw std::runtime_error("The radio is restarting");
+                if((value!=0)==(now_in==gnd::ANALOG_ON))return std::string(value?"Receiver: ANALOG":"Receiver: HD");
+                if(controller.armed(kestrel_ui::monotonic_us()))throw std::runtime_error("Disarm before changing the receiver");
+                if(recorder.is_recording() || recorder.state().finishing || player.state().busy)
+                    throw std::runtime_error("Wait for recording or playback to finish first");
+                analog_rx->set_analog(value!=0);settings.flush();
+                return std::string(value?"Receiver: ANALOG":"Receiver: HD");
+            }
             if(id=="record") {
+                // The decoder has both cores in ANALOG: none left to encode.
+                if(!recorder.is_recording() && model.menu.analog.on)
+                    throw std::runtime_error("No recording in ANALOG on this receiver");
                 if(player.state().deleting)throw std::runtime_error("Wait for recording deletion to finish");
                 // A trial that runs out restarts the session, which would end
                 // a recording started during it.
@@ -895,6 +966,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 recorder.toggle(); return std::string("Recording change requested");
             }
             if(id.compare(0,5,"play:")==0) {
+                if(model.menu.analog.on)throw std::runtime_error("Recordings play in HD: set RADIO > Receiver first");
                 const auto rec=recorder.state();
                 if(recorder.is_recording() || rec.finishing)throw std::runtime_error("Stop recording and wait for it to finish saving first");
                 if(mode.pending)throw std::runtime_error("Keep or revert the new screen mode first");
@@ -1050,6 +1122,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         });
         uint64_t resources_seen = 0;
         unsigned screen_source = 0;  // the air unit the screen was last told of
+        bool screen_analog = false;  // or of the analog receiver
         while (!interrupted && !model.quit && !source_exited && !receiver.screen->failed() &&
                !receiver.decoder->failed()) {
             const auto now = kestrel_ui::monotonic_us();
@@ -1170,7 +1243,13 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 screen_source = peer;
                 char id[16];
                 std::snprintf(id, sizeof id, "%08X", peer);
-                if (peer) receiver.screen->set_source(id);
+                if (peer && !model.menu.analog.on) receiver.screen->set_source(id);
+            }
+            // The analog cameras' rate is one of its own.
+            if (model.menu.analog.on != screen_analog) {
+                screen_analog = model.menu.analog.on;
+                if (screen_analog) receiver.screen->set_source("ANALOG");
+                else screen_source = 0;   // (the air unit's again, next time round)
             }
             const auto video = receiver.screen->video_stats();
             // The live decoder's last picture, or the screen's last one put up:
@@ -1182,7 +1261,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             // (the decoder starts at a keyframe), at the video's rate.
             if (video.frames > reveal_frames) {
                 const int cap_kbps = settings.get(radio::setting::ar8030_max_kbps);
-                const auto edge = model.reveal.picture(now, true, model.backend.link.video_mbps, cap_kbps);
+                const auto edge = model.reveal.picture(now, true, model.backend.link.video_mbps, cap_kbps, model.menu.analog.on);
                 if (edge == kestrel_ui::VideoReveal::Edge::Waiting)
                     printf("[UI] first picture - live once the video is above %.0f Mbit/s\n",
                            kestrel_ui::VideoReveal::reveal_mbps(cap_kbps));
@@ -1437,6 +1516,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 f.video_fresh=model.backend.media.video_fresh(now);
                 f.free_bytes=int64_t(recording.free_bytes);
                 f.recordings_dir=o.recordings; f.recording_error=recording.error;
+                f.analog=analog_rx.get();
                 f.trick_mode=kestrel_ui::trick_score::mode(); f.trick_best=motion::Tricks::get().best();
                 controls.update(model,f,now);
             }

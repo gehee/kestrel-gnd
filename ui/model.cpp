@@ -37,6 +37,7 @@ bool parse_key(const std::string& text, Key& key) {
 }
 std::string Model::status(uint64_t now) const {
     if (backend.media.video_monitored && backend.media.video_fresh(now)) return "RECEIVING VIDEO";
+    if (menu.analog.on) return "ANALOG / NO PICTURE";
     const auto& telemetry = backend.vrx;
     if (!telemetry.fresh(now)) return telemetry.stamp_us ? "BACKEND STALE" : "WAITING FOR BACKEND";
     if (!telemetry.connected) return "NO RF LINK";

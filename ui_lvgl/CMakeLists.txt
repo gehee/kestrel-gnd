@@ -50,7 +50,8 @@ target_link_libraries(kestrel-ui-shot PRIVATE kg_lvgl_view)
 # app's menu controls on fake radio parts.
 add_executable(kestrel-ui-sim "${PROJECT_SOURCE_DIR}/tools/test/ui_sim_lvgl.cpp"
                "${PROJECT_SOURCE_DIR}/radio/ar8030_sky.cpp"
-                              "${PROJECT_SOURCE_DIR}/app/ascent_controls.cpp")
+               "${PROJECT_SOURCE_DIR}/app/ascent_controls.cpp"
+               "${PROJECT_SOURCE_DIR}/hud/analog_rows.cpp")
 target_link_libraries(kestrel-ui-sim PRIVATE kg_lvgl_view)
 if(KESTREL_TESTS)
     add_executable(lvgl_motion_test motion_tests.cpp)

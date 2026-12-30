@@ -52,7 +52,17 @@ struct SystemPaths {
     std::string interrupts = "/proc/interrupts";
     std::string irq_dir = "/proc/irq";                                     // <n>/smp_affinity
     std::string usb_devices = "/sys/bus/usb/devices";                      // the radio's bus (radio_usb_bus)
+    // An AR9311 receiver, its radio on SDIO: only the DMA stream fits, at the
+    // bus's overclock (sdio_overclock, a file both must exist: the driver's
+    // switch, and the board's leave), and the pictures go to its screen as
+    // I420 (i420_fields.hpp). Empty: the VRX Pro, its radio on USB.
+    bool ar9311 = false;
+    std::string overclock_switch, overclock_board;
 };
+// The AR9311 receivers' (fpvOS): bin/radio-switch in the runtime, the image in
+// /lib/firmware, the radio's configuration the one its driver loaded (the
+// unit's own, with its factory calibration).
+SystemPaths ar9311_paths(const std::string& runtime);
 
 // The analog radio image a session loads: image_dma where it is installed,
 // else image.
