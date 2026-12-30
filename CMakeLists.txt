@@ -220,7 +220,21 @@ kestrel_module(platform FOLDERS platform DEPS hal bsp render display system
     LIBS ${GFX_LIBRARIES} ${DRM_LIBRARIES} ${CAIRO_LIBRARIES})
 kestrel_module(dvr FOLDERS dvr DEPS platform system
     SOURCES dvr/camera_track.cpp dvr/rec_tracks.cpp dvr/h264_cfr.cpp dvr/hevc_repair.cpp dvr/dvr.cpp dvr/dvr_sink.cpp dvr/writer.cpp dvr/mp4.cpp
-            dvr/dvr_library.cpp dvr/dvr_recover.cpp dvr/screenshot.cpp)
+            dvr/dvr_library.cpp dvr/dvr_recover.cpp dvr/screenshot.cpp dvr/audio_encoder.cpp dvr/picture_sound.cpp)
+# The recordings' audio track (DVR > Audio Record): its encoder is Opus,
+# libopus (Buildroot's package opus), as on the AR9311 receivers
+# (cmake/ascent.cmake). Without it the row is not offered and recordings have
+# no audio track.
+find_library(OPUS_LIB NAMES opus)
+find_path(OPUS_INCLUDE_DIR opus/opus.h)
+if(OPUS_LIB AND OPUS_INCLUDE_DIR)
+    message(STATUS "libopus: ${OPUS_LIB} (DVR audio track on)")
+    target_compile_definitions(kg_dvr PRIVATE KESTREL_HAVE_OPUS)
+    target_include_directories(kg_dvr PRIVATE "${OPUS_INCLUDE_DIR}")
+    target_link_libraries(kg_dvr PUBLIC "${OPUS_LIB}" m)
+else()
+    message(STATUS "libopus not found - no DVR > Audio Record, recordings are video-only")
+endif()
 # The UI's model (ui/): the menu, the HUD's data and what it looks like,
 # engine-independent - no GPU, no toolkit. Two engines draw it, each on its
 # own GPU path and neither built on the other: the VRX Pro's (hud/, through

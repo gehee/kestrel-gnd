@@ -98,7 +98,11 @@ enum CamField { CAM_EV = 1, CAM_SAT, CAM_CONTRAST, CAM_SHARPNESS,
                 // (SG_MSG_ID_SET_AUDIO_SEND_EN, {0, en}): the DVR's
                 // audio recording asks the air unit for its microphone
                 // stream. Appended last: no menu id derives from it.
-                CAM_AUDIO_SEND };
+                CAM_AUDIO_SEND,
+                // Ours: the same sound in the video, with each picture, sky cmd
+                // 0x48 - a kestrel-air that says audio=1. Asked for in place of
+                // stock's switch where the air unit takes it.
+                CAM_AUDIO_VIDEO };
 
 // RF controls on our own radio: rf_control(field, value).
 enum RfField { RF_TX_POWER = 1, RF_MCS, RF_LNA, RF_BW, RF_CHAN, RF_HOP,

@@ -169,6 +169,75 @@ bool strip_trailing_imu_sei(const uint8_t* au, size_t& n, std::vector<ImuMsg>& m
     return stripped;
 }
 
+// ---- the audio SEI ----------------------------------------------------------------------
+
+bool parse_audio_sei(const uint8_t* nal, size_t len, std::vector<AudioMsg>& out) {
+    if (len < 2 + 3) return false;
+    if (((nal[0] >> 1) & 0x3f) != 40) return false;
+    std::vector<uint8_t> rb;
+    rb.reserve(len);
+    int zeros = 0;
+    for (size_t i = 2; i < len; i++) {                 // emulation prevention out
+        const uint8_t c = nal[i];
+        if (zeros >= 2 && c == 3) { zeros = 0; continue; }
+        rb.push_back(c);
+        zeros = c == 0 ? zeros + 1 : 0;
+    }
+    size_t i = 0;
+    bool ours = false;
+    while (i + 2 <= rb.size() && rb[i] != 0x80) {
+        unsigned pt = 0, ps = 0;
+        while (i < rb.size() && rb[i] == 0xff) { pt += 255; i++; }
+        if (i >= rb.size()) break;
+        pt += rb[i++];
+        while (i < rb.size() && rb[i] == 0xff) { ps += 255; i++; }
+        if (i >= rb.size()) break;
+        ps += rb[i++];
+        if (i + ps > rb.size()) break;
+        const uint8_t* p = rb.data() + i;
+        i += ps;
+        if (pt != 5 || ps < 39 || memcmp(p, kAudioUuid, 16) != 0 || p[16] != 1) continue;
+        AudioMsg m;
+        m.lost = (p[17] & 1) != 0;
+        m.pts_us = rd64(p + 20);
+        m.codec = p[28];
+        m.first = (uint32_t)rd16(p + 29) | ((uint32_t)rd16(p + 31) << 16);
+        m.dt_us = (int32_t)((uint32_t)rd16(p + 33) | ((uint32_t)rd16(p + 35) << 16));
+        m.samples = rd16(p + 37);
+        const size_t bytes = (size_t)m.samples * 3 / 8;
+        if (!m.samples || m.samples % 8 || 39 + bytes > ps) continue;
+        m.codes.assign(p + 39, p + 39 + bytes);
+        out.push_back(std::move(m));
+        ours = true;
+    }
+    return ours;
+}
+
+bool strip_trailing_audio_sei(const uint8_t* au, size_t& n, std::vector<AudioMsg>& msgs) {
+    size_t end = n;
+    bool stripped = false;
+    const size_t at = msgs.size();
+    for (;;) {
+        // The last start code, within a message's reach of the end.
+        const size_t floor = end > 2048 ? end - 2048 : 0;
+        size_t sc = SIZE_MAX;
+        for (size_t i = annexb_start_code(au, end, floor); i < end; i = annexb_start_code(au, end, i + 3)) sc = i;
+        if (sc == SIZE_MAX || sc == 0) break;
+        const uint8_t* nal = au + sc + 3;
+        size_t len = end - (sc + 3);
+        while (len && nal[len - 1] == 0) len--;
+        std::vector<AudioMsg> found;
+        if (len < 2 || ((nal[0] >> 1) & 0x3f) != 40 || !memmem(nal, len, kAudioUuid, 16) || !parse_audio_sei(nal, len, found))
+            break;
+        msgs.insert(msgs.begin() + (long)at, std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+        stripped = true;
+        end = sc;
+        while (end && au[end - 1] == 0) end--;   // a 4-byte start code's leading zero
+    }
+    if (stripped) n = end;
+    return stripped;
+}
+
 // ---- GPMF ---------------------------------------------------------------------------------
 
 std::vector<uint8_t> gpmf_sample(uint64_t stmp_us, uint32_t tsmp_g, uint32_t tsmp_a,

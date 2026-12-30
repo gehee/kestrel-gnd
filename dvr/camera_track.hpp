@@ -17,7 +17,7 @@
 //     taken out of the pictures into a GPMF track, the JSON metadata track,
 //     and any track a producer registers (RecInbox::add_track - the HUD
 //     overlay's), all on the video's timeline;
-//   - an AAC audio track where the recorder sets one (set_audio, before
+//   - an Opus audio track where the recorder sets one (set_audio, before
 //     open): after the data tracks, named in the header's tracks map.
 #include <cstddef>
 #include <cstdint>
@@ -39,7 +39,7 @@ namespace media { struct TelemetrySample; }
 
 namespace dvr {
 
-namespace rec { class GyroTrack; class MetaJson; }
+namespace rec { class GyroTrack; class MetaJson; struct AudioMsg; }
 
 // What reaches a recording besides its pictures, from any thread: the
 // readings, the FC's MSP responses, samples of registered tracks, and the
@@ -134,11 +134,11 @@ public:
     // and every picture's own duration only above 60 fps, as it was.
     void attach(std::shared_ptr<RecInbox> inbox, bool screen = false) { inbox_ = std::move(inbox); screen_ = screen; }
     void set_screen(bool on) { screen_ = on; }   // (without an inbox: video only)
-    // The recording's AAC audio track (the air unit's microphone,
+    // The recording's Opus audio track (the air unit's microphone,
     // dvr/stream_recorder.cpp): set before open(), so it is in the moov
     // from the start and in the header's tracks map; clear_audio() for a
     // file without one. timescale ticks a second, channels, the
-    // AudioSpecificConfig as DSI, each sample's default duration in
+    // OpusSpecificBox's contents as DSI (AudioEncoder::config()), each sample's default duration in
     // timescale ticks. A track no sample reaches is dropped when the
     // file is made plain, and kept empty in a fragmented (power-cut)
     // file, as the GPMF track is.
@@ -151,6 +151,21 @@ public:
     // the recorder pads silence to place them): the muxer's status, as
     // write_picture(). BAD_ARGUMENTS where no audio track is open.
     int write_audio(const uint8_t* p, size_t n, int duration);
+    // The sound an air unit sends in the video (kestrel-air-AUD1 SEI after
+    // a picture, dvr/rec_tracks.hpp): taken off each picture written while
+    // the file has an audio track, and handed over with the picture's own
+    // MP4 time (90 kHz) - called from write_picture(), before it returns.
+    // The recorder decodes it and writes it with write_audio(). end, if
+    // given: called as close() begins, the file still open, for what the
+    // recorder has left to write.
+    using AudioSink = std::function<void(const rec::AudioMsg&, uint64_t pic_t)>;
+    void set_audio_sink(AudioSink f, std::function<void()> end = nullptr) {
+        audio_sink_ = std::move(f);
+        audio_end_ = std::move(end);
+    }
+    // The open file's time (90 kHz) at a moment of this machine's clock
+    // (rec_now_us()), from the pictures written with theirs.
+    uint64_t ticks_at(uint64_t mono_us) const { return to_ticks(mono_us); }
     bool is_open() const;
     // Everything written out and the file made plain; the writer is the
     // caller's to finish after it. Closing a closed track does nothing.
@@ -207,6 +222,8 @@ private:
     int gyro_id_ = -1, meta_id_ = -1, audio_id_ = -1;
     struct Audio { int timescale, channels; std::vector<uint8_t> dsi; int default_duration; };
     std::optional<Audio> audio_;
+    AudioSink audio_sink_;
+    std::function<void()> audio_end_;
     std::vector<int> extra_ids_;     // the inbox's tracks, by handle
     uint64_t ticks_ = 0;             // the video's end so far
     uint64_t last_mono_ = 0, last_mono_ticks_ = 0;   // the newest picture's arrival and MP4 time

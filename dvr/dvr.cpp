@@ -55,10 +55,36 @@ std::string DVR::comment_with(const char* kind, int w, int h, int fps) const {
 	return c;
 }
 
+// A screen recording's sound: the air unit's audio messages as they arrive
+// (the radio's thread), kept for the thread that writes the pictures, which
+// places each by when it came (PictureSound::arrived). About half a second of
+// them at most: a recording that is not writing has no use for more.
+void DVR::sound(const uint8_t* nal, size_t len, uint64_t mono_us) {
+	if (!record_screen || !sound_on_) return;
+	std::vector<dvr::rec::AudioMsg> msgs;
+	if (!dvr::rec::parse_audio_sei(nal, len, msgs)) return;
+	std::lock_guard<std::mutex> lk(sound_m_);
+	for (auto& m : msgs) {
+		if (sound_q_.size() >= 64) sound_q_.pop_front();
+		sound_q_.push_back({std::move(m), mono_us});
+	}
+}
+
+void DVR::take_sound() {
+	if (!sound_.on()) return;
+	std::deque<SoundIn> in;
+	{
+		std::lock_guard<std::mutex> lk(sound_m_);
+		in.swap(sound_q_);
+	}
+	for (const SoundIn& s : in) sound_.arrived(s.msg, s.us);
+}
+
 int DVR::open_mux(int frm_width, int frm_height) {
 	make_writer();
 	if (!cam_) cam_ = std::make_unique<dvr::CameraTrack>(codec == VideoCodec::H265, video_framerate);
 	cam_->attach(inbox_);   // the GPMF and JSON tracks (none: video only)
+	sound_.attach(*cam_, sound_on_);   // its audio track, from the sound each picture brings
 	// Fragmented while recording (FMP4), made plain once stopped. The
 	// camera's rate is on the comment's Refresh Sync line.
 	const std::string comment = comment_.empty() ? std::string() : comment_with("camera", frm_width, frm_height, 0);
@@ -237,6 +263,7 @@ int DVR::init(int frm_width, int frm_height) {
 		cam_ = std::make_unique<dvr::CameraTrack>(screen_enc->hevc(), fps);
 		if (inbox_) cam_->attach(inbox_, true);
 		else cam_->set_screen(true);
+		sound_.attach(*cam_, sound_on_);   // its audio track, from the sound as it arrives (take_sound)
 		const std::string comment = comment_.empty() ? std::string() : comment_with("screen", frm_width, frm_height, fps);
 		if (!cam_->open(writer.get(), frm_width, frm_height, format == DvrFormat::FMP4, comment)) {
 			printf("DVR: mp4_h26x_write_init failed (screen)\n");
@@ -433,6 +460,7 @@ void DVR::run_screen_rga() {
 		to_sink(d, len, dur);
 		if (!cam_open() || write_failed_) return;   // the card has stopped taking it (said once)
 		auto r = cam_->write_picture(d, len, dur, dvr::rec_now_us());
+		take_sound();
 		if (!(MP4E_STATUS_OK == r || MP4E_STATUS_BAD_ARGUMENTS == r))
 			printf("DVR: rga mp4_h26x_write_nal err %d\n", r);
 	};
@@ -934,6 +962,16 @@ bool DvrRecorder::is_recording() const {
     return running_ || test_recording_;
 }
 
+void DvrRecorder::sound(const uint8_t* nal, size_t len, uint64_t mono_us) {
+    if (!running_ || !sound_) return;
+    std::shared_ptr<DVR> dvr;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        dvr = dvr_;
+    }
+    if (dvr) dvr->sound(nal, len, mono_us);
+}
+
 std::string DvrRecorder::current_file() const {
     std::lock_guard<std::mutex> lk(m_);
     return file_;
@@ -1058,6 +1096,11 @@ bool DvrRecorder::start_recording() {
     // the card stops taking it (numbered: a later one is not ended for it).
     const uint64_t seq = ++seq_next_;
     dvr->set_card(dir, [this, seq](const char* why) { recording_failed(seq, why); });
+    // DVR > Audio Record: the air unit's microphone, where this build can
+    // encode it. The link asks the air unit while records_sound().
+    const bool sound = fmt != DvrFormat::RAW && dvr::AudioEncoder::available() &&
+                       settings_->get(dvr::setting::dvr_audio_record);
+    dvr->set_sound(sound);
     const std::string info = recording_info(disp_dev);
     dvr->set_comment(info);   // its own line is added in init()
     // The camera recording's data tracks (the unified recording): its JSON
@@ -1131,6 +1174,7 @@ bool DvrRecorder::start_recording() {
         ps_changed_ = false;
         running_seq_ = seq;
         stream_ = !screen;
+        sound_ = sound;
         running_ = true;
         rec_screen_ = screen;
     }

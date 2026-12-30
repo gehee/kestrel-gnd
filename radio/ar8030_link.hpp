@@ -78,11 +78,21 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         }
         // Scan the two entrances for audio packets. Off unless an
         // audio recording is running: with it off neither entrance is
-        // walked for audio at all. Any thread.
-        void set_audio_scan(bool on) { audio_scan_ = on; }
-        // Ask the air unit to start/stop sending audio (sky cmd 43,
-        // through the reliable settings queue). Any thread.
-        void set_audio_send(bool on) { request_setting(radio::CAM_AUDIO_SEND, on ? 1 : 0); }
+        // walked for audio at all. Nor with an air unit that puts its
+        // sound in the video (audio=1): no packets come. Any thread.
+        void set_audio_scan(bool on) { audio_scan_want_ = on; audio_scan_ = on && !air_audio_; }
+        // Ask the air unit to start/stop sending audio, through the
+        // reliable settings queue: in the video, with each picture, where
+        // it can (a kestrel-air that says audio=1, sky cmd 0x48), else as
+        // stock's packets (sky cmd 43). Off goes out both ways: the air
+        // unit may have said audio=1 only after the packets were asked
+        // for. packets false: a receiver that takes the sound in the video
+        // only (the VRX Pro) never asks for stock's. Any thread.
+        void set_audio_send(bool on, bool packets = true) {
+            audio_want_ = on;
+            if (air_audio_) request_setting(radio::CAM_AUDIO_VIDEO, on ? 1 : 0);
+            if (packets && (!air_audio_ || !on)) request_setting(radio::CAM_AUDIO_SEND, on ? 1 : 0);
+        }
         // Strips (kestrel-air's KA_SLICE_STRIP, radio/strip_video): what makes
         // a strip's decoder and what joins the strips again. Without them the
         // air unit is never asked for strips. Before it runs.
@@ -799,6 +809,9 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         void emit_audio(const uint8_t *data, size_t len, int port);
         std::function<void(const uint8_t*, size_t, int)> audio_sink_;
         std::atomic<bool> audio_scan_{false};
+        std::atomic<bool> audio_scan_want_{false};   // set_audio_scan's word, whatever the air unit
+        std::atomic<bool> audio_want_{false};        // set_audio_send's: an audio recording is running
+        std::atomic<bool> air_audio_{false};         // its info says audio=1: its sound rides in the video
         uint64_t audio_pkts_[4] = {};
         int audio_dumped_ = 0;
         void drain_msp_socket();      // FC MSP passthrough -> OSD DisplayPort

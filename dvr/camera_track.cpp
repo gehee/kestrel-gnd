@@ -175,7 +175,7 @@ void CameraTrack::open_data_tracks() {
     }
     if (audio_) {
         MP4E_track_t at{};
-        at.object_type_indication = 0x40;   // AAC
+        at.object_type_indication = MP4_OBJECT_TYPE_OPUS;
         std::memcpy(at.language, "und", 4);
         at.track_media_kind = e_audio;
         at.time_scale = audio_->timescale;
@@ -306,6 +306,7 @@ void CameraTrack::write_due(bool final) {
 
 void CameraTrack::close() {
     if (!mux_) return;
+    if (audio_end_) audio_end_();
     if (pictures_) {
         take_inbox();
         write_due(true);
@@ -350,6 +351,10 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
     if (!mux_) return MP4E_STATUS_BAD_ARGUMENTS;
     // The air unit's IMU leaves the picture for the GPMF track (the format's
     // track 2); a recording without the data tracks keeps it as it came.
+    // The air unit's sound, after everything else in the picture, leaves it
+    // for the audio track: cut off its end, no copy.
+    std::vector<rec::AudioMsg> sound;
+    if (audio_sink_ && audio_id_ >= 0 && hevc_) rec::strip_trailing_audio_sei(p, n, sound);
     std::vector<rec::ImuMsg> imu;
     // At the end, as this receiver's own recordings append it: cut off, no
     // copy. Anywhere else (a stream recorded as it came): the whole picture
@@ -361,7 +366,16 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
     const int rc = mp4_h26x_write_nal(&mux_->video, p, int(n), d);
     if (rc != MP4E_STATUS_OK) return rc;
     ++pictures_;
-    if (!inbox_) return rc;
+    const uint64_t pic_t = ticks_;
+    if (!inbox_) {
+        // No data tracks: the file's time still goes on, for its sound.
+        if (audio_id_ >= 0) {
+            if (mono_us) { last_mono_ = mono_us; last_mono_ticks_ = ticks_; }
+            ticks_ += uint64_t(d > 0 ? d : nominal_);
+            for (const rec::AudioMsg& m : sound) audio_sink_(m, pic_t);
+        }
+        return rc;
+    }
     if (gyro_ && !imu.empty()) gyro_->add(imu, ticks_);
     if (mono_us) { last_mono_ = mono_us; last_mono_ticks_ = ticks_; }
     // Now and then what the goggles' running clock says at this picture: the log, the radio's
@@ -374,6 +388,7 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
     ticks_ += uint64_t(d > 0 ? d : nominal_);
     take_inbox();
     write_due(false);
+    for (const rec::AudioMsg& m : sound) audio_sink_(m, pic_t);
     return rc;
 }
 

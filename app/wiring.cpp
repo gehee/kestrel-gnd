@@ -71,7 +71,25 @@ void run_hd(radio::Model& model, const Ar8030Config& cfg, Settings& settings,
                 }
             });
         }
+        // DVR > Audio Record: while a recording takes the air unit's sound,
+        // the air unit is asked to put it in the video (one that can says
+        // audio=1; the link asks again by itself after a lost link).
+        std::atomic<bool> sound_quit{false};
+        std::thread sound_thread([&] {
+            bool asked = false;
+            while (!sound_quit && !hd_stop) {
+                const bool want = DvrRecorder::instance().records_sound();
+                if (want != asked) {
+                    asked = want;
+                    link->set_audio_send(want, false);
+                    printf("audio: the air unit's sound in the video %s\n", want ? "asked for" : "no longer asked for");
+                }
+                usleep(50000);
+            }
+        });
         link->run();
+        sound_quit = true;
+        sound_thread.join();
         overlay_quit = true;
         if (overlay_thread.joinable()) overlay_thread.join();
         overlay.reset();

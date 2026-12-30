@@ -257,7 +257,7 @@ Bytes plain_moov(const uint8_t* m, size_t n, const std::vector<Sample>& all) {
     std::vector<uint64_t> lead(ids.size(), 0), media(ids.size(), 0);
     for (size_t k = 1; k < ids.size(); k++) {
         // A metadata track's last sample reaches the video's end; an
-        // audio track's does not - one AAC frame stretched over the
+        // audio track's does not - one audio packet stretched over the
         // seconds after the microphone stopped is not silence a player
         // can be trusted to render, and the track simply ends.
         lead[k] = close_gaps(per[k], sound[k] ? 0 : video * scales[k] / scales[0]);

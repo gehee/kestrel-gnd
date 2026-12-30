@@ -21,4 +21,8 @@ public:
     // The recording waits for a keyframe to go on in a new file at: the sink
     // asks the air unit for one (a stream on intra refresh sends none unasked).
     virtual bool wants_keyframe() const { return false; }
+    // The air unit's sound for a recording that is not of the stream's
+    // pictures (the screen's): one audio SEI NAL unit as it came (no start
+    // code), and when (dvr::rec_now_us()). From the radio's thread.
+    virtual void sound(const uint8_t*, size_t, uint64_t /*mono_us*/) {}
 };

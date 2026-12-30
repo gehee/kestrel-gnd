@@ -104,6 +104,8 @@ enum Cmd : uint8_t {
     CMD_KA_CAM_LOCK       = 0x46,  // u8 on, u32 a frame (us x 256), u32 a capture time on its clock (us, low
                                    // 32 bits): its camera's frames held on that grid (DISPLAY > Refresh
                                    // Sync LEAD) - kestrel-air that says camlock=F in its info
+    CMD_KA_AUDIO          = 0x48,  // u8 1/0: the microphone's sound in the video, after each picture as SEI
+                                   // ("kestrel-air-AUD1", dvr/rec_tracks.hpp) - an air unit that says audio=1
     CMD_KA_AR             = 0x47,  // u8 1/0: the AR gates raced (AR panel > AR Gates): the flight controller's
                                    // data polled often, every answer in the video's SEI - kestrel-air
                                    // that says ar=1 in its info; off again when the link drops

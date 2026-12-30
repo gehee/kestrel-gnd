@@ -1,4 +1,6 @@
 #include "dvr/dvr_sink.hpp"
+#include "dvr/camera_track.hpp"
+#include "dvr/rec_tracks.hpp"
 #include "dvr/param_sets.hpp"
 
 #include <pthread.h>
@@ -80,7 +82,14 @@ void DvrSink::on_picture(const bus::PictureRef& pic) {
 }
 
 void DvrSink::on_suffix_sei(const uint8_t* nal, size_t len, uint64_t pts) {
-    if (!rec_queued_ || !target_.is_recording() || len < 3 || (screen_rec_ && screen_rec_())) return;
+    if (screen_rec_ && screen_rec_()) {
+        // A recording of the screen has none of the stream's pictures to
+        // carry it: the air unit's sound alone goes to it, with when it came.
+        if (len >= 3 && target_.is_recording() && memmem(nal, len, dvr::rec::kAudioUuid, 16))
+            target_.sound(nal, len, dvr::rec_now_us());
+        return;
+    }
+    if (!rec_queued_ || !target_.is_recording() || len < 3) return;
     Item it;
     it.kind = Item::SuffixSei;
     it.pts = pts;

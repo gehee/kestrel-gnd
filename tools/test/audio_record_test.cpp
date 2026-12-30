@@ -1,9 +1,9 @@
-// DVR audio: G.726 decode vectors, the AAC encoder, a unified
+// DVR audio: G.726 decode vectors, the Opus encoder, a unified
 // recording with its audio track, the empty-audio-track cases, and
-// fragmented recovery with all five tracks. The AAC parts need
-// vo-aacenc (dvr/aac_encoder.hpp); without it the recording has no
+// fragmented recovery with all five tracks. The Opus parts need
+// libopus (dvr/audio_encoder.hpp); without it the recording has no
 // audio track and those checks say so and pass over.
-#include "dvr/aac_encoder.hpp"
+#include "dvr/audio_encoder.hpp"
 #include "dvr/dvr_recover.hpp"
 #include "dvr/g726.hpp"
 #include "dvr/stream_recorder.hpp"
@@ -36,7 +36,7 @@ std::vector<uint8_t> pack(const std::vector<int>& codes) {
 }
 struct Tracks { int count = 0; unsigned audio_samples = 0, audio_scale = 0, audio_ch = 0;
                 unsigned video_samples = 0, meta_samples = 0, audio_last_dur = 0;
-                uint8_t dsi[2] = {}; };
+                std::vector<uint8_t> dsi; };
 Tracks demux(const std::string& path) {
     FILE* f = fopen(path.c_str(), "rb");
     check(f, "file exists");
@@ -51,11 +51,11 @@ Tracks demux(const std::string& path) {
     t.count = m.track_count;
     for (unsigned i = 0; i < m.track_count; ++i) {
         const auto& tr = m.track[i];
-        if (tr.object_type_indication == 0x40) {
+        if (tr.object_type_indication == MP4_OBJECT_TYPE_OPUS) {
             t.audio_samples = tr.sample_count;
             t.audio_scale = tr.timescale;
             t.audio_ch = tr.SampleDescription.audio.channelcount;
-            if (tr.dsi_bytes >= 2) { t.dsi[0] = tr.dsi[0]; t.dsi[1] = tr.dsi[1]; }
+            t.dsi.assign(tr.dsi, tr.dsi + tr.dsi_bytes);
             if (tr.sample_count) {
                 unsigned bytes = 0, ts = 0;
                 MP4D_frame_offset(&m, i, tr.sample_count - 1, &bytes, &ts, &t.audio_last_dur);
@@ -114,19 +114,26 @@ int main() {
             for (int16_t s : spcm) peak = std::max(peak, std::abs(int(s)));
             check(peak < 200, "G.726 silence code stays near zero");
         }
-        // AAC encoder: one frame in, one raw frame out.
-        const bool have_aac = dvr::AacEncoder().ok();
-        if (!have_aac)
-            printf("audio_record_test: no vo-aacenc in this build - AAC checks skipped\n");
-        if (have_aac) {
-            dvr::AacEncoder enc;
-            check(enc.ok(), "AAC encoder init");
-            int16_t pcm[dvr::AacEncoder::kFrameSamples];
-            for (int i = 0; i < dvr::AacEncoder::kFrameSamples; ++i)
+        // The Opus encoder: 20 ms in, one packet out; its box for the MP4.
+        const bool have_enc = dvr::AudioEncoder().ok();
+        if (!have_enc)
+            printf("audio_record_test: no libopus in this build - Opus checks skipped\n");
+        if (have_enc) {
+            dvr::AudioEncoder enc;
+            check(enc.ok(), "Opus encoder init");
+            int16_t pcm[dvr::AudioEncoder::kFrameSamples];
+            for (int i = 0; i < dvr::AudioEncoder::kFrameSamples; ++i)
                 pcm[i] = int16_t(12000 * std::sin(2 * M_PI * 440 * i / 8000.0));
             std::vector<uint8_t> frame;
-            check(enc.encode(pcm, frame) && frame.size() > 100 && frame.size() < 1024,
-                  "AAC frame encoded");
+            check(enc.encode(pcm, frame) && frame.size() > 8 && frame.size() < 400,
+                  "Opus packet encoded");
+            // dOps: version 0, mono, a pre-skip of the encoder's look-ahead
+            // (a few ms of 48 kHz samples), 8000 Hz in, no gain, family 0.
+            const auto c = enc.config();
+            const int pre_skip = c.size() == 11 ? c[2] << 8 | c[3] : -1;
+            check(c.size() == 11 && c[0] == 0 && c[1] == 1 && pre_skip >= 120 && pre_skip <= 960 &&
+                  c[4] == 0 && c[5] == 0 && c[6] == 0x1f && c[7] == 0x40 && c[8] == 0 && c[9] == 0 && c[10] == 0,
+                  "Opus box contents");
         }
 
         char dir[] = "audio-record-test-XXXXXX";
@@ -155,15 +162,16 @@ int main() {
             const Tracks t = demux(dual);
             check(t.video_samples == 8, "unified file keeps the video");
             check(t.meta_samples >= 1, "unified file keeps its JSON metadata track");
-            if (have_aac) {
+            if (have_enc) {
                 // video, JSON metadata, audio (the GPMF track, empty
                 // without an IMU, is dropped at finalize)
                 check(t.count == 3, "unified file: video, metadata and audio tracks");
-                check(t.audio_samples >= 4 && t.audio_scale == 8000 && t.audio_ch == 1,
-                      "audio track: AAC samples at 8 kHz mono");
-                check(t.dsi[0] == 0x15 && t.dsi[1] == 0x88, "audio DSI is AAC-LC 8 kHz mono");
+                // 10 packets of 512 samples: 5120, 160 to an Opus packet.
+                check(t.audio_samples == 32 && t.audio_scale == 48000 && t.audio_ch == 1,
+                      "audio track: Opus packets, mono, timed at 48 kHz");
+                check(t.dsi == dvr::AudioEncoder().config(), "the track's Opus box is the encoder's");
             } else
-                check(t.count == 2, "no vo-aacenc: no audio track");
+                check(t.count == 2, "no libopus: no audio track");
             // Switch on but no packets: the finalized file has no
             // audio track, as if the switch were off.
             rec.toggle();
@@ -197,7 +205,7 @@ int main() {
         // every track - video, GPMF, overlay, JSON metadata, audio -
         // and an empty audio track is dropped there too. The audio
         // samples stop well before the video ends: recovery must not
-        // stretch the last AAC frame to the video's end.
+        // stretch the last audio packet to the video's end.
         for (int with_audio = 0; with_audio < 2; ++with_audio) {
             const std::string path = std::string(dir) + (with_audio ? "/frag-dual.mp4" : "/frag-empty.mp4");
             FILE* f = fopen(path.c_str(), "wb");
@@ -210,11 +218,11 @@ int main() {
             mp4_h26x_writer_t video{};
             check(mp4_h26x_write_init(&video, mux, 64, 64, 1) == MP4E_STATUS_OK, "video track");
             MP4E_track_t at{};
-            at.object_type_indication = 0x40;
+            at.object_type_indication = MP4_OBJECT_TYPE_OPUS;
             memcpy(at.language, "und", 4);
             at.track_media_kind = e_audio;
-            at.time_scale = 16000;
-            at.default_duration = 1024;
+            at.time_scale = 48000;
+            at.default_duration = 960;
             at.u.a.channelcount = 1;
             const int gtr = MP4E_add_meta_track(mux, 90000, "gpmd", nullptr, "fpvOS GPMF");
             const int otr = MP4E_add_meta_track(mux, 90000, "mett",
@@ -222,7 +230,8 @@ int main() {
             const int mtr = MP4E_add_meta_track(mux, 90000, "mett",
                                                 "application/vnd.fpvos.meta+json", "fpvOS meta");
             const int atr = MP4E_add_track(mux, &at);
-            MP4E_set_dsi(mux, atr, dvr::AacEncoder::kDsi, 2);
+            const uint8_t dops[11] = {0, 1, 0x01, 0x38, 0, 0, 0x1f, 0x40, 0, 0, 0};
+            MP4E_set_dsi(mux, atr, dops, sizeof dops);
             for (const auto& ps : recording_ps)
                 mp4_h26x_write_nal(&video, ps.data(), int(ps.size()), 1500);
             std::vector<uint8_t> adata(200, 0x11);
@@ -236,8 +245,8 @@ int main() {
             for (size_t i = 0; i < recording_frames.size(); ++i) {
                 mp4_h26x_write_nal(&video, recording_frames[i].data(),
                                    int(recording_frames[i].size()), 1500);
-                if (with_audio && i < 2)   // 2 AAC frames, then the mic stops
-                    MP4E_put_sample(mux, atr, adata.data(), int(adata.size()), 1024,
+                if (with_audio && i < 2)   // 2 packets, then the mic stops
+                    MP4E_put_sample(mux, atr, adata.data(), int(adata.size()), 960,
                                     MP4E_SAMPLE_DEFAULT);
             }
             MP4E_flush(mux);   // power cut: no close, no finalize
@@ -248,8 +257,10 @@ int main() {
             if (with_audio) {
                 check(t.count == 5 && t.audio_samples == 2,
                       "recovery keeps all five tracks");
-                check(t.audio_last_dur == 1024,
-                      "recovery does not stretch the last AAC frame to the video's end");
+                check(t.audio_last_dur == 960,
+                      "recovery does not stretch the last audio packet to the video's end");
+                check(t.audio_scale == 48000 && t.dsi.size() == 11 && t.dsi[3] == 0x38,
+                      "recovery keeps the Opus track's description");
             } else
                 check(t.count == 4, "recovery drops the empty audio track");
         }

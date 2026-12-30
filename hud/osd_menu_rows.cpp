@@ -5,6 +5,7 @@
 // HUD's preferences to and from what it draws are here too.
 #include "hud/osd_detail.hpp"
 #include "ui/receiver_rows.hpp"
+#include "dvr/audio_encoder.hpp"
 #include "ui/menu_rows.hpp"
 #include "screen/best_rows.hpp"
 #include "ui/channel_controls.hpp"
@@ -272,6 +273,9 @@ kestrel_ui::DvrCaps OSD::dvr_caps() const {
     // REC starts and stops; the gallery has its own side of the menu.
     // When Signal Lost: where the analog receiver is (its screen recordings).
     caps.on_loss = analog_offered();
+    // Audio Record: where this build can encode it, and not for the analog
+    // receiver's picture (no air unit of ours behind it).
+    caps.audio_record = dvr::AudioEncoder::available() && !analog_on();
     return caps;
 }
 
@@ -540,6 +544,8 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     }
     if (analog_offered())
         setting("dvr_on_loss", dvr_on_loss_, {{0, "KEEP"}, {1, "PAUSE"}}, true);
+    if (dvr_caps().audio_record)
+        setting("dvr_audio_record", dvr_audio_, {{0, "OFF"}, {1, "ON"}}, true);
     kestrel_ui::dvr_storage_controls(b, dvr_dir_, dvr_free_bytes(dvr_dir_.c_str()));
     {
         const bool dvr_tab = ui_.menu_open && ui_.side == 0 && ui_.tab == kTabDvr;
@@ -605,6 +611,12 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
     if (id == "analog_hud") {
         analog_hud = std::clamp(value, 0, kAnalogHudCount - 1);
         settings_.set(hud::setting::hud_analog, analog_hud);
+        return true;
+    }
+    if (id == "dvr_audio_record") {
+        dvr_audio_ = value != 0;
+        settings_.set(dvr::setting::dvr_audio_record, dvr_audio_ != 0);
+        printf("menu: audio record %s (from the next recording)\n", dvr_audio_ ? "ON" : "OFF");
         return true;
     }
     if (id == "dvr_on_loss") {

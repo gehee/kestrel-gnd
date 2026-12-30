@@ -54,6 +54,27 @@ bool strip_imu_sei(const uint8_t* au, size_t n, std::vector<uint8_t>& out, std::
 // unit is not one: strip_imu_sei then looks through the whole of it.
 bool strip_trailing_imu_sei(const uint8_t* au, size_t& n, std::vector<ImuMsg>& msgs);
 
+// The air unit's microphone in the video: one kestrel-air-AUD1 message
+// (kestrel-air's src/audio/sei.c has its layout), what was captured since the
+// picture before, riding after the picture taken at the same moment.
+constexpr const char kAudioUuid[17] = "kestrel-air-AUD1";
+struct AudioMsg {
+    uint64_t pts_us = 0;         // the picture's capture time, air clock
+    int32_t dt_us = 0;           // its first sample's capture, us after the picture (negative: before)
+    uint32_t first = 0;          // its first sample's number, from 0 at the capture's start
+    uint16_t samples = 0;
+    uint8_t codec = 0;           // 3: G.726 at 24 kbit/s, 8 kHz mono, codes LSB-first (dvr/g726.hpp)
+    bool lost = false;           // the air unit dropped sound before it
+    std::vector<uint8_t> codes;  // samples * 3 / 8 bytes
+};
+// The audio messages of one SEI NAL (2-byte header first, no start code);
+// false if it holds none.
+bool parse_audio_sei(const uint8_t* nal, size_t len, std::vector<AudioMsg>& out);
+// An access unit (Annex-B) whose last NAL unit(s) are audio SEI - the air unit
+// puts them after everything else - cut to what is before them, without a
+// copy. False (n untouched) when the last NAL unit is not one.
+bool strip_trailing_audio_sei(const uint8_t* au, size_t& n, std::vector<AudioMsg>& msgs);
+
 // One GPMF payload (DEVC: DVID, DVNM, a gyro STRM and an accel STRM), as the
 // format and docs-notes/ref/kestrel_remux.py's gpmf_sample write it.
 std::vector<uint8_t> gpmf_sample(uint64_t stmp_us, uint32_t tsmp_g, uint32_t tsmp_a,

@@ -465,6 +465,7 @@ class OSD : public display::VideoListener {
         uint64_t    dvr_resume_us_ = 0;
         void        analog_dvr();
         int         dvr_on_loss_ = 0;         // DVR > When Signal Lost: 0 KEEP, 1 PAUSE (dvr::setting::dvr_on_loss)
+        int         dvr_audio_ = 0;           // DVR > Audio Record (dvr::setting::dvr_audio_record)
         // ---- the analog channel page (osd_analog.cpp): RADIO > Channel while
         // ANALOG (its OK), in the same band the HD page unfolds into ----
         bool     achan_open_ = false;

@@ -16,6 +16,7 @@
 #include "base/video_codec.hpp"
 #include "dvr/h264_cfr.hpp"
 #include "dvr/camera_track.hpp"
+#include "dvr/picture_sound.hpp"
 #include "dvr/param_sets.hpp"
 #include "platform/platform.hpp"
 #include "base/bus.hpp"
@@ -71,6 +72,16 @@ class DVR {
         // against the file's - a change under its pictures closes it and goes
         // on in a new one (next_file), named from split_base_ like the first -
         // and the pictures' durations. Made by open_mux.
+        // The air unit's sound for the file (dvr/picture_sound.hpp), where the
+        // recorder asked for it (set_sound). Before cam_: the track calls
+        // into it as it closes. A screen recording's messages wait in
+        // sound_q_ for the thread that writes its pictures.
+        dvr::PictureSound sound_;
+        bool sound_on_ = false;
+        struct SoundIn { dvr::rec::AudioMsg msg; uint64_t us; };
+        std::mutex sound_m_;
+        std::deque<SoundIn> sound_q_;
+        void take_sound();
         std::unique_ptr<dvr::CameraTrack> cam_;
         bool cam_open() const { return cam_ && cam_->is_open(); }
         // The camera track and its writer for dvr_file, frm_width x frm_height
@@ -302,6 +313,11 @@ class DVR {
         // Before init(): text for the file's metadata (its comment, which
         // ffprobe shows as "comment") - what it was recorded with.
         void set_comment(std::string c) { comment_ = std::move(c); }
+        // DVR > Audio Record: the air unit's microphone in the file, before
+        // the recording starts. sound(): a screen recording's, one audio SEI
+        // NAL unit and when it arrived - from the radio's thread.
+        void set_sound(bool on) { sound_on_ = on; }
+        void sound(const uint8_t* nal, size_t len, uint64_t mono_us);
         // Before init(): the unified recording's data tracks (camera recordings
         // only): GPMF from the IMU SEI, the JSON metadata, registered tracks.
         void set_inbox(std::shared_ptr<dvr::RecInbox> in) { inbox_ = std::move(in); }
@@ -347,6 +363,10 @@ class DvrRecorder : public RecordingTarget {
         // screen encoded here (the HUD's REC dot is hollow).
         bool records_stream() const { return stream_; }
         std::string current_file() const;    // basename of the open file, or ""
+        // The running recording takes the air unit's sound (DVR > Audio
+        // Record, and the audio encoder in this build): the link asks for it.
+        bool records_sound() const { return running_ && sound_; }
+        void sound(const uint8_t* nal, size_t len, uint64_t mono_us) override;
         // The last recording that ended by itself, the card no longer taking
         // it: why ("CARD FULL", "CARD ERROR") and when (get_time_us), or ""
         // if none has. For the HUD to say why REC went off.
@@ -447,6 +467,7 @@ class DvrRecorder : public RecordingTarget {
         std::atomic<bool>    test_recording_{false};
         std::atomic<bool>    stream_{false};    // records_stream(): the running recording's
         std::atomic<bool>    paused_{false};
+        std::atomic<bool>    sound_{false};     // records_sound(): the running recording's
         std::string          file_;
         // A stopped recording still being written out (finish_recording);
         // finished_cv_ says when it is done.

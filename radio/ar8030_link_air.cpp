@@ -66,6 +66,8 @@ void Ar8030Link::clear_air_info() {
     if (air_ar_) model_.update_unit([](air::UnitState &a) { a.takes_ar = false; });
     air_ar_ = false;
     ar_said_ = -1;
+    air_audio_ = false;
+    audio_scan_ = audio_scan_want_.load();
     lead_on_said_ = false;
     air_strips_now_ = air_strips_max_ = 0;
     air_run_.clear();
@@ -924,6 +926,7 @@ void Ar8030Link::apply_pending_settings() {
             case CAM_PWR:       cmd = sky::CMD_SET_BB_PWR;      name = "air power mW"; break;
             case CAM_FOCUS:     cmd = sky::CMD_SET_CHN_FOCUS;   name = "focus mode";   break;
             case CAM_AUDIO_SEND: cmd = sky::CMD_SET_AUDIO_SEND_EN; name = "audio send"; break;
+            case CAM_AUDIO_VIDEO: cmd = sky::CMD_KA_AUDIO;         name = "audio in the video"; break;
             default: continue;
         }
         // kestrel-air's own commands: kept for when a kestrel-air announces
@@ -961,6 +964,8 @@ void Ar8030Link::apply_pending_settings() {
                 it = it->first == CAM_AR ? settings_q_.erase(it) : it + 1;
             if (!air_ar_) continue;
         }
+        // The sound in the video only to an air unit that has it (audio=1).
+        if (item.first == CAM_AUDIO_VIDEO && !air_audio_) continue;
         // ar_ldy_gnd 0x89060 builds this one as {cmd 0x23, len 1}: a single
         // byte, unlike most camera settings, which are a u32.
         // Payload width differs per command: ar_ldy_gnd 0x88fd8 writes cmd 0x22
@@ -994,7 +999,7 @@ void Ar8030Link::apply_pending_settings() {
             f = sky_proto.build_u8(cmd, (uint8_t)ar_said_);
         } else if (item.first == CAM_STANDBY || item.first == CAM_BW ||
                    item.first == CAM_MAX_BW || item.first == CAM_AIR_LOGS || item.first == CAM_STRIPS ||
-                   item.first == CAM_ANTIFLICKER) {
+                   item.first == CAM_ANTIFLICKER || item.first == CAM_AUDIO_VIDEO) {
             f = sky_proto.build_u8(cmd, (uint8_t)item.second);
         } else if (item.first == CAM_CAM_LOCK) {
             // The display's grid as it is now (a resend carries the latest
@@ -1187,8 +1192,10 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
         uint32_t xf = has_4x3 ? kAirFeat4x3 : 0;
         uint32_t camlock_mfps = 0;
         bool ar = false;
+        bool audio = false;
         for (const auto &e : kv) {
             if (e.first == "ar" && e.second == "1") ar = true;   // takes KA_CMD_AR (a flag: the bits are taken)
+            if (e.first == "audio" && e.second == "1") audio = true;   // a microphone, its sound in the video (KA_CMD_AUDIO)
             if (e.first == "864p144" && e.second == "1") xf |= kAirFeat864p144;
             if (e.first == "1080p120" && e.second == "1" && shows_1080p120_) xf |= kAirFeat1080p120;
             if (e.first == "720p90" && e.second == "1") xf |= kAirFeat720p90;
@@ -1239,6 +1246,12 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
         if (ar != air_ar_) model_.update_unit([&](air::UnitState &a) { a.takes_ar = ar; });
         air_ar_ = ar;
         if (new_ar) { ar_said_ = -1; request_setting(CAM_AR, 0); }
+        // Its sound in the video (audio=1): no packets to scan for, and an
+        // audio recording already running asks for it now.
+        const bool new_audio = audio && !air_audio_;
+        air_audio_ = audio;
+        audio_scan_ = audio_scan_want_.load() && !audio;
+        if (new_audio && audio_want_) request_setting(CAM_AUDIO_VIDEO, 1);
     }
     // The camera settings it applies, where it lists them (cam_ctrl=: the P1
     // fewer than all, the Lites all with Lock current; cam= from an older
@@ -1274,6 +1287,7 @@ void Ar8030Link::note_air_info(const uint8_t *pl, size_t n) {
                 if (air_info_feat_ & kAirFeatAntiFlicker) request_setting(CAM_ANTIFLICKER, antiflicker_hz.load());
                 if (air_camlock_ && g_camera_lead.load()) request_setting(CAM_CAM_LOCK, 0);
                 if (air_ar_) { ar_said_ = -1; request_setting(CAM_AR, 0); }
+                if (air_audio_ && audio_want_) request_setting(CAM_AUDIO_VIDEO, 1);
             }
             air_run_ = it->second;
         } else if (it->first == "camlock") {

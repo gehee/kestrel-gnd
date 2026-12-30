@@ -74,6 +74,11 @@ extern "C" {
 #define MP4_OBJECT_TYPE_HEVC                                   0x23
 // http://www.mp4ra.org/object.html 0xC0-E0  && 0xE2 - 0xFE are specified as "user private"
 #define MP4_OBJECT_TYPE_USER_PRIVATE                           0xC0
+// fpvOS: Opus audio (the registered objectTypeIndication). The muxer writes
+// such a track as an 'Opus' sample entry with a 'dOps' box holding the
+// track's DSI (the OpusSpecificBox's contents), not as mp4a/esds; the
+// demuxer says this type for one and gives the box's contents as its DSI.
+#define MP4_OBJECT_TYPE_OPUS                                   0xAD
 
 /************************************************************************/
 /*          API error codes                                             */
@@ -666,6 +671,8 @@ enum
     BOX_sync    = FOUR_CHAR_INT( 's', 'y', 'n', 'c' ),//OCRReferenceAtomType
     BOX_ipir    = FOUR_CHAR_INT( 'i', 'p', 'i', 'r' ),//IPIReferenceAtomType
     BOX_mp4s    = FOUR_CHAR_INT( 'm', 'p', '4', 's' ),//MPEGSampleEntryAtomType
+    BOX_Opus    = FOUR_CHAR_INT( 'O', 'p', 'u', 's' ),// fpvOS: OpusSampleEntry
+    BOX_dOps    = FOUR_CHAR_INT( 'd', 'O', 'p', 's' ),// fpvOS: OpusSpecificBox
     BOX_mett    = FOUR_CHAR_INT( 'm', 'e', 't', 't' ),//TextMetaDataSampleEntry (fpvOS)
     BOX_gpmd    = FOUR_CHAR_INT( 'g', 'p', 'm', 'd' ),//GoPro metadata sample entry (fpvOS)
     BOX_mp4a    = FOUR_CHAR_INT( 'm', 'p', '4', 'a' ),//MPEGAudioSampleEntryAtomType
@@ -2026,6 +2033,27 @@ static int mp4e_flush_index(MP4E_mux_t *mux)
                             END_ATOM;
                         }
 
+                        if (tr->info.track_media_kind == e_audio && MP4_OBJECT_TYPE_OPUS == tr->info.object_type_indication)
+                        {
+                            // fpvOS: OpusSampleEntry (Opus in ISOBMFF): an
+                            // AudioSampleEntry at 48 kHz whatever went in,
+                            // then the OpusSpecificBox, its contents the DSI.
+                            ATOM(BOX_Opus);
+                            WRITE_4(0); WRITE_2(0); // reserved[6]
+                            WRITE_2(1); // data_reference_index
+                            WRITE_4(0); WRITE_4(0); // reserved[2]
+                            WRITE_2(tr->info.u.a.channelcount); // channelcount
+                            WRITE_2(16); // samplesize
+                            WRITE_4(0);  // pre_defined+reserved
+                            WRITE_4(48000u << 16);  // samplerate
+                                ATOM(BOX_dOps);
+                                for (i = 2; i < tr->vsps.bytes; i++)
+                                {
+                                    WRITE_1(tr->vsps.data[i]);
+                                }
+                                END_ATOM;
+                            END_ATOM;
+                        } else
                         if (tr->info.track_media_kind == e_audio || tr->info.track_media_kind == e_private)
                         {
                             // AudioSampleEntry() assume MP4E_HANDLER_TYPE_SOUN
@@ -3392,6 +3420,7 @@ int MP4D_open(MP4D_demux_t *mp4, int (*read_callback)(int64_t offset, void *buff
             {BOX_stbl, BOX_ATOM},
             {BOX_stsd, BOX_ATOM},
             {BOX_mp4a, BOX_ATOM},
+            {BOX_Opus, BOX_ATOM},
             {BOX_mp4s, BOX_ATOM},
 #if MP4D_AVC_SUPPORTED
             {BOX_mp4v, BOX_ATOM},
@@ -3784,6 +3813,25 @@ broken_android_meta_hack:
             }
             break;
 
+        case BOX_dOps:      // fpvOS: an Opus track's OpusSpecificBox, kept as its DSI
+            if (tr && !tr->dsi && payload_bytes)
+            {
+                MALLOC(unsigned char*, tr->dsi, (int)payload_bytes);
+                for (i = 0; i < payload_bytes; i++)
+                {
+                    tr->dsi[i] = minimp4_read(mp4, 1, &eof_flag);
+                }
+                tr->dsi_bytes = i;
+                payload_bytes -= i;
+            }
+            break;
+
+        case BOX_Opus:      // fpvOS: laid out as mp4a, a dOps box after it
+            if (tr)
+            {
+                tr->object_type_indication = MP4_OBJECT_TYPE_OPUS;
+            }
+            // fallthrough
         case BOX_mp4a:
             if (!tr)
             {

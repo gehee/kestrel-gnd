@@ -1,6 +1,8 @@
 #include "stream_recorder.hpp"
-#include "aac_encoder.hpp"
+#include "audio_encoder.hpp"
 #include "camera_track.hpp"
+#include "rec_tracks.hpp"
+#include "picture_sound.hpp"
 #include "g726.hpp"
 #include "dvr_recover.hpp"
 #include "dvr_library.hpp"
@@ -126,8 +128,8 @@ void StreamRecorder::run() {
     // DVR audio: the air unit's microphone as fmt 3 packets - G.726LE
     // 24 kbit/s (3 bits/sample, 8 kHz mono, codes packed LSB-first; the
     // stock ground decoder's AV_CODEC_ID_ADPCM_G726LE at 8000 Hz) -
-    // decoded here and encoded into an 8 kHz AAC-LC track
-    // (aac_encoder.hpp), the unified file's track after the data tracks
+    // decoded here and encoded into an Opus track
+    // (audio_encoder.hpp), the unified file's track after the data tracks
     // (dvr/camera_track.hpp). Any other fmt is counted and dropped. The
     // track is set on the CameraTrack before the file opens if the menu
     // switch was on at REC start; with no packets the finalized file
@@ -149,39 +151,46 @@ void StreamRecorder::run() {
     // and its picture capture clock, which only hardware can measure.
     struct Audio {
         bool session=false;
-        std::unique_ptr<AacEncoder> enc;
+        std::unique_ptr<AudioEncoder> enc;
         G726Decoder24k g726;
         bool aligned=false,have_pts0=false,have_video_t0=false,offset_known=false;
         int64_t pts0_ms=0,offset_ms=0,next_pts_us=-1;
         uint64_t video_t0_us=0;
         std::deque<int16_t> pre;          // 8 kHz PCM before alignment
-        std::vector<int16_t> pcm16;       // 8 kHz PCM awaiting AAC frames
-        uint64_t port_pkts[4]={},fmt3=0,fmt_other=0,aac_frames=0,gap_ms=0;
+        std::vector<int16_t> pcm16;       // 8 kHz PCM awaiting whole packets
+        uint64_t port_pkts[4]={},fmt3=0,fmt_other=0,packets_out=0,gap_ms=0;
+        // Where this recording's sound comes from, whichever came first
+        // and never both: 1 the packets, 2 the video (with each picture).
+        int source=0;
+        // For the sound in the video: where each message goes on the
+        // file's timeline (dvr/picture_sound.hpp).
+        SoundPlacer placer;
         void reset_file() {
             enc.reset();g726.reset();
             aligned=have_pts0=have_video_t0=offset_known=false;
             pts0_ms=offset_ms=0;next_pts_us=-1;video_t0_us=0;
             pre.clear();pcm16.clear();
+            placer.reset();
         }
     } audio;
     auto audio_push8=[&](int16_t s) { audio.pcm16.push_back(s); };
     auto audio_silence_ms=[&](int64_t ms) {for(int64_t i=0;i<ms*8;i++)audio_push8(0);};
-    std::vector<uint8_t> aac_frame;
+    std::vector<uint8_t> packet;
     auto audio_encode=[&](bool flush) {
         if(!track.is_open() || track.audio_track()<0 || !audio.enc) {audio.pcm16.clear();return;}
         // Not before the first picture fragment: the moov written with
         // the first fragment takes its duration from the video track.
         if(!track.ticks() && !flush) return;
-        while(audio.pcm16.size()>=size_t(AacEncoder::kFrameSamples) || (flush && !audio.pcm16.empty())) {
-            int16_t frame[AacEncoder::kFrameSamples]={};
-            const size_t n=std::min(audio.pcm16.size(),size_t(AacEncoder::kFrameSamples));
+        while(audio.pcm16.size()>=size_t(AudioEncoder::kFrameSamples) || (flush && !audio.pcm16.empty())) {
+            int16_t frame[AudioEncoder::kFrameSamples]={};
+            const size_t n=std::min(audio.pcm16.size(),size_t(AudioEncoder::kFrameSamples));
             std::copy(audio.pcm16.begin(),audio.pcm16.begin()+n,frame);
             audio.pcm16.erase(audio.pcm16.begin(),audio.pcm16.begin()+n);
-            if(!audio.enc->encode(frame,aac_frame)) {printf("DVR: AAC encode failed, audio frame dropped\n");continue;}
-            const int rc=track.write_audio(aac_frame.data(),aac_frame.size(),
-                                         AacEncoder::kFrameSamples);
+            if(!audio.enc->encode(frame,packet)) {printf("DVR: Opus encode failed, audio packet dropped\n");continue;}
+            const int rc=track.write_audio(packet.data(),packet.size(),
+                                         AudioEncoder::kFrameTicks);
             if(rc!=MP4E_STATUS_OK) throw std::runtime_error("Recording audio write failed");
-            ++audio.aac_frames;
+            ++audio.packets_out;
         }
     };
     // Align the buffered audio to the video timeline once both the first
@@ -209,6 +218,34 @@ void StreamRecorder::run() {
         audio.pre.clear();
         audio_encode(false);
     };
+    // The sound an air unit sends in the video, with each picture (a
+    // kestrel-air that says audio=1): the track takes it off the picture
+    // and hands it over with the picture's own time on the file's
+    // timeline. Each message says when its first sample was captured
+    // against that picture, both on the air unit's one clock, so its place
+    // in the file is known outright - no clocks compared, nothing taken
+    // from when it arrived. Sound the link lost is a jump in the sample
+    // numbers, filled with silence (dvr/picture_sound.hpp).
+    track.set_audio_sink([&](const rec::AudioMsg& m,uint64_t pic_t) {
+        if(!audio.session || !audio.enc || track.audio_track()<0 || audio.source==1) return;
+        if(m.codec!=3) {
+            if(++audio.fmt_other==1 || audio.fmt_other%1000==0)
+                printf("DVR: audio in the video of a codec not known here (%d), dropped (count %llu)\n",
+                       m.codec,(unsigned long long)audio.fmt_other);
+            return;
+        }
+        if(!audio.source) {
+            audio.source=2;
+            printf("DVR: audio in the video, with each picture (first: %u samples, %d us from its picture)\n",
+                   m.samples,m.dt_us);
+        }
+        const bool first=!audio.placer.started;
+        if(!audio.placer.place(m,pic_t,PictureSound::kSlack,audio_push8)) return;
+        if(first) {audio.aligned=true;audio.offset_ms=audio.placer.first_ms;audio.offset_known=true;}
+        if(audio.pcm16.size()>48000)   // 6 s the file did not take: drop the oldest
+            audio.pcm16.erase(audio.pcm16.begin(),audio.pcm16.begin()+24000);
+        audio_encode(false);
+    });
     // Ready: 64 MiB free, or that much to be had from the oldest finished
     // recordings, which REC start and the writer clear (purge_oldest_recordings)
     // as the VRX Pro does - a full card of old clips must not refuse REC.
@@ -255,7 +292,7 @@ void StreamRecorder::run() {
         if(track.is_open()) {try{put_held(0);}catch(const std::exception&){}}
         have_held=false;held=Item();
         // The audio tail: unaligned buffered PCM goes in as-is (no video
-        // stamp ever arrived), then the partial AAC frame zero-padded.
+        // stamp ever arrived), then the partial packet zero-padded.
         if(track.is_open() && track.audio_track()>=0) {
             try{
                 if(!audio.aligned && audio.have_pts0) {
@@ -286,13 +323,17 @@ void StreamRecorder::run() {
         finish_file();
         if(audio.session) {
             printf("DVR: audio port2_pkts=%llu port3_pkts=%llu fmt3=%llu fmt_other=%llu "
-                   "aac_frames=%llu gap_ms=%llu dropped=%llu offset_ms=%s\n",
+                   "packets_out=%llu gap_ms=%llu dropped=%llu offset_ms=%s\n",
                    (unsigned long long)audio.port_pkts[2],(unsigned long long)audio.port_pkts[3],
                    (unsigned long long)audio.fmt3,
                    (unsigned long long)audio.fmt_other,
-                   (unsigned long long)audio.aac_frames,(unsigned long long)audio.gap_ms,
+                   (unsigned long long)audio.packets_out,(unsigned long long)audio.gap_ms,
                    (unsigned long long)audio_dropped_.load(),
                    audio.offset_known?std::to_string(audio.offset_ms).c_str():"unknown");
+            if(audio.source==2)
+                printf("DVR: audio in the video: %llu messages, %llu samples, %llu lost on the way, put back in place %llu times\n",
+                       (unsigned long long)audio.placer.msgs,(unsigned long long)audio.placer.samples,
+                       (unsigned long long)audio.placer.lost,(unsigned long long)audio.placer.moved);
             audio.session=false;audio_session_=false;
         }
         {std::lock_guard<std::mutex> lock(mutex_);state_.finishing=false;}
@@ -346,24 +387,23 @@ void StreamRecorder::run() {
         // The audio track is the CameraTrack's to add, in the moov with
         // the data tracks and named in the header (camera_track.hpp):
         // the encoder first, set on the track before the file opens.
-        // Without it (built without vo-aacenc, or it refused the
+        // Without it (built without libopus, or it refused the
         // parameters) the file records without audio, with no empty
         // track for players to trip on. reset_file also restarts the
         // audio timeline for a next_file.
         audio.reset_file();
         track.clear_audio();
         if(audio.session) {
-            audio.enc=std::make_unique<AacEncoder>();
+            audio.enc=std::make_unique<AudioEncoder>();
             if(audio.enc->ok())
-                track.set_audio(AacEncoder::kSampleRate,AacEncoder::kChannels,
-                                std::vector<uint8_t>(AacEncoder::kDsi,AacEncoder::kDsi+sizeof(AacEncoder::kDsi)),
-                                AacEncoder::kFrameSamples);
+                track.set_audio(AudioEncoder::kTrackTimescale,AudioEncoder::kChannels,audio.enc->config(),
+                                AudioEncoder::kFrameTicks);
             else audio.enc.reset();
         }
         if(!track.open(writer.get(),width_,height_,true)) throw std::runtime_error("Cannot open MP4 writer");
         if(audio.session)
-            printf("DVR: audio track %s (AAC-LC %d Hz mono from fmt3 G.726)\n",
-                   track.audio_track()>=0?"on":"unavailable, no audio track",AacEncoder::kSampleRate);
+            printf("DVR: audio track %s (Opus, %d Hz mono in, from G.726)\n",
+                   track.audio_track()>=0?"on":"unavailable, no audio track",AudioEncoder::kSampleRate);
         header();
         {std::lock_guard<std::mutex> lock(mutex_);state_.file=file;}
     };
@@ -443,6 +483,7 @@ void StreamRecorder::run() {
             }
             if(item.kind==Item::Audio) {
                 if(!track.is_open() || !audio.session) continue;
+                if(audio.source==2) continue;   // this recording's sound comes in the video
                 if(item.port>=0 && item.port<4)++audio.port_pkts[item.port];
                 if(item.fmt!=3) {
                     if(++audio.fmt_other==1 || audio.fmt_other%100==0)
@@ -451,6 +492,7 @@ void StreamRecorder::run() {
                     continue;
                 }
                 ++audio.fmt3;
+                audio.source=1;
                 if(!audio.have_pts0) {
                     audio.have_pts0=true;audio.pts0_ms=item.pts_ms;
                     printf("DVR: first audio packet port%d fmt=3 seq=%d pts_ms=%u payload=%zu\n",
