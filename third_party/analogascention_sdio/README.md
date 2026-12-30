@@ -73,6 +73,9 @@ Changed here, on top of PandoraOS's:
   only where they moved by 0.15 MHz (about 8 times). Every 4th level of it is worked out, and a colour cell takes the
   entry at its four pixels' mean level instead of the mean of four entries. Against the old way: 0.3 - 0.7 levels mean.
   On a colour chart the hue error went from 33 to 16 degrees rms with the fix.
+- `aaf.c`: on a strong signal a line's start is where its sync edge is half way, by the line's own two levels, no longer
+  the share of sync level in the 24 slots around it: the radio's notch at the LO and an AC coupled carrier moved that by
+  up to 0.37 us down a field, and the picture's top bent sideways. Now 0.014 us at most on five recordings.
 
 kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
 radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where
