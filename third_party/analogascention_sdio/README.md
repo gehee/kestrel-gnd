@@ -81,6 +81,13 @@ Changed here, on top of PandoraOS's:
   that is settled before the block's end is decoded; a step back followed by a stretch is no longer netted off; the whole
   block's check comes right after a block without a stamp or a long stretch, not up to 63 blocks later. The coloured
   and white dashes on a plain wall: 173 -> 18 and 481 -> 50 in two 0.45 s recordings. About 5 % more decoder time.
+- `aaf.c`, `aaf_split.inc`: header byte 25 bit 7 says that the radio's DMA wrote both blocks of a frame in one transfer
+  (its image from 2026-12-30 on: half the long pauses at the joins gone, 2.7 - 4.1 -> 1 %). Between them is then a
+  burst's gap, 336 bins, not 672, and a frame is 4538 slots, not 4540. Streams without the bit decode as before, bit
+  for bit; a decoder without this shows such a stream badly, so the radio's image and this belong together.
+- `aaf.c`, with `AAF_JOIN=1`: that image delays a read by 1 or 2 steps at the same place of every frame (bursts 5, 8, 93),
+  too little for one block's signal to show exactly where. The place found most often is learnt and taken where the
+  block's own evidence is not clearly against it: 72 -> 39 dots in three 0.45 s recordings (63 with the image before).
 
 kestrel-gnd also sets `AA_FAST_SPLIT=8` and, on this radio, `AA_RDIV=0`: with the engine's line-timing messages to the
 radio the sample stream stopped for 1 to 5 s about once a minute (9 stops in 560 s; none in 1093 s without them). Where
