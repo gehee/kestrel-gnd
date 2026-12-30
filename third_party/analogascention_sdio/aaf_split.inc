@@ -68,6 +68,7 @@ HOT static void sp_back(aaf_t *d, sp_unit_t *k) {
             const int16_t dl = (int16_t)(d->foffi - old);
             for (int i = 0; i < d->fb_n; i++) d->fb[i] = (int16_t)(d->fb[i] + dl);
             for (int r = 0; r < 9; r++) for (int m = 0; m < 8; m++) d->hrow[0][r][m] = (int16_t)(d->hrow[0][r][m] + dl);
+            if (d->ln_on) d->ln_black = sat16((int64_t)d->ln_black + dl);   // (a line being drawn: on two threads the move comes packs later, in the picture)
         }
     }
     memcpy(k->F[0], d->hrow[0], sizeof k->F[0]);
