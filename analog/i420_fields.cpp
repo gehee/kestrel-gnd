@@ -19,7 +19,6 @@
 
 namespace analog {
 namespace {
-constexpr int kCols = 720;
 constexpr int kMaxLines = 320;   // more than a field has (PAL's 313)
 }  // namespace
 
@@ -74,12 +73,7 @@ bool I420Fields::start(std::shared_ptr<hal::FrameSink> sink) {
     stop();
     if (!sink || !make_buffers()) return false;
     sink_ = std::move(sink);
-    for (auto& f : fields_) {
-        f.luma.assign(size_t(kCols) * kMaxLines, 16);
-        f.chroma.assign(size_t(kCols) * kMaxLines, 128);
-    }
-    writing_ = 0;
-    waiting_ = converting_ = -1;
+    waiting_ = converting_ = reading_ = false;
     quit_ = false;
     thread_ = std::thread([this] { run(); });
     return true;
@@ -97,26 +91,24 @@ void I420Fields::stop() {
     if (sink_) sink_->request_flush();
     sink_.reset();
     free_buffers();
-    for (auto& f : fields_) f = Field();
+    waiting_ = reading_ = false;
+}
+
+void I420Fields::read(bool on) {
+    std::unique_lock<std::mutex> l(m_);
+    reading_ = on;
+    if (on) return;
+    waiting_ = false;
+    idle_.wait(l, [this] { return !converting_; });
 }
 
 void I420Fields::field(const uint8_t* luma, const uint8_t* chroma, int lines, int first, int rows, bool flip, int aspect) {
-    Field& f = fields_[size_t(writing_)];   // (the engine's thread's alone until it is handed over)
-    f.lines = std::min(lines, kMaxLines);
-    if (f.lines <= first || f.luma.empty()) return;
-    memcpy(f.luma.data(), luma, size_t(f.lines) * kCols);
-    if (chroma) memcpy(f.chroma.data(), chroma, size_t(f.lines) * kCols);
-    else std::fill(f.chroma.begin(), f.chroma.end(), uint8_t(128));
-    f.first = first;
-    f.rows = rows;
-    f.flip = flip;
-    f.aspect = aspect;
-    f.in_us = get_time_us();
+    if (!luma || !chroma || std::min(lines, kMaxLines) <= first) return;
     {
         std::lock_guard<std::mutex> l(m_);
-        waiting_ = writing_;   // (one still waiting is replaced: the newest is shown)
-        for (int i = 0; i < int(fields_.size()); i++)
-            if (i != waiting_ && i != converting_) { writing_ = i; break; }
+        if (!reading_) return;
+        field_ = {luma, chroma, std::min(lines, kMaxLines), first, rows, aspect, flip, get_time_us()};
+        waiting_ = true;   // (one still waiting is replaced: the newest is shown)
     }
     wake_.notify_one();
 }
@@ -126,14 +118,16 @@ void I420Fields::run() {
     SchedulingHelper::set_thread_params_max_realtime("analog-i420", 20);
     std::unique_lock<std::mutex> l(m_);
     while (true) {
-        wake_.wait(l, [this] { return quit_ || waiting_ >= 0; });
+        wake_.wait(l, [this] { return quit_ || waiting_; });
         if (quit_) return;
-        converting_ = waiting_;
-        waiting_ = -1;
+        const Field f = field_;
+        waiting_ = false;
+        converting_ = true;
         l.unlock();
-        show(fields_[size_t(converting_)]);
+        show(f);
         l.lock();
-        converting_ = -1;
+        converting_ = false;
+        idle_.notify_all();
     }
 }
 
@@ -143,7 +137,7 @@ void I420Fields::show(const Field& f) {
         if (i != last_ && bufs_[size_t(i)].token.use_count() == 1) n = i;
     if (n < 0) return;   // every buffer still on its way: this field is dropped
     Buffer& b = bufs_[size_t(n)];
-    i420::convert(b.map, {f.luma.data(), f.chroma.data(), f.lines, f.first, f.rows, f.flip, f.aspect}, b.wide);
+    i420::convert(b.map, {f.luma, f.chroma, f.lines, f.first, f.rows, f.flip, f.aspect}, b.wide);
     b.wide = f.aspect != 0;
     auto du = std::make_shared<DecodedUnit>();
     du->pts = ++seq_;

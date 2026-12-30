@@ -901,6 +901,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
         return;
     }
     running_ = true;
+    if (fields_) fields_->read(true);
     // Free, they mostly ran on the other core: 2000 wake-ups a second across.
     // On core 0 a point and a half of the CPU less (P1 Nano VRX); on core 1
     // the decoder's second stage did not keep up.
@@ -931,6 +932,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
         publish([](gnd::AnalogState& s) { s.mode = gnd::ANALOG_ENTERING; s.locked = false; s.quality = 0; });
         running_ = false;
         { std::lock_guard<std::mutex> wait_for_capture(diag_m_); }
+        if (fields_) fields_->read(false);
         aa_stop();
         std::string r = reload(want_pair ? paths_.image_fuse : radio_image(paths_), paths_);
         bool ok = r.empty() && start(want_pair);
@@ -944,6 +946,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
             break;   // (left below)
         }
         running_ = true;
+        if (fields_) fields_->read(true);
         apply_settings();
         publish([](gnd::AnalogState& s) { s.mode = gnd::ANALOG_ON; s.fusion = aa_fusion_active() != 0; });
         printf("analog: receiving again (%s)\n", aa_fusion_active() ? "the two-antenna pair stream" : "DMA stream");
@@ -953,6 +956,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
     hal::g_analog_aspect = -1;   // the HD picture has the whole rectangle
     running_ = false;
     { std::lock_guard<std::mutex> wait_for_capture(diag_m_); }   // a capture under way stops at running_, then lets go
+    if (fields_) fields_->read(false);   // (its rows are the engine's)
     aa_stop();
     g_rx = nullptr;
     // The engine turned the client's heartbeat off (its echoes cost stream
