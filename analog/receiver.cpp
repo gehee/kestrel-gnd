@@ -347,9 +347,8 @@ void Receiver::apply_picture() {
     p.white = opt(gnd::kOptWhiteLevel);   // IRE, as the engine takes it
     p.temp = opt(gnd::kOptColourTemp);
     p.tint = opt(gnd::kOptTint);
-    // (the fast decoder's; the engine's own default is OFF. An AR9311 has no
-    // time for it: with it every second field was left out.)
-    p.levelfix = paths_.ar9311 ? 0 : opt(gnd::kOptLevelFix);
+    // (the fast decoder's; the engine's own default is OFF)
+    p.levelfix = opt(gnd::kOptLevelFix);
     aa_set_picture(&p);
 }
 

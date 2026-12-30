@@ -73,7 +73,7 @@ Last updated 2026-12-08 on `arena-ar9311`, after 45fa19f9.
 | WiFi phone view | ✓ | ✗ | ✗ | ✗ | Not checked whether the AR9311 boards have WiFi |
 | Screen modes | *many, VRR, Auto* | *1080p50/60, 720p50–120* | same | *fixed panel (Nano VRX: HDMI)* | Fixed panel is hardware; more modes is driver work |
 | Back held 8 s: 720p60 and 1080p60 in turn | ✓ | ✓ | ✓ | *refused on the fixed panel (Nano VRX: ✓)* | Shared hold (`platform/panel_logic.hpp`) and modes (`display/screen_rescue.hpp`). Both holds seen on a VRX Pro and a P1 Nano VRX; the others not yet tried |
-| Analog receiver | ✓ | ✗ | ✗ | *Nano VRX, VRX* | Needs the radio's SDIO at 100 MHz and the analog radio image (both fpvOS): offered where they are. Runs on a P1 Nano VRX, not tried on the VRX. No recording, channel page, FUSION, Low Delay or Level Colour Fix there: the decoder takes both cores |
+| Analog receiver | ✓ | ✗ | ✗ | *Nano VRX, VRX* | Needs the radio's SDIO at 100 MHz and the analog radio image (both fpvOS): offered where they are. Runs on a P1 Nano VRX, not tried on the VRX. No recording, channel page, FUSION or Low Delay there: the decoder takes both cores |
 | Beeper, supply reading | ✓ | ✓ | ✗ | ✓ | Hardware |
 
 ## Checked on hardware
