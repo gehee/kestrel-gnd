@@ -3250,7 +3250,7 @@ HOT static void line_begin(aaf_t *d, double lsi) {
         // levels that lag behind an AC coupled carrier. Both change down a field: the rows' starts came out up to 0.37 us
         // late at the top, 5 pixels, gone by row 60 - the picture bent there. On a strong signal the place where the
         // line's own two levels are half crossed: within 0.013 us of a crystal's raster over the field.)
-        if (found && !BI(wkv) && post - pre > 0.5f * g) {
+        if (found && strong_now(d) && post - pre > 0.5f * g) {
             const int16_t *q = slot(d, n0 - 13); const float h = d->foff - 0.5f * (pre + post);
             for (int i = 1; i < 26; i++) if ((float)q[i] < h && (float)q[i - 1] >= h && (float)q[i + 1] < h) {
                 err = (float)((double)(n0 - 13 + i) + 0.5 - (double)(((h - (float)q[i])) / ((float)q[i - 1] - (float)q[i])) - lsi); break;
