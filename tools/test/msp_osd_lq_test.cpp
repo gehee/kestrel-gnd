@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <unistd.h>
 #include "msp/msp_osd.hpp"
 
 static int fails;
@@ -34,6 +35,34 @@ int main() {
     t = screen(lq + "4  00:12"); CHECK(t.have_lq && t.lq_pct == 45); // a timer on the same row
     t = screen(lq + "75");    CHECK(t.have_lq && t.lq_pct == 75);    // GHST (4.3+), 0..100
     t = screen(lq + " 7");    CHECK(t.have_lq && t.lq_pct == 7);
+    // A voltage that is no longer on the OSD (another profile): held on the ground, gone in the air after a while.
+    {
+        MspOsd o;
+        auto put = [&](const std::string& v) {
+            const uint8_t clr[] = {2}, draw[] = {4};
+            o.handle_msp_frame(182, clr, sizeof clr);
+            std::vector<uint8_t> w = {3, 5, 3, 0};
+            w.insert(w.end(), v.begin(), v.end());
+            o.handle_msp_frame(182, w.data(), w.size());
+            o.handle_msp_frame(182, draw, sizeof draw);
+        };
+        auto armed = [&](bool on) { const uint8_t st[] = {0, 0, 0, 0, 0, 0, (uint8_t)on, 0, 0, 0, 0}; o.handle_msp_frame(101, st, sizeof st); };
+        MspOsd::voltage_hold_us = 20000;
+        put("4.25\x06");
+        armed(false);
+        t = o.get_telem(); CHECK(t.have_cell_v && t.cell_v > 4.2f && t.arm == 0);
+        put("ANGL");
+        usleep(30000);
+        armed(false);
+        t = o.get_telem(); CHECK(t.have_cell_v && t.cell_v > 4.2f);
+        armed(true);
+        t = o.get_telem(); CHECK(t.arm == 1 && !t.have_cell_v);
+        put("3.91\x06");
+        t = o.get_telem(); CHECK(t.have_cell_v && t.cell_v < 4.0f);
+        usleep(30000);                                                   // still on the OSD, and still the same
+        armed(true);
+        t = o.get_telem(); CHECK(t.have_cell_v && t.cell_v < 4.0f);
+    }
     std::printf(fails ? "%d failures\n" : "all passed\n", fails);
     return fails != 0;
 }

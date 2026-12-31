@@ -494,8 +494,8 @@ void MspOsd::scan_osd_values(const uint8_t* payload, size_t size) {
 
     if (have_cell_v || have_pack_v || have_mode) {
         std::lock_guard<std::mutex> lock(mtx);
-        if (have_cell_v) { raw_have_cell_v_ = true; raw_cell_v_ = cell_v; }
-        if (have_pack_v) { raw_have_pack_v_ = true; raw_pack_v_ = pack_v; }
+        if (have_cell_v) { raw_have_cell_v_ = true; raw_cell_v_ = cell_v; raw_cell_us_ = get_time_us(); }
+        if (have_pack_v) { raw_have_pack_v_ = true; raw_pack_v_ = pack_v; raw_pack_us_ = get_time_us(); }
         if (have_mode)   { raw_have_mode_ = true; snprintf(raw_mode_, sizeof(raw_mode_), "%s", mode); }
         raw_values_us_ = get_time_us();
     }
@@ -827,8 +827,13 @@ BfTelem MspOsd::get_telem() {
     if (raw_values_us_ && now - raw_values_us_ < 300000000ULL) {
         bool raw_is_newer = raw_values_us_ > telem.stamp_us;
         // Off the OSD too (its raw bytes).
-        if (raw_have_cell_v_ && (raw_is_newer || !t.have_cell_v)) { t.have_cell_v = true; t.cell_v = raw_cell_v_; t.osd_src |= BfTelem::kElCellV; }
-        if (raw_have_pack_v_ && (raw_is_newer || !t.have_pack_v)) { t.have_pack_v = true; t.pack_v = raw_pack_v_; t.osd_src |= BfTelem::kElPackV; }
+        // Armed, a voltage no longer on the OSD is held for 30 s only, counted from when it was itself last sent
+        // (a mode or the other voltage sent since is no news of it): after a change to an OSD profile that has none,
+        // the one from the ground stood there for the whole flight and read as live. One still on the OSD is the
+        // grid's (t has it already), however long it stays the same.
+        const auto held = [&](uint64_t at) { return t.arm != 1 || now - at < voltage_hold_us; };
+        if (raw_have_cell_v_ && held(raw_cell_us_) && (raw_is_newer || !t.have_cell_v)) { t.have_cell_v = true; t.cell_v = raw_cell_v_; t.osd_src |= BfTelem::kElCellV; }
+        if (raw_have_pack_v_ && held(raw_pack_us_) && (raw_is_newer || !t.have_pack_v)) { t.have_pack_v = true; t.pack_v = raw_pack_v_; t.osd_src |= BfTelem::kElPackV; }
         if (raw_have_mode_   && (raw_is_newer || !t.have_mode))   { t.have_mode = true; snprintf(t.mode, sizeof(t.mode), "%s", raw_mode_); t.osd_src |= BfTelem::kElMode; }
     }
     // The polled values win over the OSD text: exact, and there whether or not the
@@ -1494,7 +1499,7 @@ void MspOsd::reset_screen() {
     raw_have_cell_v_ = raw_have_pack_v_ = raw_have_mode_ = false;
     raw_cell_v_ = raw_pack_v_ = 0.0f;
     raw_mode_[0] = 0;
-    raw_values_us_ = 0;
+    raw_values_us_ = raw_cell_us_ = raw_pack_us_ = 0;
     osd_pitch_deg = osd_roll_deg = 0.0f;
     osd_angles_us = 0;
     raw_acc_x = raw_acc_y = 0; raw_acc_z = 2048;

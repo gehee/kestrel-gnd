@@ -126,7 +126,7 @@ class MspOsd {
         bool raw_have_cell_v_ = false;  float raw_cell_v_ = 0.0f;
         bool raw_have_pack_v_ = false;  float raw_pack_v_ = 0.0f;
         bool raw_have_mode_   = false;  char  raw_mode_[8] = {0};
-        uint64_t raw_values_us_ = 0;
+        uint64_t raw_values_us_ = 0, raw_cell_us_ = 0, raw_pack_us_ = 0;   // when any of them was sent; the voltages
 
         // Spring-damper HUD bounce state variables. bank is a rotation in the
         // view plane (radians), driven by roll - a banking aircraft tilts the
@@ -233,6 +233,7 @@ class MspOsd {
             frame_tap_ = std::move(tap);
         }
         BfTelem get_telem();
+        static inline uint64_t voltage_hold_us = 30000000;   // how long a voltage that is no longer on the OSD is kept while armed (shorter in a test)
         // The radio's sticks as of now, and whether they may work the menu.
         StickSample sticks();
         // Tools only (tools/test/hud_shot): get_telem() gives t, stamped now,
