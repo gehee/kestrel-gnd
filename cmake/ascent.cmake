@@ -47,11 +47,11 @@ add_library(kg_radio STATIC radio/ar8030_link.cpp radio/ar8030_link_bb.cpp radio
     radio/bb_watchdog.cpp radio/ar8030_sky.cpp radio/model.cpp radio/air_imu.cpp radio/streams.cpp radio/video_out.cpp
     radio/strip_video.cpp)
 target_link_libraries(kg_radio PUBLIC kg_hal kg_region "${AR8030_LIB}" dl)
-# The analog receiver, on the radio's SDIO: AnalogAscention's engine as
-# PandoraOS changed it, its decoder in two stages for two cores
-# (third_party/analogascention_sdio/README.md). Its radio client is ar_libre's,
+# The analog receiver, on the radio's SDIO: AnalogAscention's engine, its
+# decoder in two stages for two cores (analog/receiver.cpp sets
+# AA_FAST_SPLIT). Its radio client is ar_libre's,
 # the HD link's: only one of the two receivers runs.
-set(_aa third_party/analogascention_sdio)
+set(_aa third_party/analogascention)
 set(_aa_srcs ${_aa}/aa_engine.c ${_aa}/ardsp.c ${_aa}/dma_tl.c ${_aa}/dma_tl4.c ${_aa}/aa_latdbg.c
              ${_aa}/aa_rxlog.c ${_aa}/aa_fast.c ${_aa}/aa_fusion.c)
 set(_aa_cpu "")
@@ -64,7 +64,6 @@ set_source_files_properties(${_aa}/aaf.c PROPERTIES COMPILE_FLAGS "-O3 -fno-math
 set_source_files_properties(analog/picture_i420.cpp PROPERTIES COMPILE_FLAGS "-O3${_aa_cpu}")
 add_library(kg_analog STATIC analog/analog_system.cpp analog/receiver.cpp analog/i420_fields.cpp
     analog/picture_i420.cpp ${_aa_srcs} ${_aa}/aaf.c)
-target_compile_definitions(kg_analog PRIVATE KESTREL_ANALOG_SDIO=1)
 target_link_libraries(kg_analog PUBLIC kg_hal "${AR8030_LIB}" pthread m)
 add_library(kg_display STATIC display/ar9311_screen.cpp display/screen_id.c)
 target_include_directories(kg_display PRIVATE "${DRM_UAPI_INCLUDE_DIR}")

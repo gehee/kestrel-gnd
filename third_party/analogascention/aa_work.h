@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PandoraOS: the decoders' scratch arrays, one block for each thread that decodes. They used to be thread-local arrays: every
+// the decoders' scratch arrays, one block for each thread that decodes. They used to be thread-local arrays: every
 // thread of the program then carried all of them (0.9 MB, cleared by the C library as it starts), the HUD's, the web page's
 // and the log's too - 24 MB with 26 threads, on a receiver with 148 (measured on the P1's system in an emulator).
 //

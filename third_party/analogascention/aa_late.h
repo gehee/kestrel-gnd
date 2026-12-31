@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PandoraOS: nothing old on the VRX Pro. Its decoder runs on the reader's thread too (mode 59, one frame of 271.8 us a
-// read), with a core to itself and room to spare, so every field is decoded and shown. What aa_shed.h does for the P1's
-// two slow cores is not wanted here. This only steps in when the reader has fallen behind the radio for good:
+// Nothing old on the screen. The decoder runs on the reader's thread (mode 59, one frame of 271.8 us a read), and with
+// room to spare every field is decoded and shown. This only steps in when the reader has fallen behind the radio for good:
 //
 // - a frame that waited longer than OLD in the driver, with another behind it, is not decoded, nor those after it, until
 //   the reader is within FRESH of the radio or nothing more waits. The decoder counts its lines on over the hole.
