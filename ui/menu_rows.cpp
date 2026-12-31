@@ -339,6 +339,10 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
         "Your radio's sticks work this menu while disarmed. Turn on Betaflight's STICK COMMANDS DISABLE mode, then hold "
         "both sticks in their outer bottom corners for 1 s to open or close it; right stick moves, yaw right is OK, yaw "
         "left is Back. Without the mode: no opening, and the throttle all the way down. Needs an arm switch and an fpvOS air unit."));
+    if (caps.quad_finder)
+        rows.push_back(external("quad_finder", "Lost Quad Finder",
+            "Where the quad's GPS last said it was, for a walk to it. The code opens the map on a phone. "
+            "It comes up by itself when the quad goes quiet armed or far from home."));
     // One toggle for both: the logs on the card (where it keeps them) and
     // what the receiver is spending, top left (ui/resources.hpp).
     if (hud.card_logs || hud.fps_counter) {

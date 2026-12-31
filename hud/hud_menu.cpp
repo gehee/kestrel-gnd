@@ -16,7 +16,6 @@
 #include "hud/osd.hpp"
 #include "ui/hud_theme.hpp"
 #include "hal/wifi_ap.hpp"
-#include "third_party/qrcodegen.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -39,31 +38,6 @@ int window_start(int sel, int count, int visible) {
     if (start < 0) start = 0;
     if (start > count - visible) start = count - visible;
     return start;
-}
-
-// A QR code's modules, row-major, 1 dark - made again only when its text
-// changes (the menu is drawn every frame).
-struct Qr {
-    std::string text;
-    bool made = false;   // tried for this text (n stays 0 if it did not fit)
-    int n = 0;
-    std::vector<uint8_t> m;
-};
-
-const Qr& qr_for(Qr& q, const std::string& text) {
-    if (q.made && q.text == text) return q;
-    q.text = text; q.made = true; q.n = 0; q.m.clear();
-    uint8_t tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)], code[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
-    // Medium error correction, raised where the version has room for more:
-    // read off a screen, at an angle, through a phone's camera.
-    if (text.empty() || !qrcodegen_encodeText(text.c_str(), tmp, code, qrcodegen_Ecc_MEDIUM, 1, 10,
-                                              qrcodegen_Mask_AUTO, true))
-        return q;
-    q.n = qrcodegen_getSize(code);
-    q.m.resize((size_t)q.n * q.n);
-    for (int y = 0; y < q.n; y++)
-        for (int x = 0; x < q.n; x++) q.m[(size_t)y * q.n + x] = qrcodegen_getModule(code, x, y) ? 1 : 0;
-    return q;
 }
 
 }  // namespace
@@ -161,7 +135,7 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
     // second. Above the help; the rows stop above them.
     float list_bottom = help_top - 20 * u;
     if (n && items[sel].id == "wifi" && !editing && !v.pending[sel] && wifi_ap_on()) {
-        static Qr qr_join, qr_page;
+        static QrCode qr_join, qr_page;
         // The network's name and password from their file, once a second.
         static std::string join_text, page_url;
         static std::chrono::steady_clock::time_point read_at;
@@ -171,8 +145,8 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
             join_text = wifi_ap_join_text();
             page_url = wifi_ap_page_url();
         }
-        const Qr& a = qr_for(qr_join, join_text);
-        const Qr& b = qr_for(qr_page, page_url);
+        const QrCode& a = qr_code(qr_join, join_text);
+        const QrCode& b = qr_code(qr_page, page_url);
         const float gap = 24 * u, f_lab = 17 * u, lab_h = f_lab * 1.8f;
         // As big as the blade's width allows, leaving three rows above them.
         float side_px = (w - 2 * pad - gap) * 0.5f;
@@ -183,24 +157,8 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
                          std::floor(side_px / (float)(b.n + 6)) >= 2;
         if (fit) {
             const float top = list_bottom - lab_h - side_px;
-            const float white[3] = { 1, 1, 1 }, black[3] = { 0, 0, 0 };
-            auto draw_qr = [&](const Qr& q, float cx, const char* label) {
-                // Dark on light with a quiet zone of 3 modules, whole pixels
-                // per module so no edge is smeared.
-                const int quiet = 3, total = q.n + 2 * quiet;
-                const float m = std::floor(side_px / (float)total);
-                const float s = m * (float)total;
-                const float qx = std::round(cx - s * 0.5f), qy = std::round(top + (side_px - s));
-                px_fill(qx, qy, s, s, white, 1.0f);
-                for (int r = 0; r < q.n; r++) {
-                    for (int c = 0; c < q.n;) {
-                        if (!q.m[(size_t)r * q.n + c]) { c++; continue; }
-                        int e = c;
-                        while (e < q.n && q.m[(size_t)r * q.n + e]) e++;
-                        px_fill(qx + (float)(quiet + c) * m, qy + (float)(quiet + r) * m, (float)(e - c) * m, m, black, 1.0f);
-                        c = e;
-                    }
-                }
+            auto draw_qr = [&](const QrCode& q, float cx, const char* label) {
+                px_qr(q, cx, top + side_px, side_px);
                 px_text(label, cx, top + side_px + lab_h * 0.75f, f_lab, 1, T.text, 1.0f);
             };
             const float c0 = x + pad + side_px * 0.5f, c1 = x + w - pad - side_px * 0.5f;
@@ -208,6 +166,19 @@ void OSD::draw_side_panel(int side, float x, float y, float w, float h, float u,
             draw_qr(b, c1, "2  WATCH");
             list_bottom = top - 20 * u;
         }
+    }
+
+    // ---- SYSTEM > Lost Quad Finder: the last position as a map link's code,
+    // and in figures for a phone with no signal out there. In the same place.
+    if (n && items[sel].id == "quad_finder" && finder_.fix().valid()) {
+        const float f_lab = 19 * u, lab_h = f_lab * 1.8f;
+        const float side_px = std::min(w - 2 * pad, list_bottom - lab_h - (list_top + 3 * row_h + 20 * u));
+        const float cx = x + w * 0.5f;
+        // Without room for the code (a large UI Scaling) the figures alone.
+        const QrCode& q = qr_code(finder_qr_, kestrel_ui::QuadFinder::map_url(finder_.fix()));
+        const float s = px_qr(q, cx, list_bottom - lab_h, side_px);
+        px_text(kestrel_ui::QuadFinder::coordinates(finder_.fix()).c_str(), cx, list_bottom - lab_h * 0.25f, f_lab, 1, T.text, 1.0f);
+        list_bottom -= lab_h + s + 20 * u;
     }
 
     // ---- the rows ----
