@@ -1,7 +1,6 @@
 #include "platform/gles_hud_layer.hpp"
 
 #include <errno.h>
-#include <poll.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -23,6 +22,7 @@ extern "C" uint64_t gbm_bo_get_modifier(struct gbm_bo *bo);
 #include "base/prof.hpp"
 #include "base/time_util.h"
 #include "display/drm.hpp"
+#include "platform/fence_wait.hpp"
 #include "render/gl_context.hpp"
 
 namespace platform {
@@ -209,9 +209,17 @@ void GlesHudLayer::present(const display::Tile& tile) {
     }
     locked_bo_ = bo;
     prof::mark(prof::kLock);
-    if (done.fd >= 0) {
-        struct pollfd pfd = { done.fd, POLLIN, 0 };
-        poll(&pfd, 1, 100);   // the GPU has finished this frame (see done_sync)
+    // Until the GPU has finished this frame (see done_sync), however late: one
+    // handed over unfinished holds the video flip that carries it, and with it
+    // the live picture. That used to happen after 100 ms. A job that hangs is
+    // ended by the driver (500 ms on Panfrost), so the frame does come; past
+    // kNeverMs it is left out and the last one stays up.
+    constexpr int kNeverMs = 2000;
+    if (done.fd >= 0 && !fence_done(done.fd, kNeverMs)) {
+        fprintf(stderr, "[OSD] the GPU did not finish a frame in %d ms: left out\n", kNeverMs);
+        release_unused_bos();
+        prof::frame_end();
+        return;
     }
     dev_.stage_tile(tile);   // the picture's rectangle goes with this frame
     dev_.set_osd_fb(fb_id);

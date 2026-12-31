@@ -387,6 +387,7 @@ if(KESTREL_TESTS)
     kestrel_test(rows_race_test)      # display/rows_race.hpp: header only
     kestrel_test(chase_test)          # display/chase.hpp with race_next.hpp: header only
     kestrel_test(race_next_test)      # display/race_next.hpp: header only
+    kestrel_test(fence_wait_test)     # platform/fence_wait.hpp: header only
     kestrel_test(calibration_test ui)  # display/calibration.hpp; the panel: screen/calibration_panel.hpp, ui/prompt.hpp
     kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only
     kestrel_test(best_settings_test ui)  # screen/best_settings.hpp, best_flow.hpp, best_store.hpp; ui/best_card.hpp
