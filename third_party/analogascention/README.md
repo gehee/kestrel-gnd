@@ -1,12 +1,12 @@
 # AnalogAscention's engine
 
 The analog 5.8 GHz receiver's engine from [AnalogAscention](https://github.com/abdukir/AnalogAscention)
-(GPL-3.0-or-later, `LICENSE`), at commit 98f4807 (2026-12-20, release v0.1.0-beta10, its `main`): `engine/aa_engine.{c,h}`,
+(GPL-3.0-or-later, `LICENSE`), at commit 369c97a (2026-12-31, its branch `feature/sdio`, on 9c9c14a of `develop`): `engine/aa_engine.{c,h}`,
 `engine/ardsp.{c,h}` as committed (its `frame_v3.inc` is not taken: `ardsp.c` has it spliced in, and at this commit
 `ardsp.c` is the newer of the two - the colour gate's strong-signal thresholds are only in `ardsp.c`), the DMA stream's
 stage 1 (`engine/frame_dma.inc`, `dma_wide.inc`, `dma_audio.inc`, `dma_l45.inc`, which `ardsp.c` includes, and
 `engine/dma_tl.{c,h}`, `dma_tl4.{c,h}`, `dma_l5.h`), the fast decoder (`engine/aa_fast.{c,h}`, `engine/aaf.{c,h}` and
-the table `aaf.c` includes, `engine/aaf_pairs.inc`), the two-antenna pair stream (`engine/aa_fusion.{c,h}`),
+the parts `aaf.c` includes, `engine/aaf_pairs.inc` and `aaf_split.inc`, with `aa_late.h` and `aa_work.h`), the two-antenna pair stream (`engine/aa_fusion.{c,h}`),
 `engine/aa_latdbg.{c,h}`, `engine/aa_rxlog.{c,h}` and `engine/arlink_uapi.h` (ar_libre's driver interface, unchanged).
 They are built as its Makefile builds them: `-O3 -ffast-math`, `aaf.c` without `-ffast-math` (its reference arithmetic
 models the CPU's half-precision floats exactly), but without `AA_FUSION` (see below).
@@ -27,6 +27,17 @@ Since v0.1.0-beta9 (the copy before, at bcb07a7), as its `CHANGELOG.md` has it -
   and never starts it, whatever the environment says;
 - carrier placement that follows the picture's brightness, opt-in (`AA_PLACE=1`; off by default).
 `aa_engine.h` only gained `aa_fusion_active()` (0 here, always): nothing kestrel-gnd calls changed.
+
+Both boxes build this one copy: the VRX Pro (`CMakeLists.txt`, Cortex-A55) and the AR9311 receivers
+(`cmake/ascent.cmake`, Cortex-A53, `AAF_PH32`: no half precision in the CPU). The AR9311's radio is on SDIO and sends
+mode 59 with its own image, `analogascention-sdio.img`. For it `analog/receiver.cpp` sets, each only if the environment
+has no value:
+- `AA_FAST_SPLIT=8`, `AAF_PACKS=4`: the decoder in two stages on the two cores, four packs of eight units between them;
+- `AA_RDIV=0`: no line timing for the radio. With it the sample stream stopped for 1 to 5 s about once a minute (9 stops
+  in 560 s; none in 1093 s without). The antenna still follows the signal, at the radio's own unit boundaries;
+- `AA_D53_GST=7`: a time stamp every unit. At the default 5 the radio, without the line timing, stamps under 1 % of them;
+- `AAF_JOIN=1`: where the radio's reads stretch by a few clock steps, the stretch goes to the join of two units;
+- `AAF_KEEP=2`: a lost row stays the field before's for two fields.
 
 Not taken: its copy of ar_libre's client library (`engine/arlink.c`). The engine runs on the client kestrel-gnd
 already links (ar_libre's `libar8030_client`), which has the three calls AnalogAscention added to its copy

@@ -7,13 +7,8 @@
 #include "base/frame_mode.hpp"
 #include "base/ltrace.hpp"
 #include "base/time_util.h"
-#if KESTREL_ANALOG_SDIO   // the AR9311s' engine (cmake/ascent.cmake)
-#include "third_party/analogascention_sdio/aa_engine.h"
-#include "third_party/analogascention_sdio/arlink.h"
-#else
 #include "third_party/analogascention/aa_engine.h"
 #include "third_party/analogascention/arlink.h"
-#endif
 
 #include <drm/drm.h>
 #include <fcntl.h>
@@ -175,6 +170,8 @@ Receiver::Receiver(Settings& settings, const hal::Scanout* scanout, bool lowest_
         // 7: every unit is stamped, messages or not.
         setenv("AA_D53_GST", "7", 0);
         setenv("AAF_JOIN", "1", 0);
+        // A lost row stays the field before's for two fields.
+        setenv("AAF_KEEP", "2", 0);
         fields_ = std::make_unique<I420Fields>();
     }
     st_.freq_mhz = settings_.get(setting::analog_freq_mhz);
@@ -816,7 +813,6 @@ void Receiver::fusion_failed(const std::string& why) {
 
 // An AR9311 has little time to spare: how it does, every 10 s.
 void Receiver::log_cost() {
-#if KESTREL_ANALOG_SDIO
     const uint64_t now = get_time_us();
     if (cost_us_ && now - cost_us_ < 10000000) return;
     aa_way_t w = {};
@@ -831,7 +827,6 @@ void Receiver::log_cost() {
     cost_us_ = now;
     cost_fields_ = made;
     cost_lost_ = s.frames_lost;
-#endif
 }
 
 void Receiver::run(const std::atomic<bool>& stop) {

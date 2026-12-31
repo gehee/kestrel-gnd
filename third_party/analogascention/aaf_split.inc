@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Changed for PandoraOS in December 2026, last on 2026-12-28 (README.md here says what).
-// PandoraOS: one decoder on two cores (included by aaf.c; aaf_set_split). A receiver with two slow cores (Artosyn AR9311:
+// one decoder on two cores (included by aaf.c; aaf_set_split). A receiver with two slow cores (Artosyn AR9311:
 // two Cortex-A53 at 800 MHz) has no core that does it alone. This thread keeps the reads' places, their phases and the slot
 // rows (demod); a second one takes the rows from there: the slots in time order, the line tracker, luma, chroma, the lines'
 // and the fields' callbacks (on that thread then). About half of the work each.
@@ -11,7 +10,7 @@
 // threads' timing: in turn on one thread (cpu -2) it is the same, bit for bit. Against unit_run the lock, the windows'
 // top and the standard reach the first stage one to two packs later.
 enum { SP_BMAX = 8, SP_KMAX = 8 };                     // (units a pack, packs under way: AAF_PACKS, 2 the default)
-typedef struct { int16_t F[NGRP + 1][9][8] AL16; jump_t jmp[2 * PMAX + 4]; int16_t hx[2]; int nj, init, nxh, Ge, T1, shift, reset; int64_t pos0; sp_bi_t bi; } sp_unit_t;
+typedef struct { int16_t F[NGRP + 1][9][8] AL16; jump_t jmp[2 * PMAX + 4]; int nj, init, nxh, Ge, T1, shift, reset; int64_t pos0; sp_bi_t bi; } sp_unit_t;
 typedef struct { int n; sp_unit_t u[SP_BMAX]; } sp_pack_t;
 struct sp_s {
     sp_pack_t *pk[SP_KMAX]; sp_fs_t snap[2 * SP_KMAX]; int K;
@@ -99,7 +98,7 @@ HOT static void sp_back(aaf_t *d, sp_unit_t *k) {
             d->fb_n += 72;
         } else {
             rows_out_c((const int16_t (*)[8])F, 4, fo); d->fb_n += 36;
-            hole_note(d, nxh); hole_slots(d, nxh, k->hx, F[8][7]);
+            hole_note(d, nxh); hole_slots(d, nxh, F[8][7]);
         }
         const uint32_t aphg = d->aph; uint32_t dap = 0;
         jprev = special;
@@ -213,8 +212,7 @@ HOT static void sp_unit(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int a
     if (!d->ph_done && !d->pn_ok) phases_k(d, raw, 0, d->P2[0], ant);
     int ji = 0, dg = dl0, amp = 0;
     wk_eval(d);
-    if (d->p8) for (int g = 0; g < 32; g += 4) { const int a = raw[U + 4 * g - (g >> 5)]; amp += a * a; }
-    else for (int g = 0; g < 32; g += 4) { const int I = (int8_t)raw[128 * g], Q = (int8_t)raw[128 * g + 1]; amp += I * I + Q * Q; }
+    for (int g = 0; g < 32; g += 4) { const int I = (int8_t)raw[128 * g], Q = (int8_t)raw[128 * g + 1]; amp += I * I + Q * Q; }
 #ifdef AAF_NEON
     const int plain = !nj && !d->ref && !d->ph_done;
 #endif
@@ -223,13 +221,13 @@ HOT static void sp_unit(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int a
         int16_t (*F)[8] = k->F[g + 1];
 #ifdef AAF_NEON
         if (plain && g && g < 30) {                              // (most groups: no jump in the unit, the next group in the same one)
-            const int16_t (*const P)[8] = (const int16_t (*)[8])d->P2[g & 1]; int16_t (*const Pn)[8] = d->P2[(g + 1) & 1], a3n[4];
+            const int16_t (*const P)[8] = (const int16_t (*)[8])d->P2[g & 1]; int16_t (*const Pn)[8] = d->P2[(g + 1) & 1];
             PM(1);
             phases_k(d, raw, g + 1, Pn, ant);
             PM(3);
             int dnx = dg + 96; dnx -= 125 & -(dnx >= 125);
-            st_a3((const int16_t (*)[8])Pn, 0, d->T1, dnx, a3n);
-            demod_neon(d, P, NofD[dg], Pn[0][0], a3n, d->e8c, F); dg = dnx;
+            const int a0n = st_a((const int16_t (*)[8])Pn, 0, 0, d->T1, dnx);
+            demod_neon(d, P, NofD[dg], Pn[0][0], a0n, d->e8c, F); dg = dnx;
             continue;
         }
 #endif
@@ -239,26 +237,25 @@ HOT static void sp_unit(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int a
         PM(3);
         while (ji < nj && jmp[ji].b <= b0) ji++;
         const int jin = ji < nj && jmp[ji].b <= b0 + 7, special = g == 31 || (ji < nj && jmp[ji].b <= b0 + 8);
-        int p0n, dn, dnx = dg + 96; int16_t a3n[4]; dnx -= 125 & -(dnx >= 125);
-        if (g < 30) { p0n = Pn[0][0]; dn = nj ? d0_at(dl0, jmp, nj, b0 + 8) : dnx; st_a3(Pn, 0, d->T1, dn, a3n); }
-        else if (g == 30) { p0n = Pn[0][4]; dn = nj ? d0_at(dl0, jmp, nj, 248) : dnx; st_a3(Pn, 4, d->T1, dn, a3n); }
-        else { p0n = Pn[0][0]; dn = dln; st_a3(Pn, 0, d->T1, dn, a3n); }
+        int p0n, a0n, dn, dnx = dg + 96; dnx -= 125 & -(dnx >= 125);
+        if (g < 30) { p0n = Pn[0][0]; dn = nj ? d0_at(dl0, jmp, nj, b0 + 8) : dnx; a0n = st_a(Pn, 0, 0, d->T1, dn); }
+        else if (g == 30) { p0n = Pn[0][4]; dn = nj ? d0_at(dl0, jmp, nj, 248) : dnx; a0n = st_a(Pn, 4, 0, d->T1, dn); }
+        else { p0n = Pn[0][0]; dn = dln; a0n = st_a(Pn, 0, 0, d->T1, dn); }
         (void)jin;
 #ifdef AAF_NEON
-        if (!jin && !d->ref) demod_neon(d, P, NofD[nj ? d0_at(dl0, jmp, nj, b0) : dg], p0n, a3n, d->e8c, F); else
+        if (!jin && !d->ref) demod_neon(d, P, NofD[nj ? d0_at(dl0, jmp, nj, b0) : dg], p0n, a0n, d->e8c, F); else
 #endif
-        { uint8_t nx[8]; for (int m = 0; m < 8; m++) nx[m] = NofD[d0_at(dl0, jmp, nj, b0 + m)]; demod_c(d, P, nx, p0n, a3n, d->e8c, F); }
-        if (!g && !nj && !(d->gl_u++ & 15)) { uint8_t nx[8]; for (int m = 0; m < 8; m++) nx[m] = NofD[(dl0 + 12 * m) % 125]; gap_look(d, P, nx); }
+        { uint8_t nx[8]; for (int m = 0; m < 8; m++) nx[m] = NofD[d0_at(dl0, jmp, nj, b0 + m)]; demod_c(d, P, nx, p0n, a0n, d->e8c, F); }
         if (g < 30) dg = dnx; else { dg += 48; dg -= 125 & -(dg >= 125); }
         if (special) {
             PM(6);
             for (int j = ji; j < nj && jmp[j].b <= b0 + 8; j++) {
-                const int m = jmp[j].b - 1 - b0; int pn = p0n; int16_t an[4] = {a3n[0], a3n[1], a3n[2]};
-                if (m < 7) { pn = P[0][m + 1]; st_a3(P, m + 1, d->T1, d0_at(dl0, jmp, nj, b0 + m + 1), an); }
+                const int m = jmp[j].b - 1 - b0; int pn = p0n; int an = a0n;
+                if (m < 7) { pn = P[0][m + 1]; an = st_a(P, m + 1, 0, d->T1, d0_at(dl0, jmp, nj, b0 + m + 1)); }
                 demod_fix(d, P, m, d0_at(dl0, jmp, nj, b0 + m), 336 + 14 * jmp[j].c, 0, pn, an, d->e8c, F);
             }
-            if (g == 31 && d->seam) { if (Ge != 336 || ant != antn) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, ant != antn, p0n, a3n, d->e8c, F); d->hx[0] = d->hx[1] = F[8][7]; }
-            else if (g == 31 && !demod_hole(d, P, d0_at(dl0, jmp, nj, 251), Ge, ant == antn, p0n, a3n, d->e8c, F)) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, 1, p0n, a3n, d->e8c, F);
+            if (g == 31 && d->seam) { if (Ge != 336 || ant != antn) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, ant != antn, p0n, a0n, d->e8c, F); }
+            else if (g == 31) demod_fix(d, P, 7, d0_at(dl0, jmp, nj, 251), Ge, 1, p0n, a0n, d->e8c, F);
         }
     }
     {
@@ -266,7 +263,6 @@ HOT static void sp_unit(aaf_t *d, const uint8_t *raw, const uint8_t *rawn, int a
         if (ant) { d->st.amp_b += 0.05 * (am - d->st.amp_b); d->st.units_b++; } else d->st.amp_a += 0.05 * (am - d->st.amp_a);
         d->st.share_b += 0.02 * ((double)ant - d->st.share_b);
     }
-    memcpy(k->hx, d->hx, sizeof k->hx);
     d->ph_done = 0;
     if (reset) d->dm_init = 0;
     sp_bi_t *b = &k->bi;
@@ -288,7 +284,8 @@ int aaf_set_split(aaf_t *d, int packs, int cpu, void (*start)(int cpu)) {
         sp_sync(d);
         if (sp->threaded) { pthread_mutex_lock(&sp->mu); sp->run = 0; pthread_cond_signal(&sp->cv_in); pthread_mutex_unlock(&sp->mu); pthread_join(sp->th, NULL); }
         pthread_mutex_destroy(&sp->mu); pthread_cond_destroy(&sp->cv_in); pthread_cond_destroy(&sp->cv_out);
-        for (int i = 0; i < SP_KMAX; i++) free(sp->pk[i]); free(sp); d->sp = NULL; d->dm_init = 0; d->T1 = d->T1w; t1_tables(d); d->hcur = 0;
+        for (int i = 0; i < SP_KMAX; i++) free(sp->pk[i]);
+        free(sp); d->sp = NULL; d->dm_init = 0; d->T1 = d->T1w; t1_tables(d); d->hcur = 0;
     }
     if (packs <= 0) return 0;
     if (!(sp = calloc(1, sizeof *sp))) return -1;
@@ -300,7 +297,8 @@ int aaf_set_split(aaf_t *d, int packs, int cpu, void (*start)(int cpu)) {
     for (int i = 0; i < sp->K; i++) { if ((sp->pk[i] = aligned_alloc(64, sz))) memset(sp->pk[i], 0, sz); else bad = 1; }
     d->sp = sp; d->dm_init = 0;
     if (bad || (sp->threaded && (aaf_work_reserve(1) || pthread_create(&sp->th, NULL, sp_main, d)))) {
-        for (int i = 0; i < SP_KMAX; i++) free(sp->pk[i]); pthread_mutex_destroy(&sp->mu); pthread_cond_destroy(&sp->cv_in); pthread_cond_destroy(&sp->cv_out); free(sp); d->sp = NULL; return -1;
+        for (int i = 0; i < SP_KMAX; i++) free(sp->pk[i]);
+        pthread_mutex_destroy(&sp->mu); pthread_cond_destroy(&sp->cv_in); pthread_cond_destroy(&sp->cv_out); free(sp); d->sp = NULL; return -1;
     }
     return 0;
 }
