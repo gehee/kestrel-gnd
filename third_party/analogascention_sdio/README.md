@@ -76,7 +76,8 @@ Changed here, on top of PandoraOS's:
 - `aaf.c`: on a strong signal a line's start is where its sync edge is half way, by the line's own two levels, no longer
   the share of sync level in the 24 slots around it: the radio's notch at the LO and an AC coupled carrier moved that by
   up to 0.37 us down a field, and the picture's top bent sideways. Now 0.014 us at most on five recordings.
-  Only over 23 dB C/N (`strong_now`): one crossing is noisier than the share.
+  Only over 23 dB C/N (`strong_now`): one crossing is noisier than the share. Nor where the level before it is far below sync
+  level or the two are 8 slots apart: after a disturbance it was a dip before the sync (one field 1.8 us off).
 - `aaf.c`, with `AAF_JOIN=1` (kestrel-gnd sets it on the AR9311; off by default): where the radio's reads stretch by a few
   clock steps, the stretch goes to the join of two blocks unless the next block's first reads clearly say otherwise, and
   that is settled before the block's end is decoded; a step back followed by a stretch is no longer netted off; the whole
