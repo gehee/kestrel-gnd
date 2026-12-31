@@ -95,9 +95,13 @@ private:
     void apply_settings();
     void publish(const std::function<void(gnd::AnalogState&)>& f);
     void poll_engine();
+    double pulse_share();
     bool withhold() const;                  // nothing to the screen now (see the .cpp)
     std::atomic<int> no_signal_{base::kNoSignalIdle};   // DISPLAY > No Signal, for the engine's threads
     PictureSeen seen_;                      // the engine's lock, once it counts as a picture (poll_engine)
+    PictureSeen search_seen_;               // the same for a search's stops
+    uint64_t lines_seen_ = 0, pulses_seen_ = 0;   // the decoder's counts at the last poll (pulse_share)
+    uint64_t refused_log_us_ = 0;           // a lock not taken for a picture, last in the log
     int seen_mhz_ = 0;                      // the channel it was seen on
     std::atomic<uint64_t> unlocked_since_us_{1};    // no picture since (0: there is one; 1: none yet)
     bool withheld_ = false;                 // this field held back (lines as they come: the engine's thread)

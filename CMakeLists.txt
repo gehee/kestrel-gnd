@@ -401,7 +401,8 @@ if(KESTREL_TESTS)
     # box (a stand-in system: no radio, /sys or /proc) and the kept mode.
     kestrel_test(analog_rows_test hud)
     kestrel_test(analog_channels_test)
-    kestrel_test(picture_seen_test)   # analog/picture_seen.hpp: header only
+    kestrel_test(picture_seen_test)   # analog/picture_seen.hpp, ui/video_reveal.hpp: header only
+    kestrel_test(analog_trace_test analog)   # the fast decoder on made-up signals, and which count as a picture
     kestrel_test(analog_receiver_test analog)
     target_link_options(analog_receiver_test PRIVATE -Wl,--wrap=aa_field_chroma)   # the fields' colour, the test's
     kestrel_test(power_test)   # system/air/power.hpp: header only

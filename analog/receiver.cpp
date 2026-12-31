@@ -9,6 +9,13 @@
 #include "base/time_util.h"
 #include "third_party/analogascention/aa_engine.h"
 #include "third_party/analogascention/arlink.h"
+// The fast decoder's own counts (aa_get_status has not got them).
+#include <stddef.h>
+#include <stdint.h>
+#define AA_FAST 1
+extern "C" {
+#include "third_party/analogascention/aa_fast.h"
+}
 
 #include <drm/drm.h>
 #include <fcntl.h>
@@ -675,6 +682,21 @@ void Receiver::rows_line(int r, int row, const uint8_t* px, int pal) {
 }
 
 // ---- the session ---------------------------------------------------------
+// Of the lines the fast decoder followed since the last poll, the share whose
+// sync pulse it found; below 0 with none, or on the CPU path (its lock asks for
+// the pulses itself).
+double Receiver::pulse_share() {
+    if (!aa_fast_on()) { lines_seen_ = pulses_seen_ = 0; return -1; }
+    ardsp_stats_t st;
+    aa_fast_stats(&st);
+    const uint64_t lines = st.lines, found = st.hsyncs;
+    // (counts gone back: the engine started again)
+    const bool on = lines > lines_seen_ && found >= pulses_seen_;
+    const double share = on ? (double)(found - pulses_seen_) / (double)(lines - lines_seen_) : -1;
+    lines_seen_ = lines;
+    pulses_seen_ = found;
+    return share;
+}
 void Receiver::poll_engine() {
     aa_status_t s;
     aa_get_status(&s);
@@ -686,7 +708,20 @@ void Receiver::poll_engine() {
         seen_mhz_ = khz / 1000;   // (more than Fine Tune moves it: another channel)
         seen_.reset();
     }
-    const bool locked = seen_.update(s.locked != 0, s.cn_db, get_time_us());
+    // While a search is on, the locks are other channels': they say nothing
+    // for this one, so they go to a gate of their own.
+    if (!q.active) search_seen_.reset();
+    const double pulses = pulse_share();
+    const bool locked = (q.active ? search_seen_ : seen_).update(s.locked != 0, s.cn_db, pulses, get_time_us());
+    // In the log: a picture come after a while without one, and a lock not
+    // taken for one, every 10 s at most (not a flight's flickers).
+    if (const uint64_t now = get_time_us(), since = unlocked_since_us_.load(std::memory_order_relaxed); s.locked && !q.active) {
+        const bool come = locked && since && now - since >= PictureSeen::kGoneUs, refused = !locked && now - refused_log_us_ > 10000000;
+        if (refused) refused_log_us_ = now;
+        char p[48] = "";
+        if (pulses >= 0) snprintf(p, sizeof p, ", sync pulses on %.0f %% of the lines", pulses * 100);
+        if (come || refused) printf("analog: %s (C/N %.1f dB%s)\n", come ? "a picture" : "a lock not taken for a picture", s.cn_db, p);
+    }
     // Since when there has been no picture, for No Signal (withhold).
     if (locked) unlocked_since_us_.store(0, std::memory_order_relaxed);
     else if (!unlocked_since_us_.load(std::memory_order_relaxed)) unlocked_since_us_.store(get_time_us(), std::memory_order_relaxed);

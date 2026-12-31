@@ -75,6 +75,18 @@ struct ReceiverTest {
         r.set_sink(sink);
     }
     bool rows_wanted() const { return r_.rows_wanted(); }
+    // Fields that reach the screen, of n handed over with no picture since `since`.
+    int shown(int no_signal, uint64_t since, int n) {
+        static uint8_t l[312 * 720];
+        r_.no_signal_ = no_signal;
+        r_.unlocked_since_us_ = since;
+        sink->got.clear();
+        int up = 0;
+        for (int i = 0; i < n; i++) { r_.on_field(l, 262, 0, 63.6); up += (int)sink->got.size(); sink->got.clear(); }
+        r_.no_signal_ = base::kNoSignalIdle;
+        r_.unlocked_since_us_ = 0;
+        return up;
+    }
     // came rows as lines, then the field with lines of them: the luma rows
     // and the chroma rows of its whole picture that are not the engine's.
     std::pair<int, int> wrong(int came, int lines) {
@@ -599,6 +611,22 @@ int main() {
         analog::Receiver front(s, nullptr, true, none);           // FrontBuffer
         front.set_option(gnd::kOptDisplay, 1);
         CHECK(!analog::ReceiverTest(front).rows_wanted());
+    }
+
+    // ---- DISPLAY > No Signal with no picture: SNOW puts every field up from
+    // the start of analog on (no picture yet: 1); IDLE SCREEN and LAST PICTURE
+    // none.
+    {
+        Settings s;
+        s.load(d + "/snow.yaml");
+        analog::SystemPaths none;
+        none.firmware_dir = d + "/none";
+        analog::Receiver r(s, nullptr, false, none);
+        r.set_option(gnd::kOptDisplay, 0);
+        analog::ReceiverTest t(r);
+        CHECK(t.shown(base::kNoSignalSnow, 1, 10) == 10);
+        CHECK(t.shown(base::kNoSignalIdle, 1, 10) == 0);
+        CHECK(t.shown(base::kNoSignalLast, 1, 10) == 0);
     }
 
     std::system(("rm -rf '" + d + "'").c_str());
