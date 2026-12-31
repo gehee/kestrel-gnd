@@ -222,7 +222,7 @@ class OSD : public display::VideoListener {
         uint64_t   last_bg_signal_us_    = 0;   // throttles idle bg-video redraws
         // DISPLAY > No Signal (base::NoSignal). IDLE SCREEN: the picture gone
         // for kNoSignalIdleAfterUs takes the HUD back to the idle screen
-        // (frame_video), and the next keyframe warps it in again at once.
+        // (frame_video), and the next picture warps it in again at once.
         std::atomic<int> no_signal_{base::kNoSignalIdle};
 
         BgVideoPlayer* bg_player_ = nullptr;

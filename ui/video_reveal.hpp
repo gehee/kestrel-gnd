@@ -23,7 +23,7 @@ public:
     VideoReveal& operator=(const VideoReveal& other) {
         state_.store(other.state()); last_picture_us_.store(other.last_picture_us());
         wait_us_ = other.wait_us_; start_us_ = other.start_us_; waited_us_ = other.waited_us_;
-        idle_return_ = other.idle_return_; timed_out_ = other.timed_out_;
+        idle_return_ = other.idle_return_; timed_out_ = other.timed_out_; had_clean_ = other.had_clean_;
         return *this;
     }
     static constexpr uint64_t kDurationUs = 450000;
@@ -54,9 +54,18 @@ public:
         if (state() != State::Background) return Edge::None;
         if (wait_us_ && previous && now - previous > kWaitResetUs) wait_us_ = 0;
         Edge edge = Edge::None;
-        if (clean && !wait_us_) { wait_us_ = now; edge = Edge::Waiting; }
+        // Only the first clean picture counts: it says the decoder has something
+        // to build on, and it keeps that through a silence. An air unit on
+        // intra refresh sends no other keyframe unless it is asked, and a radio
+        // link that comes back by itself within a second or two asks for none:
+        // waiting for one kept the idle screen over good video in flight, for
+        // as long as the link held (2026-12-30).
+        if (clean) had_clean_ = true;
+        if (had_clean_ && !wait_us_) { wait_us_ = now; edge = Edge::Waiting; }
         // Back from No Signal's idle screen the link was up already: the first
-        // clean picture brings the picture in, with no wait for the rate.
+        // picture brings the picture in, with no wait for the rate. What the
+        // silence cost it is painted over within one refresh, about as long as
+        // the zoom takes.
         const bool good = idle_return_ || any_rate || mbps > reveal_mbps(cap_kbps);
         if (wait_us_ && (good || now - wait_us_ >= kTimeoutUs)) {
             waited_us_ = now - wait_us_;
@@ -86,7 +95,7 @@ public:
     }
     // Back to the idle screen now, whatever the pictures (the analog
     // receiver's lock lost: it says so before the pictures stop). True when
-    // that changes anything; the next clean picture zooms in at once.
+    // that changes anything; the next picture zooms in at once.
     bool to_idle() {
         if (state() == State::Background) return false;
         state_.store(State::Background, std::memory_order_release);
@@ -97,7 +106,7 @@ public:
     State state() const { return state_.load(std::memory_order_acquire); }
     // Already on the picture, as of `now` (screenshots, tests and benches
     // that start on live video).
-    void assume_live(uint64_t now) { state_.store(State::Live); last_picture_us_.store(now); wait_us_ = 0; idle_return_ = false; }
+    void assume_live(uint64_t now) { state_.store(State::Live); last_picture_us_.store(now); wait_us_ = 0; idle_return_ = false; had_clean_ = true; }
     // The zoom's progress, 0 to 1 (1 once live, 0 before).
     float progress(uint64_t now) const {
         switch (state()) {
@@ -123,6 +132,7 @@ private:
     std::atomic<uint64_t> last_picture_us_{0};
     uint64_t wait_us_ = 0, start_us_ = 0, waited_us_ = 0;
     bool idle_return_ = false, timed_out_ = false;
+    bool had_clean_ = false;   // a clean picture seen since the start
 };
 
 }  // namespace kestrel_ui

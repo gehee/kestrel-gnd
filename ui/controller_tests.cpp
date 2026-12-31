@@ -622,8 +622,24 @@ int main() {
             VideoReveal gap;
             gap.picture(t, true, 1, 0);
             gap.picture(t + 4000000, false, 1, 0);
-            check(gap.picture(t + 6000000, false, 1, 0) == VideoReveal::Edge::None, "pictures stopping start the wait over");
-            check(gap.picture(t + 6020000, true, 1, 0) == VideoReveal::Edge::Waiting, "from the next clean one");
+            check(gap.picture(t + 6000000, false, 1, 0) == VideoReveal::Edge::Waiting, "pictures stopping start the wait over");
+            check(gap.picture(t + 6020000, false, 1, 0) == VideoReveal::Edge::None, "at the next picture, a keyframe or not");
+            check(gap.picture(t + 6040000, false, 6, 0) == VideoReveal::Edge::Started, "and it ends as the first one would");
+            // An air unit on intra refresh sends no keyframe unless asked, and a
+            // radio link back in under two seconds asks for none. Made-up times
+            // after a tester's flight: 60 fps, 1.4 s of silence and a little
+            // decoding, then pictures at 1.5 Mbit/s, not one a keyframe.
+            VideoReveal flight;
+            uint64_t at = t;
+            for (int k = 0; k < 120; k++, at += 16667) { flight.picture(at, k == 0, 8, 0); flight.tick(at, true); }
+            check(flight.state() == RS::Live, "in flight, live");
+            const uint64_t back = at + 1600000;
+            bool idle = false;
+            for (; at < back; at += 16667) idle |= flight.tick(at, true);
+            check(idle && flight.state() == RS::Background, "the radio silent for 1.6 s: the idle screen");
+            check(flight.picture(back, false, 1.5f, 0) == VideoReveal::Edge::Started, "the first picture back brings the picture, no keyframe needed");
+            for (at = back; at < back + 500000; at += 16667) { flight.picture(at, false, 1.5f, 0); flight.tick(at, true); }
+            check(flight.state() == RS::Live, "and half a second later it is live");
             check(lock_stage(false, 0, false, false) == "SEARCHING" && lock_stage(true, 5800, false, false) == "LINK 5800 MHz" &&
                   lock_stage(true, 0, false, false) == "LINK UP" && lock_stage(true, 5800, true, false) == "HANDSHAKE" &&
                   lock_stage(true, 5800, true, true) == "WAITING FOR KEYFRAME", "the lock screen's stages");

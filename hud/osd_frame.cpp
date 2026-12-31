@@ -568,8 +568,8 @@ void OSD::frame_video(Frame& f) {
         // BACKGROUND only with DISPLAY > No Signal IDLE SCREEN: with LAST
         // PICTURE the frozen last frame stays on disconnect, and the background
         // video is not restarted after the first FPV lock. The idle screen's
-        // return restarts the background video, and the next keyframe brings
-        // the picture in by the warp.
+        // return restarts the background video, and the next picture
+        // brings it in by the warp.
         if (reveal_.tick(now_us, no_signal_.load(std::memory_order_relaxed) == base::kNoSignalIdle)) {
             restart_bg = true;
             printf("[OSD] no picture for %.1f s - back to the idle screen\n", (now_us - reveal_.last_picture_us()) / 1e6);
