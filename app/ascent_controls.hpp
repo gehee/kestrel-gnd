@@ -44,6 +44,7 @@ struct ControlFacts {
     // HUD > Trick Score.
     int trick_mode = 0, trick_best = 0;
     gnd::Analog* analog = nullptr;   // the analog receiver, where it is installed
+    int analog_hud = 1;              // its HUD Style (hud::setting::hud_analog)
 };
 
 class Controls {
@@ -66,11 +67,13 @@ public:
 
 private:
     void analog_rows(kestrel_ui::Model& model, uint64_t now);
+    void analog_readings(kestrel_ui::AnalogDetails& d, const gnd::AnalogState& s, uint64_t now);
+    uint64_t analog_read_us_ = 0;
     gnd::Analog* analog_ = nullptr;
     // What the analog rows were last made from, and when (analog_rows; 0: to be
     // made again at once).
     uint64_t analog_made_us_ = 0;
-    int analog_mode_ = -1;
+    int analog_mode_ = -1, analog_hud_ = 1;
     bool analog_open_ = false;
 };
 

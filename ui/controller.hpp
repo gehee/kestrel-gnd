@@ -73,6 +73,7 @@ private:
     float video_mbps_ = 0;   // the video's rate as last measured on a link
     // ARENA's panels: what this receiver knows, in their words (hud_data.cpp).
     void arena_panels(HudData& data, uint64_t now) const;
+    AnalogHud analog_hud(uint64_t now) const;
     // No hold, as the VRX Pro's (hud/osd.hpp): the edge's own 0.6 s fade
     // (canopy::edge_fade) is the only lag once the link is better.
     LinkWarning warning_{0, 3000000};

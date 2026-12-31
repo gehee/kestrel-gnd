@@ -106,6 +106,17 @@ struct LinkDetails {
         float temperature_c = 0;
     } held;
 };
+// The analog receiver's readings (gnd::AnalogState) for its HUD, taken once
+// a second and steadied (ascent::Controls::analog_readings).
+struct AnalogDetails {
+    bool on = false;            // the box is the analog receiver (or on its way in or out)
+    bool receiving = false;     // not while the radio restarts
+    int hud_style = 1;          // hud::setting::hud_analog
+    bool locked = false, bars = false;
+    int freq_mhz = 0, antenna = 0, ant_a_pct = -1;
+    int quality = 0, steady_pct = 0;   // percent
+    float cn_db = 0;
+};
 struct VideoDetails {
     uint64_t stamp_us = 0;
     int width = 0, height = 0, fps = 0;
@@ -127,6 +138,7 @@ struct ReceiverState {
     uint64_t flight_version = 0;
     MediaState media;
     LinkDetails link;
+    AnalogDetails analog;
     VideoDetails video;
 };
 struct ReceiverChoice { int value; std::string label; };

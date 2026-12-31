@@ -40,14 +40,15 @@ private:
 };
 class HudClient final : public HudSource {
 public:
-    // scale: the UI scale (tenths) to start the renderer at; arena: laid out
-    // for HUD Style ARENA. A HudData of another text_scale, or of ARENA where
-    // there was none (or none where there was), starts a new renderer for it,
+    // scale: the UI scale (tenths) to start the renderer at; panels: what
+    // it is laid out for (HudData::layout: the canopy, ARENA, the analog
+    // receiver's WINGS). A HudData of another text_scale or layout starts a new
+    // renderer for it,
     // once the setting has stayed put for a moment (stepping through the
     // range restarts it once). place: where the HUD sits (HudData::placement),
     // the same.
     HudClient(int width, int height, const std::string& assets, const std::string& executable, int scale = 10,
-              bool arena = false, hud_place::Placement place = {});
+              HudPanels panels = HudPanels::Canopy, hud_place::Placement place = {});
     ~HudClient() override;
     void update(const HudData& data, uint64_t now) override;
     const hud_ipc::Layout& layout() const override;
@@ -60,7 +61,7 @@ public:
     int pid() const;
     uint64_t restarts() const;  // after a failure; not for a new scale
     int scale() const;
-    bool arena() const;
+    HudPanels panels() const;
     uint64_t frames() const;
     uint64_t render_us() const;
 private:
