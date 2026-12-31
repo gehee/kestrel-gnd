@@ -469,6 +469,57 @@ int main(int argc, char** argv) {
                 if (!kept) throw std::runtime_error("No HUD region was ever reused across slots");
                 std::printf("HUD slots: 10 frames, both slots match a full draw, %u regions without damage\n", kept);
             }
+            for (const auto style : {kestrel_ui::AnalogHud::Canopy, kestrel_ui::AnalogHud::Wings})
+                for (const int scale : {10, 7, 14}) {
+                // The analog receiver's HUD draws only the rows that changed: each
+                // frame still a full draw's pixels, and its damage every pixel
+                // that differs from the frame before.
+                using Tone = kestrel_ui::AnalogHud::Tone;
+                const auto panels = style == kestrel_ui::AnalogHud::Wings ? kestrel_ui::HudPanels::Wings : kestrel_ui::HudPanels::Canopy;
+                const hud_place::Placement place{scale == 7 ? 6 : 0, scale == 7 ? 10 : 0};
+                kestrel_ui::HudView live(1920, 1080, argv[1], scale, panels, place), fresh(1920, 1080, argv[1], scale, panels, place);
+                kestrel_ui::HudBuffer buffer(live.layout());
+                std::unique_ptr<kestrel_ui::HudBuffer> whole[2];
+                kestrel_ui::HudData d; d.show_status = false; d.text_scale = scale; d.placement = place;
+                auto& a = d.analog;
+                a.style = style; a.shown = a.locked = true; a.lock_tone = a.signal_tone = Tone::Accent; a.lock_segments = a.signal_segments = 8;
+                a.cn = "21"; a.antenna = "ANT A   A 52  B 48"; a.temperature = "55C"; a.supply = "12.1V";
+                a.channel = "R1"; a.band = "RACEBAND"; a.frequency = "5658 MHz";
+                unsigned seed = 1, partial = 0; auto pick = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; };
+                for (uint32_t f = 0; f < 60; ++f) {
+                    const uint32_t slot = f % 2;
+                    d.enabled = true;
+                    if (f) for (unsigned n = 1 + pick(3); n; --n) switch (pick(10)) {
+                        case 0: a.cn = std::to_string(5 + pick(30)); break;
+                        case 1: a.lock_segments = int(pick(13)); break;
+                        case 2: a.lock_tone = Tone(pick(3)); break;
+                        case 3: a.signal_segments = int(pick(13)); a.signal_tone = Tone(pick(3)); break;
+                        case 4: a.antenna = pick(2) ? "ANT B   A 0  B 100" : "ANT A   A 100  B 0"; break;
+                        case 5: a.temperature = pick(4) ? std::to_string(40 + pick(70)) + "C" : ""; a.temperature_alert = int(pick(3)); break;
+                        case 6: a.supply = pick(4) ? "8.4V" : ""; a.supply_alert = int(pick(3)); break;
+                        case 7: if (!pick(4)) a.locked = !a.locked; break;
+                        case 8: if (!pick(4)) { a.channel = pick(2) ? "" : "F4"; a.frequency = "5800 MHz"; } break;
+                        default: if (!pick(4)) d.theme = int(pick(2)); if (!pick(6)) d.enabled = false; break;
+                    }
+                    live.render(d, buffer, slot);
+                    whole[slot] = std::make_unique<kestrel_ui::HudBuffer>(fresh.layout());   // a new buffer: drawn whole
+                    auto& ref = *whole[slot];
+                    fresh.render(d, ref, 0);
+                    for (size_t i = 0; i < 2; ++i) {
+                        const auto& r = live.layout().regions[i];
+                        if (std::memcmp(buffer.region(slot, i), ref.region(0, i), r.bytes()))
+                            throw std::runtime_error("Analog HUD style " + std::to_string(style) + " scale " + std::to_string(scale) + " frame " + std::to_string(f) + " side " + std::to_string(i) + ": a partial draw differs from a full one");
+                        const auto* said = live.known_damage(i);
+                        if (!f || !said) continue;
+                        ++partial;
+                        const auto real = kestrel_ui::hud_ipc::changed_area(buffer.region(1 - slot, i), buffer.region(slot, i), r.width, r.height);
+                        if (!real.empty() && !(kestrel_ui::hud_ipc::unite(*said, real) == *said))
+                            throw std::runtime_error("Analog HUD frame " + std::to_string(f) + ": damage smaller than what changed");
+                    }
+                }
+                std::printf("Analog HUD style %d at %d: %u sides of 60 frames drawn by their rows\n", int(style), scale, partial);
+                if (partial < 40) throw std::runtime_error("The analog HUD was drawn whole too often");
+            }
             std::printf("PASS: 240 frames, menu motion/tabs/themes, text LRU lifetime, stable-cache reuse, channel/clock damage, static idle; bytes=%zu rasters=%llu\n",
                         view.text_cache_bytes(), (unsigned long long)view.text_rasterizations());
         }

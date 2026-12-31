@@ -70,6 +70,27 @@ int main() {
     controls.apply("analog_colour", was ? 0 : 1, model, now);
     controls.update(model, f, now += 5000);
     CHECK(rows["analog_colour"].value == (was ? 0 : 1));
+    // Its HUD: HUD Style its own row, the readings once a second and steady.
+    CHECK(model.menu.hud.analog && rows["analog_hud"].value == 1 && rows["analog_hud"].choices.size() == 3);
+    f.analog_hud = 2;
+    controls.apply("analog_hud", 2, model, now);
+    controls.update(model, f, now += 5000);
+    const auto& d = model.backend.analog;
+    CHECK(rows["analog_hud"].value == 2 && d.hud_style == 2 && d.on && d.receiving);
+    analog.st.locked = true; analog.st.cn_db = 21.0f; analog.st.quality = 83; analog.st.ant_a_pct = 53; analog.st.freq_mhz = 5658;
+    controls.update(model, f, now += 1100000);
+    CHECK(d.locked && d.cn_db == 21.0f && d.quality == 83 && d.ant_a_pct == 55 && d.antenna == 0);
+    analog.st.cn_db = 21.6f; analog.st.ant_a_pct = 51; analog.st.antenna = 1;
+    controls.update(model, f, now += 1100000);
+    CHECK(d.cn_db == 21.0f && d.ant_a_pct == 55 && d.antenna == 0);   // only wavering
+    analog.st.cn_db = 12.0f; analog.st.ant_a_pct = 8;
+    controls.update(model, f, now += 500000);
+    CHECK(d.cn_db == 21.0f);   // not yet a second
+    controls.update(model, f, now += 600000);
+    CHECK(d.cn_db == 12.0f && d.ant_a_pct == 10 && d.antenna == 1);
+    analog.st.mode = gnd::ANALOG_OFF;
+    controls.update(model, f, now += 5000);
+    CHECK(!d.on && !model.menu.hud.analog);
     if (!fails) std::printf("ascent_controls_test: ok\n");
     return fails != 0;
 }

@@ -952,6 +952,10 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 analog_rx->set_analog(value!=0);settings.flush();
                 return std::string(value?"Receiver: ANALOG":"Receiver: HD");
             }
+            if(id=="analog_hud") {
+                settings.set(hud::setting::hud_analog,std::clamp(value,0,2));settings.flush();
+                return controls.apply(id,value,model,kestrel_ui::monotonic_us());
+            }
             if(id=="record") {
                 // The decoder has both cores in ANALOG: none left to encode.
                 if(!recorder.is_recording() && model.menu.analog.on)
@@ -1034,7 +1038,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // until the UI has finished drawing them.
         const auto hud_executable=std::filesystem::read_symlink("/proc/self/exe").parent_path() /
             (o.vector ? "kestrel-hud-vector" : "kestrel-hud");
-        kestrel_ui::HudClient hud(ui_w,ui_h,o.assets,hud_executable.string(),model.ui_scale,model.arena_style()!=0,
+        kestrel_ui::HudClient hud(ui_w,ui_h,o.assets,hud_executable.string(),model.ui_scale,kestrel_ui::HudPanels(model.arena_style()!=0),
                                   model.hud_placement());
         kestrel_ui::View view(controller, ui_w, ui_h, o.assets, &hud);
         // The HUD overlay track of each FPV recording (app/overlay_recording.hpp),
@@ -1517,6 +1521,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                 f.free_bytes=int64_t(recording.free_bytes);
                 f.recordings_dir=o.recordings; f.recording_error=recording.error;
                 f.analog=analog_rx.get();
+                f.analog_hud=std::clamp(settings.get(hud::setting::hud_analog),0,2);
                 f.trick_mode=kestrel_ui::trick_score::mode(); f.trick_best=motion::Tricks::get().best();
                 controls.update(model,f,now);
             }

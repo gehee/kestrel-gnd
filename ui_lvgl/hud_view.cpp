@@ -69,13 +69,13 @@ void HudView::Asset::describe(int w, int h) {
     image.header.w = w; image.header.h = h; image.header.stride = w;
     image.data_size = pixels.size(); image.data = pixels.data();
 }
-HudView::HudView(int w, int h, const std::string& assets, int scale, bool arena, hud_place::Placement place)
-    : width_(w), height_(h), scale_(std::clamp(scale, 5, 20) / 10.0f), placement_(place), place_(hud_place::edges(place)), arena_layout_(arena),
+HudView::HudView(int w, int h, const std::string& assets, int scale, HudPanels panels, hud_place::Placement place)
+    : width_(w), height_(h), scale_(std::clamp(scale, 5, 20) / 10.0f), placement_(place), place_(hud_place::edges(place)), panels_(panels),
       text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) {
     text_.set_place(place_);
     text_.set_scale(scale_);
     const hud_ipc::Region status{uint32_t(w / 4), uint32_t(h / 3), uint32_t(w / 2), uint32_t(h / 5), hud_ipc::Role::Status};
-    if (arena) {
+    if (panels_ == HudPanels::Arena) {
         // ARENA: its panels baked once, as the canopy's ground is.
         const ArenaGeometry g(w, h, scale_, place);
         for (int side = 0; side < 2; ++side) {
@@ -83,6 +83,10 @@ HudView::HudView(int w, int h, const std::string& assets, int scale, bool arena,
             if (arena_[side].mask.ground.empty()) throw std::runtime_error("HUD arena panel off screen");
         }
         layout_ = {uint32_t(w), uint32_t(h), {g.region(true), g.region(false), status}};
+    } else if (panels_ == HudPanels::Wings) {
+        const WingsGeometry g(w, h, scale_, place);
+        const float reach = wings_text_reach();
+        layout_ = {uint32_t(w), uint32_t(h), {g.region(true, reach), g.region(false, reach), status}};
     } else {
         // The build bakes the 1.0x ground; any other scale bakes its own, once.
         // So does a view smaller than the screen the build baked for (Picture
@@ -133,15 +137,21 @@ void HudView::render(const HudData& data, HudBuffer& buffer, uint32_t slot) {
     // So is the quads' limit, as a draw task may read a mask (std::map keeps
     // the others where they are as one is added).
     if (quad_masks_.size() > 1024) quad_masks_.clear();
-    if (arena_layout_ && data_.arena_style) arena_theme(data_.theme);
+    if (panels_ == HudPanels::Arena && data_.arena_style) arena_theme(data_.theme);
     if (last_buffer_ != &buffer || slots_.regions() != objects_.size()) {
         previous_slot_ = -1; last_buffer_ = &buffer;
+        drawn_ = {};
         slots_.reset(objects_.size());
     }
-    reused_ = 0;
+    reused_ = partials_ = 0;
     for (size_t i = 0; i < objects_.size(); ++i) {
         auto key = signature(i);
         const auto plan = slots_.plan(slot, previous_slot_, i, key);
+        if (i < 2 && plan != SlotRegions::Plan::Kept && partial(buffer, slot, i)) {
+            slots_.hold(slot, i, std::move(key));
+            continue;
+        }
+        if (i < 2) drawn_[slot][i] = {data_.enabled && data_.analog.style != AnalogHud::Off && data_.layout() == panels_, data_.theme, data_.analog};
         if (plan != SlotRegions::Plan::Draw) {
             if (plan == SlotRegions::Plan::Copy)
                 std::memcpy(buffer.region(slot, i), buffer.region(uint32_t(previous_slot_), i), layout_.regions[i].bytes());
@@ -161,7 +171,8 @@ void HudView::render(const HudData& data, HudBuffer& buffer, uint32_t slot) {
     previous_slot_ = int(slot);
 }
 // What region draws from (draw_event): the blades their panel (the canopy's
-// or ARENA's), the status line its words; all of them the theme and switch.
+// or ARENA's, or the analog receiver's), the status line its words; all of
+// them the theme and switch.
 std::vector<uint8_t> HudView::signature(size_t region) const {
     HudData relevant;
     relevant.enabled = data_.enabled; relevant.theme = data_.theme; relevant.text_scale = data_.text_scale;
@@ -171,6 +182,11 @@ std::vector<uint8_t> HudView::signature(size_t region) const {
         relevant.show_status = false;
         relevant.panels[region] = data_.panels[region];
         relevant.arena_panels[region] = data_.arena_panels[region];
+        // Each side its own analog readings: a new C/N is no new channel blade.
+        auto& a = relevant.analog = data_.analog;
+        if (region == 0) { a.channel.clear(); a.band.clear(); a.frequency.clear(); a.signal_segments = 0; }
+        else { a.temperature.clear(); a.supply.clear(); a.antenna.clear(); a.lock_segments = a.temperature_alert = a.supply_alert = 0;
+               a.lock_tone = AnalogHud::Tone::Quiet; if (a.style == AnalogHud::Canopy) a.cn.clear(); }
     }
     return hud_ipc::encode(relevant);
 }
@@ -181,8 +197,14 @@ void HudView::draw_event(lv_event_t* event) {
     if (target == self->objects_[2]) self->status(layer);
     // The style this renderer was laid out for, only: the other one waits
     // for its own renderer (HudClient starts it).
-    else if (self->data_.arena_style) { if (self->arena_layout_) self->arena_panel(layer, target == self->objects_[0]); }
-    else if (!self->arena_layout_) self->panel(layer, target == self->objects_[0]);
+    else if (self->data_.layout() != self->panels_) return;
+    else {
+        const bool left = target == self->objects_[0];
+        if (self->panels_ == HudPanels::Arena) self->arena_panel(layer, left);
+        else if (self->panels_ == HudPanels::Wings) self->analog_wings(layer, left);
+        else if (self->data_.analog.style == AnalogHud::Canopy) self->analog_canopy(layer, left);
+        else self->panel(layer, left);
+    }
 }
 // A convex quad's coverage, 4x4 samples a pixel, kept: a track's segments
 // stand where the layout puts them, so each is rasterized once.
