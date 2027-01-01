@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <chrono>
 #include <unistd.h>
+#include <thread>
 
 #include "hal/analog_view.hpp"
 #include "display/drm.hpp"
@@ -29,6 +30,34 @@
 
 
 
+
+// How many starts in a row a late EDID has brought about (LateEdid::kMostAgain),
+// in a file that is gone with the power: a restart keeps nothing in memory.
+static const char* const kLateEdidStarts = "/tmp/kestrel-late-edid";
+static int late_edid_starts(bool have_id) {
+    if (have_id) { unlink(kLateEdidStarts); return 0; }
+    int n = 0;
+    if (FILE* f = fopen(kLateEdidStarts, "r")) {
+        if (fscanf(f, "%d", &n) != 1) n = 0;
+        fclose(f);
+    }
+    return n;
+}
+static void late_edid_starts_note(int n) {
+    if (FILE* f = fopen(kLateEdidStarts, "w")) {
+        fprintf(f, "%d\n", n);
+        fclose(f);
+    }
+}
+
+// The timing on the cable, whole, for a log from a screen that takes a mode
+// badly: two modes of one name (listed, standard, FAST) differ only here.
+static void say_timing(const drmModeModeInfo& m) {
+    printf("display: timing %u kHz, %u %u %u %u x %u %u %u %u, flags 0x%x, type 0x%x (%.3f Hz)\n", m.clock,
+           m.hdisplay, m.hsync_start, m.hsync_end, m.htotal, m.vdisplay, m.vsync_start, m.vsync_end, m.vtotal,
+           m.flags, m.type, modeset_mode_hz(&m));
+    fflush(stdout);
+}
 
 void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
     enable_vrr = vrr;
@@ -63,6 +92,7 @@ void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
     }
 	assert(!ret);
     printf("modeset_prepare successful. Using connector %u, crtc %u\n", output_list->connector.id, output_list->crtc.id);
+    say_timing(output_list->mode);
     fflush(stdout);
     output_list->allow_vrr = enable_vrr;
     follow_done_fps_ = follow_done_lines_ = 0;
@@ -97,6 +127,7 @@ void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
 	assert(!ret);
 
     display_connected = true;                    // init requires a connected display
+    late_edid_.restart(get_time_us() / 1000, late_edid_starts(!display_id.empty()));   // from here, should it have given no EDID
     hotplug_request = drmModeAtomicAlloc();
     assert(hotplug_request);
 
@@ -118,6 +149,9 @@ void DrmDevice::init(const kms_mode_key& mode, int vzpos, int ozpos, bool vrr) {
 // HDMI hot-plug line keeps that up to date and re-reads the EDID when a screen
 // comes. GetConnector forces a probe - an EDID read over HDMI every 2 s.
 void DrmDevice::check_display_hotplug() {
+    // A late EDID is being read (late_edid): the kernel holds its mode
+    // lock over the read, and the look below would wait on it.
+    if (edid_probing_->load()) return;
     drmModeConnector *conn = drmModeGetConnectorCurrent(drm_fd, output_list->connector.id);
     if (!conn) return;
     bool now_connected = (conn->connection == DRM_MODE_CONNECTED);
@@ -129,6 +163,8 @@ void DrmDevice::check_display_hotplug() {
     char id[16] = "";
     if (now_connected) screen_id(id, sizeof(id));
     const bool appeared = now_connected && !display_connected;
+    // One set up with no EDID ID, still there: its own rules (late_edid).
+    if (now_connected && display_connected && display_id.empty()) return late_edid(id);
     const bool swapped = now_connected && display_connected && id[0] && display_id != id;
 
     if (appeared || swapped) {
@@ -212,6 +248,45 @@ void DrmDevice::check_display_hotplug() {
             drmModeFreeConnector(probed);
     }
     display_connected = now_connected;
+}
+
+// The screen was set up with no EDID ID; id: what the kernel holds now, ""
+// for still none. Goggles answer no EDID read until they are up - an HDZero's
+// HDMI input, with the VRX Pro powered first or off the same lead. With their
+// hot-plug line high all along no hot-plug ever says the EDID is there, so the
+// screen stayed one with no ID until the next start - Screen Mode Auto at
+// 1080p60, the kernel's own list of modes for a screen that sends none,
+// Calibrate Screen with nothing to keep its answers by. Asked for again, and
+// once it is there kestrel-gnd starts again in that screen's own mode - as if
+// the goggles had been on first, its sound too - when nothing holds it
+// (display/edid_retry.hpp).
+void DrmDevice::late_edid(const char* id) {
+    using Do = display::LateEdid::Do;
+    const Do what = late_edid_.poll(display_id.c_str(), id, setup_held_.load(std::memory_order_relaxed),
+                                    get_time_us() / 1000);
+    if (what == Do::SetUp) {
+        // Not probed again first, as a hot-plug is: the EDID was read just
+        // now, and one failed read would drop it - a restart with none again.
+        g_display_lock = 0;
+        printf("[drm] the screen's EDID read at last: %s - restarting to set it up (refresh sync off)\n", id);
+        fflush(stdout);
+        late_edid_starts_note(late_edid_.again() + 1);
+        kestrel_request_restart();
+    } else if (what == Do::Ask) {
+        if (late_edid_.tries() == 1) {
+            printf("[drm] the screen gave no EDID - asking again, for as long as it gives none\n");
+            fflush(stdout);
+        }
+        // On a thread of its own: it may wait on a screen that does not
+        // answer, and this one takes the flip events. The ID, once the kernel
+        // holds it, is seen on the next look.
+        auto probing = edid_probing_;
+        probing->store(true);
+        std::thread([probing] {
+            screen_reprobe();
+            probing->store(false);
+        }).detach();
+    }
 }
 
 void* DrmDevice::drm_event_thread_func(void* arg) {
@@ -356,6 +431,9 @@ void DrmDevice::handle_events() {
 // first mode is already that one).
 void DrmDevice::check_follow_camera() {
     if (calibration_step()) return;   // Calibrate Screen has the mode
+    // (as check_display_hotplug: asked for its modes now, the kernel would hold
+    // this thread, and with it the video's flips, until the screen has answered)
+    if (edid_probing_->load()) return;
     if (refollow_.exchange(false)) follow_done_fps_ = follow_done_lines_ = 0;
     const int fps = g_camera_fps.load(std::memory_order_acquire);
     const int lines = g_camera_lines.load(std::memory_order_relaxed);
@@ -679,6 +757,7 @@ bool DrmDevice::set_crtc_mode(const drmModeModeInfo& m) {
         std::lock_guard<std::mutex> mk(mode_copy_m_);
         output_list->mode = m;
     }
+    say_timing(m);
     return true;
 }
 

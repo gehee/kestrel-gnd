@@ -2,6 +2,7 @@
 // (the Frame) for the screens to draw from: the GL and the matrices, the
 // snapshot under osd_mutex, the video's state, the panels' matrices, the
 // link as measured.
+#include "ui/bind_guard.hpp"
 #include "ui/receiver_controls.hpp"
 #include "ui/recorded_readings.hpp"
 #include "ui/preferences.hpp"
@@ -296,6 +297,21 @@ void OSD::frame_timers() {
         render_requested = true;
     }
     if (arm >= 0) arm_seen_ = arm;
+    // A screen whose EDID is read late is set up again by a restart
+    // (DrmDevice::late_edid): not in flight (as the bind button's rule has it,
+    // a link lost while armed still counting), nor over a recording, Calibrate
+    // Screen, a mode or a Refresh Sync on trial, Best Settings changing them,
+    // the gallery, the card's format or USB Storage - once that is over. A
+    // panel that only asks (Calibrate Screen's intro) does not hold it: left
+    // open, the screen would never be set up. Nor over live pictures no flight
+    // controller says are a disarmed quad's (may_fly): a pilot without that
+    // wire, or with an analog quad, would lose the picture in the air.
+    if (dev)
+        dev->hold_setup(kestrel_ui::bind_refused(telem_now, kestrel_ui::monotonic_us(), false) ||
+                        kestrel_ui::may_fly(telem_now, get_time_us(), last_fpv_frame_us_) || cal_run_ ||
+                        screen_confirm_ || sync_confirm_ || best_.changing() || best_.recovering() ||
+                        gallery_.active() || format_card_.formatting() || usb_storage_.active() ||
+                        DvrRecorder::instance().is_recording());
     // SYSTEM > Time Zone, picked in the menu, from a phone or by the
     // Companion (its Sync time, a flash: region/zones.hpp): its TZ goes into
     // force here, on the thread that draws the clock (setenv() must not race

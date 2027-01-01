@@ -372,6 +372,7 @@ if(KESTREL_TESTS)
     kestrel_test(board_feedback_test base SOURCES bsp/vrx_pro.cpp bsp/pc.cpp bsp/ascent.cpp bsp/p1_goggle.cpp
                  platform/supply.cpp platform/temperature.cpp platform/pwm_beeper.cpp platform/box_beeper.cpp)
     kestrel_test(hal_test hal)
+    kestrel_test(edid_retry_test)   # display/edid_retry.hpp: header only
     kestrel_test(canvas_test render)
     kestrel_test(annexb_test)   # start codes found 16 bytes at a time, as one at a time
     kestrel_test(platform_test platform)

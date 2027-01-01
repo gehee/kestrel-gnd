@@ -106,6 +106,12 @@ public:
     // Refresh Sync changed (FOLLOW wants the fastest mode): Screen Mode Auto
     // chooses again.
     virtual void refollow() = 0;
+    // A screen whose EDID is read late is set up again by itself, which takes
+    // a restart: held while this is set (armed, live pictures with nothing
+    // that says disarmed, recording, Calibrate Screen, the card's format), and
+    // done once it is not. Nothing where the display does not watch its screen
+    // itself.
+    virtual void hold_setup(bool held) { (void)held; }
 
     // ---- Calibrate Screen (display/calibration.hpp) ---------------------------
     // The modes to try on this screen at its size now, best first, for a

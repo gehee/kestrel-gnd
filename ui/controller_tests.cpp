@@ -254,6 +254,15 @@ int main() {
             check(!bind_refused(f, 5000000, true), "Armed: an open pairing window can be closed");
             check(bind_refused(f, 4000000 + kBindArmedHoldUs - 1, false), "A link lost in flight: still refused");
             check(!bind_refused(f, 4000000 + kBindArmedHoldUs, false), "A quad gone quiet for good: binding is allowed again");
+            // may_fly: what takes the picture away by itself waits.
+            BfTelem none, q;
+            check(may_fly(none, 5000000, 4990000), "Live pictures and no flight controller heard: it may be in the air");
+            check(!may_fly(none, 5000000, 0) && !may_fly(none, 5000000, 3000000), "No pictures, or none any more: nothing to lose");
+            q.arm = 0; q.stamp_us = 4900000;
+            check(!may_fly(q, 5000000, 4990000), "Said to be disarmed just now: on the ground");
+            check(may_fly(q, 4900000 + kDisarmedSaidUs, 4890000 + kDisarmedSaidUs), "Said too long ago: not known any more");
+            q.arm = 1;
+            check(may_fly(q, 5000000, 5000001), "Armed, a picture newer than the time read");
         }
         // DVR > Record on Arm, as both receivers drive it.
         {

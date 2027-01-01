@@ -12,6 +12,7 @@
 
 #include "display/display.hpp"
 #include "display/screen_tap.hpp"
+#include "display/edid_retry.hpp"
 #include "hal/vdec.hpp"
 #include "base/settings.hpp"
 #include "base/slice_times.hpp"
@@ -129,6 +130,13 @@ private:
     uint64_t last_hotplug_check_us = 0;
     drmModeAtomicReq *hotplug_request = nullptr;
     void check_display_hotplug();
+    // A screen set up with no EDID ID (display_id empty): its EDID asked for
+    // again (display/edid_retry.hpp), the read on a thread of its own. The
+    // flag is that thread's too, so shared.
+    display::LateEdid late_edid_;
+    std::shared_ptr<std::atomic<bool>> edid_probing_ = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<bool> setup_held_{false};
+    void late_edid(const char* id);
 
     // Auto following the camera (follow_camera): on the event thread too, so
     // the mode change is never in the middle of a hotplug modeset.
@@ -381,6 +389,7 @@ public:
     void set_frame_period(double us) { frame_period_now_us_.store(us, std::memory_order_relaxed); }
     // Refresh Sync changed (FOLLOW wants the fastest mode): Auto chooses again.
     void refollow() override { refollow_.store(true); }
+    void hold_setup(bool held) override { setup_held_.store(held, std::memory_order_relaxed); }
     std::vector<display::CalMode> calibration_modes(int camera_fps) const override;
     std::string fastest_listed_key() const override;
     void calibrate_show(const std::string& key) override;
