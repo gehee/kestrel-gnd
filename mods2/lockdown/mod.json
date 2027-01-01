@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "lockdown",
+  "name": "LOCKDOWN",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps",
+    "vision",
+    "indoor"
+  ],
+  "play_area": "optional",
+  "card": {
+    "help": "Security machines come in waves. Stand in the air and turn to face them: the gun fires by itself, or with USER1 (its option Fire); with Auto Aim it finds them too. One that takes aim is put off by a hit. Made for a room, without a GPS; larger with one. Leave the quad still for 2 s before you arm. It cannot see walls or people."
+  },
+  "ready": "TAKE OFF, THEN TURN TO FACE THEM: IT FIRES BY ITSELF",
+  "best": {
+    "unit": "POINTS"
+  },
+  "settings": [
+    {
+      "id": "fire",
+      "name": "FIRE",
+      "choices": [
+        "AUTO",
+        "USER1"
+      ],
+      "default": 0,
+      "help": "AUTO: by itself, at what you face. USER1: with that Betaflight button. A press is a shot, held it keeps firing."
+    },
+    {
+      "id": "aim",
+      "name": "AUTO AIM",
+      "choices": [
+        "OFF",
+        "ON"
+      ],
+      "default": 0,
+      "help": "ON: the gun turns by itself to what is in the picture, first to one that takes aim. No hit counts double."
+    }
+  ],
+  "content": [
+    {
+      "id": "arenas",
+      "name": "ARENA",
+      "kind": "map",
+      "most": 20,
+      "items": [
+        {
+          "id": "post",
+          "name": "MACHINE POST",
+          "shape": "point",
+          "least": 3,
+          "most": 40,
+          "height": [
+            3,
+            40
+          ]
+        }
+      ]
+    }
+  ]
+}
