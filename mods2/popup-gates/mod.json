@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "popup-gates",
+  "name": "POP-UP GATES",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": ["soc:rk3568"],
+  "plays": ["gps", "vision", "indoor"],
+  "play_area": "optional",
+  "card": {
+    "help": "One gate at a time comes up ahead, for a few seconds. Gates in a row score more. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: THE FIRST GATE COMES UP AHEAD",
+  "best": {
+    "unit": "POINTS",
+    "one": "POINT"
+  },
+  "content": [
+    {
+      "id": "fields",
+      "name": "GATES",
+      "kind": "map",
+      "most": 20,
+      "items": [
+        {
+          "id": "gate",
+          "name": "GATE",
+          "shape": "gate",
+          "least": 2,
+          "most": 32,
+          "size": [4, 10]
+        }
+      ]
+    }
+  ]
+}
