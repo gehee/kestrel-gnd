@@ -278,6 +278,9 @@ int main() {
         check(names(radio_rows(radio)) == "Bind, VRX Radio Firmware", "RADIO unlinked: Bind and the firmware");
         radio.analog = true;
         check(names(radio_rows(radio)) == "Receiver, Bind, VRX Radio Firmware", "Receiver first, linked or not");
+        AnalogCaps receiver; receiver.on = true;
+        check(find(radio_rows(radio), "analog_rx")->help.empty() && find(analog_rows(1, receiver), "analog_rx")->help.empty(),
+              "Receiver says HD or ANALOG, no more");
         radio.analog = false; radio.linked = true; radio.max_mcs = radio.link_profile = radio.open8030 = true;
         check(names(radio_rows(radio)) == "Channel, Channel Hop, TX Power Mode, TX Power, Max MCS, Max Bandwidth, VRX Radio Firmware, "
                                           "Radio Priority, Auto Standby", "RADIO linked on Open8030");

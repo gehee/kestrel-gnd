@@ -414,17 +414,9 @@ std::vector<MenuRow> video_rows(const VideoCaps& caps) {
     return rows;
 }
 
-namespace {
-const char* const kAnalogReceiverHelp =
-    "HD: the digital link to an air unit. ANALOG: this VRX's own radio receives analog 5.8 GHz video "
-    "(Analog Ascention), shown with this HUD, DISPLAY's settings and the screen recording. OK switches: the radio "
-    "restarts on the other, the picture is back in a few seconds; a recording goes on in a new file. The radio's "
-    "firmware is not changed (the analog one runs from RAM), and the VRX starts in the receiver it was last set to.";
-}  // namespace
-
 std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
     std::vector<MenuRow> rows;
-    if (caps.analog) rows.push_back(external("analog_rx", "Receiver", kAnalogReceiverHelp));
+    if (caps.analog) rows.push_back(external("analog_rx", "Receiver", ""));
     const MenuRow firmware = external("radio_firmware", "VRX Radio Firmware", caps.firmware_switch
         ? "This VRX's own radio firmware: STOCK, or OPEN8030 (open source) when it is installed. The air unit's is "
           "not changed. Enter applies it: the radio restarts, the picture is back in ~10 s."
@@ -523,7 +515,7 @@ std::vector<MenuRow> analog_rows(int tab, const AnalogCaps& caps) {
         rows.push_back(external(o.key, o.label, o.help));
     };
     if (tab == 1) {
-        rows.push_back(external("analog_rx", "Receiver", kAnalogReceiverHelp));
+        rows.push_back(external("analog_rx", "Receiver", ""));
         rows.push_back(external("analog_channel", "Channel", caps.channel_page
             ? "Every analog channel, 11 bands of 8: OK tunes the one under the cursor. SCAN, above band A, measures "
               "them all and marks where a picture is; LEFT there picks ALL 88 or the COMMON 48."
