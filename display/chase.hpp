@@ -24,7 +24,7 @@ namespace display {
 
 struct ChaseConf {
     int head_us = 3000;        // -1: off
-    int lost_permille = 20;    // more bets lost than this in 2 s: none for kPauseUs
+    int lost_permille = 20;    // more bets lost than this in 2 s: a pause. 1000: never one, not for kSteadyLost either
     bool operator==(const ChaseConf& o) const { return head_us == o.head_us && lost_permille == o.lost_permille; }
     // "head_us [lost_permille]"; anything else is off.
     static ChaseConf parse(const char* s) {
@@ -55,12 +55,22 @@ public:
     static constexpr uint64_t kWindowUs = 2000000, kPauseUs = 5000000;
     static constexpr size_t kMinGaps = 60, kGaps = 256;
     static constexpr int kMinLost = 3;     // one or two in the window prove nothing
+    // A steady loss under lost_permille, too: this many lost in 10 s are one
+    // wrong picture a second to look at, whatever their share. A good link's
+    // 1 in 400 at 120 fps is 3 in 10 s.
+    static constexpr uint64_t kSteadyUs = 10000000;
+    static constexpr int kSteadyLost = 10;
+    // Paused again before kCalmUs of betting: twice as long each time, up to
+    // kMaxPauseUs. A link that goes on losing is then hardly bet on.
+    static constexpr uint64_t kCalmUs = 30000000, kMaxPauseUs = 80000000;
 
     void set(const ChaseConf& c) {
         if (c == conf_) return;
         conf_ = c;
         bets_.clear();
+        lost_.clear();
         pause_until_ = 0;
+        pause_us_ = 0;
         publish(0);
     }
     const ChaseConf& conf() const { return conf_; }
@@ -96,11 +106,18 @@ public:
     void bet(bool lost, uint64_t now_us) {
         bets_.push_back({now_us, lost});
         while (bets_.front().t_us + kWindowUs < now_us) bets_.pop_front();
+        if (lost) lost_.push_back(now_us);
+        while (!lost_.empty() && lost_.front() + kSteadyUs < now_us) lost_.pop_front();
         const int n = int(std::count_if(bets_.begin(), bets_.end(), [](const Bet& b) { return b.lost; }));
-        if (n >= kMinLost && n * 1000 > conf_.lost_permille * int(bets_.size())) {
-            pause_until_ = now_us + kPauseUs;
+        const bool many = n >= kMinLost && n * 1000 > conf_.lost_permille * int(bets_.size());
+        const bool steady = int(lost_.size()) >= kSteadyLost && conf_.lost_permille < 1000;
+        if (many || steady) {
+            const bool again = pause_us_ && now_us < pause_until_ + kCalmUs;
+            pause_us_ = again ? std::min(pause_us_ * 2, kMaxPauseUs) : kPauseUs;
+            pause_until_ = now_us + pause_us_;
             pauses_++;
             bets_.clear();
+            lost_.clear();
         }
         publish(now_us);
     }
@@ -120,7 +137,8 @@ private:
     size_t n_ = 0;
     uint32_t gap_ = 0;
     std::deque<Bet> bets_;
-    uint64_t pause_until_ = 0;
+    std::deque<uint64_t> lost_;      // when each was lost, kSteadyUs back
+    uint64_t pause_until_ = 0, pause_us_ = 0;   // the last pause's end and length
     unsigned pauses_ = 0;
     std::atomic<bool> betting_{false};
 };

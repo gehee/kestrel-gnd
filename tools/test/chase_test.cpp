@@ -139,6 +139,58 @@ int main() {
     c.set({0, 20});
     CHECK(!c.betting());
 
+    // A minute at 120 fps, one picture in `every` lost: how many wrong ones are seen, how many pauses.
+    struct Minute { int lost = 0, pauses = 0; double betting = 0; };
+    const auto minute = [](double one_in, int permille, bool even, unsigned seed, int seconds = 60) {
+        Chase k;
+        k.set({3000, permille});
+        for (int i = 0; i < 100; i++) { k.top(i, i * 8333 + 1000); k.whole(i, i * 8333 + 4600); }
+        std::mt19937 rnd(seed);
+        std::uniform_real_distribution<double> r(0, 1);
+        Minute m;
+        const int n = seconds * 120;
+        for (int i = 0; i < n; i++) {
+            const uint64_t t = 1000000 + uint64_t(i) * 8333;
+            k.publish(t);
+            if (!k.betting()) continue;
+            m.betting += 1.0 / n;
+            const bool lost = one_in > 0 && (even ? i % int(one_in) == 0 : r(rnd) < 1 / one_in);
+            m.lost += lost;
+            k.bet(lost, t);
+        }
+        m.pauses = int(k.take_pauses());
+        return m;
+    };
+    // One in 80, under the 2 % a pause took before: 90 wrong pictures a minute then, with no pause at all.
+    const Minute before = minute(80, 1000, true, 1), now = minute(80, 20, true, 1);
+    std::printf("1 in 80 lost: %d wrong a minute never paused, %d with %d pauses\n", before.lost, now.lost, now.pauses);
+    CHECK(before.lost == 90 && before.pauses == 0);
+    CHECK(now.lost < before.lost / 2 && now.pauses >= 2);
+    // Going on for ten minutes: each pause longer than the last, to a wrong picture every few seconds at most.
+    const Minute on = minute(80, 20, true, 1, 600);
+    std::printf("  ten minutes of it: %d wrong, betting %.0f %%\n", on.lost, on.betting * 100);
+    CHECK(on.lost < 120);
+    // A good link (1 in 400, lost at random) keeps its bets.
+    double kept = 0;
+    int pauses = 0;
+    for (unsigned s = 1; s <= 20; s++) { const Minute m = minute(400, 20, false, s, 600); kept += m.betting / 20; pauses += m.pauses; }
+    std::printf("1 in 400 lost: betting %.1f %%, %d pauses in 200 minutes\n", kept * 100, pauses);
+    CHECK(kept > 0.95);
+    // Quiet for long enough, a pause is a short one again.
+    Chase d;
+    d.set({3000, 20});
+    for (int i = 0; i < 100; i++) { d.top(i, i * 8333 + 1000); d.whole(i, i * 8333 + 4600); }
+    const auto lose = [&](uint64_t at) { for (int i = 0; i < 3; i++) d.bet(true, at + i); return at + 2; };
+    const auto paused = [&](uint64_t from, uint64_t us) { d.publish(from + us - 1); const bool p = !d.betting(); d.publish(from + us); return p && d.betting(); };
+    uint64_t at = lose(1000000);
+    CHECK(paused(at, Chase::kPauseUs));
+    at = lose(at + Chase::kPauseUs + 1000000);
+    CHECK(paused(at, 2 * Chase::kPauseUs));
+    at = lose(at + 2 * Chase::kPauseUs + Chase::kCalmUs);
+    CHECK(paused(at, Chase::kPauseUs));
+    for (uint64_t us = Chase::kPauseUs, i = 0; i < 8; i++, us = std::min(us * 2, Chase::kMaxPauseUs)) at = lose(at + us + 1000000);
+    CHECK(paused(at, Chase::kMaxPauseUs));
+
     // On a steady link: each step sooner than the last, none lost on last slices only.
     const Out whole = run(-1, 600, 0), safe = run(0, 600, 0), early = run(3000, 600, 0);
     CHECK(whole.lost == 0 && safe.lost == 0 && early.lost == 0);
