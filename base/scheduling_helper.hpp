@@ -94,7 +94,11 @@ static void pin_thread_to_core(int core_id) {
     CPU_ZERO(&cpuset);
     CPU_SET(target_core, &cpuset);
 
+#ifdef __ANDROID__   // bionic has no pthread_setaffinity_np
+    int result = sched_setaffinity(pthread_gettid_np(thread), sizeof(cpu_set_t), &cpuset) == 0 ? 0 : errno;
+#else
     int result = pthread_setaffinity_np(thread, sizeof(cpu_set_t), &cpuset);
+#endif
     if (result != 0) {
         fprintf(stderr, "Error setting thread affinity to core %d (requested %d): %d\n", target_core, core_id, result);
     }

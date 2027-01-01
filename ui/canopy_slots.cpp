@@ -230,7 +230,8 @@ Row row(Field f, const Readings& r) {
         if (r.have_vrx_temp) text(format("%.0fC", r.vrx_temp_c), temperature_alert(r.vrx_temp_c));
         else text("--C");
         if (!r.vrx_pwr.empty()) text(" \xE2\x80\xA2 " + r.vrx_pwr);
-        if (r.vrx_volts > 0.5f) text(format("%.1fV", r.vrx_volts), r.supply_alert, 16);
+        if (r.vrx_charge >= 0) text(std::to_string(r.vrx_charge) + "%", r.supply_alert, 16);
+        else if (r.vrx_volts > 0.5f) text(format("%.1fV", r.vrx_volts), r.supply_alert, 16);
         break;
     case Field::AirUnitRow:
         // The channel and how wide the link is on it, the power, the temperature.

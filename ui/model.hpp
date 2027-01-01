@@ -205,6 +205,9 @@ public:
     int bind_state = 0;
     int bind_secs_left = 0;
     unsigned bind_peer = 0;
+    const char* bind_cancel = "bind again to cancel";   // how this receiver closes the pairing window
+    const char* no_recordings = "NO RECORDINGS YET";   // under the gallery's strip with none in it
+    const char* link_note = "";   // the radio's own news in the idle word's place, empty: none (the pairing window's words go before it)
     std::string build = "--", version = "--", decoder = "--", screen_mode = "--";
     int display_width = 1920, display_height = 1080;
     int hud_pid = -1;

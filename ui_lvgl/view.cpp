@@ -738,17 +738,25 @@ void View::draw_status(lv_layer_t* layer) {
         text_.canvas(layer, s, x, y, size, false, shadow, 0.60f * soft, ts, ts);
         text_.canvas(layer, s, x, y, size, false, rgb, 1.0f);
     };
-    const BindText bind = bind_text(model_.bind_state, model_.bind_secs_left, model_.bind_peer);
+    // Its sides, with the shadow and what a glyph reaches past its advance.
+    auto spans = [&](float wide) {
+        const int half = int(wide / 2 + px * 0.3f) + 2 * ts + 2;
+        status_x1_ = width_ / 2 - half; status_x2_ = width_ / 2 + half;
+    };
+    BindText bind = bind_text(model_.bind_state, model_.bind_secs_left, model_.bind_peer, model_.bind_cancel);
+    if (bind.head.empty()) bind.head = model_.link_note;
     if (bind.head.empty()) {
         const IdleReady r = idle_ready(model_.backend.analog.mode);
         const std::string lead = std::string(r.lead) + " ";
-        const float lw = text_.canvas_advance(lead, px), x = (width_ - lw - text_.canvas_advance(r.word, px)) / 2 + title_dx_;
+        const float lw = text_.canvas_advance(lead, px), ww = text_.canvas_advance(r.word, px), x = (width_ - lw - ww) / 2 + title_dx_;
+        spans(lw + ww);
         shadowed(lead, x, baseline, px, theme.text, 1);
         shadowed(r.word, x + lw, baseline, px, r.ready ? theme.accent : theme.quiet, 1);
         return;
     }
     shadowed(bind.head, (width_ - text_.canvas_advance(bind.head, px)) / 2 + title_dx_, baseline, px, theme.accent, 1);
     const float cpx = px * 0.52f, cby = baseline + px * 0.62f;
+    spans(std::max(text_.canvas_advance(bind.head, px), text_.canvas_advance(bind.sub, cpx)));
     shadowed(bind.sub, (width_ - text_.canvas_advance(bind.sub, cpx)) / 2 + title_dx_, cby, cpx, theme.quiet, 0.9f);
 }
 void View::set_picture(Picture& p,std::shared_ptr<const media::Thumbnail> image,bool opaque) {
@@ -960,7 +968,7 @@ void View::draw_strip(lv_layer_t* layer) {
         text(l1,W*0.5f,0.82f*H,fit(l1,40*uw,W-2*m),1,theme.text,words_a);
         text(l2,W*0.5f,0.82f*H+40*uw,fit(l2,28*uw,W-2*m),1,theme.quiet,words_a);
         if(model_.backend.recordings.empty())
-            text("NO RECORDINGS YET",W*0.5f,0.82f*H+76*uw,24*uw,1,theme.quiet,words_a);
+            text(model_.no_recordings,W*0.5f,0.82f*H+76*uw,24*uw,1,theme.quiet,words_a);
         const float cy=0.42f*H;
         if(sel>0)text("<",0.025f*W,cy+14*uw,52*uw,0,theme.text,words_a);
         if(sel<model_.gallery_tiles()-1)text(">",0.975f*W,cy+14*uw,52*uw,2,theme.text,words_a);
@@ -1437,15 +1445,20 @@ void View::update(uint64_t now) {
     const float old_wake = wake_;
     const auto old_lift_px = lift_px_;
     wake_ = canopy::ease_to(wake_, model_.menu_open ? 1.0f : 0.0f, canopy::kWakeTau, step);
+    if (std::fabs((model_.menu_open ? 1.0f : 0.0f) - wake_) < 0.015f) wake_ = model_.menu_open ? 1.0f : 0.0f;   // as good as there
     for (int side = 0; side < 2; ++side) {
-        lift_[side] = canopy::ease_to(lift_[side], canopy::pick_lift_target(picking, model_.side == side), canopy::kLiftTau, step);
+        const float lift_target = canopy::pick_lift_target(picking, model_.side == side);
+        lift_[side] = canopy::ease_to(lift_[side], lift_target, canopy::kLiftTau, step);
         // A lift of 1 is kLiftHalfHeights of the half height, up the screen,
         // at the screen plane. The VRX Pro lifts the wing in the world, so
         // its panel, nearer than that plane, moves more: the wing here moves
         // as one layer, by what the VRX Pro's moves at the middle of the
         // blade's text (the wedge's middle stop, on its mid-line).
         const float gain = canopy::project_gain(width_, height_, side == 0, canopy::kWedgeX[1], canopy::kWedgeTop[3], ui_scale_);
-        lift_px_[side] = -int(std::lround(lift_[side] * gain * canopy::kLiftHalfHeights * height_ * 0.5f));
+        const float px_per_lift = gain * canopy::kLiftHalfHeights * height_ * 0.5f;
+        // The ease's last pixel took a quarter of a second, the wings painted anew for it.
+        if (std::fabs(lift_target - lift_[side]) * px_per_lift < 1.0f) lift_[side] = lift_target;
+        lift_px_[side] = -int(std::lround(lift_[side] * px_per_lift));
     }
     const bool pick_moving = wake_ != old_wake || lift_px_ != old_lift_px ||
                              wake_ != (model_.menu_open ? 1.0f : 0.0f) ||
@@ -1523,8 +1536,14 @@ void View::update(uint64_t now) {
     if (title_moving) {
         lv_area_t dirty;
         if (idle_.set_title_dx(title_dx, &dirty)) lv_obj_invalidate_area(idle_object_, &dirty);
+        // The word where it was and where it goes, not its whole band across the screen.
+        lv_area_t band; lv_obj_get_coords(status_, &band);
+        if (status_x2_ < status_x1_) lv_obj_invalidate(status_);
+        else {
+            const lv_area_t moved{status_x1_ + std::min(title_dx, title_dx_), band.y1, status_x2_ + std::max(title_dx, title_dx_), band.y2};
+            lv_obj_invalidate_area(status_, &moved);
+        }
         title_dx_ = title_dx;
-        lv_obj_invalidate(status_);
     }
     animating_ = moving || pick_moving || title_moving || model_.visual.animating || edge_fade_ != edge_target || (edge_fade_ > 0 && edge_level_ > 0);
     menu_progress_ = next;
@@ -1546,12 +1565,13 @@ void View::update(uint64_t now) {
     // link). Repaint it when it appears, the bind state or its countdown
     // changes, or the theme changes.
     const bool show_status = (idle_.paints(model_, now_) && !model_.backend.vrx.link_valid(now_)) ||
-                             model_.bind_state != gnd::BIND_IDLE;
+                             model_.bind_state != gnd::BIND_IDLE || *model_.link_note;
     hidden(status_, !show_status);
     if (show_status && (!old_status_ready_ || model_.bind_state != old_bind_state_ || model_.backend.analog.mode != old_analog_mode_ ||
-                        model_.bind_secs_left != old_bind_secs_ || old_theme_ != model_.theme))
+                        model_.bind_secs_left != old_bind_secs_ || old_link_note_ != model_.link_note || old_theme_ != model_.theme))
         lv_obj_invalidate(status_);
-    old_status_ready_ = show_status; old_analog_mode_ = model_.backend.analog.mode; old_bind_state_ = model_.bind_state; old_bind_secs_ = model_.bind_secs_left;
+    old_status_ready_ = show_status; old_analog_mode_ = model_.backend.analog.mode; old_bind_state_ = model_.bind_state;
+    old_bind_secs_ = model_.bind_secs_left; old_link_note_ = model_.link_note;
     const auto& t = model_.backend.vrx;
     const auto& flight = model_.backend.flight;
     const bool flight_fresh = flight.stamp_us && now >= flight.stamp_us && now - flight.stamp_us < 2000000;
@@ -1579,8 +1599,8 @@ void View::update(uint64_t now) {
         lv_obj_invalidate_area(menu_, &old_reveal);
         const auto reveal = menu_reveal(next); lv_obj_invalidate_area(menu_, &reveal);
     }
-    if (appearance || menu) lv_obj_invalidate(picker_);
-    else if (wake_ != old_wake || lift_px_ != old_lift_px) {
+    if (appearance) lv_obj_invalidate(picker_);
+    else if (old_side_ != model_.side || std::lround(wake_ * 255) != std::lround(old_wake * 255) || lift_px_ != old_lift_px) {   // (the ease's end changes no pixel)
         // The names fading in with the wake, or moving with their blade: where
         // each side's were painted, and the same moved by its blade's step. Not
         // the whole band: across the screen it is half a million pixels.
@@ -1598,7 +1618,7 @@ void View::update(uint64_t now) {
         if (picker_text_[0].x1 > picker_text_[0].x2 || picker_text_[1].x1 > picker_text_[1].x2) lv_obj_invalidate(picker_);
         else for (const auto& area : picker_text_) lv_obj_invalidate_area(picker_, &area);
     }
-    if (appearance || (menu && next == 0)) {
+    if (appearance) {
         for (auto* object : hud_objects_) lv_obj_invalidate(object);
     } else {
         // Only the pixels the renderer changed, within each region it changed.
@@ -1633,7 +1653,7 @@ void View::update(uint64_t now) {
     warm_menu_text(unfolded && !moving && !menu && !model_.channel_open && !model_.library_open && !model_.stats_open);
     presented_ = t; initialized_ = true;
     old_fresh_ = fresh; old_valid_ = valid; old_theme_ = model_.theme;
-    old_menu_ = model_.menu_open; old_tab_ = model_.tab; old_selected_ = model_.selected;
+    old_menu_ = model_.menu_open; old_side_ = model_.side; old_tab_ = model_.tab; old_selected_ = model_.selected;
     menu_version_ = model_.menu_version;
     old_hud_visible_ = hud_visible;
     rejected_inputs_ = model_.rejected_inputs;

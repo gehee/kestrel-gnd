@@ -317,6 +317,21 @@ int main() {
             check(set_hud_choice(q, "rec_on_arm", 1, none) && q.rec_on_arm && hud_choice(q, "rec_on_arm", none) == 1,
                   "Record on Arm takes its choice into the preferences");
         }
+        // The DJI goggles (KESTREL_HAL=goggles3): a mod beside their own system.
+        {
+            SystemCaps sys; sys.exit = true; sys.wifi = false;
+            check(system_rows(-1, sys).at(0).id == "exit" && !find(system_rows(-1, sys), "wifi"), "Exit to DJI first, no WiFi");
+            check(!find(system_rows(-1, SystemCaps{}), "exit"), "no Exit on a receiver that is its own system");
+            RadioCaps radio; radio.fcc_power = true;
+            check(find(radio_rows(radio), "fcc_power") && !find(radio_rows(RadioCaps{}), "fcc_power"), "FCC Power where it is asked for");
+            radio.linked = true;
+            check(find(radio_rows(radio), "fcc_power") != nullptr, "FCC Power linked too");
+            DvrCaps theirs = ascent; theirs.own_card = false;
+            check(!find(dvr_rows(theirs), "usb_storage") && !find(dvr_rows(theirs), "format_card"), "their card: neither given away nor erased");
+            HudCaps pack; pack.receiver_charge = true;
+            const std::vector<MenuRow> rows = hud_rows(UiPreferences{}, pack);
+            check(!find(rows, "battery") && !find(rows, "battery_cells") && !find(rows, "voltage_offset"), "a pack that says its charge needs no cells");
+        }
         std::puts("PASS: every receiver's VIDEO, RADIO, HUD, DISPLAY, DVR and SYSTEM tabs from one list");
         return 0;
     } catch (const std::exception& e) {

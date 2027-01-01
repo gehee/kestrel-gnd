@@ -1,4 +1,5 @@
 #include "font_atlas.hpp"
+#include "asset_file.hpp"
 #include <fstream>
 #include <stdexcept>
 
@@ -19,9 +20,9 @@ inline int round_half_up(float x) {
 }
 }
 FontAtlas::FontAtlas(const std::string& path) {
-    std::ifstream input(path, std::ios::binary);
+    const auto input = open_asset(path);
     if (!input) throw std::runtime_error("Missing " + path + "; run tools/ui_font_bake.py with ChakraPetch-SemiBold.ttf");
-    load(input);
+    load(*input);
 }
 FontAtlas::FontAtlas(std::istream& input) { load(input); }
 void FontAtlas::load(std::istream& input) {

@@ -23,6 +23,8 @@ namespace kestrel_ui {
 struct TrickMark { lv_area_t area; uint64_t what; };
 class View {
 public:
+    // Where the Stats page has the live picture, on a screen of w x h (from the centre).
+    static gallery::Rect stats_picture(int w, int h);
     View(const Controller& controller, int width, int height, const std::string& assets, HudSource* hud = nullptr);
     ~View();
     void update(uint64_t now);
@@ -174,11 +176,14 @@ private:
     bool old_hud_visible_ = true;
     int active_menu_side_ = 0;
     bool old_menu_ = false;
+    int old_side_ = -1;
     float menu_progress_ = 0;
     // The wordmark and "Ready" aside while a blade is unfolded (0..1, linear),
     // toward the side away from it; title_dx_ is the move in pixels.
     float title_open_ = 0;
     int title_side_ = 0, title_dx_ = 0;
+    // The status word as painted last, left and right, less its title_dx_ (right < left: not known).
+    int status_x1_ = 0, status_x2_ = -1;
     // Where the picker labels were painted, per side (x1 > x2: not yet known).
     std::array<lv_area_t,2> picker_text_{{{1,1,0,0},{1,1,0,0}}};
     // While the blade moves, nothing is drawn
@@ -208,6 +213,7 @@ private:
     lv_obj_t* status_ = nullptr;
     bool old_status_ready_ = false;
     int old_bind_state_ = 0, old_bind_secs_ = 0, old_analog_mode_ = 0;
+    std::string old_link_note_;
     std::string clock_text_;
     std::array<lv_obj_t*,2> edge_objects_{};
     std::array<std::vector<uint8_t>,2> edge_pixels_;

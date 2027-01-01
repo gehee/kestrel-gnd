@@ -68,4 +68,6 @@ int supply_auto_cells(float volts);
 // set (`cells` 1-6, `li_ion`), else the cells inferred (supply_auto_cells):
 // LiPo 3.5 / 3.3 V a cell, Li-ion 3.3 / 3.1 V.
 int supply_alert(int millivolts, int cells, bool li_ion);
+// A pack that says its charge, percent (-1: not known): 1 from 20, 2 from 10.
+inline int charge_alert(int pct) { return pct < 0 ? 0 : pct <= 10 ? 2 : pct <= 20 ? 1 : 0; }
 } // namespace kestrel_ui

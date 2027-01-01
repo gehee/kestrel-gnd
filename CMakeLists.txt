@@ -44,6 +44,12 @@ if(KESTREL_HAL STREQUAL "ar9311")
     include(cmake/ascent.cmake)
     return()
 endif()
+# DJI Goggles 3 with TinkerGlass: the UI alone, as a library for the mod that
+# has the radio, the decoder and the screen.
+if(KESTREL_HAL STREQUAL "goggles3")
+    include(cmake/goggles.cmake)
+    return()
+endif()
 
 # The system libraries, each linked by the parts that call it.
 find_package(PkgConfig REQUIRED)

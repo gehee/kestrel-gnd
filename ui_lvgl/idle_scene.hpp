@@ -3,6 +3,7 @@
 #include "ui/model.hpp"
 #include "ui/hud_theme.hpp"
 #include <array>
+#include <istream>
 #include <vector>
 
 namespace kestrel_ui {
@@ -46,6 +47,8 @@ private:
     lv_image_dsc_t image_{};
     PerspectiveText text_;
     void drop_image();
+    void use_pixels(const std::string& theme, int baked_w, int baked_h, const Model& model);
+    bool load_packed(std::istream& file, const std::string& theme, uint32_t themes, int w, int h, const Model& model);
     static std::vector<uint8_t> shrink(const std::vector<uint8_t>& in, int iw, int ih, int w, int h);
 };
 }

@@ -46,12 +46,13 @@ inline std::string lock_stage(bool linked, int mhz, bool asked, bool telemetry) 
 // it; both empty when there is none. Shown whatever else is up: its results
 // (BOUND, ALREADY LINKED) come with a link.
 struct BindText { std::string head, sub; };
-inline BindText bind_text(int state, int secs_left, unsigned peer) {
+// cancel: how to close the window, as this receiver has it.
+inline BindText bind_text(int state, int secs_left, unsigned peer, const char* cancel = "bind again to cancel") {
     char b[48];
     switch (state) {
     case gnd::BIND_RUNNING:
         std::snprintf(b, sizeof b, "BINDING   %ds", secs_left);
-        return {b, "Push the bind button on the air unit  -  bind again to cancel"};
+        return {b, std::string("Push the bind button on the air unit  -  ") + cancel};
     case gnd::BIND_OK:
         std::snprintf(b, sizeof b, "%02X:%02X:%02X:%02X   saved", (peer >> 24) & 0xFF, (peer >> 16) & 0xFF,
                       (peer >> 8) & 0xFF, peer & 0xFF);

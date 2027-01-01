@@ -1379,6 +1379,9 @@ int main() {
             check(word_for(gnd::ANALOG_ENTERING) == "Analog Starting ..." && word_for(gnd::ANALOG_ON) == "Analog Ready" &&
                   word_for(gnd::ANALOG_LEAVING) == "HD Starting ..." && word_for(gnd::ANALOG_OFF) == "HD Ready", "the receiver on the idle screen");
         }
+        check(bind_text(gnd::BIND_RUNNING, 87, 0, "BACK to cancel").sub.find("BACK to cancel") != std::string::npos, "cancelled as this receiver has it");
+        check(charge_alert(-1) == 0 && charge_alert(21) == 0 && charge_alert(20) == 1 && charge_alert(10) == 2 && charge_alert(0) == 2,
+              "a pack's charge: low from 20%, critical from 10%");
         // The low-battery alarm, as every receiver sounds it (ui/battery_alarm.hpp).
         {
             BatteryAlarms alarms;

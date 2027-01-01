@@ -32,6 +32,8 @@ PerspectiveText::PerspectiveText(const std::string& path, int w, int h, size_t b
     auto directory=std::filesystem::path(path).parent_path();
     if(std::filesystem::is_directory(directory/"menu-fonts")) bank_=(directory/"menu-fonts").string();
     else if(std::filesystem::is_directory(directory.parent_path()/"menu-fonts")) bank_=(directory.parent_path()/"menu-fonts").string();
+    // All the assets in one directory (the DJI goggles': a TinkerGlass mod's have no directories of their own).
+    else if(std::filesystem::exists(directory/"font-8.kuf")) bank_=directory.string();
 }
 const FontAtlas* PerspectiveText::native_font(float pixels) const {
     const int n=int(std::lround(pixels));

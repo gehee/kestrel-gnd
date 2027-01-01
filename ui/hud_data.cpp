@@ -249,7 +249,9 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     }
     // The pack the user set (Battery Type, Battery Cells), else the cells
     // inferred; ALERTS > GROUND UNIT > Battery's SCREEN.
-    if (t.local_fresh(now) && m.supply_warning) r.supply_alert = std::max(0, supply_alert(v_mv, m.battery_cells, m.battery == 1));
+    if (t.local_fresh(now) && t.charge_pct >= 0) r.vrx_charge = t.charge_pct;
+    if (t.local_fresh(now) && m.supply_warning)
+        r.supply_alert = r.vrx_charge >= 0 ? charge_alert(r.vrx_charge) : std::max(0, supply_alert(v_mv, m.battery_cells, m.battery == 1));
     const auto rc = m.rc_signal(now);
     r.rc_label = rc.label(); r.have_rc = rc.source != RcSource::Unavailable; r.rc_level = rc.level();
     if (linked && link.standby) { right.state = "STANDBY"; right.state_opacity = 1; }

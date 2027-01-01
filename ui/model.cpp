@@ -205,7 +205,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         caps.max_bw = backend.controls.count("max_bw");
         caps.link_profile = backend.controls.count("link_profile");
         const auto fw = backend.controls.find("radio_firmware");
-        caps.open8030 = fw != backend.controls.end() && fw->second.text == "OPEN8030";
+        caps.open8030 = fw != backend.controls.end() && !fw->second.text.empty() && fw->second.text != "STOCK";   // the goggles have a name of their own for it
         }
         std::vector<MenuRow> result;
         for (const auto& row : radio_rows(caps)) result.push_back(unavailable(row.id, row.name, row.help));
