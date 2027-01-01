@@ -32,6 +32,9 @@ It is in the Companion's own repository:
 We look at the mod and put the approval in the line. One repository is one mod. Its id must not be
 the id of a listed mod or of a game that comes with fpvOS.
 
+Add the topic `fpvos-mod` to your repository too. Pilots find mods by it at
+<https://github.com/topics/fpvos-mod>, listed or not. It does not put a mod in the catalog.
+
 ### Release an update
 
 Push the next tag. That is all: our tool finds the new version and tells us that it waits. Until we

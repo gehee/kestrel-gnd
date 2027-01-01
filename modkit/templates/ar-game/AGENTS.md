@@ -480,6 +480,9 @@ The folder is a git repository, `mod.json` at its top, public on GitHub. Try it 
 or with the fpvOS Companion, page Mods. To release it, set `"version"`, commit, and push the tag of the same number: `git tag v1.0.0 && git push origin v1.0.0`. The workflow that came with
 the template checks and packs it. Give it a `cover.jpg`, 1280 x 720, and a `README.md` for the pilot.
 
+Add the topic `fpvos-mod` to the repository on GitHub, so that pilots find it (`gh repo edit --add-topic fpvos-mod`). A
+repository made from the template does not have it by itself.
+
 Never put a recording of a real flight, a place or a name in a mod.
 
 ## Style

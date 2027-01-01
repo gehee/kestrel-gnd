@@ -63,6 +63,7 @@ flowchart TD
 | **Check** | `modkit-check . --pictures shots`, then look at the pictures. It flies your mod with a made-up quad |
 | **Try** | Copy the folder to `fpvos/mods` on the SD card, then open MODS in the AR panel |
 | **Share** | A public repository. A pilot who has its address can put it on: the Companion says that we have not looked at it |
+| **Be found** | Add the topic `fpvos-mod` to the repository on GitHub: pilots look for mods at <https://github.com/topics/fpvos-mod>. Anybody can use the topic, so it says nothing about a mod being checked |
 | **Release** | Set `"version"`, commit, `git tag v1.0.0 && git push origin main v1.0.0` |
 | **Be listed** | See [`catalog/README.md`](catalog/README.md) |
 | **Update** | Raise `"version"` and push the new tag. No new request: our tool finds it, and pilots get it once we have looked at it |

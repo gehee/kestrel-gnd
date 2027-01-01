@@ -76,6 +76,9 @@ it has no part for yet. Shaders are built on the goggles only.
   address of a repository on GitHub, or a zip: the Companion shows what it found, and says that we have not looked at it.
 - Or copy the folder (or its zip) to `fpvos/mods` on the goggles' SD card.
 
+More mods: <https://github.com/topics/fpvos-mod>, every repository on GitHub with the topic `fpvos-mod`. Anybody can use that topic: we have
+not looked at a mod because it has it. The ones we approved are in the Companion's catalog.
+
 Either way it is kept in `fpvos/mods` on the card, so updating fpvOS keeps it. On the goggles it is a card in the AR panel
 like any other. Its page there (OK on the game that is on) has its options, says THIRD-PARTY and who made it, and has
 REMOVE THIS MOD.

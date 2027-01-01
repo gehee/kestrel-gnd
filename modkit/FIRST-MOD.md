@@ -244,4 +244,7 @@ picture: `cover.jpg`, 1280 x 720 (one of the checker's will do: `sips -s format 
 on a Mac, `ffmpeg -i shots/ring-rush-003.png -s 1280x720 cover.jpg` elsewhere). Then push the folder to a public
 GitHub repository. A pilot who has its address can already put it on: the Companion says that we have not looked at it.
 
+**Add the topic `fpvos-mod` to the repository**, so that pilots find it: on its GitHub page, the gear next to *About*, then
+*Topics*. Or `gh repo edit --add-topic fpvos-mod`. All the mods that have it: <https://github.com/topics/fpvos-mod>.
+
 Releases, updates and the catalog: [`GUIDE.md`](GUIDE.md).

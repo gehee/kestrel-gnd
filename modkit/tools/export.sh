@@ -63,6 +63,7 @@ What a mod for fpvOS goggles is made with, checked with and released with.
 - **All of the kit:** [`modkit/README.md`](modkit/README.md)
 - **What checks it, and why:** [`modkit/ARCHITECTURE.md`](modkit/ARCHITECTURE.md)
 - **Be listed in the fpvOS Companion:** [`modkit/catalog/README.md`](modkit/catalog/README.md)
+- **Mods on GitHub:** the topic [`fpvos-mod`](https://github.com/topics/fpvos-mod). Add it to your mod's repository, so that pilots find it
 
 This repository is a copy, made from the goggles program's own tree (kestrel-gnd) for each release of
 the kit: what is changed here is lost at the next one. `ar/`, `armod/`, `modhost/`, `motion/`, `mods2/` and `synth/`
