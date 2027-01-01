@@ -34,6 +34,7 @@
 //   T t 0|1                          the G lines are the camera's gyro's, the flight controller's (ar/fc_gyro)
 //   Y t left [warn]                  the video link: dB it had left (gnd::link_left_db), the HUD's link warning
 //                                    (0 none, 1 amber, 2 red); "Y t lost": it went, or the picture froze
+//   LB t 0|1                         heights from the barometer (1, as when it is not said), or from the GPS alone
 //   LG t s                           how old a GPS fix is when it is stamped, set for this quad (not said: PoseConfig's)
 //   LF t s                           the same of Betaflight's attitude and height
 //   L t quad ...                     what is known of this quad (ar/calib: Learned::text)
@@ -98,8 +99,14 @@ struct SessionConfig {
 // is nothing of it in memory and nothing done.
 struct Extras {
     GameId game = GameId::kNone;     // one at a time: they would each want the quad elsewhere
+    std::shared_ptr<const GameSource> mod;   // what makes it, where it is a mod's (armod/): kMod, or one of the others converted
     int race_level = 0;              // Air Race's: 0 easy, 1 medium, 2 hard (AirRace::Level)
+    int canyon = 0;                  // Sky Canyon's number (Canyon::ask), 0: another each flight
     double race_gap = 1;             // how far apart its gates are, times the level's own
+    // What the pilot chose on the game's own page (a mod's "settings"), by id: given to a game that is a
+    // mod's script as it is made, and whenever one changes. The three above are the built-in games' own.
+    std::vector<std::pair<std::string, double>> options;
+    std::vector<GameMap> maps;       // and the pilot's own maps for it that are chosen: taken on the ground
     bool ghost = false;              // the best lap as a quad, with the gap to it (else a ring, with the gates)
     int lines = 0;                   // the last flights' ways as lines in the air, so many (GhostLines)
     double rabbit = 0;               // and again, so much faster (0.03: 3 %; 0: none)
@@ -109,6 +116,8 @@ struct Extras {
     double area_m = 120;             // the games stay this near to the take-off, with no play area
     bool indoor = false;             // by the picture, in a room: the games that can (ar::Room)
     double room_m = 0;               // that room's side, 0: not known
+    int lockdown_fire = 0;           // Lockdown's gun: 0 fires by itself, 1 with the pilot's button
+    int lockdown_aim = 0;            // and aims where the nose points, or (1) by itself
     bool angle_mode = false;         // the quad flies in Betaflight's Angle mode
     bool coin_files = false;         // the coins are kept: want_coins() is answered
     bool area_files = false;         // the play areas are: want_area() is
@@ -250,11 +259,12 @@ public:
     std::string learning_debug() const { return known_.text() + ": " + cal_.debug(); }
     // By the picture instead of GPS and barometer (ar/vio), for a quad without: the pose is then
     // from where the quad stood when it was armed, its nose north. It wanders some metres a
-    // minute, so only what is put up ahead and soon flown through is drawn: Pop-up Gates and Sky
-    // Runner. Nothing that has a place on the map, or a height that counts.
+    // minute, so only what is put up ahead and soon flown through is drawn: Pop-up Gates.
+    // Nothing that has a place on the map, or a height that counts.
     void set_by_picture(double t, bool on);
     bool by_picture() const { return by_picture_; }
-    static bool plays_by_picture(GameId g) { return g == GameId::kPopup || g == GameId::kRunner; }
+    static bool plays_by_picture(GameId g) { return g == GameId::kPopup || g == GameId::kLockdown; }
+    static bool plays_by_picture(const Extras& x) { return x.game == GameId::kMod ? x.mod && x.mod->by_picture : plays_by_picture(x.game); }
     // With a GPS and a barometer: that same tracker, given what they say as well, says where the camera
     // is; without a picture to go by, until it is placed, or with no fix for kAloneS, they do by
     // themselves (PoseFilter).
@@ -272,8 +282,12 @@ public:
     // What is missing (ar/status): with anything, no gates and no race.
     void set_need(double t, Need n, int sats);
     // The GPS's own altitude, m (MSP_RAW_GPS: whole metres), after gps(): recorded from the
-    // first fix's, for now only recorded - the barometer drifts metres a flight.
+    // first fix's; the height only without the barometer (set_baro).
     void gps_alt(double t, double alt_m);
+    // Without the barometer: the height is the GPS's own, whole metres that wander by several, and not
+    // Betaflight's. To see what the barometer is good for; for the next flight, not in the middle of one.
+    void set_baro(double t, bool on);
+    bool baro() const { return baro_; }
     // Recorded only: the flight controller's IMU (MSP_RAW_IMU, as sent) and the camera IMU's samples.
     void fc_imu(double t, const int16_t acc[3], const int16_t gyro[3]);
     void imu_raw(double t, const float w[3], const float a[3]);
@@ -302,7 +316,9 @@ public:
     //
     // The pilot's button is "user1 down", then "user1 press" or "user1 hold" (ar/user_button),
     // and does what goes with what is on: a corner and done, while an area is being made; again,
-    // with a game (held: nothing); drop and finish, with the gates. The reply says what happened, and
+    // with a game (held: nothing); drop and finish, with the gates. For a game that is fired with it
+    // (Game::takes_trigger) it is the trigger instead, from "user1 down" to "user1 up", which comes
+    // each time it is let go or not heard of any more. The reply says what happened, and
     // is shown in the picture for a moment. False: not done.
     bool command(double t, const std::string& cmd, std::string* reply);
 
@@ -329,6 +345,9 @@ public:
     // The coins kept for here (CoinFiles), as the signal map's: asked for once, then given, and
     // to be kept when they or their best time change.
     bool want_coins(double* lat, double* lon);
+    // The field's number, for a mod (ar/places), likewise: asked for once it has taken off.
+    bool want_place(double* lat, double* lon);
+    void give_place(int id, double lat, double lon);
     void give_coins(const CoinRun::Kept* k);   // nullptr: there are none
     bool take_coins(CoinRun::Kept* k);
     // The play area of here (AreaFiles), likewise: asked for where the quad stands, and again
@@ -342,7 +361,17 @@ public:
     // One is being made, or has just been, and is shown.
     bool area_showing() const { return maker_.on() || last_t_ < area_until_; }
     // Betaflight has the pilot's button (its USER1 mode is set up).
-    void set_button(bool there) { button_ = there; }
+    void set_button(bool there);
+    // What happened in the game or the race since the last call, to be heard (ar/cue).
+    CueSet take_cues() { const CueSet c = cues_; cues_ = 0; return c; }
+    // The same as sounds to be played, with a mod's own (sound/game_sound).
+    void take_sounds(base::SoundList* to) { to->take(&sounds_); }
+    // They were not heard, and will not be: but for what goes round.
+    void skip_sounds() { sounds_.settle(); }
+    // The course's game flies one of its own, and the pilot's is put aside.
+    bool own_course() { return gates_on_ && !recording_ && course_game() && course_game()->own_course(); }
+    // The game that is out is being flown: its "bed" is heard.
+    bool in_flight() const { return armed_ == 1 && (ruling() ? ruling()->in_flight() : gates_on_); }
     static constexpr double kAreaShownS = 6.0;   // once finished
     const Home& home() const { return home_; }
     const SignalMap& signal_map() const { return map_; }
@@ -418,6 +447,17 @@ public:
     const Library& library() const { return library_; }
 
 private:
+    // The game that is out, but for one that is flown over the pilot's course: with that the gates are what is on.
+    Game* ruling() { return games_.game() && !games_.game()->on_course() ? games_.game() : nullptr; }
+    const Game* ruling() const { return const_cast<Session*>(this)->ruling(); }
+    Game* course_game() { return games_.game() && games_.game()->on_course() ? games_.game() : nullptr; }
+    // What flies along: as the course's game wants it, or as it is set (Extras).
+    CourseMates mates() const {
+        const Game* g = games_.game();
+        if (g && g->on_course()) return g->mates();
+        return { x_.ghost, x_.rabbit, x_.lines };
+    }
+    CourseNow course_now(double t, const Pose& p) const;
     bool run(double t, const std::string& cmd, std::string* reply);
     bool select(const std::string& id, double t, std::string* reply);
     void put_away(double t);
@@ -466,6 +506,10 @@ private:
     std::vector<Gate> pending_;      // loaded before the origin was known
     std::vector<GateNed> gates_;
     std::vector<RaceEvent> events_;
+    CueSet cues_ = 0;
+    void hear(Cue c) { sounds_.play(kCueNames[(int)c]); cues_ |= cue_bit(c); }
+    base::SoundList sounds_;
+    bool trigger_ = false;           // the pilot's button is a game's trigger, and held
     FILE* rec_ = nullptr;
     double clock_t_ = 0, clock_diff_ = 0;    // the last "# clock" line's
     bool clock_said_ = false;
@@ -493,6 +537,10 @@ private:
     double back_t_ = -1;             // since when what comes is from long before that
     bool alt0_ok_ = false;   // the GPS altitude at the first fix
     double alt0_ = 0;
+    bool baro_ = true;
+    void gps_height(double t, double up_m);   // ... over the first fix, without the barometer
+    double gps_ground_ = 0;  // where that says the take-off is
+    bool gps_ground_ok_ = false;
     // This flight's laps (since arming), the best before it, and its summary after landing.
     std::vector<double> flight_laps_;
     double flight_best_before_ = 0;
@@ -521,7 +569,12 @@ private:
     Extras x_;
     Games games_;
     std::unique_ptr<Field> field_;   // while a game is out
+    bool place_asked_ = false;
     bool coins_asked_ = false, coins_here_ = false;   // here: the answer has come
+    // The game's maps (Extras::maps): as they were given to it; and whether this flight's take-off is in it.
+    void give_maps(bool taking_off);
+    std::vector<GameMap> maps_given_;
+    bool maps_home_ = false;
     Vec3 coins_at_;                  // the place asked for (NED)
     // The play area.
     Area area_;

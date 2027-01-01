@@ -76,6 +76,7 @@ void Controller::tick(uint64_t now) {
             close_image(false);
 #ifdef KESTREL_AR
             if (m.launcher_open) { m.launcher_open = false; ++m.menu_version; }
+            m.launcher_at.where = ArCursor::Games;   // (a page with it: the choices made are kept)
 #endif
             if (m.stats_open) { m.stats_open = false; ++m.menu_version; }
             // The gallery too: a recording playing holds the screen in place
@@ -159,9 +160,15 @@ void Controller::open_launcher() {
     auto& m = model_;
     open_menu();
     m.launcher_open = true;
-    m.launcher_focus = std::clamp(m.backend.ar.chosen, 0, ArLauncher::kCards - 1);
-    if (m.backend.ar.making)
-        for (int i = 0; i < ArLauncher::kTiles; i++) if (m.backend.ar.tiles[size_t(i)].id == "ar_area") m.launcher_focus = ArLauncher::kCards + i;
+    // (with no game on, at the first of them: NONE is one to the left)
+    m.launcher_at = ar_cursor_at(m.backend.ar, m.backend.ar.chosen == ArLauncher::kNone ? 0 : m.backend.ar.chosen);
+    if (m.backend.ar.making)   // on PLAY AREA, to finish it; Back from there is to ALL SETTINGS, which it is one of
+        for (int i = 0; i < ArLauncher::kTiles; i++)
+            if (m.backend.ar.tiles[size_t(i)].id == "ar_area") {
+                m.launcher_at.where = ArCursor::Settings;
+                m.launcher_at.tile = i;
+                m.launcher_at.chip = ar_chips(m.backend.ar) - 1;
+            }
     ++m.menu_version;
 }
 void Controller::ar_set(const std::string& id, int value) {
@@ -367,30 +374,29 @@ void Controller::key(Key key, bool repeat) {
     }
 #ifdef KESTREL_AR
     if (m.launcher_open) {
-        // AR's panel: the arrows walk the cards and the tiles, OK chooses a game or steps a tile on.
-        // Down past the last row, Back, or OK on the game that is on: back to the strip.
+        // AR's panel: Left and Right through the games, Down to what is set for all of them, OK chooses
+        // a game or steps a setting on. Down past the last row, Back, or OK on a game that is on and has
+        // no page: back to the strip. OK on a game that is on and has options: its page, where Left and
+        // Right change the row the cursor is on and Back is the games again (ar_panel_key).
         auto leave = [&] {
-            m.launcher_open = false; m.feedback.clear();
+            m.launcher_open = false; m.launcher_at.where = ArCursor::Games; m.feedback.clear();
             m.menu_open = false; m.stage = MenuStage::Pick; m.scene = SceneMode::Live;
         };
-        if (key == Key::Back || key == Key::Menu) { leave(); return; }
-        if (key == Key::Up) m.launcher_focus = ar_launcher_move(m.launcher_focus, ArMove::Up);
-        else if (key == Key::Down) {
-            const int to = ar_launcher_move(m.launcher_focus, ArMove::Down);
-            if (to != m.launcher_focus) m.launcher_focus = to;
-            else if (!repeat) leave();
+        if (key == Key::Menu) { leave(); return; }
+        ArKey k;
+        switch (key) {
+        case Key::Up:    k = ArKey::Up; break;
+        case Key::Down:  k = ArKey::Down; break;
+        case Key::Left:  k = ArKey::Left; break;
+        case Key::Right: k = ArKey::Right; break;
+        case Key::Enter: k = ArKey::Ok; break;
+        case Key::Back:  k = ArKey::Back; break;
+        default: return;
         }
-        else if (key == Key::Left) m.launcher_focus = ar_launcher_move(m.launcher_focus, ArMove::Left);
-        else if (key == Key::Right) m.launcher_focus = ar_launcher_move(m.launcher_focus, ArMove::Right);
-        else if (key == Key::Enter) {
-            const auto& a = m.backend.ar;
-            const bool card = m.launcher_focus < ArLauncher::kCards;
-            if (card && m.launcher_focus == a.chosen) { leave(); return; }
-            if (card && a.cards[size_t(m.launcher_focus)].off) return;
-            const auto* tile = card ? nullptr : &a.tiles[size_t(m.launcher_focus - ArLauncher::kCards)];
-            if (tile && tile->off) return;
-            ar_set(card ? a.cards[size_t(m.launcher_focus)].id : tile->id, card ? 1 : tile->next);
-        }
+        if (k == ArKey::Back && repeat) return;   // (held, Back would close the page and then the panel)
+        const ArAsk ask = ar_panel_key(m.backend.ar, &m.launcher_at, k, repeat);
+        if (ask.what == ArAsk::kLeave) leave();
+        else if (ask.what == ArAsk::kSet) ar_set(ask.id, ask.value);
         return;
     }
 #endif
@@ -455,7 +461,8 @@ void Controller::key(Key key, bool repeat) {
     if (!m.menu_open) {
 #ifdef KESTREL_AR
         // AR's strip (ui/ar_launcher.hpp), a press at a time: held, a button would run through it all.
-        if (m.menu.hud.ar_gates && !m.menu.analog.on) {
+        // On the main screen, live or idle; not over the gallery.
+        if (m.menu.hud.ar_gates && !m.menu.analog.on && m.ar_main) {
             const auto& a = m.backend.ar;
             const bool strip = a.on && a.strip && !a.armed;
             if (key == Key::Up && !a.armed && !a.making) {

@@ -28,17 +28,17 @@ inline constexpr Setting<bool> ar_home{"ar_home", false};
 // was and that many percent faster (0: none) (ar/race's mate_at).
 inline constexpr Setting<bool> ar_ghost{"ar_ghost", false};
 inline constexpr Setting<int> ar_rabbit{"ar_rabbit", 0};
-// AR panel > Ghost Lines: the way the last flights went, so many of them (0: none, 3 at most) (ar/ghost_lines).
+// AR Gates > Ghost Lines: the way the last flights went, so many of them (0: none, 3 at most) (ar/ghost_lines).
 inline constexpr Setting<int> ar_lines{"ar_lines", 0};
-// AR panel > Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race, Bando, Snake, Floating Island (ar/games): one of them or AR Gates at a
+// AR panel > Pop-up Gates, Coin Run, Freestyle Playground (its key is still ar_tower), Air Race, Bando, Snake, Floating Island, Lockdown, Sky Canyon (ar/games): one of them or AR Gates at a
 // time. ar_area_m: how far from the take-off they put anything, where no play area has been flown
 // round (AR panel > Play Area, ar/area). ar_areas_dir: those, a file for each field, ar_coins_dir: the coins and the
 // best times kept, a file for each place (where the pilot stood is in it).
 inline constexpr Setting<bool> ar_popup{"ar_popup", false};
-inline constexpr Setting<bool> ar_runner{"ar_runner", false};
-// Those two by the picture (ar::Room): gates a whoop flies through, close by.
+// It and Lockdown by the picture (ar::Room): gates a whoop flies through and machines to shoot at, close by.
 // ar_room_m: the room's side in metres, the quad taking off in the middle of one with its nose to the
 // other, and nothing is put outside it; 0, a room whose size is not known; -1, outdoors: all of it larger and farther off.
+// For quads without a GPS: one with it is outdoors by itself (ar::RoomSize).
 inline constexpr Setting<int> ar_room_m{"ar_room_m", 0};
 inline constexpr Setting<bool> ar_coins{"ar_coins", false};
 inline constexpr Setting<bool> ar_tower{"ar_tower", false};
@@ -47,7 +47,30 @@ inline constexpr Setting<int> ar_air_race_level{"ar_air_race_level", 0};   // 0 
 inline constexpr Setting<int> ar_race_gap_pct{"ar_race_gap_pct", 100};   // how far apart its gates are, % of the level's own
 inline constexpr Setting<bool> ar_bando{"ar_bando", false};
 inline constexpr Setting<bool> ar_snake{"ar_snake", false};
-inline constexpr Setting<bool> ar_sky_rock{"ar_sky_rock", false};
+inline constexpr Setting<bool> ar_sky_rock{"ar_sky_rock", false};   // Worlds (which one: its option World), under the name its first world had
+inline constexpr Setting<bool> ar_lockdown{"ar_lockdown", false};
+// A game of its own before Worlds: read once, and then Worlds is on with that world (OSD::ar_load).
+inline constexpr Setting<bool> ar_canyon{"ar_canyon", false};
+// How loud the games are, over HDMI (sound/game_sound): 0 off, 1 low, 2 medium, 3 high.
+inline constexpr Setting<int> ar_sounds{"ar_sounds", 2};
+// Mods (fpvOS ModKit, armod/): the AR game that is on, of those the pilot put on, by its id ("": none of them;
+// the ones that came with the goggles are the settings above). The pilot's mods, of every kind, are kept in the
+// folder fpvos/mods on the SD card, which an update of fpvOS does not touch; mods_dir is the goggles' own
+// memory, where one is put only while there is no card to write on, and from where it is moved to the card
+// when there is. What a game's options are set to: a file for each in fpvos/mod-settings there, and
+// "mod_<its id>_<the option's id>" here.
+// Before fpvOS ModKit the two places were ar-mods on the card and /etc/kestrel/ar_mods: what is found there is
+// taken over, once (armod::adopt_mods).
+inline constexpr Setting<std::string> ar_mod{"ar_mod", ""};
+inline constexpr Setting<std::string> mods_dir{"mods_dir", "/etc/kestrel/mods"};
+inline constexpr const char* kModsOnCard = "fpvos/mods";
+inline constexpr const char* kModSettingsOnCard = "fpvos/mod-settings";   // what is chosen for each game, a file each (hud/ar_game_options.hpp)
+inline constexpr const char* kModContentOnCard = "fpvos/mod-content";     // the pilot's maps for them (hud/ar_maps.hpp)
+inline constexpr const char* kModSavesOnCard = "fpvos/mod-saves", *kModSavesDir = "/etc/kestrel/mod-saves";   // what the mods keep from one flight to the next (armod/saves.hpp)
+inline constexpr const char* kPlacesFile = "/etc/kestrel/ar_places.txt";   // the fields flown at, by number (ar/places.hpp)
+inline constexpr const char* kModsOnCardBefore = "ar-mods";
+inline constexpr const char* kModsDirBefore = "/etc/kestrel/ar_mods";
+inline constexpr Setting<int> ar_canyon_no{"ar_canyon_no", 0};   // the canyon's number in Worlds, 1 to 999 (ar::Canyon::ask); 0, another each flight
 inline constexpr Setting<int> ar_area_m{"ar_area_m", 120};
 inline constexpr Setting<std::string> ar_areas_dir{"ar_areas_dir", "/etc/kestrel/ar_areas"};
 inline constexpr Setting<std::string> ar_coins_dir{"ar_coins_dir", "/etc/kestrel/ar_coins"};
@@ -58,13 +81,12 @@ inline constexpr Setting<int> ar_ceiling_m{"ar_ceiling_m", 0};
 // AR panel > Mini-map (ar/minimap).
 inline constexpr Setting<bool> ar_map{"ar_map", false};
 // The place found from the picture and Betaflight's gyro and accelerometer (ar/vio) instead of
-// GPS and barometer, for Pop-up Gates and Sky Runner: 0 never, 1 unless it has them (ar::PlaceBy), 2 always
+// GPS and barometer, for Lockdown and Pop-up Gates: 0 never, 1 unless it has them (ar::PlaceBy), 2 always
 // (to try it on a quad that has them).
 inline constexpr Setting<int> ar_no_gps{"ar_no_gps", 1};
 // Which gyro turns the AR view: 0 the camera's, or the flight controller's where it has none;
 // 1 the camera's; 2 the flight controller's (ar::GyroFrom).
 inline constexpr Setting<int> ar_gyro{"ar_gyro", 0};
-inline constexpr Setting<int> ar_style{"ar_style", 0};   // 0 neon, 1 low poly (ar::Look)
 inline constexpr Setting<int> ar_fov_deg{"ar_fov_deg", 0};
 // What was learned of each quad, a file for each air unit: delete one to have it learned again.
 inline constexpr Setting<std::string> ar_quads_dir{"ar_quads_dir", "/etc/kestrel/ar_quads"};
@@ -97,6 +119,9 @@ inline constexpr Setting<bool> ar_together{"ar_together", true};
 // the level better, and what stands on the ground is put there (Session::seat_all). False: the ground
 // is as high as the take-off everywhere, as before.
 inline constexpr Setting<bool> ar_ground_plane{"ar_ground_plane", true};
+// Heights from Betaflight's barometer. False: from the GPS alone, to see what the barometer is good
+// for; from the next arming.
+inline constexpr Setting<bool> ar_baro{"ar_baro", true};
 // The place found with the picture (ar/vio), and set right by printed markers
 // (ar/marker): how many pictures a second, 0 to leave it off. ar_marker_mm: the side of the
 // markers' black square (670: on an A0 sheet).
@@ -111,7 +136,7 @@ inline constexpr Setting<bool> ar_record_imu{"ar_record_imu", true};
 // (alpha 0, premultiplied), which the VRX Pro's display dropped though its DVR showed it - the
 // racing line, the gates' inner rings, the pass's streaks were not seen in the goggles.
 inline constexpr Setting<int> ar_glow_alpha{"ar_glow_alpha", 50};
-// How much of the picture the walls of Bando and Floating Island cover, % of what they do by themselves (SceneState::cover).
+// How much of the picture the walls of Bando, Floating Island and Sky Canyon cover, % of what they do by themselves (SceneState::cover).
 inline constexpr Setting<int> ar_walls_pct{"ar_walls_pct", 100};
 // Four patches over the picture to see which of them the screen shows: 1 light added alone,
 // 2 light with half its alpha, 3 covering, 4 the racing line's colour added alone.

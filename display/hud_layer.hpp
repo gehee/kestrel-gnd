@@ -17,6 +17,12 @@ public:
     // A frame starts: the buffers the display has let go of are reused, and
     // the drawing goes to the next one.
     virtual void begin() = 0;
+    // How many frames ago the buffer being drawn (since begin()) was last
+    // drawn, and still holds what was: 1 the frame before; 0 not known.
+    virtual int buffer_age() { return 0; }
+    // The next present() hands its frame over no sooner than this
+    // (CLOCK_MONOTONIC us): earlier it would go up a refresh too soon.
+    virtual void hold_until(uint64_t us) { (void)us; }
     // The frame drawn since begin(), to the display once it is drawn, with the
     // picture's rectangle that goes with it (a gallery tile, or none).
     virtual void present(const Tile& tile) = 0;

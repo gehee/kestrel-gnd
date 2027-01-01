@@ -3,8 +3,9 @@
 //
 // The sound comes with each picture (the "kestrel-air-AUD1" SEI,
 // dvr/rec_tracks.hpp): 8 kHz mono G.726, captured in the 10 ms around its
-// picture. It is decoded, brought to 48 kHz and written to the HDMI sound
-// device as it arrives, with a small cushion queued under it.
+// picture. It is decoded, brought to 48 kHz and written to the one owner of
+// the HDMI sound device (sound/output.hpp) as it arrives, with a small cushion
+// queued under it. An AR game's sounds are added up with it there.
 //
 // With the picture, as near as sound can be. A picture that comes late is
 // shown late and no one hears it; sound has to go on without a gap, so it
@@ -28,7 +29,7 @@
 // second came whole (kPlayOver %) - which is also how it starts.
 //
 // LivePlayer is all of that on a PcmSink (a test steps it with its own);
-// LiveSound is the receiver's one player: its thread, the HDMI device, and
+// LiveSound is the receiver's one player: its thread, its way into the output, and
 // what the radio and the menu call.
 #include <atomic>
 #include <cstdint>
@@ -39,6 +40,7 @@
 #include "base/bus.hpp"
 #include "dvr/g726.hpp"
 #include "dvr/rec_tracks.hpp"
+#include "sound/output.hpp"
 #include "sound/pcm_out.hpp"
 #include "sound/resampler.hpp"
 
@@ -139,10 +141,10 @@ public:
     bool wants_pictures() const override { return false; }
 
 private:
-    LiveSound() = default;
+    LiveSound();
     void run();
 
-    HdmiPcm pcm_;
+    Output::Input& pcm_;
     LivePlayer player_{pcm_};
     std::vector<dvr::rec::AudioMsg> msgs_;   // the radio's thread
     std::atomic<bool> on_{false}, running_{false}, quit_{false};

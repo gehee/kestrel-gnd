@@ -5,6 +5,8 @@
 #include <cmath>
 
 #include "ar/air_race.hpp"
+#include "ar/lockdown.hpp"
+#include "ar/canyon.hpp"
 #include "ar/session.hpp"
 #include "ar/sky_rock.hpp"
 #include "ar/snake.hpp"
@@ -143,11 +145,48 @@ inline void fly_rock(Pilot& q, const SkyRock& g, double speed) {
     else fly_tunnel(q, g, g.lit(), g.lit_end(), speed);
 }
 
+// Standing in the air where it is told to, and turning to the machine that takes aim, or else to the nearest one
+// round: as fast as so many degrees a second, off by so many.
+inline void fly_lockdown(Pilot& q, const Lockdown& g, const Vec3& stand, double dps = 150, double off = 0) {
+    q.to(stand, 1.0, true);
+    const Vec3 fw = q.pose().forward();
+    const double now = std::atan2(fw.y, fw.x) / kDeg;
+    double best = 1e9, turn = 0;
+    for (int i = 0; i < g.machines(); i++) {
+        const Lockdown::Machine& m = g.machine(i);
+        const double a = angle_diff(std::atan2(m.c.y - q.p.y, m.c.x - q.p.x) / kDeg, now), cost = std::fabs(a) - (m.aims >= 0 ? 400 : 0);
+        if (cost < best) { best = cost; turn = a; }
+    }
+    turn += off;
+    q.yaw += std::max(-dps * 0.01, std::min(dps * 0.01, turn * 0.08));
+}
+
+// Over the canyon to before the falling water, down to the river, along it and out over the edge.
+inline void fly_canyon(Pilot& q, const Canyon& g, double speed, double over = 3.6) {
+    if (!g.up()) { q.to({ 6 * std::cos(q.t * 0.6), 6 * std::sin(q.t * 0.6), -10 }, std::min(speed, 5.0)); return; }   // (its heading is found from the way it flies)
+    double off;
+    const double at = g.along_way(q.p, &off), h = -q.p.z - g.way_at(at).bed;
+    if (g.running() || (at < g.head() + 1 && std::fabs(off) < 2.5 && h < over + 1.5)) {
+        const double on = at + std::max(2.5, speed * 0.45);
+        Vec3 to = g.way_at(on).p;
+        to.z = -g.way_at(on).bed - over;
+        q.to(to, speed);
+        return;
+    }
+    const double top = g.high() + 2;
+    const Vec3 s = g.way_at(std::max(0.0, g.head() - 8)).p;
+    const double far = std::hypot(s.x - q.p.x, s.y - q.p.y);
+    if (far < 1.5) q.to({ s.x, s.y, -g.way_at(g.head() - 8).bed - over }, 6, true);
+    else if (-q.p.z < top - 1) q.to({ q.p.x, q.p.y, -top - 1 }, 6);
+    else q.to({ s.x, s.y, -top }, 11, true);
+}
+
 // Where to fly for the game that is out: to its first target and on through it.
 inline void fly_game(Pilot& q, const Session& s, double speed) {
     const Game* g = s.games().game();
     Vec3 to[2];
     int n = g ? g->targets(to, 2) : 0;
+    if (g && (g->wave().waiting() || g->wave().running())) { q.to({ 0, 0, -10 }, std::min(speed, 5.0), true); return; }   // a world comes up: seen from where it is
     if (s.games().id() == GameId::kCoins && static_cast<const CoinRun*>(g)->set() < CoinRun::kCoins) n = 0;   // still setting them
     if (s.games().id() == GameId::kTower) {
         const DiveTower* d = static_cast<const DiveTower*>(g);
@@ -165,10 +204,83 @@ inline void fly_game(Pilot& q, const Session& s, double speed) {
     }
     if (s.games().id() == GameId::kSnake) { fly_snake(q, *static_cast<const Snake*>(g), speed); return; }
     if (s.games().id() == GameId::kSkyRock && static_cast<const SkyRock*>(g)->up()) { fly_rock(q, *static_cast<const SkyRock*>(g), speed); return; }
+    if (s.games().id() == GameId::kLockdown) { fly_lockdown(q, *static_cast<const Lockdown*>(g), { 25, 0, -10 }); return; }
+    if (s.games().id() == GameId::kCanyon) { fly_canyon(q, *static_cast<const Canyon*>(g), std::min(speed, 7.0)); return; }
     if (s.games().id() == GameId::kAirRace) bank_for(q, *static_cast<const AirRace*>(g));
     if (n) { q.to(to[0], speed); return; }
     const double a = q.t * speed / 40;                          // nothing to fly to: round the field
     q.to({ 45 * std::cos(a), 45 * std::sin(a), -10 - 6 * std::sin(a * 0.7) }, speed);
 }
+
+// A made-up course for a game that is flown over the pilot's own ("uses": ["courses"]): five gates round the
+// take-off, told to the game as the goggles do it (ar/session).
+struct MadeUpCourse {
+    std::vector<ar::GateNed> gates;
+    ar::Race race;
+    ar::SceneState st;
+    int laps = 0;                       // of this flight
+    MadeUpCourse() {
+        for (int i = 0; i < 5; i++) {
+            const double a = 2 * ar::kPi * i / 5;
+            ar::GateNed g;
+            g.c = { 45 * std::cos(a), 45 * std::sin(a), -10.0 - i };
+            g.heading = a / ar::kDeg + 90;   // (along the way round)
+            gates.push_back(g);
+        }
+        race.set_gates(gates);
+        st.pass_t.assign(gates.size(), -1e9);
+        st.pass_p.assign(gates.size(), ar::Vec3{});
+    }
+    // Where to fly: through the next gate, and on; from beside it, to where it is straight ahead first.
+    ar::Vec3 next(const ar::Vec3& p) const {
+        const ar::GateNed& g = gates[(size_t)race.next_gate()];
+        const double along = dot(p - g.c, g.normal()), off = std::fabs(dot(p - g.c, g.right()));
+        return along < 0 && off < 2 - along ? g.c + g.normal() * 6 : g.c - g.normal() * 14;
+    }
+    void step(ar::Game& game, double t, const ar::Vec3& p) {
+        const double before = race.has_best() ? race.best() : 0;
+        std::vector<ar::RaceEvent> ev;
+        race.step(t, p, &ev);
+        std::vector<ar::CourseEvent> told;
+        bool lap = false;
+        for (const ar::RaceEvent& e : ev) lap = lap || e.kind == ar::RaceEvent::kLap;
+        for (const ar::RaceEvent& e : ev) {
+            ar::CourseEvent c;
+            c.kind = e.kind == ar::RaceEvent::kPass ? ar::CourseEvent::kGate : e.kind == ar::RaceEvent::kLap ? ar::CourseEvent::kLap : ar::CourseEvent::kLapStart;
+            c.gate = e.gate + 1;
+            c.t = e.t;
+            c.lap_s = e.lap_s;
+            c.before_s = before;
+            c.best = e.kind == ar::RaceEvent::kLapStart ? !lap : e.best;
+            laps += e.kind == ar::RaceEvent::kLap;
+            st.pass_t[(size_t)e.gate] = e.t;
+            st.pass_p[(size_t)e.gate] = p;
+            told.push_back(c);
+        }
+        if (game.own_course()) told.clear();   // (it flies one of its own: the goggles count no laps on this one)
+        ar::CourseNow n;
+        n.at = &gates;
+        n.name = "MADE UP";
+        n.gates = (int)gates.size();
+        n.next = race.next_gate() % n.gates + 1;
+        n.dist = norm(gates[(size_t)(n.next - 1)].c - p);
+        n.in_lap = race.in_lap();
+        n.lap = race.lap_number();
+        n.laps = laps;
+        n.lap_s = race.lap_time(t);
+        n.last_s = race.last();
+        n.best_s = race.has_best() ? race.best() : 0;
+        n.have_delta = race.delta(&n.delta_s);
+        game.course(t, n, told);
+    }
+    void draw(const ar::Lens& lens, const ar::Pose& p, double t, ar::Scene* out) const { ar::build_scene(lens, p, gates, race, t, st, out); }
+    // What the goggles' own panel says of it, where the game says nothing itself.
+    void says(double t, const ar::Vec3& p, ar::GameText* o) const {
+        if (race.in_lap()) std::snprintf(o->title, sizeof(o->title), "LAP %d   %s", race.lap_number(), ar::format_time(race.lap_time(t)).c_str());
+        else std::snprintf(o->title, sizeof(o->title), "GATE 1 TO START");
+        std::snprintf(o->sub, sizeof(o->sub), "BEST %s    GATE %d/%d  %.0f M", race.has_best() ? ar::format_time(race.best()).c_str() : "--.--", race.next_gate() + 1, (int)gates.size(),
+                      norm(gates[(size_t)race.next_gate()].c - p));
+    }
+};
 
 }  // namespace ar_pilot

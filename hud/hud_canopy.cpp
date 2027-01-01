@@ -191,11 +191,12 @@ void OSD::draw_canopy_hud(const CanopyIn& in) {
         canopy::link_visual(have_aircraft, now_us, canopy_link_prev_, canopy_link_up_, canopy_link_down_);
     // IDLE_1 with the menu up: the blades are what the menu unfolds from, so
     // they show, whole and dimmed, as on the AR9311s (ui/hud_data.cpp), and
-    // fade in with the canopy waking rather than appearing at once.
-    if (!link_v.visible && ui_wake_ > 0.0f) {
+    // come and go as one picture faded (draw_canopy), not dimmed further:
+    // over the idle picture dimming turns their words black.
+    if (!link_v.visible && ui_blades_ > 0.0f) {
         link_v.visible = true;
         link_v.rule = link_v.shade = link_v.block = 1.0f;
-        link_v.idle_dim = link_v.rail_dim = 0.65f * ui_wake_;
+        link_v.idle_dim = link_v.rail_dim = 0.65f;
     }
     if (!link_v.visible) return;             // IDLE_1
     // Nothing else need be driving repaints while the panels move.
@@ -1183,7 +1184,28 @@ void OSD::draw_canopy(Frame& f) {
             canopy.have_lat = true;
         }
         prof::mark(prof::kDrawPre);
-        draw_canopy_hud(canopy);
+        // Never linked: only the menu's blades (ui_blades_), into an image of
+        // the screen's size while they fade.
+        const bool fading = !hud_connected_ && !canopy_link_up_ && ui_blades_ > 0.0f && ui_blades_ < 1.0f;
+        if (fading) {
+            canvas_->unclip();
+            const bool ok = canvas_->begin_layer(blades_tex_, f.screen_w, f.screen_h);
+            if (ok) {
+                clip_picture(f.screen_w, f.screen_h);
+                canvas_->blend_over();
+                draw_canopy_hud(canopy);
+            }
+            canvas_->end_layer(f.screen_w, f.screen_h);
+            clip_picture(f.screen_w, f.screen_h);
+            if (ok) {
+                static const float whole[] = { -1, -1, 0, 0, 0,   1, -1, 0, 1, 0,   -1, 1, 0, 0, 1,   1, 1, 0, 1, 1 };
+                static const math::Mat4 as_is = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+                canvas_->copy_quad(blades_tex_, whole, as_is, ui_blades_);
+            }
+        } else {
+            if (blades_tex_) { canvas_->free_image(blades_tex_); blades_tex_ = 0; }
+            draw_canopy_hud(canopy);
+        }
         prof::mark(prof::kCanopy);
     }
 }

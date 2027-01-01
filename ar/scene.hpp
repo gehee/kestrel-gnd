@@ -25,6 +25,7 @@
 #include "ar/draw.hpp"
 #include "ar/lens.hpp"
 #include "ar/race.hpp"
+#include "ar/stage.hpp"
 
 namespace ar {
 
@@ -118,8 +119,9 @@ struct MapText {                 // what goes on the mini-map
 };
 
 struct Scene {
-    static constexpr int kLabels = 8;
+    static constexpr int kLabels = 24;
     Mesh2D mesh;
+    Stage stage;                 // under the mesh: what the chip draws from models of its own (none unless it is on)
     bool world = false;          // something in it hangs in the world, and moves with every picture
     std::vector<Plate> plates;
     RaceText race;
@@ -129,8 +131,11 @@ struct Scene {
     GameText game;
     CeilingText ceiling;
     MapText map;
+    // Is there? In the mesh, or among what the chip draws: a ModKit 2 game has all of it there.
+    bool in_world() const { return !mesh.v.empty() || (stage.on && stage.any()); }
     void clear() {
         mesh.clear();
+        stage.reset();
         plates.clear();
         race = RaceText();
         home = HomeText();
@@ -152,10 +157,11 @@ struct SceneState {
     bool day = true;                 // the dark rim under the light
     bool line = true;                // the racing line
     bool ghost = true;
+    bool course = true;              // the gates and all that goes with them (else only what the race's panel says)
     std::vector<double> pass_t;      // when each gate was last passed (bursts its bubble)
     std::vector<Vec3> pass_p;        // where the aircraft was then
     float add_alpha = 0.5f;          // light added also covers this much of its brightness (0: added alone)
-    float cover = 1;                 // how much of the picture walls cover (Bando, Floating Island), times what they do by themselves
+    float cover = 1;                 // how much of the picture walls cover (Bando, Floating Island, Sky Canyon), times what they do by themselves
     float covers(float a) const { return std::min(0.95f, a * cover); }
 };
 

@@ -15,7 +15,9 @@
 
 namespace ar {
 
-class Bando : public Game {
+// The building: its shape, where it stands, how it is drawn, and which of its gaps the way flown goes through or what
+// it runs into. What that is worth is the game's.
+class Building {
 public:
     static constexpr int kBaysX = 5, kBaysY = 3, kStoreys = 3;   // at most
     static constexpr double kBayM = 8.0, kStoreyM = 7.0;
@@ -28,10 +30,6 @@ public:
     static constexpr double kCreep = 0.01, kCreepLeastMs = 0.1, kCreepMostMs = 0.6;   // else, seen, it goes there by so much of its distance a second
     static constexpr double kLiftM = 0.3;        // too near to the ground by more: up with it, once it is not seen
     static constexpr double kHomeM = 30.0;       // its nearest corner from the take-off
-    static constexpr double kGapPoints = 25, kLitPoints = 100, kDivePoints = 250;
-    static constexpr int kMostChain = 5;
-    static constexpr double kChainS = 15.0;      // the next lit gap within this: once more its points
-    static constexpr double kSameS = 3.0;        // the same gap again sooner than this: nothing
     static constexpr double kDiveS = 8.0;        // from the roof down through every floor's hole
     static constexpr double kFarM = 300.0;       // farther than this it is not drawn
 
@@ -42,9 +40,9 @@ public:
         bool operator==(const Gap& o) const { return face == o.face && level == o.level && i == o.i && j == o.j; }
     };
 
-    void draw(double t, const Pen& pen, const SceneState& st) const override;
-    int targets(Vec3* out, int max) const override;
-    std::string best_text() const override;
+    struct Through { Gap gap; bool lit = false, dive = false; double t = 0; };   // dive: the last of the shaft's holes, down from the roof
+
+    virtual ~Building() = default;
 
     bool up() const { return up_; }
     int bays_x() const { return nx_; }
@@ -66,6 +64,74 @@ public:
     Vec3 middle(const Gap& g) const;                             // of a gap,
     Vec3 normal(const Gap& g) const;                             // and the way through it (out of the building, or up)
     bool inside() const { return inside_; }
+    bool indoors() const { return indoors_; }                    // it is not put up: not in a room,
+    bool low_field() const { return low_field_; }                // or there is no height for it
+    bool pull_out(double t) const { return t - pull_t_ < 0.5; }  // sinking so fast that levelling out ends under its lowest floor
+    std::string where(const Gap& g) const;                       // "FRONT, FLOOR 1", "IN THE ROOF"
+
+protected:
+    virtual WorldHost& host() = 0;
+    // The way flown goes through a gap; and through what is not open. Told as it is found: the lit gap may be another
+    // before the next is looked at.
+    virtual void through(const Step& s, const Through& g) = 0;
+    virtual void struck(const Step& s, const Gap& g) = 0;
+
+    void none();                                                 // it is gone, and all there was of it
+    bool put(const Step& s, const Field& f, bool* no_room);
+    void watch(const Step& s, const Field& f);                   // each picture while it is up
+    void light(bool first);
+    void draw_building(double t, const Pen& bare, const SceneState& st) const;
+    int middle_of_it(Vec3* out, int max) const;
+
+    int big_ = 0, most_storeys_ = kStoreys;                      // the largest of kSizes it may be, and the most storeys
+    bool lights_ = true;                                         // one gap is lit: another as soon as it is too near the ground
+    bool up_ = false, inside_ = false;
+    int lit_ = -1;
+    Vec3 last_at_{ 1e9, 1e9, 0 };
+
+private:
+    void settle(const Step& s, const Field& f);
+    void survey(const Field& f);
+    bool clear(const Gap& g) const;
+    bool unseen(const Pose& p) const;
+    void build();
+    void strike(const Step& s, const Gap& g);
+    void crossed(const Step& s, const Gap& where, double u, double v, bool down, double tc);
+    void corners(const Gap& g, Vec3 out[4]) const;
+    int bays(int face) const { return face < kLeft ? nx_ : ny_; }
+    Vec3 on_wall(int face, double s, double h) const;
+
+    const Wave& rising() const { return const_cast<Building*>(this)->host().rise(); }
+
+    bool low_field_ = false, indoors_ = false;
+    int nx_ = 0, ny_ = 0, n_ = 0;
+    Vec3 o_, u_{ 1, 0, 0 }, v_{ 0, 1, 0 };
+    double base_ = 0;
+    double ground_[4] = {};      // the ground at its corners over the take-off, as it is known: front left, front right, back left, back right;
+    double foot_[4] = {};        // and as it stands on it
+    bool found_ = false;         // that it is known, not only as high as the take-off
+    double low_ = 0;             // Field::low
+    uint8_t wall_[4][kStoreys][kBaysX] = {};
+    bool slab_[kStoreys + 1][kBaysX][kBaysY] = {};
+    int shaft_i_ = 0, shaft_j_ = 0;
+    Gap gap_[2 * (kBaysX + kBaysY) * kStoreys + 3 * kStoreys + 2];
+    int gaps_n_ = 0;
+    Gap hit_;
+    double hit_t_ = -1e9, pull_t_ = -1e9, dive_t0_ = 0;
+    int dive_next_ = -1;
+};
+
+class Bando : public Game, public Building, private WorldHost {
+public:
+    static constexpr double kGapPoints = 25, kLitPoints = 100, kDivePoints = 250;
+    static constexpr int kMostChain = 5;
+    static constexpr double kChainS = 15.0;      // the next lit gap within this: once more its points
+    static constexpr double kSameS = 3.0;        // the same gap again sooner than this: nothing
+
+    void draw(double t, const Pen& pen, const SceneState& st) const override;
+    int targets(Vec3* out, int max) const override;
+    std::string best_text() const override;
+
     int score() const { return score_; }
     int best() const { return best_; }
     int chain() const { return chain_; }
@@ -81,35 +147,16 @@ protected:
     void say(double t, GameText* out) const override;
 
 private:
-    bool put(const Step& s, const Field& f);
-    void settle(const Step& s, const Field& f);
-    void survey(const Field& f);
-    bool clear(const Gap& g) const;
-    bool unseen(const Pose& p) const;
-    void build();
-    void light(bool first);
-    void strike(const Step& s, const Gap& g);
-    void crossed(const Step& s, const Gap& where, double u, double v, bool down, double tc);
-    void corners(const Gap& g, Vec3 out[4]) const;
-    int bays(int face) const { return face < kLeft ? nx_ : ny_; }
-    Vec3 on_wall(int face, double s, double h) const;
+    WorldHost& host() override { return *this; }
+    Rng& dice() override { return rng_; }
+    Wave& rise() override { return wave_; }
+    double rate(const Step& s, const Field& f, const Vec3& c, double near_m, double far_m, const Vec3& last) override { return worth(s, f, c, near_m, far_m, last); }
+    void through(const Step& s, const Through& g) override;
+    void struck(const Step& s, const Gap& g) override;
 
-    bool up_ = false, low_field_ = false, far_ = false, inside_ = false, indoors_ = false;
-    int nx_ = 0, ny_ = 0, n_ = 0;
-    Vec3 o_, u_{ 1, 0, 0 }, v_{ 0, 1, 0 }, last_at_{ 1e9, 1e9, 0 };
-    double base_ = 0;
-    double ground_[4] = {};      // the ground at its corners over the take-off, as it is known: front left, front right, back left, back right;
-    double foot_[4] = {};        // and as it stands on it
-    bool found_ = false;         // that it is known, not only as high as the take-off
-    double low_ = 0;             // Field::low
-    uint8_t wall_[4][kStoreys][kBaysX] = {};
-    bool slab_[kStoreys + 1][kBaysX][kBaysY] = {};
-    int shaft_i_ = 0, shaft_j_ = 0;
-    Gap gap_[2 * (kBaysX + kBaysY) * kStoreys + 3 * kStoreys + 2];
-    int gaps_n_ = 0, lit_ = -1;
-    Gap last_gap_, hit_;
-    double last_gap_t_ = -1e9, lit_t_ = -1e9, hit_t_ = -1e9, pull_t_ = -1e9, dive_t0_ = 0;
-    int dive_next_ = -1;
+    bool far_ = false;
+    Gap last_gap_;
+    double last_gap_t_ = -1e9, lit_t_ = -1e9, struck_t_ = -1e9;
     int score_ = 0, best_ = 0, chain_ = 0, passed_ = 0, lit_passed_ = 0, walls_ = 0, dives_ = 0;
 };
 

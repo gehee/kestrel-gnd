@@ -110,6 +110,25 @@ static void course_file() {
     std::fclose(f);
     CHECK(load_course(path, &back) && back.size() == 2 && back[0].size == 6 && back[1].size == 6);
     CHECK(!load_course("/nonexistent/course.txt", &back) && back.empty());
+    // Figures that are no numbers, or no gate's: not one of them is a gate (made-up places, all of them).
+    f = std::fopen(path, "w");
+    for (const char* l : { "nan 20 10 0 6", "10 nan 10 0 6", "10 20 nan 0 6", "10 20 10 nan 6", "10 20 10 0 nan", "inf 20 10 0 6", "10 -inf 10 0 6", "10 20 inf 0 6",
+                           "10 20 10 inf 6", "10 20 10 0 inf", "1e300 20 10 0 6", "10 20 1e300 0 6", "10 20 -1e300 0 6", "10 20 10 1e300 6", "10 20 10 0 1e300",
+                           "NAN 20 10 0", "10 20 INFINITY 0", "10 20 10 0 0.5", "10 20 10 0 101", "10 20 -501 0 6", "10 20 118 0 6", "10 20 10 721 6", "10 20 10 -721 6" })
+        std::fprintf(f, "%s\n", l);
+    std::fclose(f);
+    back.assign(1, Gate{});
+    CHECK(load_course(path, &back) && back.empty());
+    // And the widest the Companion's way in takes: all of them gates, as they are written ("over" that is none, 0).
+    f = std::fopen(path, "w");
+    std::fprintf(f, "10 20 -500 -720 1\n-90 180 70 720 100\n90 -180 117 360 6 199.5\n10 20 10 0 6 nan\n10 20 10 0 6 inf\n");
+    std::fclose(f);
+    CHECK(load_course(path, &back) && back.size() == 5);
+    if (back.size() == 5) {
+        CHECK(back[0].height == -500 && back[0].heading == -720 && back[0].size == 1 && back[1].lat == -90 && back[1].lon == 180 && back[1].size == 100);
+        CHECK(back[2].height == 117 && back[2].over == 199.5 && back[3].over == 0 && back[4].over == 0);
+        for (const Gate& x : back) CHECK(std::isfinite(x.lat + x.lon + x.height + x.heading + x.size + x.over));
+    }
     unlink(path);
     // a gate kept low (its 6 m sides into the ground) is drawn with its bottom 0.5 m up
     Geo geo;
@@ -234,9 +253,11 @@ static void far_course() {
         Pose p;
         p.att = p.pos = p.north = true;
         p.p = { 0, 0, -4 };
+        p.q = motion::qmul(from_euler(0, 0, 0), camera_mount(0));   // (looking at them)
         SceneState st;
         Scene s;
         build_scene(Lens(), p, g, r, 1.0, st, &s);
+        std::printf("a course %g km away: %d vertices\n", km, s.mesh.vertices());
         CHECK(s.mesh.vertices() > 1000 && s.mesh.vertices() < 30000);
     }
 }
@@ -615,6 +636,20 @@ static void library() {
     CHECK(near(distance_m(45.5, -73.6, 46.0, -73.6), 55597, 5));
     CHECK(lib.remove("course-1") && lib.list().size() == 1 && lib.add(here, 300) == "course-3");
     CHECK(!lib.load("../x", &here) && !lib.remove("a/b"));
+    // What the Companion sends, at the limits of what it may: kept, and read back as it was sent, every gate.
+    {
+        std::string made;
+        const std::string text = "# name EDGES\n10 20 -500 0 1\n10.001 20 69.9 359.5 100\n10 20.001 117 720 6 199.5\n10.001 20.001 2.5 -90 6\n";
+        CHECK(lib.put("", text, 400, &made).empty() && !made.empty());
+        std::vector<Gate> got;
+        CHECK(lib.load(made, &got) && got.size() == 4);
+        if (got.size() == 4) {
+            CHECK(got[0].lat == 10 && got[0].lon == 20 && got[0].height == -500 && got[0].heading == 0 && got[0].size == 1 && got[0].over == 0);
+            CHECK(near(got[1].lat, 10.001, 1e-8) && got[1].height == 69.9 && got[1].heading == 359.5 && got[1].size == 100);
+            CHECK(near(got[2].lon, 20.001, 1e-8) && got[2].height == 117 && got[2].heading == 0 && got[2].size == 6 && got[2].over == 199.5);
+            CHECK(got[3].height == 2.5 && got[3].heading == 270 && got[3].size == 6);
+        }
+    }
     std::remove(old.c_str());
     remove_dir(dir);
 }
@@ -1345,6 +1380,30 @@ static void status() {
         for (double t = 30; t < 32.8; t += 0.1) CHECK(r.picture(t, gps, 1, true, true, false, true));
         CHECK(!r.picture(33.5, gps, 1, true, true, false, true) && !r.picture(34, dark, 1, true, true, true, false));
     }
+    {   // the room's size: the one kept for a quad without a GPS, outdoors by itself for one with it
+        Facts none = k, gps = k, quiet = k;
+        none.sensors = 1 | 2;
+        quiet.have_sensors = false;
+        RoomSize r;
+        r.load(6);
+        CHECK(r.now() == 6 && !r.gps());
+        r.heard(quiet, false, false); CHECK(r.now() == 6);
+        r.heard(gps, false, false);   CHECK(r.now() == -1 && r.gps());        // found: outdoors
+        r.heard(quiet, false, false); CHECK(r.now() == -1);                   // (silent a moment)
+        CHECK(!r.choose(8, true) && r.now() == 8);                            // in a room all the same: not kept
+        r.heard(gps, false, false);   CHECK(r.now() == 8);
+        r.heard(gps, true, false);    CHECK(r.now() == -1);                   // a fix: it is outside
+        CHECK(!r.choose(5, true)); r.heard(gps, true, false); CHECK(r.now() == 5);
+        r.heard(none, false, false);  CHECK(r.now() == 6 && !r.gps());        // the other quad: as it was kept
+        CHECK(r.choose(0, true) && r.now() == 0);
+        r.heard(gps, false, true);    CHECK(!r.gps() && r.now() == 0);        // never changed in the air
+        r.heard(gps, false, false);   CHECK(r.gps());
+        CHECK(r.choose(9, false) && r.now() == 9);                            // no quad linked: for either
+        r.heard(none, false, false);  CHECK(r.now() == 9);
+        r.load(-7); CHECK(r.now() == -1);
+        RoomSize late;                                                        // first heard in the air: taken then
+        late.heard(gps, false, true); CHECK(late.now() == -1);
+    }
     for (int n = 1; n <= (int)Need::kLost; n++) CHECK(!need_text((Need)n, 3).empty());
     CHECK(need_text(Need::kSats, 3) == "WAITING FOR GPS: 3 SATELLITES");
 }
@@ -1677,12 +1736,53 @@ static void shaky_learning() {
     }
 }
 
-// The lens known by the air unit's model: not learned, whatever the pictures say of it; and
-// learned again on one that is not known.
-static void lens_by_model() {
-    CHECK(known_lens("Ascent Lite") == 127 && known_lens("Ascent Lite+") == 127);
-    CHECK(known_lens("Ascent Nexus X5") == 134 && known_lens("Ascent Nexus") == 0);
-    CHECK(known_lens("BETAFPV P1 Air") == 0 && known_lens("") == 0 && known_lens("Ascent Lite++") == 0);
+// A quad whose lens is known, carried about on the ground with its pictures saying another width: left as it
+// is. The same in the air: taken. And one never known: learned on the ground, by hand.
+static void lens_left_on_the_ground() {
+    enum { kCarried, kAfterLanding, kFlying, kNew };
+    for (int what : { kCarried, kAfterLanding, kFlying, kNew }) {
+        Calibrator c;
+        Learned l;
+        CHECK(l.parse("quad 1 acc 2048 mount 1 19 0 0 lens 1 134.00 gps 1 0.1"));
+        if (what != kCarried && what != kFlying) l.lens = false;
+        c.start(l);
+        const int16_t flat[3] = { 0, 0, 2048 }, none[3] = { 0, 0, 0 };
+        double t = 0;
+        auto pictures = [&](double truth, int n) {
+            for (int i = 0; i < n; i++, t += 0.1) {
+                for (int k = 0; k < 5; k++) c.fc_imu(t + k * 0.02, flat, none);
+                float sw[kSwimN];
+                for (int k = 0; k < kSwimN; k++) { const double e = swim_hfov(c.now().hfov_deg, k) / truth - 1; sw[k] = (float)(0.1 + 20 * e * e); }
+                c.seen(t, t + 0.09, Quat(), 90, c.now().hfov_deg, sw);
+            }
+        };
+        if (what == kAfterLanding) {
+            c.armed(true);
+            pictures(134, 300);
+            c.armed(false);
+            CHECK(c.now().lens && near(c.now().hfov_deg, 134, 1.5));
+        }
+        const double was = c.now().hfov_deg;
+        if (what == kFlying) c.armed(true);
+        pictures(112, 600);
+        std::printf("a lens of 134, then pictures that say 112, %s: %.1f\n",
+                    what == kCarried ? "carried" : what == kAfterLanding ? "carried after landing" : what == kFlying ? "flying" : "a new quad, by hand", c.now().hfov_deg);
+        if (what == kCarried || what == kAfterLanding) CHECK(c.now().hfov_deg == was && c.now().lens);
+        else CHECK(c.now().lens && near(c.now().hfov_deg, 112, 2));
+    }
+}
+
+// The lens known by the air unit's camera, or its model where it does not say which: not learned,
+// whatever the pictures say of it; and learned again on one that is not known.
+static void lens_by_camera() {
+    // A GT Pro with a Lite+'s camera; each with its own; and one swapped for a camera not known.
+    CHECK(known_lens("Ascent GT Pro 4W", "os02k10") == 134 && known_lens("Ascent Lite+", "os02k10") == 134);
+    CHECK(known_lens("Ascent Lite", "cv2004") == 127 && known_lens("Ascent GT Pro 4W", "cv2004") == 127);
+    CHECK(known_lens("Ascent Lite+", "ps5280") == 0 && known_lens("Ascent GT Pro 4W", "ps5280") == 0 && known_lens("BETAFPV P1 Air", "sc231ai") == 0);
+    CHECK(known_lens("", "os02k10") == 134 && known_lens("Ascent Lite", "cv2004x") == 0);
+    CHECK(known_lens("Ascent Lite", "") == 127 && known_lens("Ascent Lite+", "") == 134);
+    CHECK(known_lens("Ascent Nexus X5", "") == 134 && known_lens("Ascent Nexus", "") == 0 && known_lens("Ascent GT Pro 4W", "") == 0);
+    CHECK(known_lens("BETAFPV P1 Air", "") == 0 && known_lens("", "") == 0 && known_lens("Ascent Lite++", "") == 0);
     Session s;
     SessionConfig sc;
     sc.learn = true;
@@ -1691,10 +1791,10 @@ static void lens_by_model() {
     Learned l;
     CHECK(l.parse("quad 1 acc 2048 mount 1 14 0 0 lens 1 136.99 gps 1 0.1"));
     s.set_quad(0, l);
-    s.fix_lens(1, known_lens("Ascent Lite+"));
+    s.fix_lens(1, known_lens("Ascent Lite", "cv2004"));
     CHECK(!s.learning() && s.hfov() == 127 && s.quad().tilt_deg == 14);
     CHECK(s.take_quad(&l) && l.hfov_deg == 127);
-    s.set_quad(2, Learned());              // another quad with the same air unit's model
+    s.set_quad(2, Learned());              // another quad with the same camera
     CHECK(s.learning() && s.quad().lens && s.hfov() == 127);
     s.fix_lens(3, 0);
     s.set_quad(3, Learned());              // and one whose lens is to be learned
@@ -1869,7 +1969,8 @@ int main() {
     quad_file();
     own_file();
     gps_delay_set();
-    lens_by_model();
+    lens_by_camera();
+    lens_left_on_the_ground();
     shaky_learning();
     learning(true);
     learning(false);

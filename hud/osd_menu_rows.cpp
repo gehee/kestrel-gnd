@@ -4,6 +4,7 @@
 // and what a change to it does. What each tab offers (the caps) and the
 // HUD's preferences to and from what it draws are here too.
 #include "hud/osd_detail.hpp"
+#include "hud/ar_view.hpp"
 #include "ui/receiver_rows.hpp"
 #include "dvr/audio_encoder.hpp"
 #include "sound/live_sound.hpp"
@@ -569,7 +570,8 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
     reading("version", std::string(KESTREL_GND_VERSION) + " (" + KESTREL_GND_GIT_HASH + ")");
     reading("decoder", decoder_name);
     if (platform::caps().wifi_ap) {
-        ReceiverControl& w = setting("wifi", int(wifi_mode()), {{0, "OFF"}, {1, "ACCESS POINT"}}, false);
+        // (what it is set to: after a join that failed the radio is off, and the next boot tries again)
+        ReceiverControl& w = setting("wifi", int(wifi_setting()), {{0, "OFF"}, {1, "ACCESS POINT"}}, false);
         if (wifi_can_join()) w.choices.push_back({2, "JOIN NETWORK"});
         w.help = wifi_describe();
         w.warning = "Warning: Before enabling, plug an external antenna to the wifi uFL connector.";
@@ -666,7 +668,8 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
     if (id == "radio_firmware") { asked_.fw = parts_.radio.set_firmware(value); return true; }
     if (id == "trick_mode") { kestrel_ui::trick_score::apply(settings_, value); return true; }
     if (id == "ar_courses") { arp_open(); return true; }
-    if (id.compare(0, 3, "ar_") == 0) return ar_apply(id, value);
+    if (id == "ar_mods") { arp_open_mods(); return true; }
+    if (ar_asks(id)) return ar_apply(id, value);
     if (id == "bg_video") {
         // Switching it starts or stops a player: after the lock is let go.
         bg_video_enabled = value != 0;

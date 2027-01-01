@@ -37,8 +37,13 @@
 #include "ui/stick_keys.hpp"
 #include "ui/canopy.hpp"
 #include "ui/remote_config.hpp"
+#include "armod/library.hpp"
 #include "hud/ar_courses_page.hpp"
+#include "hud/ar_maps_page.hpp"
+#include "hud/ar_mods_page.hpp"
+#include "hud/ar_game_options.hpp"
 #include "hud/ar_settings.hpp"
+#include "hud/ar_covers.hpp"
 #include "hud/wifi_page.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
@@ -52,6 +57,8 @@
 #include "ui/menu_rows.hpp"
 #include "ui/arena.hpp"
 #include "ui/video_reveal.hpp"
+#include "ui/idle_float.hpp"
+#include "hud/refresh_pace.hpp"
 #include "ui/receiver_controls.hpp"
 #include "ui/controller.hpp"
 #include "ui/format_card_flow.hpp"
@@ -171,7 +178,10 @@ class HudOverlay;
 struct HudOverlayFree { void operator()(HudOverlay* o) const; };
 HudOverlay* hud_overlay_new();
 namespace ar { struct Scene; }
-struct ArState;   // hud/osd_ar.cpp: the AR gates' session and what it was fed
+struct ArState;
+struct ArView;
+struct ArChoice;
+struct ArSimHud;   // hud/osd_ar.cpp: the AR gates' session and what it was fed
 
 class OSD : public display::VideoListener {
     private:
@@ -244,13 +254,44 @@ class OSD : public display::VideoListener {
         uint64_t idle_since_us_ = 0;     // when the idle screen came up (0: it is not up)
         double   idle_seconds_  = 0;     // how long its wordmark has floated (ui/idle_float.hpp)
         bool     idle_floats_   = false; // floating with no background video to redraw for it
+        // Between two frames only the logo moves: just where it is and was is
+        // drawn again (hud/refresh_pace.hpp FloatArea), and all of it as often
+        // as an idle screen with nothing moving.
+        render::ImageId idle_word_tex_ = 0;      // the wordmark in the theme's colours, its shadow under it
+        float    idle_word_ink_[6] = {};         // those colours
+        bool     bg_opaque_     = false;         // the background picture covers what was there
+        bool     frame_only_logo_ = false;       // nothing but the logo has changed since the last frame
+        uint64_t frame_shown_us_ = 0;            // when this frame is (to be) on the screen
+        uint64_t anim_last_us_ = 0;              // when an animation last asked for a frame
+        uint64_t frame_whole_us_ = 0;            // when a frame was last drawn whole
+        double   float_hz_      = 60;            // the most the logo is drawn (KESTREL_FLOAT_HZ)
+        hud::FloatArea float_area_;
+        hud::Box frame_area_;                    // this frame's: empty, all of it
+        bool     test_float_ = false;
+        struct Frame;
+        struct IdlePlace {                       // where the logo is, in the frustum's units
+            kestrel_ui::idle_float::Pose pose;
+            float dx, k, base_w, base_h, mid_x, mid_y, ring_x, ring_y;
+        };
+        IdlePlace idle_place(float frustum_w, float frustum_h) const;
+        hud::Box idle_box(int w, int h) const;   // its pixels
+        void make_idle_word(const Frame& f, const float* text, const float* accent);
+        // The background at the screen's size, darkened: the picture itself is
+        // larger, and scaling it down in every frame was most of one's cost.
+        render::ImageId idle_bg_tex_ = 0;
+        int      idle_bg_w_ = 0, idle_bg_h_ = 0;
+        void clip_picture(int w, int h);         // drawing kept inside the picture's rectangle, above covered_from_
+        // AR's panel hides everything under it from this row down (pixels from
+        // the top; -1: nothing hidden): what is behind is not drawn there.
+        int      covered_from_ = -1;
+        int panel_top(int w, int h) const;
 
 
         void draw_bg_png(float fw, float fh, const float* mvp, float warp_t, float dim);
         void draw_bg_video(float fw, float fh, const float* mvp, float warp_t);
         // Import a player's newest decoded picture (an NV12 DMA-BUF) as the
         // external texture `tex`, without a copy. False when there is no new one.
-        bool import_drm_frame(BgVideoPlayer* player, render::ImageId tex);
+        bool import_drm_frame(BgVideoPlayer* player, render::ImageId tex, double* at_s = nullptr);
 
         // --- Gallery (gallery.hpp has the logic, osd_gallery.cpp draws it) ---
         // Back on the live picture opens it; while it is open it draws the
@@ -268,6 +309,7 @@ class OSD : public display::VideoListener {
         uint32_t    live_ext_epoch_ = 0;
         bool        import_live_picture();
         bool        clip_have_frame_ = false;
+        double      clip_at_s_ = -1;           // the picture's time in the recording
         // Playback's title, timeline and key hints: shown for kPlaybackUiHoldUs
         // after a button, then faded out over kPlaybackUiFadeUs while the
         // recording plays (always shown paused or ended).
@@ -303,6 +345,8 @@ class OSD : public display::VideoListener {
         // 100 pictures a second), not the 60 the gallery's lock allows. Set by each frame.
         std::atomic<bool> ar_flips_{false};
         void on_flip();
+        hud::RefreshPace frame_pace(uint64_t now);   // the next frame's, no video flowing
+        uint64_t still_interval_us() const;          // between frames with nothing moving
         // Its frames begin when a picture is handed to the screen, not when its flip lands some
         // milliseconds later: the frame is then ready for the next picture's flip more often,
         // and goes up a picture sooner (ArState::lead). KESTREL_AR_WAKE=flip: as it was.
@@ -734,22 +778,49 @@ class OSD : public display::VideoListener {
         bool ar_signal_ = false;        // AR panel > Signal Map, drawn with or without the gates
         bool ar_home_ = false;          // AR panel > Home Point, likewise
         int  ar_game_ = 0;              // the game out (ar::GameId): with none of the others, nor the gates
-        bool ar_ghost_ = false;         // AR panel > Ghost Quad, Pace Rabbit (percent), Ceiling and its
-        int  ar_rabbit_ = 0;            // height (0: the country's), Mini-map: with any of them
-        bool ar_ceiling_ = false, ar_map_ = false;
+        // The AR mods there are (armod/): the ones that came with the goggles - each game above is one -
+        // and the pilot's own. ar_mod_: the one of the pilot's that is out (ar_game_ is then kMod).
+        // Read anew, the list is another one, put in the place of this one: what the HUD's thread has of
+        // the old one stays good. ar_mods_mu_ guards the two, for that thread; the keys' writes them.
+        std::shared_ptr<const armod::Library> ar_mods_;
+        std::string ar_mod_;
+        mutable std::mutex ar_mods_mu_;
+        std::shared_ptr<const armod::Library> ar_mods() const { std::lock_guard<std::mutex> l(ar_mods_mu_); return ar_mods_; }
+        std::string ar_mod() const { std::lock_guard<std::mutex> l(ar_mods_mu_); return ar_mod_; }
+        void ar_mod_set(const std::string& id) { std::lock_guard<std::mutex> l(ar_mods_mu_); ar_mod_ = id; }
+        void ar_mods_load();            // read anew: at the start, and when one was put on or taken off
+        // The folder fpvos/mods on the SD card, if the card can be written now ("": it cannot). The pilot's
+        // mods are kept there: an update of fpvOS writes the goggles' own memory anew, and not the card.
+        std::string ar_card_mods_dir() const;
+        void ar_play_mod(const std::string& id);
+        bool ar_by_picture(int game) const;   // a game that can be played without a GPS
+        // What is chosen on each game's own page (hud/ar_game_options.hpp), as it is in the settings; read
+        // again by ar_options_take() when one is changed, when the mods are, and when another game is put on.
+        // ar_opts_ is read by the HUD's thread as well (ar_choice, each frame, without osd_mutex): ar_mods_mu_
+        // guards it too, and nothing else is taken while that one is held.
+        ArGameOptions ar_options_{settings_};
+        ArGameOptions::Values ar_opts_;
+        ArMaps ar_maps_;          // the pilot's maps for the games, kept and read again as the options are
+        void ar_options_take();
+        void ar_options_home();   // their files are on the recordings partition, where it can be written now
+        bool ar_option_apply(const std::string& id, int value);   // "opt.ID", "opt.defaults": of the game that is on
+        bool ar_courses_on_ = false;    // the game that is on flies over the pilot's course (AR Gates, or a mod with "uses": ["courses"])
+        bool ar_ceiling_ = false, ar_map_ = false;   // AR panel > Ceiling and its height (0: the country's), Mini-map: with any game
         int  ar_ceiling_m_ = 0;
-        int  ar_lines_ = 0;             // AR panel > Ghost Lines: how many flights
-        int  ar_race_level_ = 0;        // AR panel > Race Level: ar::AirRace::Level
+        std::atomic<int> ar_sounds_{0};                       // AR panel > Sounds: how loud (0: off)
         int  ar_gyro_ = 0;              // AR panel > Gyro: ar::GyroFrom
-        int  ar_style_ = 0;             // AR panel > Art Style: ar::Look
-        int  ar_room_m_ = 0;            // AR panel > Room Size: the room's side (0: not known; -1: outdoors)
+        int  ar_style_ = 0;             // the Art Style of the game that is on: ar::Look
+        ar::RoomSize ar_room_;          // AR panel > Room Size
         std::atomic<int> ar_area_{0};   // the play area: 0 none known here, 1 there is one, 2 being made, 3 just made
         uint64_t ar_area_ask_us_ = 0;   // its deletion was asked for: once more does it
         bool ar_leave_menu_ = false;    // what was picked is done in the air: out of the menu
+        std::atomic<bool> ar_power_now_{false};   // ar_power_, for the front panel's thread
         bool ar_power_ = false;         // AR as a whole (Up, Down): off, the rest of these are off, their settings kept
-        bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ghost_ || ar_rabbit_ || ar_lines_ || ar_ceiling_ || ar_map_; }
+        bool ar_on() const { return ar_gates_ || (ar_power_ && ar_area_ >= 2) || ar_signal_ || ar_home_ || ar_game_ || ar_ceiling_ || ar_map_; }
         std::unique_ptr<ArSettings> ar_page_;   // the Companion's AR page (hud/ar_settings.hpp)
-        std::unique_ptr<ArCoursesPage> ar_courses_;   // and its Course Builder's courses
+        std::unique_ptr<ArMapsPage> ar_maps_page_;    // the Companion's Map Editor: maps for the mods
+        std::unique_ptr<ArCoursesPage> ar_courses_;   // and its Map Editor's courses
+        std::unique_ptr<ArModsPage> ar_mods_page_;   // and its mods: put on, taken off (hud/ar_mods_page.hpp)
         void ar_page_start();
         void ar_course_changed(const std::string& id, bool gone);
         std::unique_ptr<WifiPage> wifi_page_;   // the Companion's Wi-Fi page (hud/wifi_page.hpp)
@@ -832,6 +903,9 @@ class OSD : public display::VideoListener {
         int      ui_side_tab_[2] = { 2, 1 };   // each side's section last open (menu_tab)
         // The motion, each eased toward its target the gallery's way.
         float    ui_wake_ = 0.0f;       // the canopy awake (menu_open)
+        float    ui_blades_ = 0.0f;     // the blades the menu brings to an idle screen without any: not for AR's
+                                        // panel, which hides them and would leave them behind as it closes
+        render::ImageId blades_tex_ = 0;   // them, while they come and go
         float    ui_lift_[2] = { 0.0f, 0.0f };   // a blade lifted (picked) or lowered (not)
         float    ui_open_[2] = { 0.0f, 0.0f };   // a blade unfolded into its settings
         float    ui_band_ = 0.0f;       // the right blade unfolded into the channel band
@@ -849,11 +923,15 @@ class OSD : public display::VideoListener {
         // ---- the AR courses (osd_ar.cpp): AR panel > AR Courses, a page over the picture - the
         // courses near you to race, recording a new one, putting one away. Under osd_mutex. ----
         struct ArRow {
-            enum Kind { kRecord, kFinish, kCancel, kNone, kCourse, kNote } kind = kNote;
+            enum Kind { kRecord, kFinish, kCancel, kNone, kCourse, kNote, kMod } kind = kNote;
             std::string id, label, detail;
             bool current = false;
+            bool off = false;                    // it cannot be chosen: the detail says why
+            std::string path;                    // a mod's own folder or zip: two of one id are two rows
         };
         bool     arp_open_ = false;
+        bool     arp_mods_ = false;              // the page is Mods', not AR Courses'
+        void arp_open_mods();
         int      arp_sel_ = 0;
         float    ui_arp_ = 0.0f;                 // its page, eased in and out
         std::vector<ArRow> arp_rows_;
@@ -867,6 +945,8 @@ class OSD : public display::VideoListener {
         // keys are the model's (Controller::key, launcher_*): these follow it (ui_to_osd).
         std::atomic<bool> arl_open_{false};
         float    ui_arl_ = 0.0f, ui_strip_ = 0.0f, ui_hints_ = 0.0f; // the panel, the strip and its second line, eased up and down
+        kestrel_ui::ArEase ui_are_;              // the panel's own movement: the row of games, the pages
+        float    test_arg_ = -1.0f, test_place_ = -1.0f;   // held there for a picture (test_launcher); under 0: as it comes
         int      arl_arm_ = -2;                  // the strip's outline: the arm state it is in, and since when
         uint64_t arl_arm_us_ = 0;
         kestrel_ui::ArStrip ar_strip_;
@@ -881,6 +961,7 @@ class OSD : public display::VideoListener {
         struct ArNow {                           // the session, as the launcher tells of it
             bool recording = false, lap = false, flown = false;
             int turns_by = 0;                    // 1 the camera's gyro, 2 the flight controller's, 0 neither yet
+            std::map<std::string, int> offers;   // what the game offers for its options (Game::offers): the canyon flown in, to be kept
             std::string course, best;
             ar::Learned quad;
         };
@@ -889,8 +970,11 @@ class OSD : public display::VideoListener {
         ar::Learned arl_quad_;
         void ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, ar::Facts* k) const;
         void ar_launcher_fill(kestrel_ui::ArLauncher* out);
+        ArChoice ar_choice() const;              // what is chosen for the live picture
         void ar_strip_tick(uint64_t now);
-        bool ar_strip_up() const { return ui_.backend.ar.on && ui_.backend.ar.strip; }
+        // The main screen is up, the live picture or the idle screen: AR's strip and panel are over nothing else, so not over the gallery.
+        bool ar_main() const;
+        bool ar_strip_up() const { return ui_.backend.ar.on && ui_.backend.ar.strip && ar_main(); }
         std::optional<kestrel_ui::ArLauncher> test_launcher_;
         // ---- the trick library (hud_trick_library.cpp): HUD > Trick Library, a page over the
         // picture - each trick, a quad flying it, how it is flown, how often it has landed.
@@ -944,7 +1028,8 @@ class OSD : public display::VideoListener {
         void  px_quad(const float* p, const float* c, float a);
         void  px_frame(float x, float y, float w, float h, float t, const float* c, float a);
         void  px_hatch(float x, float y, float w, float h, const float* c, float a, float pitch, float stripe);
-        float px_text(const char* s, float x, float baseline, float font_px, int align, const float* c, float a);
+        // large: from letters of twice the pixels, for a title that stands still (it costs four times the memory).
+        float px_text(const char* s, float x, float baseline, float font_px, int align, const float* c, float a, bool large = false);
         // Text that reads over anything: a dark outline round it, and a glow in `glow` (glow_a its
         // strength, 0 none) under that.
         float px_text_fx(const char* s, float x, float baseline, float font_px, int align, const float* c, float a,
@@ -1160,7 +1245,18 @@ class OSD : public display::VideoListener {
         void idle_label(const char** word, const char** state, bool* ready) const;
         void draw_shade(Frame& f);               // hud_strip.cpp
         void draw_top_strip(Frame& f);
-        void draw_resources(Frame& f);           // hud_strip.cpp
+        void draw_resources(Frame& f, float scale_ui);           // hud_strip.cpp
+        bool ar_panel_up() const { return ui_arl_ > 0.003f || ui_arp_ > 0.003f; }   // AR's panel, or a page of its own, on its way or there
+        // The panel's words and pictures made while the strip alone shows, a few a frame, so that it can come up without a stop.
+        void ar_panel_warm(Frame& f, uint64_t now);
+        std::vector<kestrel_ui::PageOp> arl_warm_;
+        size_t   arl_warm_at_ = 0;
+        uint64_t arl_warm_us_ = 0;
+        // The panel as it is all the way up, one image while it moves (draw_ar_panel).
+        enum class Kept { No, Yes, Cannot } arl_kept_ = Kept::No;
+        render::ImageId arl_kept_tex_ = 0;
+        int  arl_kept_top_ = 0;
+        bool arl_coming_ = false;                // a cover of the page painted last was not all there yet
         void draw_link_edge(Frame& f);
         void draw_bind(Frame& f);                // hud_lock.cpp
         void draw_arena_left(Frame& f);          // hud_arena.cpp
@@ -1175,6 +1271,20 @@ class OSD : public display::VideoListener {
         void place_ar_map(Frame& f, ArState& a);
         void draw_ar_lost(Frame& f);             // the video gone: the mini-map alone
         void draw_ar_scene(Frame& f, ArState& a, bool armed);   // what the session gave, on the screen
+        void paint_ar_scene(Frame& f, const ArView& a);
+        // The recordings' AR simulation (osd_ar_sim.cpp): while the gallery plays a video, Up brings
+        // AR's panel up over it, and the game chosen there is drawn over the flight it was recorded in.
+        // What is chosen is its own: the live picture's AR stays as it is.
+        std::shared_ptr<ArSimHud> ar_sim_;       // while videos are played; its fields: under osd_mutex, or the HUD's thread's
+        bool ar_sim_key(kestrel_ui::Key k);      // under osd_mutex; false: not its key
+        bool ar_sim_hold() const;                // the flight is being run through: the video waits
+        void ar_sim_begin();
+        void ar_sim_end(bool all);               // the video is over (all: the gallery is closed)
+        void draw_ar_sim(int W, int H, const Gallery::Rect& clip, const std::string& name, float ui);   // the scene, over the clip
+        void draw_ar_sim_panel(int W, int H);
+        bool ar_sim_panel_up() const;
+        void paint_page(const std::vector<kestrel_ui::PageOp>& page);
+        std::unique_ptr<ArCovers> ar_covers_;    // the games' pictures on the panel (hud/ar_covers.hpp)
         // The AR gates (osd_ar.cpp): a command ("drop 15", "clear", "race") done now; the
         // reply is kept for the menu's status line. Any thread.
         bool ar_command(const char* cmd);
@@ -1249,6 +1359,10 @@ class OSD : public display::VideoListener {
         void set_has_beeper(bool on) { has_beeper_.store(on, std::memory_order_relaxed); }
         // Calibrate Screen's beep to play now (platform::PanelTone's value), -1 none.
         int take_cal_tone();
+#ifdef KESTREL_AR
+        // What happened in the AR's game since the last call (ar::CueSet), and how it is to be heard: loud 0 (off) to 3,
+        // hdmi out of there and not on the beeper; on: AR is.
+#endif
         bool beep_on(int kind);
         // The pairing window is not opened now: the quad is armed
         // (ui/bind_guard.hpp). The bind button's threads ask (app/input.cpp).
@@ -1397,8 +1511,18 @@ class OSD : public display::VideoListener {
         // simulator, whose scenes set their readings at the shot.
         void set_figure_hold_us(uint64_t us) { canopy_hold_.set_hold_us(us); }
         void test_init();
+        void test_clip_at(double s) { clip_at_s_ = s; }   // a recording's picture, where nothing decodes one
         void test_frame();
         bool test_zooming() const { return reveal_.state() == VideoState::Transition; }
+        // The next test_frame(): the idle screen as s seconds after it came up; only_logo: drawn as when
+        // nothing else has changed (hud_shot: the same picture as drawn whole).
+        void test_float(double s, bool only_logo) {
+            test_float_ = true;
+            if (!idle_since_us_) idle_since_us_ = 1;
+            frame_shown_us_ = idle_since_us_ + (uint64_t)(s * 1e6);
+            frame_only_logo_ = only_logo;
+        }
+        hud::Box test_area() const { return frame_area_; }
         void set_frame_hook(std::function<void(int w, int h)> fn) { frame_hook_ = std::move(fn); }
         // Its preferences taken whole, as the menu takes them, with no saving
         // and nothing they set going (the card's logs).
@@ -1432,11 +1556,18 @@ class OSD : public display::VideoListener {
         void test_ar(std::function<void(ar::Scene*)> fn) { test_ar_ = std::move(fn); }
         std::function<void(ar::Scene*)> test_ar_;
         // The AR launcher as given (nullptr: its own again).
-        void test_launcher(const kestrel_ui::ArLauncher* a, int focus = 0) {
+        // at: its cursor; page: a page held so far up, 0 to 1 (under 0: as it comes); place: the row of games
+        // held there, between two of them (under 0: likewise).
+        void test_launcher(const kestrel_ui::ArLauncher* a, const kestrel_ui::ArCursor& at = {}, float page = -1.0f, float place = -1.0f) {
             pthread_mutex_lock(&osd_mutex);
             if (a) test_launcher_ = *a; else test_launcher_.reset();
             if (a) ui_.backend.ar = *a;
-            ui_.launcher_focus = focus;
+            ui_.launcher_at = at;
+            kestrel_ui::ar_cursor_fit(ui_.backend.ar, &ui_.launcher_at);
+            test_arg_ = a ? page : -1.0f;
+            test_place_ = a ? place : -1.0f;
+            ui_are_.closed();
+            if (a) while (ui_are_.step(ui_.backend.ar, ui_.launcher_at, 1.0f)) {}   // (a picture of it there, not on its way)
             pthread_mutex_unlock(&osd_mutex);
         }
         // This box's own temperature and supply, in place of its readers'.

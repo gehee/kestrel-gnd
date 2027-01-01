@@ -1,6 +1,7 @@
 // Host test of the one tracker given a GPS and a barometer as well (ar/vio, Session::set_together):
 // no worse than they are by themselves, on through their gaps, begun in the air, set right by a marker.
 #include <cstdio>
+#include <cstring>
 #include <future>
 #include <string>
 #include <unistd.h>
@@ -24,6 +25,7 @@ struct How {
     double dark0 = 1e9, dark1 = 1e9;        // nor between these two
     double held0 = 1e9, held1 = 1e9;        // the video out: the last picture's time is drawn for, the rest goes on
     double lost0 = 1e9, lost1 = 1e9;        // no fix between the two
+    bool gps_up = false;                    // the GPS says how high it is too
     Vec3 off{};                             // how far off fixes and heights are, besides their swing
     const Marker* marker = nullptr;
     double nose = 0;                        // how far off its compass is, degrees
@@ -78,6 +80,11 @@ Went fly(Session& s, const How& h) {
             const Vec3 v = rate(m), p = place(m) + h.off;
             if (!(t >= h.lost0 && t < h.lost1))
                 s.gps_ned(t, { p.x + 0.5 * std::sin(t), p.y + 0.5 * std::cos(t / 1.3), 0 }, 2, 14, std::hypot(v.x, v.y), std::fmod(std::atan2(v.y, v.x) / kDeg + 360, 360), 1);
+            if (h.gps_up) {   // whole metres, from the first fix up (as a recording has them: these fixes have no latitude)
+                char q[64];
+                std::snprintf(q, sizeof q, "Q %.4f %.1f\n", t, std::round(-p.z + 1.0 * std::sin(t / 9)));
+                CHECK(s.play(q, nullptr));
+            }
             s.height(t, -place(t - late.fc_delay_s).z - h.off.z + 0.5 * std::sin(t / 1.7), -rate(t - late.fc_delay_s).z);
         }
         while (!out.empty() && out.front().t + 0.05 <= t) {
@@ -186,6 +193,39 @@ void better() {
     CHECK(!again.placed(26) && again.pose(25.9).pos);
 }
 
+// The barometer left out (ar_baro): the GPS's height in its place, from the take-off, and a recording that says so.
+void no_baro() {
+    Session s;
+    char path[] = "/tmp/ar_together_XXXXXX";
+    FILE* rec = fdopen(mkstemp(path), "w");
+    s.record(rec);
+    CHECK(s.baro());
+    s.set_baro(0, false);
+    How h;
+    h.gps_up = true;
+    const Went f = fly(s, h);
+    std::fclose(rec);
+    say("without the barometer", f);
+    CHECK(!s.baro() && f.known > f.air * 0.97 && f.mid < 2.5 && f.p90 < 4 && f.jump < 0.2);
+    // The barometer says nonsense: nothing of it is taken.
+    Session deaf, played;
+    deaf.set_baro(0, false);
+    deaf.height(0.1, 500, 9);
+    deaf.set_baro(0.2, true);
+    CHECK(deaf.baro());
+    rec = std::fopen(path, "r");
+    char line[1024];
+    int told = 0;
+    while (std::fgets(line, sizeof line, rec)) {
+        double ft = -1;
+        told += !std::strncmp(line, "LB ", 3);
+        played.play(line, &ft);
+    }
+    std::fclose(rec);
+    unlink(path);
+    CHECK(told == 1 && !played.baro());
+}
+
 void no_fix() {
     Session s;
     How h;
@@ -287,6 +327,7 @@ void video_out() {
 int main(int argc, char** argv) {
     const std::string only = argc > 1 ? argv[1] : "";
     if (only.empty() || only == "better") better();
+    if (only.empty() || only == "no_baro") no_baro();
     if (only.empty() || only == "no_fix") no_fix();
     if (only.empty() || only == "in_the_air") in_the_air();
     if (only.empty() || only == "marker") marker();

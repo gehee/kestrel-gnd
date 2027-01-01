@@ -7,6 +7,7 @@
 
 #include "render/canvas.hpp"
 #include "render/gles_2d.hpp"
+#include "render/scene3d_gles.hpp"
 #include "render/text_cache.hpp"
 
 namespace render {
@@ -20,11 +21,12 @@ public:
 
     void bind_thread() override;
     void init() override;
-    void cache_text(const char* text) override { text_.ensure(text); }
+    bool cache_text(const char* text, bool large) override { return text_.ensure(text, large); }
 
     void set_feather(float width) override { feather_ = width; }
 
     void begin_frame(int w, int h) override;
+    bool begin_part(int w, int h, int x, int y, int pw, int ph) override;
     void viewport(int w, int h) override;
     void clip(int x, int y, int w, int h) override;
     void unclip() override;
@@ -50,9 +52,12 @@ public:
     bool layer_tiles_ready() override;
     bool layer_tiles_take(std::vector<uint8_t>& tiles) override;
     void triangles(const float* v, int n, const float* mvp, bool strip) override;
+    bool has_models() override { return Scene3dGles::frame_has_depth(); }
+    void models(const scene3d::List& l, const float* mvp) override;
+    void read_drawn(int w, int h, uint8_t* rgba) override;
     void solid_quad(const float* v, float r, float g, float b, float alpha) override;
     float text_quad(const char* text, float x, float gy, float scale, int align,
-                    const float* rgb, float a) override;
+                    const float* rgb, float a, bool large = false) override;
 
     void panel(float x, float y, float w, float h, float alpha, float r, float g, float b) override;
     void trapezoid(float x, float y, float w, float h, float top_scale, float slant,
@@ -91,8 +96,15 @@ private:
     // x, y, z, u, v per vertex, as a strip, to the program's pos and uv.
     void submit_strip(const float* v, int n, GLint pos, GLint uv);
     Gles2d gl_;
+    // Letters of the sheet from (x, y) on, scale high: what a texture of the whole string would show there.
+    void letters_quads(const TextCache::Set& set, float x, float y, float scale, const float* c, float a);
     TextCache text_;
+    Scene3dGles scene3d_;
+    bool models_drawn_ = false;   // in this frame
     float feather_ = 0.0f;
+    bool part_ = false, in_layer_ = false;   // begin_part's frame; a layer is drawn whole all the same
+    bool none_ = false;                      // the clip leaves nothing
+    int part_x_ = 0, part_y_ = 0, part_w_ = 0, part_h_ = 0;
     GLuint layer_fbo_ = 0;                          // begin_layer's
     std::map<ImageId, std::pair<int, int>> layer_size_;   // each layer image's, as last allocated
     // layer_tiles': its program, and the framebuffer it draws the tiles in.

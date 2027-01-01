@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "base/scene3d.hpp"
 #include "utils/math_utils.hpp"
 
 namespace render {
@@ -42,11 +43,18 @@ public:
     virtual void init() = 0;
     // A string made ready now, so the frame that first draws it does not pay
     // for it.
-    virtual void cache_text(const char* text) = 0;
+    virtual bool cache_text(const char* text, bool large = false) = 0;   // true: it was not there yet
 
     // ---- the frame, and where shapes land --------------------------------------
     // A frame starts at w x h pixels: all of it cleared to nothing, no clip.
     virtual void begin_frame(int w, int h) = 0;
+    // A frame that keeps what its buffer holds outside a rectangle (pixels
+    // from the bottom left): nothing cleared, and no clip reaches past it until
+    // the next frame. False if it cannot: begin_frame() then.
+    virtual bool begin_part(int w, int h, int x, int y, int pw, int ph) {
+        (void)w; (void)h; (void)x; (void)y; (void)pw; (void)ph;
+        return false;
+    }
     // The frame's size again (after drawing into an image).
     virtual void viewport(int w, int h) = 0;
     // Drawing kept inside a rectangle, pixels from the bottom left; or everywhere.
@@ -134,13 +142,21 @@ public:
     // (or a strip of them), through mvp - which the shapes' transform is
     // afterwards too.
     virtual void triangles(const float* v, int n, const float* mvp, bool strip = false) = 0;
+    // Models kept by the chip, as a list of what is where (base/scene3d), under
+    // what is drawn after; mvp as for triangles. false: it has none of that, or
+    // no depth buffer - whoever asked draws them as triangles then.
+    virtual bool has_models() { return false; }
+    virtual void models(const scene3d::List& l, const float* mvp) { (void)l; (void)mvp; }
+    // What is drawn so far, w x h RGBA, rows from the bottom. Waits for the GPU: for tests and the replay.
+    virtual void read_drawn(int w, int h, uint8_t* rgba) { (void)w; (void)h; (void)rgba; }
     // One colour over a strip of four corners (x, y, z, u, v), faded by alpha.
     virtual void solid_quad(const float* v, float r, float g, float b, float alpha) = 0;
     // A string with its left at x (align 0), centred on it (1) or its right at
     // it (2), its quad's bottom at gy and `scale` high, in rgb faded by a.
-    // Returns its width; 0 and nothing drawn if it cannot be.
+    // Returns its width; 0 and nothing drawn if it cannot be. large: from letters
+    // of twice the pixels (80, not 40), for a title.
     virtual float text_quad(const char* text, float x, float gy, float scale, int align,
-                            const float* rgb, float a) = 0;
+                            const float* rgb, float a, bool large = false) = 0;
 
     virtual void panel(float x, float y, float w, float h, float alpha,
                        float r = 0.1f, float g = 0.1f, float b = 0.15f) = 0;

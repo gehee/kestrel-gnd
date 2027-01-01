@@ -163,7 +163,7 @@ kestrel_module(system FOLDERS system DEPS base)
 kestrel_module(region FOLDERS region DEPS base
     SOURCES region/zones.cpp region/zones_data.cpp region/fpv_rules.cpp region/height_limits.cpp)
 kestrel_module(render FOLDERS render DEPS base
-    SOURCES render/gl_context.cpp render/canvas_gles.cpp render/gles_2d.cpp render/text_cache.cpp
+    SOURCES render/gl_context.cpp render/canvas_gles.cpp render/gles_2d.cpp render/scene3d_gles.cpp render/text_cache.cpp
     LIBS ${GFX_LIBRARIES} ${CAIRO_LIBRARIES})
 # radio/bb_sdk_shim.cpp is not here: it overrides a function inside
 # libar8030_client.so, nothing of ours calls it, and a library would leave it
@@ -175,11 +175,54 @@ kestrel_module(radio FOLDERS radio DEPS hal region system
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
+# What a game's sounds are made from and made into (no device here): recipes, .wav files.
+kestrel_module(synth FOLDERS synth DEPS base
+    SOURCES synth/synth.cpp synth/wav.cpp)
+# Rendered off the picture's thread, but while somebody waits to fly.
+set_source_files_properties(synth/synth.cpp synth/wav.cpp PROPERTIES COMPILE_OPTIONS -O3)
 # The AR gates: race gates anchored to GPS, drawn into the picture (no drawing here: a
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
-    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/playground.cpp ar/bando.cpp ar/air_race.cpp ar/snake.cpp ar/sky_rock.cpp ar/sky_rock_art.cpp ar/lowpoly.cpp ar/coin_files.cpp ar/ceiling.cpp ar/minimap.cpp ar/ghost_lines.cpp ar/session.cpp
+    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/stage.cpp ar/wave.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/playground.cpp ar/bando.cpp ar/air_race.cpp ar/snake.cpp ar/sky_rock.cpp ar/sky_rock_art.cpp ar/sky_rock_3d.cpp ar/lowpoly.cpp ar/lockdown.cpp ar/lockdown_art.cpp ar/canyon.cpp ar/canyon_art.cpp ar/canyon_3d.cpp ar/coin_files.cpp ar/places.cpp ar/ceiling.cpp ar/minimap.cpp ar/ghost_lines.cpp ar/session.cpp
             ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
+# AR mods (armod/): a game as a folder or a zip - what it is (mod.json) and its rules in a script
+# (main.luau) - read, checked and run in a box. The script engine is Luau (third_party/luau),
+# built with its own flags and always optimised: it runs while flying.
+file(GLOB _luau_srcs CONFIGURE_DEPENDS third_party/luau/VM/src/*.cpp third_party/luau/Compiler/src/*.cpp
+     third_party/luau/Ast/src/*.cpp third_party/luau/Bytecode/src/*.cpp third_party/luau/Common/src/*.cpp)
+add_library(kg_luau STATIC ${_luau_srcs})
+target_include_directories(kg_luau PUBLIC third_party/luau/VM/include third_party/luau/Compiler/include
+    PRIVATE third_party/luau/VM/src third_party/luau/Ast/include third_party/luau/Bytecode/include
+            third_party/luau/Common/include third_party/luau/Compiler/src)
+target_compile_options(kg_luau PRIVATE -O2 -w -fno-math-errno)
+# The mods that come with the goggles, their files built into the program: mods2/, or what KESTREL_MODS says. The tests
+# are of the same games as they were written for the older way too (mods/): those are played there as long as that code is.
+if(KESTREL_TESTS)
+    set(KESTREL_MODS mods CACHE STRING "The folder of the mods that are built in")
+else()
+    set(KESTREL_MODS mods2 CACHE STRING "The folder of the mods that are built in")
+endif()
+file(GLOB_RECURSE _mod_files CONFIGURE_DEPENDS ${KESTREL_MODS}/*)
+add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/armod_builtin.cpp
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/${KESTREL_MODS} -DOUT=${PROJECT_BINARY_DIR}/armod_builtin.cpp -P ${CMAKE_SOURCE_DIR}/cmake/embed_mods.cmake
+    DEPENDS ${_mod_files} cmake/embed_mods.cmake armod/default-sounds.json
+    COMMENT "AR mods built in")
+kestrel_module(armod FOLDERS armod DEPS ar synth
+    SOURCES armod/unzip.cpp armod/package.cpp armod/content.cpp armod/recipe.cpp armod/vm.cpp armod/script_game.cpp armod/kinds.cpp armod/kind_snake.cpp armod/kind_coins.cpp
+            armod/kind_playground.cpp armod/kind_race.cpp armod/kind_lockdown.cpp armod/kind_building.cpp armod/kind_island.cpp armod/kind_canyon.cpp armod/library.cpp armod/sha256.cpp armod/program.cpp armod/saves.cpp armod/mod_host.cpp armod/scene.cpp armod/shader.cpp ${PROJECT_BINARY_DIR}/armod_builtin.cpp
+    LIBS kg_luau)
+# What runs a mod's script ("api": "2.0") in a process and a box of its own (modhost/): one static file, built into
+# this program and started from memory.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(kestrel-modhost modhost/main.cpp modhost/host.cpp modhost/model.cpp modhost/touch.cpp modhost/saved.cpp armod/vm.cpp armod/program.cpp armod/unzip.cpp)
+    target_include_directories(kestrel-modhost PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/third_party)
+    target_compile_options(kestrel-modhost PRIVATE -O2)
+    target_link_libraries(kestrel-modhost PRIVATE kg_luau pthread)   # (pthread: armod/program has the goggles' side in it too)
+    target_link_options(kestrel-modhost PRIVATE -static -s)
+    add_dependencies(kg_armod kestrel-modhost)
+    set_source_files_properties(armod/mod_host.cpp PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/kestrel-modhost)
+    target_compile_definitions(kg_armod PRIVATE MOD_HOST_ELF="${PROJECT_BINARY_DIR}/kestrel-modhost")
+endif()
 # Loops over whole pictures, many times a second while flying.
 set_source_files_properties(ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
 kestrel_module(msp FOLDERS msp DEPS motion
@@ -235,10 +278,12 @@ if(OPUS_LIB AND OPUS_INCLUDE_DIR)
 else()
     message(STATUS "libopus not found - no DVR > Audio Record, recordings are video-only")
 endif()
-# Live sound (DISPLAY > HDMI Sound): the air unit's microphone on the HDMI
-# screen, through the kernel's sound interface - no sound library.
-kestrel_module(sound FOLDERS sound DEPS dvr
-    SOURCES sound/pcm_out.cpp sound/live_sound.cpp)
+# Sound over HDMI, through the kernel's sound interface - no sound library: the one
+# owner of the device with the AR games' sounds mixed into it, and the air unit's
+# microphone live (DISPLAY > HDMI Sound).
+kestrel_module(sound FOLDERS sound DEPS synth dvr system
+    SOURCES sound/pcm_out.cpp sound/voices.cpp sound/output.cpp sound/screen_sound.cpp sound/game_sound.cpp sound/live_sound.cpp)
+set_source_files_properties(sound/voices.cpp sound/output.cpp PROPERTIES COMPILE_OPTIONS -O3)
 # The UI's model (ui/): the menu, the HUD's data and what it looks like,
 # engine-independent - no GPU, no toolkit. Two engines draw it, each on its
 # own GPU path and neither built on the other: the VRX Pro's (hud/, through
@@ -256,12 +301,12 @@ target_compile_options(kg_ui PRIVATE -Wall -Wextra -Wpedantic)
 # What every receiver's screen menus say alike (Refresh Sync, Calibrate
 # Screen), made from what its display reports: headers only.
 kestrel_module(screen FOLDERS screen DEPS display ui)
-kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar display platform dvr sound region system
+kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar armod display platform dvr sound region system
     SOURCES hud/gallery.cpp hud/osd_gallery.cpp hud/osd_screen.cpp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_best.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp hud/osd_ar_launcher.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_settings.cpp hud/ar_courses_page.cpp hud/wifi_page.cpp
+            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_sim.cpp hud/osd_ar_sim.cpp hud/ar_settings.cpp hud/ar_covers.cpp hud/ar_courses_page.cpp hud/ar_maps.cpp hud/ar_maps_page.cpp hud/ar_mods_page.cpp hud/ar_game_options.cpp hud/wifi_page.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines
@@ -279,7 +324,7 @@ kestrel_module(app FOLDERS app DEPS web radio ui_lvgl analog)
 kestrel_module(splash FOLDERS splash DEPS display)
 
 # kestrel-gnd: main and the wiring, on every part.
-add_executable(${TARGET} app/main.cpp app/options.cpp app/signals.cpp app/input.cpp app/wiring.cpp
+add_executable(${TARGET} app/main.cpp app/shader_trial.cpp app/options.cpp app/signals.cpp app/input.cpp app/wiring.cpp
                          radio/bb_sdk_shim.cpp)
 target_link_libraries(${TARGET} kg_app kg_version ${GFX_LIBRARIES} ${_ar8030_libs})
 if(AR8030_LIB)
@@ -374,6 +419,7 @@ if(KESTREL_TESTS)
     kestrel_test(hal_test hal)
     kestrel_test(edid_retry_test)   # display/edid_retry.hpp: header only
     kestrel_test(canvas_test render)
+    kestrel_test(ar_models_test ar render)   # models drawn by the chip (base/scene3d): the lens, what covers what
     kestrel_test(annexb_test)   # start codes found 16 bytes at a time, as one at a time
     kestrel_test(platform_test platform)
     kestrel_test(rc_buttons_test)   # platform/rc_buttons.hpp's frames and levels: header only
@@ -387,6 +433,7 @@ if(KESTREL_TESTS)
     kestrel_test(rows_race_test)      # display/rows_race.hpp: header only
     kestrel_test(chase_test)          # display/chase.hpp with race_next.hpp: header only
     kestrel_test(race_next_test)      # display/race_next.hpp: header only
+    kestrel_test(refresh_pace_test)   # hud/refresh_pace.hpp: header only
     kestrel_test(fence_wait_test)     # platform/fence_wait.hpp: header only
     kestrel_test(calibration_test ui)  # display/calibration.hpp; the panel: screen/calibration_panel.hpp, ui/prompt.hpp
     kestrel_test(refresh_sync_menu_test)  # screen/refresh_sync_menu.hpp: header only
@@ -422,6 +469,7 @@ if(KESTREL_TESTS)
     kestrel_test(sky_modes_test radio)   # the modes an air unit lists (its info's modes=)
     kestrel_test(sky_config_test radio)  # the handshake's SET_CONFIG frames: Auto Standby, as kept per air unit
     kestrel_test(start_code_test radio)  # the split of the radio's video into NALs
+    kestrel_test(audio_log_test)         # radio/audio_log.hpp: header only - an audio packet's header in the log, not its sound
     # The strip joiner with RGA and the DRM device stubbed (see the source).
     kestrel_test(strip_joiner_test SOURCES hal/rockchip/rga_strips.cpp)
     target_compile_definitions(strip_joiner_test PRIVATE USE_RGA)
@@ -446,15 +494,131 @@ if(KESTREL_TESTS)
     kestrel_test(ar_together_test ar)
     kestrel_test(ar_plane_test ar)
     kestrel_test(ar_indoor_test ar)
+    # Lockdown's rules, in a room and on a field, flown by a made-up pilot who stands and turns.
+    kestrel_test(ar_lockdown_test ar)
+    # The button as Lockdown's trigger, and what each game is heard to do.
+    kestrel_test(ar_cues_test armod)
+    target_compile_definitions(ar_cues_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    # A mod's sounds, each as a .wav (not a ctest: tools/mod_sounds.cpp).
+    add_executable(mod_sounds tools/mod_sounds.cpp)
+    target_link_libraries(mod_sounds kg_armod)
+    kestrel_test(sound_test sound)       # the mixer: its voices, no clicks, an alarm first, no device
+    kestrel_test(mod_sounds_test armod)  # a mod's sounds: what is taken, what is left out, and sound.play
+    target_compile_definitions(mod_sounds_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
     kestrel_test(ar_signal_test ar)
     kestrel_test(ar_home_test ar)
     kestrel_test(ar_games_test ar)
+    kestrel_test(armod_test armod)       # AR mods: the zip rules, the box a script runs in, each converted game against the built-in one
+    target_compile_definitions(armod_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    # Each game that was C++ and is now a mod's script, against the built-in one: a part each (armod_same_test snake).
+    kestrel_test(armod_same_test armod SOURCES tools/test/armod_same_snake.cpp tools/test/armod_same_coins.cpp tools/test/armod_same_playground.cpp
+                                               tools/test/armod_same_race.cpp tools/test/armod_same_lockdown.cpp tools/test/armod_same_worlds.cpp tools/test/armod_same_gates.cpp)
+    target_compile_definitions(armod_same_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    # Mods written for API 1.0 against the record of how each played when 1.0 was set (tools/test/records).
+    kestrel_test(armod_record_test armod)
+    target_compile_definitions(armod_record_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods" ARMOD_KIT_DIR="${CMAKE_SOURCE_DIR}/modkit"
+                                                         ARMOD_RECORDS_DIR="${CMAKE_SOURCE_DIR}/tools/test/records")
+    # Mods whose script has a process of its own (modhost/) and brings models: what is read of a .glb, the goggles'
+    # own rules for what is drawn (armod/scene), and scripts that do what they must not.
+    kestrel_test(modhost_model_test armod SOURCES modhost/model.cpp modhost/touch.cpp modhost/saved.cpp)
+    kestrel_test(armod_scene_test armod)
+    target_include_directories(modhost_model_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+    target_include_directories(armod_scene_test PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+    target_compile_definitions(armod_scene_test PRIVATE ARMOD_KIT_DIR="${CMAKE_SOURCE_DIR}/modkit")
+    kestrel_test(mod2_playground_test armod) # Freestyle Playground's stations and what they judge, at each HEIGHT
+    target_compile_definitions(mod2_playground_test PRIVATE ARMOD_MODS2_DIR="${CMAKE_SOURCE_DIR}/mods2")
+    kestrel_test(mod2_canyon_test armod)     # Worlds' canyon, laid out on the ground, keeps to what is known only later
+    target_compile_definitions(mod2_canyon_test PRIVATE ARMOD_MODS2_DIR="${CMAKE_SOURCE_DIR}/mods2")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # the program that runs the scripts, taken over by a mod: what the goggles make of it
+        add_executable(armod_host_hostile tools/test/fixtures/armod_host_fixture.c)
+        target_compile_options(armod_host_hostile PRIVATE -std=gnu99 -O2 -Wno-unused-result)
+        target_link_options(armod_host_hostile PRIVATE -static)
+        add_dependencies(armod_scene_test armod_host_hostile)
+        target_compile_definitions(armod_scene_test PRIVATE ARMOD_HOSTILE="$<TARGET_FILE:armod_host_hostile>")
+    endif()
+    kestrel_test(armod_shader_test armod)    # what may be in a mod's shader
+    kestrel_test(armod_chip_test hud)   # a mod's models as the graphics chip draws them
+    target_sources(armod_chip_test PRIVATE app/shader_trial.cpp)
+    target_compile_definitions(armod_chip_test PRIVATE ARMOD_KIT_DIR="${CMAKE_SOURCE_DIR}/modkit")
     kestrel_test(ar_air_race_test ar)
+    # AR Gates' made courses (mods2/ar-gates): by themselves, and flown in the whole session over a pilot's course.
+    kestrel_test(ar_gates_levels_test armod)
+    kestrel_test(ar_gates_session_test armod)
+    foreach(_t IN ITEMS ar_gates_levels_test ar_gates_session_test)
+        target_link_libraries(${_t} kg_luau)
+        target_compile_definitions(${_t} PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
+        # (a level each, side by side: a minute altogether, or three)
+        set_tests_properties(${_t} PROPERTIES DISABLED TRUE)
+        foreach(_l IN ITEMS 1 2 3)
+            add_test(NAME ${_t}_${_l} COMMAND ${_t} level ${_l})
+        endforeach()
+    endforeach()
+    kestrel_test(ar_canyon_test ar)
+    kestrel_test(ar_wave_test ar)        # how worlds come up (ar/wave)
     kestrel_test(ar_area_test ar)
+    kestrel_test(ar_sim_test hud)        # a recorded flight under another game
     kestrel_test(ar_settings_test hud)   # the Companion's AR page
     kestrel_test(wifi_page_test hud)     # and its Wi-Fi page
-    kestrel_test(ar_courses_page_test hud)   # its Course Builder's courses
+    kestrel_test(ar_maps_test hud)           # maps for mods: declared, read, kept, sent by the Companion, and given to a game
+    target_compile_definitions(ar_maps_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    kestrel_test(ar_courses_page_test hud)   # its Map Editor's courses
     kestrel_test(live_sound_test sound)  # DISPLAY > HDMI Sound: the resampler and the player's cushion
+    kestrel_test(ar_mods_page_test hud)      # and its mods: put on, taken off
+    kestrel_test(modkit_test hud)            # fpvOS ModKit: the kinds of mod, the older folders taken over, the page with kinds and sources
+    # A mod's own program in its box (armod/program): the template game and programs that do what they must not,
+    # each built here as the kit builds a mod's (one static file), and run by the test.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(_armod_progs template)
+        add_executable(armod_prog_template modkit/templates/ar-game-native/src/main.c)
+        foreach(_p IN ITEMS mute:1 garbage:2 hang:3 escape:4 exits:5 flood:6 nocall:7 bigline:8 nokind:9 nothing:10 crash:11 noevent:12 ahead:13)
+            string(REPLACE ":" ";" _p ${_p})
+            list(GET _p 0 _name)
+            list(GET _p 1 _mode)
+            add_executable(armod_prog_${_name} tools/test/fixtures/armod_program_fixture.c)
+            target_compile_definitions(armod_prog_${_name} PRIVATE MODE=${_mode})
+            list(APPEND _armod_progs ${_name})
+        endforeach()
+        foreach(_name IN LISTS _armod_progs)
+            target_include_directories(armod_prog_${_name} PRIVATE modkit/sdk)
+            target_compile_options(armod_prog_${_name} PRIVATE -std=gnu99 -O2 -Wno-unused-result -Wno-unused-function)
+            target_link_options(armod_prog_${_name} PRIVATE -static)
+            set_target_properties(armod_prog_${_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/armod_progs)
+        endforeach()
+        kestrel_test(armod_program_test hud)
+        target_compile_definitions(armod_program_test PRIVATE ARMOD_PROG_DIR="${PROJECT_BINARY_DIR}/armod_progs" ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+        foreach(_name IN LISTS _armod_progs)
+            add_dependencies(armod_program_test armod_prog_${_name})
+        endforeach()
+    endif()
+    # The mods' folders and the line to a mod's program, given what an honest card and an honest program never
+    # give them (armod_box_test): its programs write their lines themselves, without the kit.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        kestrel_test(armod_box_test armod)
+        target_compile_definitions(armod_box_test PRIVATE ARMOD_PROG_DIR="${PROJECT_BINARY_DIR}/armod_progs" ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+        add_dependencies(armod_box_test armod_prog_template)
+        foreach(_p IN ITEMS slowread:1 longhello:2 rawbytes:3)
+            string(REPLACE ":" ";" _p ${_p})
+            list(GET _p 0 _name)
+            list(GET _p 1 _mode)
+            add_executable(armod_prog_${_name} tools/test/fixtures/armod_box_fixture.c)
+            target_compile_definitions(armod_prog_${_name} PRIVATE MODE=${_mode})
+            target_compile_options(armod_prog_${_name} PRIVATE -std=gnu99 -O2)
+            target_link_options(armod_prog_${_name} PRIVATE -static)
+            set_target_properties(armod_prog_${_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/armod_progs)
+            add_dependencies(armod_box_test armod_prog_${_name})
+        endforeach()
+    endif()
+    kestrel_test(ar_options_test hud)        # each game's own options: kept, carried over from the settings before them, on the Companion's page
+    target_compile_definitions(ar_options_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    # fpvOS ModKit's checker, for whoever writes a mod: reads it as the goggles do and, an AR game, flies it (modkit/README.md).
+    add_executable(modkit-check tools/modkit_check.cpp)
+    target_link_libraries(modkit-check kg_armod)
+    # The covers of the games that come with the goggles, drawn by the games themselves (tools/ar_covers.sh).
+    add_executable(ar_cover tools/ar_cover.cpp)
+    target_link_libraries(ar_cover kg_ar)
+    # A world drawn from models and as before, side by side (not a ctest: see the source).
+    add_executable(ar_models_shot tools/ar_models_shot.cpp)
+    target_link_libraries(ar_models_shot kg_ar kg_render)
     # A recorded AR flight played on this machine (not a ctest: see the source).
     add_executable(ar_replay tools/ar_replay.cpp)
     target_link_libraries(ar_replay kg_ar)
@@ -471,6 +635,9 @@ if(KESTREL_TESTS)
     # how right it is (not a ctest: see the source).
     add_executable(ar_overlay tools/ar_overlay.cpp)
     target_link_libraries(ar_overlay kg_ar)
+    # The gallery's simulation of a DVR video (hud/ar_sim), on this machine (not a ctest: see the source).
+    add_executable(ar_sim_video tools/ar_sim_video.cpp)
+    target_link_libraries(ar_sim_video kg_hud)
 endif()
 
 # Benchmarks: cmake -DKESTREL_BENCH=ON. bus_bench replays a recorded stream
@@ -484,6 +651,12 @@ if(KESTREL_AR_REPLAY)
     target_compile_definitions(kg_radio PRIVATE KESTREL_AR_REPLAY=1)
 endif()
 if(KESTREL_BENCH)
+    # A game as a mod's script against the same game built in, a picture's cost (run on the receiver).
+    add_executable(armod_bench tools/bench/armod_bench.cpp)
+    target_link_libraries(armod_bench kg_armod)
+    # The box a mod's program runs in, tried on the receiver itself (tools/bench/armod_box_trial.cpp).
+    add_executable(armod_box_trial tools/bench/armod_box_trial.cpp)
+    target_link_libraries(armod_box_trial kg_armod)
     add_executable(bus_bench tools/bench/bus_bench.cpp)
     target_link_libraries(bus_bench pthread)
 endif()

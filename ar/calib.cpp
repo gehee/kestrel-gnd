@@ -139,13 +139,17 @@ Learned Given::over(Learned l) const {
     return l;
 }
 
-double known_lens(const std::string& model) {
-    // Three videos of two flights of an Ascent Lite: 126 to 128 degrees each time. The Ascent
-    // Lite+ has the same lens.
-    if (model == "Ascent Lite" || model == "Ascent Lite+") return 127.0;
-    // Two flights and a turn by hand of an Ascent Nexus X5, which has no gyro to learn it with:
-    // 133 to 135 degrees, by how far the picture turned for Betaflight's gyro.
-    if (model == "Ascent Nexus X5") return 134.0;
+double known_lens(const std::string& model, const std::string& sensor) {
+    // Three videos of two flights of an Ascent Lite: 126 to 128 degrees each time.
+    const double cv2004 = 127.0;
+    // Two flights and a turn by hand of an Ascent Nexus X5: 133 to 135 degrees, by how far the picture
+    // turned for Betaflight's gyro. An Ascent GT Pro 4W with an Ascent Lite+'s camera: 134 in the air.
+    const double os02k10 = 134.0;
+    if (sensor == "cv2004") return cv2004;
+    if (sensor == "os02k10") return os02k10;
+    if (!sensor.empty()) return 0.0;   // (another camera, whatever the air unit)
+    if (model == "Ascent Lite") return cv2004;
+    if (model == "Ascent Lite+" || model == "Ascent Nexus X5") return os02k10;
     return 0.0;
 }
 
@@ -279,6 +283,7 @@ void Calibrator::start(const Learned& known) {
     *this = Calibrator();
     now_ = known;
     given_ = g;
+    lens_flown_ = known.lens;
     if (given) fix_lens(hfov);
     changed_ = true;
 }
@@ -301,6 +306,7 @@ void Calibrator::armed(bool on) {
         return;
     }
     // Landed: this flight's say, refined on the ground so that nothing moves in the air.
+    lens_flown_ = true;
     if (!in_use().ready()) return;
     const Mount m = m_ = solve_mount(pairs_);
     if (m.ok) {
@@ -383,7 +389,7 @@ void Calibrator::seen(double t1, double t2, const Quat& turn, int used, double h
         // The turn the lens is judged by is Betaflight's gyro's, through the mount: only once that is known.
         if (!in_use().mount) return;
     }
-    if (!sw || lens_given_) return;
+    if (!sw || lens_held()) return;
     Look l;
     for (int k = 0; k < kSwimN; k++) {
         if (!(sw[k] >= 0 && sw[k] < 10)) return;
@@ -516,7 +522,7 @@ void Calibrator::solve(double t) {
             changed_ = true;
         }
     }
-    if (lens_given_) return;
+    if (lens_held()) return;
     double h = 0;
     lens_sd_ = 1;
     if (solve_lens(&h, &lens_sd_)) {

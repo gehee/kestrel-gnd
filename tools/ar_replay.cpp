@@ -12,7 +12,7 @@
 //                   free space, and a clump of trees 45 m from the first fix
 //   --home          the home point, and what it was at each arming and landing
 //   --ghost         the best lap as a quad with the gap to it; --rabbit 3: and one 3 % faster
-//   --game popup    a game: popup, runner, coins, tower, airrace, bando, snake or skyrock (the recording does not fly to what
+//   --game popup    a game: popup, coins, tower, airrace, bando, snake, skyrock, lockdown or canyon (the recording does not fly to what
 //                   it puts up; tools/test/ar_games_test.cpp's quad does)
 //   --level hard    Air Race's: easy (as by itself), medium or hard
 //   --ceiling 120   the ceiling at 120 m (0: none known)
@@ -116,7 +116,7 @@ struct Writer {
 
 int usage() {
     std::fprintf(stderr, "usage: ar_replay <flight.kar> [--shot t,t...] [--out dir] [--hfov deg] [--tilt deg] [--course] [--signal] [--home]\n"
-                         "       [--ghost] [--rabbit percent] [--lines flights] [--game popup|runner|coins|tower|airrace|bando|snake|skyrock] [--level easy|medium|hard] [--ceiling m] [--map] [--lost] [--no-gates] [--no-seat] [--gyro camera|fc] [--bench]\n"
+                         "       [--ghost] [--rabbit percent] [--lines flights] [--game popup|coins|tower|airrace|bando|snake|skyrock|lockdown|canyon] [--level easy|medium|hard] [--ceiling m] [--map] [--lost] [--no-gates] [--no-seat] [--gyro camera|fc] [--bench]\n"
                          "       [--area N,E;N,E;...] [--do t,command]...\n"
                          "       ar_replay --synth <flight.kar>\n");
     return 2;
@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
         else if (a == "--rabbit") { const char* v = next(); if (!v) return usage(); x.rabbit = std::atof(v) / 100; }
         else if (a == "--game") {
             const std::string v = i + 1 < argc ? argv[++i] : "";
-            x.game = v == "popup" ? GameId::kPopup : v == "runner" ? GameId::kRunner : v == "coins" ? GameId::kCoins : v == "tower" ? GameId::kTower : v == "airrace" ? GameId::kAirRace : v == "bando" ? GameId::kBando : v == "snake" ? GameId::kSnake : v == "skyrock" ? GameId::kSkyRock : GameId::kNone;
+            x.game = v == "popup" ? GameId::kPopup : v == "coins" ? GameId::kCoins : v == "tower" ? GameId::kTower : v == "airrace" ? GameId::kAirRace : v == "bando" ? GameId::kBando : v == "snake" ? GameId::kSnake : v == "skyrock" ? GameId::kSkyRock : v == "lockdown" ? GameId::kLockdown : v == "canyon" ? GameId::kCanyon : GameId::kNone;
             if (x.game == GameId::kNone) return usage();
         }
         else if (a == "--level") {

@@ -45,7 +45,11 @@ bool load_course(const std::string& path, std::vector<Gate>* gates, std::vector<
         if (n < 4) continue;
         if (n < 5 || g.size <= 0) g.size = 6;
         if (n < 6 || !(g.over > 0 && g.over < 200)) g.over = 0;
+        // A file is anybody's: nothing that is not a number ("nan", "inf": no comparison refuses those), and
+        // no gate the Companion's way in (Library::put) would not take either.
+        if (!std::isfinite(g.lat) || !std::isfinite(g.lon) || !std::isfinite(g.height) || !std::isfinite(g.heading) || !std::isfinite(g.size)) continue;
         if (g.lat < -90 || g.lat > 90 || g.lon < -180 || g.lon > 180) continue;
+        if (g.size < 1 || g.size > 100 || g.height < -500 || g.height + g.size / 2 > kMaxGateTopM + 0.05 || std::fabs(g.heading) > 720) continue;
         gates->push_back(g);
     }
     std::fclose(f);

@@ -762,6 +762,7 @@ bool DrmDevice::set_crtc_mode(const drmModeModeInfo& m) {
 }
 
 void DrmDevice::set_osd_fb(uint32_t fb_id) {
+    hud_landed_us_.store(0, std::memory_order_relaxed);
     pthread_mutex_lock(&osd_mutex);
     if (pending_osd_fb_id > 0) osd_superseded_++;
     pending_osd_fb_id = fb_id;
@@ -792,6 +793,11 @@ void DrmDevice::set_osd_fb(uint32_t fb_id) {
     uint64_t window = (uint64_t)(gap * 3.0);
     if (window < 40000) window = 40000;
     bool flowing = video_frm_width != 0 && last && (flip_in_flight(now) || now - last < window);
+    // The first pictures: a flip was refused because the HUD's own commit was
+    // waiting for its refresh. This frame gives way, or a HUD drawn at every
+    // refresh would refuse the next one too; that flip carries it.
+    const uint64_t refused = flip_refused_us_.load(std::memory_order_relaxed);
+    if (refused && now - std::min(now, refused) < 40000) flowing = true;
     if (flowing) {
         prof::count(prof::kCountOsdPending);
         return;
@@ -834,10 +840,11 @@ void DrmDevice::set_osd_fb(uint32_t fb_id) {
             pthread_mutex_lock(&osd_mutex);
             onscreen_osd_fb_id = commit_fb_id;
             pthread_mutex_unlock(&osd_mutex);
-            if (tap_.recording()) {
-                uint64_t vb;
-                uint32_t seq;
-                if (last_vblank(&vb, &seq)) tap_.osd_landed(commit_fb_id, commit_gen, seq);
+            uint64_t vb;
+            uint32_t seq;
+            if (last_vblank(&vb, &seq)) {
+                hud_landed_us_.store(vb, std::memory_order_relaxed);
+                if (tap_.recording()) tap_.osd_landed(commit_fb_id, commit_gen, seq);
             }
         }
     }
@@ -1383,6 +1390,7 @@ bool DrmDevice::page_flip(int fb_id, uint64_t recv_ts, uint64_t dec_start_ts, ui
     if (ret == 0) {
         split_on_ = split;
         last_video_flip_us = submit_us;
+        flip_refused_us_.store(0, std::memory_order_relaxed);
     } else {
         pthread_mutex_lock(&osd_mutex);
         inflight_osd_fb_id = prev_inflight;   // no flip, no event
@@ -1407,7 +1415,10 @@ bool DrmDevice::page_flip(int fb_id, uint64_t recv_ts, uint64_t dec_start_ts, ui
         uint64_t mine = seq;
         pending_flip_seq_.compare_exchange_strong(mine, 0);
         flip_pending = false; // Commit failed, no event will be sent
-        if (err == EBUSY) prof::count(prof::kCountFlipBusy);
+        if (err == EBUSY) {
+            prof::count(prof::kCountFlipBusy);
+            flip_refused_us_.store(get_time_us(), std::memory_order_relaxed);
+        }
         // Refused for good (a plane setup the driver will not take), every
         // flip - 60 to 144 a second - was a line in the SD log: the first
         // now, then one every 5 s with how many there were.

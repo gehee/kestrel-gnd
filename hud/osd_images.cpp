@@ -133,6 +133,19 @@ void osd_prefetch_assets_async() {
         s_prefetch_started = true; // init_images() joins; falls back to sync load otherwise
 }
 
+// Every pixel of a picture covers what is under it.
+static bool surface_opaque(cairo_surface_t* s) {
+    const int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s);
+    const unsigned char* d = cairo_image_surface_get_data(s);
+    const int stride = cairo_image_surface_get_stride(s);
+    uint32_t all = 0xFF000000u;
+    for (int y = 0; y < h; y++) {
+        const uint32_t* row = (const uint32_t*)(d + (size_t)y * stride);
+        for (int x = 0; x < w; x++) all &= row[x];
+    }
+    return (all >> 24) == 0xFF;
+}
+
 // An already-decoded Cairo ARGB32 surface as an image (load_image_from_file's
 // parameters).
 static render::ImageId image_from_cairo_surface(render::Canvas* canvas_, cairo_surface_t* surface) {
@@ -160,6 +173,7 @@ void OSD::init_images() {
     if (s_prefetch_started) { pthread_join(s_prefetch_thread, nullptr); s_prefetch_started = false; }
     if (s_bg_surface) {
         bg_tex = image_from_cairo_surface(canvas_.get(), s_bg_surface);
+        bg_opaque_ = bg_tex && surface_opaque(s_bg_surface);
         cairo_surface_destroy(s_bg_surface);
         s_bg_surface = nullptr;
     } else {
@@ -267,7 +281,7 @@ void OSD::draw_bg_png(float fw, float fh, const float* mvp, float warp_t, float 
 // Import a player's newest decoded picture (an NV12 DMA-BUF) as the external
 // texture `tex`. The one place this is done, for the idle background and for
 // a recording in the gallery.
-bool OSD::import_drm_frame(BgVideoPlayer* player, render::ImageId tex) {
+bool OSD::import_drm_frame(BgVideoPlayer* player, render::ImageId tex, double* at_s) {
     if (!player || !canvas_->video_supported()) return false;
     BgDrmFrame drm;
     if (!player->get_latest_drm_frame(drm) || !drm.valid) return false;
@@ -286,6 +300,7 @@ bool OSD::import_drm_frame(BgVideoPlayer* player, render::ImageId tex) {
         fprintf(stderr, "[OSD] eglCreateImageKHR failed: 0x%x\n", err);
         return false;
     }
+    if (at_s) *at_s = drm.at_s;
     // drm.ref drops here - the image holds its own reference to the memory
     return true;
 }

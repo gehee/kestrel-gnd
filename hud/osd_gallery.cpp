@@ -151,9 +151,13 @@ void OSD::service_clip_player(const Gallery::Snapshot& s) {
     const std::string want = gallery_.play_name();
     if (want != clip_playing_) {
         if (clip_player_) { clip_player_->stop(); clip_player_.reset(); }
+        ar_sim_end(false);
         clip_playing_ = want;
         clip_have_frame_ = false;
+        clip_at_s_ = -1;
         if (!want.empty()) {
+            // No AR simulation is started here (12-30: AR is over the live picture alone): with none there is
+            // nothing of AR over the recording and nothing the video waits for. ar_sim_begin() is what started it.
             const std::string path = dvr_lib::dir() + "/" + want;
             clip_player_.reset(new BgVideoPlayer(path.c_str(), dev, false));
             if (s.items)
@@ -164,11 +168,11 @@ void OSD::service_clip_player(const Gallery::Snapshot& s) {
         }
     }
     if (!clip_player_) return;
-    clip_player_->set_paused(gallery_.play_paused());
+    clip_player_->set_paused(gallery_.play_paused() || ar_sim_hold());
     const int seek = gallery_.take_seek_ms();
     if (seek) clip_player_->seek_by_ms(seek);
     if (clip_player_->ended() && !clip_player_->seek_pending()) gallery_.playback_ended();
-    if (import_drm_frame(clip_player_.get(), clip_ext_tex_)) clip_have_frame_ = true;
+    if (import_drm_frame(clip_player_.get(), clip_ext_tex_, &clip_at_s_)) clip_have_frame_ = true;
 }
 
 // The picture the display is showing, as a texture of its own: the same decoded frame the
@@ -432,6 +436,7 @@ void OSD::gallery_capture_frame(int W, int H) {
 // the stats screen's slow layer) and the stats history, about 40 MB at 1080p
 // that stayed for the rest of the session. The next open makes them again.
 void OSD::gallery_release() {
+    ar_sim_end(true);
     for (auto& th : gallery_thumbs_) canvas_->free_image(th.second.tex);
     gallery_thumbs_.clear();
     canvas_->free_image(gallery_snap_tex_);
@@ -1775,6 +1780,15 @@ bool OSD::render_gallery(int W, int H) {
                 ui_fading = true;
             } else if (since + 100000 >= kPlaybackUiHoldUs) ui_fading = true;   // the fade starts soon
         }
+        if (pt > 0.997f && s.mode == Gallery::Mode::Playing) {
+            const float shape = clip_player_ && clip_player_->height() > 0 ? (float)clip_player_->width() / (float)clip_player_->height() : full.w / full.h;
+            gflush();
+            draw_ar_sim(W, H, fit(full, shape), it.name, ui);
+            if (ar_sim_panel_up()) ui = 0.0f;   // (the panel has the foot of the screen)
+            canvas_->blend_over();
+            canvas_->set_transform(mvp);
+            canvas_->set_fade(1.0f);
+        }
         const float a = std::max(0.0f, (pt - 0.5f) * 2.0f) * ui;
         const float m = 48 * uw;
         std::string title = Gallery::stamp_label(it.name);
@@ -1799,6 +1813,8 @@ bool OSD::render_gallery(int W, int H) {
             if (kw > W - 2 * m) kf *= (W - 2 * m) / kw;
             text(keys, W * 0.5f, by - 56 * uw, kf, 1, quiet, a);
         }
+        gflush();
+        draw_ar_sim_panel(W, H);
     }
 
     canvas_->set_fade(1.0f);

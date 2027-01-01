@@ -214,6 +214,7 @@ void OSD::ui_to_osd() {
 
 void OSD::ui_from_osd() {
     auto& m = ui_;
+    m.ar_main = ar_main();
     if (!menu_open && m.menu_open) {             // closed here (armed)
         m.menu_open = false;
         m.scene = kestrel_ui::SceneMode::Live;

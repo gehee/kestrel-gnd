@@ -159,7 +159,7 @@ void OSD::draw_top_strip(Frame& f) {
             c.x = x - icon_sz - icon_gap; c.y = clk_y; c.icon = icon_sz; c.gap = icon_gap; c.scale = clk_scale;
         }
 
-        draw_resources(f);
+        if (!ar_panel_up()) draw_resources(f, f.s);   // (over AR's panel it is drawn after that)
     }
 }
 
@@ -167,7 +167,7 @@ void OSD::draw_top_strip(Frame& f) {
 // (ui_lvgl/view.cpp): resources_layout's pixels of a 1080-line screen at the
 // UI scale, each piece of a line in its colour, a line too wide for the
 // corner made smaller.
-void OSD::draw_resources(Frame& f) {
+void OSD::draw_resources(Frame& f, float scale_ui) {
     if (!prefs_.fps_counter) return;
     const bool recording = DvrRecorder::instance().is_recording();
     const auto lines = kestrel_ui::resource_lines(test_resources_ ? test_rate_ : frame_rate_.text(),
@@ -177,7 +177,7 @@ void OSD::draw_resources(Frame& f) {
     // the text's size as its quad's height (a text's quad stands kQuad times
     // its pixel size, kDescent of it under the baseline).
     constexpr float kQuad = 1.60f, kDescent = 0.21f;
-    const float px = 2.0f * f.frustum_h / 1080.0f * f.s;
+    const float px = 2.0f * f.frustum_h / 1080.0f * scale_ui;
     const float size = kSize * kQuad * px, left = -f.frustum_w + kLeft * px;
     const float room = std::min(2.0f * f.frustum_w, kWidth * px) - 2.0f * kLeft * px;
     const HudTheme& theme = hud_theme_current();

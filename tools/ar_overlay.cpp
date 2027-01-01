@@ -16,7 +16,7 @@
 //   --tilt   the camera's uptilt, degrees (imu_cam_tilt_deg)
 //   --sign   1 for a .kar recorded before Betaflight's pitch sign was turned (9ab3fe29)
 //   --log f  a line per frame: time, pose flags, the camera's heading and pitch
-//   --game skyrock|bando|snake|airrace|tower|coins|popup|runner   a game put into the picture, whatever was
+//   --game skyrock|bando|snake|airrace|tower|coins|popup   a game put into the picture, whatever was
 //            played then: it is flown as the recording was. --seed n: another one (1). --from s: only from
 //            this second of the video on
 //   --look neon|lowpoly   what it is made of (the AR panel's ART STYLE)
@@ -141,8 +141,8 @@ int main(int argc, char** argv) {
         else if (a == "--bare") bare = std::atoi(v) != 0;
         else if (a == "--look") look.look = std::string(v) == "lowpoly" ? Look::kLowPoly : Look::kNeon;
         else if (a == "--game") {
-            static const char* const kNames[] = { "popup", "runner", "coins", "tower", "airrace", "bando", "snake", "skyrock" };   // (as GameId has them)
-            for (int k = 0; k < 8; k++) if (!std::strcmp(v, kNames[k])) game = (GameId)(k + 1);
+            static const char* const kNames[] = { "popup", nullptr, "coins", "tower", "airrace", "bando", "snake", "skyrock" };   // (as GameId has them)
+            for (int k = 0; k < 8; k++) if (kNames[k] && !std::strcmp(v, kNames[k])) game = (GameId)(k + 1);
             if (game == GameId::kNone) return usage();
         }
         else if (a == "--size") { if (std::sscanf(v, "%dx%d", &W, &H) != 2) return usage(); }

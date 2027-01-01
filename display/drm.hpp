@@ -220,6 +220,10 @@ public:
     void (*flip_hook)(void*) = nullptr;
     void* flip_hook_ctx = nullptr;
     void set_flip_hook(void (*hook)(void*), void* ctx) override { flip_hook_ctx = ctx; flip_hook = hook; }
+    std::atomic<uint64_t> hud_landed_us_{0};       // set_osd_fb's own commit
+    uint64_t hud_landed_us() const override { return hud_landed_us_.load(std::memory_order_relaxed); }
+    // When a video flip was last refused with a commit of the HUD's in the way.
+    std::atomic<uint64_t> flip_refused_us_{0};
     void (*submit_hook)(void*) = nullptr;
     void* submit_hook_ctx = nullptr;
     void set_submit_hook(void (*hook)(void*), void* ctx) override { submit_hook_ctx = ctx; submit_hook = hook; }

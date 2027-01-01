@@ -10,8 +10,9 @@
 namespace ar {
 
 namespace {
-constexpr double kB = Bando::kBayM, kS = Bando::kStoreyM;
-constexpr double kSideM = (kB - Bando::kWindowM) / 2, kSillM = (kS - Bando::kWindowHighM) / 2;
+constexpr double kMarginM = Game::kMarginM;
+constexpr double kB = Building::kBayM, kS = Building::kStoreyM;
+constexpr double kSideM = (kB - Building::kWindowM) / 2, kSillM = (kS - Building::kWindowHighM) / 2;
 constexpr double kInsetM = 0.35;   // a blown-out bay's and a hole's frame, from its edge
 // How dark its walls are: from afar the ones between the pilot and it, and the ones behind those; from inside all
 // of them; and its floors. Little of the picture is left in one, but some of it through all there is of it.
@@ -48,7 +49,7 @@ double near_triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& p)
 void edge(const Pen& pen, const Vec3& a, const Vec3& b, double width_m, float min_px, float max_px, const Rgb& c, float alpha, Pen::Mode mode,
           float k0 = 1, float k1 = 1) {
     const double d = near_segment(a, b, pen.eye());
-    if (d > Bando::kFarM) return;
+    if (d > Building::kFarM) return;
     constexpr int kMost = 20;
     const int n = std::clamp((int)std::ceil(norm(b - a) / std::clamp(0.2 * d, 1.5, 8.0)), 1, kMost);
     Vec3 p[kMost + 1];
@@ -72,13 +73,15 @@ void pane(const Pen& pen, const Vec3& a, const Vec3& b, const Vec3& c, const Vec
     if (lu <= 1e-6 || lv <= 1e-6 || (k0 <= 0 && k1 <= 0)) return;
     const Vec3 mid = (a + b + c + d) * 0.25;
     const double reach = 0.5 * std::hypot(lu, lv), off = norm(pen.eye() - mid);
-    if (off - reach > Bando::kFarM) return;
+    if (off - reach > Building::kFarM) return;
     const double dist = off > 3 * reach ? off - reach : std::min(near_triangle(a, b, d, pen.eye()), near_triangle(a, d, c, pen.eye()));
     constexpr int kMost = 6;
     const double piece = std::max(1.0, 0.25 * dist);
     const int nu = std::clamp((int)std::ceil(lu / piece), 1, kMost), nv = std::clamp((int)std::ceil(lv / piece), 1, kMost);
     float x[(kMost + 1) * (kMost + 1)], y[(kMost + 1) * (kMost + 1)];
     bool ok[(kMost + 1) * (kMost + 1)];
+    float up[(kMost + 1) * (kMost + 1)], lit[(kMost + 1) * (kMost + 1)];   // while it comes up (ar/wave)
+    const Front* const wave = pen.front();
     int good = 0, left = 0, right = 0, above = 0, below = 0;
     const double w = pen.lens().w, h = pen.lens().h;
     for (int j = 0; j <= nv; j++) {
@@ -86,7 +89,15 @@ void pane(const Pen& pen, const Vec3& a, const Vec3& b, const Vec3& c, const Vec
         for (int i = 0; i <= nu; i++) {
             const int at = j * (nu + 1) + i;
             double u, v;
-            ok[at] = pen.point(lerp(p0, p1, (double)i / nu), &u, &v);
+            Vec3 w3 = lerp(p0, p1, (double)i / nu);
+            up[at] = 1;
+            lit[at] = 0;
+            if (wave) {
+                up[at] = (float)wave->seen(w3);
+                lit[at] = 0.75f * (float)wave->glow(w3);
+                w3 = wave->place(w3);
+            }
+            ok[at] = pen.point(w3, &u, &v);
             if (!ok[at]) continue;
             x[at] = (float)u;
             y[at] = (float)v;
@@ -103,33 +114,23 @@ void pane(const Pen& pen, const Vec3& a, const Vec3& b, const Vec3& c, const Vec
         for (int i = 0; i < nu; i++) {
             const int p = j * (nu + 1) + i, q = p + 1, r = p + nu + 1, t = r + 1;
             if (!ok[p] || !ok[q] || !ok[r] || !ok[t]) continue;
-            pen.vtx(x[p], y[p], col, ka, Pen::kOver);
-            pen.vtx(x[q], y[q], col, ka, Pen::kOver);
-            pen.vtx(x[t], y[t], col, kb, Pen::kOver);
-            pen.vtx(x[p], y[p], col, ka, Pen::kOver);
-            pen.vtx(x[t], y[t], col, kb, Pen::kOver);
-            pen.vtx(x[r], y[r], col, kb, Pen::kOver);
+            auto put = [&](int m, float k) { pen.vtx(x[m], y[m], wave ? mix(col, wave->light, lit[m]) : col, k * up[m], Pen::kOver); };
+            put(p, ka); put(q, ka); put(t, kb);
+            put(p, ka); put(t, kb); put(r, kb);
         }
     }
 }
 }  // namespace
 
-void Bando::begin(double) {
-    up_ = low_field_ = far_ = inside_ = false;
+void Building::none() {
+    up_ = low_field_ = inside_ = false;
+    host().rise().none();
     lit_ = dive_next_ = -1;
-    last_gap_ = hit_ = Gap();
-    last_gap_t_ = lit_t_ = hit_t_ = pull_t_ = pass_t_ = -1e9;
-    score_ = chain_ = passed_ = lit_passed_ = walls_ = dives_ = 0;
+    hit_ = Gap();
+    hit_t_ = pull_t_ = -1e9;
 }
 
-void Bando::end(double) {
-    best_ = std::max(best_, score_);
-    up_ = inside_ = false;
-}
-
-std::string Bando::best_text() const { return best_ ? std::to_string(best_) + " POINTS" : std::string(); }
-
-Vec3 Bando::on_wall(int face, double s, double h) const {
+Vec3 Building::on_wall(int face, double s, double h) const {
     switch (face) {
     case kFront: return world(s, 0, h);
     case kBack: return world(s, depth(), h);
@@ -138,12 +139,12 @@ Vec3 Bando::on_wall(int face, double s, double h) const {
     }
 }
 
-Vec3 Bando::middle(const Gap& g) const {
+Vec3 Building::middle(const Gap& g) const {
     if (g.face == kSlab) return world((g.i + 0.5) * kB, (g.j + 0.5) * kB, g.level * kS);
     return on_wall(g.face, (g.i + 0.5) * kB, (g.level + 0.5) * kS);
 }
 
-Vec3 Bando::normal(const Gap& g) const {
+Vec3 Building::normal(const Gap& g) const {
     switch (g.face) {
     case kFront: return v_ * -1.0;
     case kBack: return v_;
@@ -153,14 +154,14 @@ Vec3 Bando::normal(const Gap& g) const {
     }
 }
 
-double Bando::foot(double x, double y) const {
+double Building::foot(double x, double y) const {
     const double a = std::clamp(x / length(), 0.0, 1.0), b = std::clamp(y / depth(), 0.0, 1.0);
     const double h = (foot_[0] * (1 - a) + foot_[1] * a) * (1 - b) + (foot_[2] * (1 - a) + foot_[3] * a) * b;
     return std::min(h - base_, -kPlinthM);
 }
 
 // All of it is behind the camera, and not so near that a turn has it in the picture at once.
-bool Bando::unseen(const Pose& p) const {
+bool Building::unseen(const Pose& p) const {
     const double low = std::min(0.0, *std::min_element(foot_, foot_ + 4) - base_) - kUnderM - kFadeM;
     const Vec3 to = world(length() / 2, depth() / 2, (height() + low) / 2) - p.p;
     const double r = std::hypot(length(), depth(), height() - low) / 2, d = norm(to);
@@ -170,7 +171,7 @@ bool Bando::unseen(const Pose& p) const {
 
 // The ground at its corners, over the take-off. Not known there now, it is as it was
 // last found: it is only told from near by (GroundPlane::kReachM), and once it is all behind the pilot that is often past.
-void Bando::survey(const Field& f) {
+void Building::survey(const Field& f) {
     if (!f.ground.has(world(length() / 2, depth() / 2, 0))) return;
     for (int i = 0; i < 4; i++)
         ground_[i] = std::clamp(f.home.z - f.ground.at(world(i & 1 ? length() : 0, i & 2 ? depth() : 0, 0)), -kMostRiseM, kMostRiseM);
@@ -181,7 +182,7 @@ void Bando::survey(const Field& f) {
 // else so slowly that it is not seen to move. Its floors stay where they are, but for one case:
 // ground found to be so high that they are too near to it. Then all of it goes up, unseen, and
 // until then no gap that is too low is the lit one.
-void Bando::settle(const Step& s, const Field& f) {
+void Building::settle(const Step& s, const Field& f) {
     low_ = f.low;
     survey(f);
     if (found_) {
@@ -198,16 +199,16 @@ void Bando::settle(const Step& s, const Field& f) {
             if (up > kLiftM) base_ += up;
         }
     }
-    if (lit_ < 0 || !clear(gap_[lit_])) light(false);
+    if (lights_ && (lit_ < 0 || !clear(gap_[lit_]))) light(false);
 }
 
 // A gap's storey is as high over the ground as anything put up has to be.
-bool Bando::clear(const Gap& g) const {
+bool Building::clear(const Gap& g) const {
     return base_ + g.level * kS - *std::max_element(ground_, ground_ + 4) >= low_ - 1e-6;
 }
 
 // A gap's four corners, round it.
-void Bando::corners(const Gap& g, Vec3 q[4]) const {
+void Building::corners(const Gap& g, Vec3 q[4]) const {
     if (g.face == kSlab) {
         const double x0 = g.i * kB + kInsetM, x1 = (g.i + 1) * kB - kInsetM, y0 = g.j * kB + kInsetM, y1 = (g.j + 1) * kB - kInsetM, h = g.level * kS;
         q[0] = world(x0, y0, h); q[1] = world(x1, y0, h); q[2] = world(x1, y1, h); q[3] = world(x0, y1, h);
@@ -220,11 +221,12 @@ void Bando::corners(const Gap& g, Vec3 q[4]) const {
 }
 
 // Its walls and floors: which bays have a window, which are blown out, where the holes are.
-void Bando::build() {
+void Building::build() {
+    Rng& dice = host().dice();
     for (int w = 0; w < 4; w++)
         for (int k = 0; k < n_; k++)
             for (int i = 0; i < bays(w); i++) {
-                const double r = rng_.unit();
+                const double r = dice.unit();
                 wall_[w][k][i] = r < 0.42 ? kWindow : r < 0.62 ? kOpen : kSolid;
             }
     // On every storey a way in from the front and a way out at the back, and one at each end.
@@ -232,19 +234,19 @@ void Bando::build() {
         for (int w = 0; w < 4; w++) {
             bool any = false;
             for (int i = 0; i < bays(w); i++) any |= wall_[w][k][i] != kSolid;
-            if (!any) wall_[w][k][rng_.next() % (uint32_t)bays(w)] = kWindow;
+            if (!any) wall_[w][k][dice.next() % (uint32_t)bays(w)] = kWindow;
         }
     for (auto& level : slab_)
         for (auto& row : level)
             for (bool& c : row) c = false;
     // The shaft: a hole in the roof and in every floor under it but the lowest, one over the other.
-    shaft_i_ = nx_ >= 3 ? 1 + (int)(rng_.next() % (uint32_t)(nx_ - 2)) : (int)(rng_.next() % (uint32_t)nx_);
-    shaft_j_ = ny_ >= 3 ? 1 : (int)(rng_.next() % (uint32_t)ny_);
+    shaft_i_ = nx_ >= 3 ? 1 + (int)(dice.next() % (uint32_t)(nx_ - 2)) : (int)(dice.next() % (uint32_t)nx_);
+    shaft_j_ = ny_ >= 3 ? 1 : (int)(dice.next() % (uint32_t)ny_);
     for (int l = 1; l <= n_; l++) slab_[l][shaft_i_][shaft_j_] = true;
     // And one more somewhere else in the roof, and in a floor: a skylight, a floor fallen in.
     for (int l = n_; l >= std::max(1, n_ - 1); l--)
         for (int tries = 0; tries < 8; tries++) {
-            const int i = (int)(rng_.next() % (uint32_t)nx_), j = (int)(rng_.next() % (uint32_t)ny_);
+            const int i = (int)(dice.next() % (uint32_t)nx_), j = (int)(dice.next() % (uint32_t)ny_);
             if (std::abs(i - shaft_i_) + std::abs(j - shaft_j_) < 2 || slab_[std::min(n_, l + 1)][i][j]) continue;
             slab_[l][i][j] = true;
             break;
@@ -261,7 +263,8 @@ void Bando::build() {
 }
 
 // Another gap is the lit one: not the same, and rather in another wall or on another storey.
-void Bando::light(bool first) {
+void Building::light(bool first) {
+    Rng& dice = host().dice();
     int pick = -1, seen = 0;
     for (int pass = 0; pass < 3 && pick < 0; pass++)
         for (int i = 0; i < gaps_n_; i++) {
@@ -269,38 +272,40 @@ void Bando::light(bool first) {
             if (pass == 0 && first && gap_[i].face != kFront) continue;   // seen from the take-off
             if (pass == 0 && !first && lit_ >= 0 && gap_[i].face == gap_[lit_].face) continue;
             if (pass == 1 && lit_ >= 0 && gap_[i].face == gap_[lit_].face && gap_[i].level == gap_[lit_].level) continue;
-            if (rng_.next() % (uint32_t)++seen == 0) pick = i;
+            if (dice.next() % (uint32_t)++seen == 0) pick = i;
         }
     lit_ = pick;
 }
 
-bool Bando::put(const Step& s, const Field& f) {
+bool Building::put(const Step& s, const Field& f, bool* no_room) {
+    WorldHost& game = host();
     indoors_ = f.room.on;
     if (indoors_) return false;
     const double least = f.low + kOverLowM;
     low_field_ = f.top() - least < kS;
     if (low_field_) return false;
     static const int kSizes[3][2] = { { kBaysX, kBaysY }, { 4, 3 }, { 3, 2 } };
-    const double ahead = way_of(s);
+    const double ahead = Game::way_of(s);
     double best = -1e9;
     Vec3 at;
-    no_room_ = false;
-    for (const auto& size : kSizes) {
+    *no_room = false;
+    for (int k = big_; k < 3; k++) {
+        const auto& size = kSizes[k];
         const double half = std::hypot(size[0] * kB, size[1] * kB) / 2;   // whichever way it is turned
         if (f.bounded()) {
             Vec3 spot[60];
-            const int n = f.play.spots(rng_, half + Area::kFenceM, f.home, kHomeM + half, spot, 60);
+            const int n = f.play.spots(game.dice(), half + Area::kFenceM, f.home, kHomeM + half, spot, 60);
             for (int i = 0; i < n; i++) {
-                const double q = worth(s, f, spot[i], 45 + half, 75 + half, last_at_);
+                const double q = game.rate(s, f, spot[i], 45 + half, 75 + half, last_at_);
                 if (q > best) { best = q; at = spot[i]; }
             }
         }
         for (int i = 0; i < 60 && !f.bounded(); i++) {
-            const double off = rng_.in(-1, 1) * (i < 30 ? 60 * kDeg : kPi);
-            const Vec3 c = s.b + along(ahead + off) * rng_.in(45 + half, 75 + half);
+            const double off = game.dice().in(-1, 1) * (i < 30 ? 60 * kDeg : kPi);
+            const Vec3 c = s.b + along(ahead + off) * game.dice().in(45 + half, 75 + half);
             if (!f.inside(c, half + 5) || f.out(c) < kHomeM + half) continue;
             double lo, hi;
-            const double q = (f.flown.at(c, &lo, &hi) ? 3 : 0) - std::fabs(off) + rng_.unit();
+            const double q = (f.flown.at(c, &lo, &hi) ? 3 : 0) - std::fabs(off) + game.dice().unit();
             if (q > best) { best = q; at = c; }
         }
         if (best > -1e8) {
@@ -310,7 +315,7 @@ bool Bando::put(const Step& s, const Field& f) {
         }
     }
     if (best < -1e8) {
-        no_room_ = f.bounded();
+        *no_room = f.bounded();
         return false;
     }
     // Its long side to the take-off, so that its front is what is seen from there.
@@ -322,7 +327,7 @@ bool Bando::put(const Step& s, const Field& f) {
     double rise = f.rise(at);
     for (int i = 0; i < 4; i++) rise = std::max(rise, f.rise(o_ + u_ * (i & 1 ? length() : 0.0) + v_ * (i & 2 ? depth() : 0.0)));
     base_ = least + std::max(0.0, std::min(rise, f.top() - least - kS));
-    n_ = std::clamp((int)std::floor((f.top() - base_) / kS + 1e-9), 1, kStoreys);
+    n_ = std::clamp((int)std::floor((f.top() - base_) / kS + 1e-9), 1, most_storeys_);
     // It stands on the ground, or where that is not known on what is as high as the take-off.
     std::fill(ground_, ground_ + 4, 0.0);
     found_ = false;
@@ -331,26 +336,22 @@ bool Bando::put(const Step& s, const Field& f) {
     low_ = f.low;
     build();
     lit_ = -1;
-    light(true);
     last_at_ = at;
     dive_next_ = -1;
     up_ = true;
+    game.rise().put(s.t, world(length() / 2, depth() / 2, 0), std::hypot(length(), depth()) / 2, -(base_ + *std::min_element(foot_, foot_ + 4)), -(base_ + height()));
     return true;
 }
 
 // Through what is not open.
-void Bando::strike(const Step& s, const Gap& g) {
-    if (s.t - hit_t_ > 1) {
-        walls_++;
-        flash(s.t, false, g.face == kSlab ? (g.level == n_ ? "THROUGH THE ROOF" : "THROUGH A FLOOR") : "THROUGH A WALL");
-    }
+void Building::strike(const Step& s, const Gap& g) {
+    dive_next_ = -1;
     hit_ = g;
     hit_t_ = s.t;
-    chain_ = 0;
-    dive_next_ = -1;
+    struck(s, g);
 }
 
-void Bando::crossed(const Step& s, const Gap& where, double u, double v, bool down, double tc) {
+void Building::crossed(const Step& s, const Gap& where, double u, double v, bool down, double tc) {
     // Through what: this bay if it is open, or the open one beside it if that is within the GPS's margin.
     Gap g = where;
     bool open;
@@ -391,42 +392,13 @@ void Bando::crossed(const Step& s, const Gap& where, double u, double v, bool do
     } else if (g.face != kSlab || !down) {
         dive_next_ = -1;
     }
-    const bool lit = lit_ >= 0 && g == gap_[lit_];
-    if (!lit && !dived && g == last_gap_ && s.t - last_gap_t_ < kSameS) {
-        last_gap_t_ = s.t;
-        return;   // back and forth through the same one
-    }
-    last_gap_ = g;
-    last_gap_t_ = s.t;
-    passed_++;
-    int points = (int)kGapPoints;
-    if (lit) {
-        chain_ = s.t - lit_t_ <= kChainS ? std::min(chain_ + 1, kMostChain) : 1;
-        lit_t_ = s.t;
-        lit_passed_++;
-        points = (int)kLitPoints * chain_;
-        pass_t_ = tc;
-        light(false);
-    }
-    if (dived) {
-        dives_++;
-        points += (int)kDivePoints;
-        dive_next_ = -1;
-        pass_t_ = tc;
-    }
-    score_ += points;
-    if (dived) flash(s.t, true, "SHAFT DIVE +%d", points);
-    else if (lit && chain_ > 1) flash(s.t, true, "LIT GAP +%d  x%d", points, chain_);
-    else flash(s.t, true, lit ? "LIT GAP +%d" : "GAP +%d", points);
+    if (dived) dive_next_ = -1;
+    through(s, { g, lit_ >= 0 && g == gap_[lit_], dived, tc });
 }
 
-void Bando::fly(const Step& s, const Field& f) {
-    far_ = f.far(s.b);
-    if (!up_) {
-        if (!far_ && s.t >= look_t_ && !put(s, f)) look_t_ = s.t + kLookS;
-        return;
-    }
+void Building::watch(const Step& s, const Field& f) {
     settle(s, f);
+    if (!rising().there(s.b)) { inside_ = false; dive_next_ = -1; return; }   // (it is still coming up here)
     const double L = length(), D = depth(), H = height();
     auto local = [&](const Vec3& p, double* x, double* y, double* h) {
         const double dx = p.x - o_.x, dy = p.y - o_.y;
@@ -473,7 +445,7 @@ void Bando::fly(const Step& s, const Field& f) {
     if (over && bh > 0 && sink > 4 && bh - sink * 0.5 - sink * sink / (2 * 1.5 * 9.81) < 0) pull_t_ = s.t;
 }
 
-int Bando::targets(Vec3* out, int max) const {
+int Building::middle_of_it(Vec3* out, int max) const {
     if (!up_ || max < 1) return 0;
     out[0] = world(length() / 2, depth() / 2, height() / 2);
     return 1;
@@ -483,8 +455,11 @@ int Bando::targets(Vec3* out, int max) const {
 // pilot and it over those, and last the lit gap. A line through it crosses one wall going in and
 // one coming out, so there are never more than those two and the floors between them over the
 // picture.
-void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
-    if (up_ && norm(world(length() / 2, depth() / 2, height() / 2) - pen.eye()) < kFarM) {
+void Building::draw_building(double t, const Pen& bare, const SceneState& st) const {
+    if (!up_) return;
+    if (rising().waiting()) { rising().marker(bare, t, st); return; }
+    const Pen pen = rising().pen(bare, t, st);
+    if (norm(world(length() / 2, depth() / 2, height() / 2) - pen.eye()) < kFarM) {
         const double L = length(), D = depth(), H = height();
         const Rgb line = st.pal.after;
         const float hit = (float)std::max(0.0, 1 - (t - hit_t_) / 0.7);
@@ -671,10 +646,89 @@ void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
                 frame(pen, q, 0.2, 3.0f, 15, st.pal.next, beat, Pen::kAdd);
             }
             const Vec3 m = middle(g);
-            if (!pen.sees(m, 40)) pen.arrow(pen.to_camera(m), st.pal.next, st.pal.ground, 70, 40);
+            if (!pen.sees(m, 40) && !rising().running()) pen.arrow(pen.to_camera(m), st.pal.next, st.pal.ground, 70, 40);
         }
     }
-    draw_streaks(pen, t - pass_t_, st);
+}
+
+std::string Building::where(const Gap& g) const {
+    static const char* const kWall[4] = { "FRONT", "BACK", "LEFT END", "RIGHT END" };
+    if (g.face == kSlab) return g.level == n_ ? "IN THE ROOF" : "IN FLOOR " + std::to_string(g.level + 1);
+    return g.face == kNoFace ? std::string() : std::string(kWall[g.face]) + ", FLOOR " + std::to_string(g.level + 1);
+}
+
+// ---- the game
+
+void Bando::begin(double) {
+    none();
+    far_ = false;
+    last_gap_ = Gap();
+    last_gap_t_ = lit_t_ = struck_t_ = pass_t_ = -1e9;
+    score_ = chain_ = passed_ = lit_passed_ = walls_ = dives_ = 0;
+}
+
+void Bando::end(double) {
+    best_ = std::max(best_, score_);
+    up_ = inside_ = false;
+    wave_.none();
+}
+
+std::string Bando::best_text() const { return best_ ? std::to_string(best_) + " POINTS" : std::string(); }
+
+void Bando::fly(const Step& s, const Field& f) {
+    far_ = f.far(s.b);
+    if (up_) watch(s, f);
+    else if (!far_ && s.t >= look_t_) {
+        if (put(s, f, &no_room_)) light(true);
+        else look_t_ = s.t + kLookS;
+    }
+}
+
+int Bando::targets(Vec3* out, int max) const { return middle_of_it(out, max); }
+
+void Bando::draw(double t, const Pen& pen, const SceneState& st) const {
+    draw_building(t, pen, st);
+    if (!up_ || !wave_.waiting()) draw_streaks(wave_.pen(pen, t, st), t - pass_t_, st);
+}
+
+void Bando::struck(const Step& s, const Gap& g) {
+    if (s.t - struck_t_ > 1) {
+        walls_++;
+        cue(Cue::kCrash);
+        flash(s.t, false, g.face == kSlab ? (g.level == storeys() ? "THROUGH THE ROOF" : "THROUGH A FLOOR") : "THROUGH A WALL");
+    }
+    struck_t_ = s.t;
+    chain_ = 0;
+}
+
+void Bando::through(const Step& s, const Through& g) {
+    if (!g.lit && !g.dive && g.gap == last_gap_ && s.t - last_gap_t_ < kSameS) {
+        last_gap_t_ = s.t;
+        return;   // back and forth through the same one
+    }
+    last_gap_ = g.gap;
+    last_gap_t_ = s.t;
+    passed_++;
+    int points = (int)kGapPoints;
+    if (g.lit) {
+        chain_ = s.t - lit_t_ <= kChainS ? std::min(chain_ + 1, kMostChain) : 1;
+        lit_t_ = s.t;
+        lit_passed_++;
+        points = (int)kLitPoints * chain_;
+        pass_t_ = g.t;
+        light(false);
+    }
+    if (g.dive) {
+        dives_++;
+        points += (int)kDivePoints;
+        pass_t_ = g.t;
+    }
+    const bool best = best_ > 0 && score_ <= best_ && score_ + points > best_;
+    score_ += points;
+    cue(best ? Cue::kBest : g.dive || (g.lit && chain_ > 1) ? Cue::kBonus : g.lit ? Cue::kPoint : Cue::kPass);
+    if (g.dive) flash(s.t, true, "SHAFT DIVE +%d", points);
+    else if (g.lit && chain_ > 1) flash(s.t, true, "LIT GAP +%d  x%d", points, chain_);
+    else flash(s.t, true, g.lit ? "LIT GAP +%d" : "GAP +%d", points);
 }
 
 void Bando::say(double t, GameText* o) const {
@@ -689,34 +743,30 @@ void Bando::say(double t, GameText* o) const {
         }
         return;
     }
-    if (t - pull_t_ < 0.5) {
+    if (pull_out(t)) {
         std::snprintf(o->title, sizeof(o->title), "PULL OUT");
         std::snprintf(o->sub, sizeof(o->sub), "ITS LOWEST FLOOR IS UNDER YOU");
         o->warn = true;
         return;
     }
     std::snprintf(o->title, sizeof(o->title), up_ ? "BANDO %d" : "BANDO", score_);
-    if (indoors_) {
+    if (indoors()) {
         std::snprintf(o->sub, sizeof(o->sub), "NOT INDOORS");
         o->warn = true;
-    } else if (low_field_) {
+    } else if (low_field()) {
         std::snprintf(o->sub, sizeof(o->sub), "NO ROOM UNDER THE CEILING SET");
         o->warn = true;
     } else if (say_place(far_, o)) {
     } else if (!up_) {
         std::snprintf(o->sub, sizeof(o->sub), "LOOKING FOR ROOM");
     } else if (lit_ >= 0) {
-        const Gap& g = gap_[lit_];
-        static const char* const kWall[4] = { "FRONT", "BACK", "LEFT END", "RIGHT END" };
-        char where[32];
-        if (g.face == kSlab) std::snprintf(where, sizeof(where), g.level == n_ ? "IN THE ROOF" : "IN FLOOR %d", g.level + 1);
-        else std::snprintf(where, sizeof(where), "%s, FLOOR %d", kWall[g.face], g.level + 1);
+        const std::string where = this->where(gap(lit_));
         const double left = kChainS - (t - lit_t_);
         if (chain_ > 0 && left > 0) {
-            std::snprintf(o->sub, sizeof(o->sub), "LIT GAP %s   x%d NOW", where, std::min(chain_ + 1, kMostChain));
+            std::snprintf(o->sub, sizeof(o->sub), "LIT GAP %s   x%d NOW", where.c_str(), std::min(chain_ + 1, kMostChain));
             o->bar = (float)std::clamp(left / kChainS, 0.0, 1.0);
         } else {
-            std::snprintf(o->sub, sizeof(o->sub), "LIT GAP %s", where);
+            std::snprintf(o->sub, sizeof(o->sub), "LIT GAP %s", where.c_str());
         }
     } else {
         std::snprintf(o->sub, sizeof(o->sub), "TOO NEAR THE GROUND HERE");

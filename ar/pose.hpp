@@ -272,6 +272,7 @@ public:
     // The fixes and heights as taken here - repeats left out, their times worked out, the barometer
     // from the ground - for the tracker that puts them together with the picture (ar/vio).
     struct Told { double t; bool height; Vec3 p, v; double noise; };   // a height: p.z only (down)
+    double gps_later() const { return gps_delay() - fc_delay(); }   // how much older a fix is than a height, as stamped
     void keep_told(bool on) { keep_told_ = on; if (!on) told_.clear(); }
     std::vector<Told> take_told() { return std::exchange(told_, {}); }
     // The filter's estimates, for a log line.

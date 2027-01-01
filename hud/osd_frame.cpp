@@ -14,12 +14,16 @@
 
 void OSD::render_frame() {
     if (!layer_ready_) return;
+    // Its darkening has to have come in on the frame before this one, too.
+    frame_only_logo_ = frame_only_logo_ && idle_floats_ && bg_opaque_ && idle_seconds_ >= kestrel_ui::idle_float::kInSeconds;
     idle_floats_ = false;          // draw_backdrop says so, frame by frame
     frame_timers();                // whatever is on the screen, the gallery too
     Frame f;
     if (!frame_begin(f)) return;   // the gallery took the frame
     frame_take(f);
     frame_video(f);
+    covered_from_ = panel_top(f.screen_w, f.screen_h);
+    if (covered_from_ >= 0) clip_picture(f.screen_w, f.screen_h);
     draw_backdrop(f);
     draw_idle_title(f);
     draw_shade(f);
@@ -37,10 +41,31 @@ void OSD::render_frame() {
     draw_link_edge(f);
     capture_overlay(f);   // the recording's HUD overlay track (hud/osd_overlay.cpp)
     draw_menu(f);
+    if (covered_from_ >= 0) { covered_from_ = -1; clip_picture(f.screen_w, f.screen_h); }
     draw_ar_panel(f);
     draw_prompt(f.screen_w, f.screen_h);
     if (gallery_capture_) gallery_capture_frame(f.screen_w, f.screen_h);   // before the swap
     present_frame();
+}
+
+void OSD::clip_picture(int w, int h) {
+    int px = 0, py = 0, pw = w, ph = h;
+    if (dev) dev->picture_rect(w, h, px, py, pw, ph);
+    // (from the bottom; the rect is centred, so symmetric)
+    const int foot = covered_from_ < 0 ? py : std::clamp(h - covered_from_, py, py + ph);
+    canvas_->clip(px, foot, pw, py + ph - foot);
+}
+
+int OSD::panel_top(int w, int h) const {
+    if (ui_.backend.ar.cards.empty()) return -1;
+    int px = 0, py = 0, pw = w, ph = h;
+    if (dev) dev->picture_rect(w, h, px, py, pw, ph);
+    auto ease = [](float t) { return t * t * (3.0f - 2.0f * t); };   // (as draw_ar_panel)
+    kestrel_ui::ArRise r;
+    r.strip = ease(ui_strip_);
+    r.hints = ease(ui_hints_);
+    r.panel = ease(ui_arl_);
+    return kestrel_ui::ar_panel_covers(r, (float)py, (float)ph, osd_vars.ui_scale);
 }
 
 bool OSD::frame_begin(Frame& f) {
@@ -67,7 +92,17 @@ bool OSD::frame_begin(Frame& f) {
     const display::Mode screen = dev->mode();
     screen_w = screen.w;
     screen_h = screen.h;
-    canvas_->begin_frame(screen_w, screen_h);   // all of it cleared, every frame
+    // All of it cleared and drawn; or only where the logo is and was.
+    if (frame_only_logo_) idle_seconds_ = (frame_shown_us_ - idle_since_us_) * 1e-6;
+    const hud::Box all{0, 0, screen_w, screen_h};
+    frame_area_ = float_area_.frame(frame_only_logo_, frame_only_logo_ ? layer_->buffer_age() : 0,
+                                    frame_only_logo_ ? idle_box(screen_w, screen_h) : hud::Box()).inside(all);
+    const hud::Box& a = frame_area_;
+    if (a.empty() || !canvas_->begin_part(screen_w, screen_h, a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0)) {
+        canvas_->begin_frame(screen_w, screen_h);
+        frame_area_ = {};
+        frame_whole_us_ = get_time_us();
+    }
 
     // The gallery (Back on the live picture) takes the whole frame: no HUD,
     // no picture scale. It hands back false once it has closed.
@@ -88,12 +123,7 @@ bool OSD::frame_begin(Frame& f) {
     // drawn, whatever it is. After the clear, so the area outside is still
     // cleared each frame and cannot hold stale pixels; at 100% this is the
     // full screen and changes nothing. Same rectangle the video plane uses.
-    {
-        int px, py, pw, ph;
-        if (dev) dev->picture_rect(screen_w, screen_h, px, py, pw, ph);
-        else { px = 0; py = 0; pw = screen_w; ph = screen_h; }
-        canvas_->clip(px, py, pw, ph);   // from the bottom; the rect is centred, so symmetric
-    }
+    clip_picture(screen_w, screen_h);
     canvas_->blend_over();
 
     math::perspective(projection, 0.785f, (float)screen_w / screen_h, 0.1f, 100.0f);
@@ -199,6 +229,14 @@ void OSD::frame_timers() {
     const BfTelem telem_now = msp_osd.get_telem();   // its own lock, before ours
     const int arm = telem_now.arm;
     pthread_mutex_lock(&osd_mutex);
+    // AR's panel, and its pages, are the main screen's: gone where the gallery comes up.
+    if (menu_open && (arl_open_ || arp_open_) && !ar_main()) {
+        menu_open = arl_open_ = arp_open_ = false;
+        ui_stage_ = 0;
+        menu_focus = 0;
+        printf("ar: panel closed - the gallery is up\n");
+        render_requested = true;
+    }
     // Armed: the menu gets out of the way, wherever it is - a blade picked,
     // a row, a value being changed, the channel page. Only on the arming
     // itself, so it can still be opened while armed (on the bench). A screen
@@ -486,8 +524,10 @@ void OSD::frame_take(Frame& f) {
     // gallery's are.
     {
         const uint64_t t_us = get_time_us();
-        float dt = menu_anim_us_ ? (float)(t_us - menu_anim_us_) / 1e6f : 1.0f / 60.0f;
-        menu_anim_us_ = t_us;
+        // By when the pictures are on the screen, evenly apart, not by when each was begun.
+        const uint64_t at_us = std::max(frame_shown_us_, menu_anim_us_);
+        float dt = menu_anim_us_ ? (float)(at_us - menu_anim_us_) / 1e6f : 1.0f / 60.0f;
+        menu_anim_us_ = at_us;
         if (dt < 0.0f) dt = 0.0f;
         if (dt > 1.0f / 30.0f) dt = 1.0f / 30.0f;   // a stall is not a leap
         auto follow = [&](float& v, float target, float tau) {
@@ -502,7 +542,7 @@ void OSD::frame_take(Frame& f) {
         if (best_from_menu_) {
             best_from_menu_ = false;
             for (int i = 0; i < 2; i++) card_away_[i] = ui_open_[i];
-            ui_open_[0] = ui_open_[1] = ui_wake_ = 0.0f;
+            ui_open_[0] = ui_open_[1] = ui_wake_ = ui_blades_ = 0.0f;
         }
         const kestrel_ui::Fusion& card = test_prompt_.empty() ? best_card_.shown.fusion : test_prompt_.fusion;
         for (float& v : card_away_) follow(v, card.covers_hud() || ui_.image.showing() ? 1.0f : 0.0f, 0.09f);
@@ -514,18 +554,33 @@ void OSD::frame_take(Frame& f) {
         if (cal_run_) menu_moving = true;   // its bar, every frame
         if (best_card_.visible() && (best_card_.moving() || !best_.showing())) menu_moving = true;
         follow(ui_wake_, menu_open ? 1.0f : 0.0f, canopy::kWakeTau);
+        follow(ui_blades_, menu_open && !arl_open_ ? 1.0f : 0.0f, canopy::kWakeTau);
         for (int i = 0; i < 2; i++) {
             const bool picking = menu_open && ui_stage_ == 0 && !lib;
             follow(ui_lift_[i], canopy::pick_lift_target(picking, ui_side_ == i), canopy::kLiftTau);
             follow(ui_open_[i], (menu_open && ui_stage_ == 1 && ui_side_ == i && !(band && i == 1) && !lib) ? 1.0f : 0.0f, 0.09f);
         }
-        if (returning) ui_open_[0] = ui_open_[1] = ui_wake_ = 0.0f;
-        else if (back_to >= 0 && menu_open && ui_stage_ == 1 && ui_side_ == back_to) ui_open_[back_to] = ui_wake_ = card_away_[back_to] = 1.0f;
+        if (returning) ui_open_[0] = ui_open_[1] = ui_wake_ = ui_blades_ = 0.0f;
+        else if (back_to >= 0 && menu_open && ui_stage_ == 1 && ui_side_ == back_to) ui_open_[back_to] = ui_wake_ = ui_blades_ = card_away_[back_to] = 1.0f;
         follow(ui_band_, band ? 1.0f : 0.0f, 0.09f);
         follow(ui_lib_, menu_open && lib_open_ ? 1.0f : 0.0f, 0.09f);
         ar_strip_tick(t_us);
-        follow(ui_arl_, menu_open && arl_open_ ? 1.0f : 0.0f, 0.09f);
-        follow(ui_strip_, (menu_open ? arl_open_.load() : ar_strip_up() && !analog_on() && !ui_.image.showing()) ? 1.0f : 0.0f, 0.09f);
+        // The panel and the strip: so long from one end to the other, gently away and gently in (their easing
+        // is in draw_ar_panel). The first picture is one step on, however long nothing had moved before it,
+        // and a late one there, while the GPU is still clocking up, is a few pixels.
+        auto go = [&](float& v, bool up, float seconds) {
+            const float to = up ? 1.0f : 0.0f;
+            if (v == to) return;
+            const float step = (v == 1.0f - to ? std::min(dt, 1.0f / 60.0f) : dt) / seconds;
+            v = std::clamp(v + (up ? step : -step), 0.0f, 1.0f);
+            menu_moving = true;
+        };
+        go(ui_arl_, menu_open && arl_open_, 0.34f);
+        if (ar_covers_) ar_covers_->tick();
+        // The row of games to the one the cursor is on, and the pages over them: about a fifth of a second.
+        if (ui_arl_ <= 0.003f) ui_are_.closed();
+        else if (ui_are_.step(ui_.backend.ar, ui_.launcher_at, dt)) menu_moving = true;
+        go(ui_strip_, menu_open ? arl_open_.load() : ar_strip_up() && !analog_on() && !ui_.image.showing(), 0.24f);
         // (come up with the strip, not after it)
         if (ui_strip_ < 0.01f) ui_hints_ = ui_.backend.ar.hints ? 1.0f : 0.0f;
         follow(ui_hints_, ui_.backend.ar.hints ? 1.0f : 0.0f, 0.12f);

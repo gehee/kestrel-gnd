@@ -22,7 +22,11 @@ static const char* v_shader_str =
 
 static const char* f_shader_str = 
     "precision mediump float;\n"
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "varying highp vec2 v_uv;\n"      // (medium is half a pixel off across the letters' sheet)
+    "#else\n"
     "varying vec2 v_uv;\n"
+    "#endif\n"
     "varying float v_alpha_varying;\n" 
     "uniform sampler2D tex;\n"
     "uniform float alpha;\n"

@@ -39,6 +39,11 @@ int main(int argc, char** argv) {
     Settings s;
     s.load(conf);
     ArSettings page(s);
+    // The games that came with the goggles, for their own options (tools/test/ar_options_test.cpp has the rest of those).
+    auto mods = std::make_shared<armod::Library>();
+    mods->load_builtin();
+    page.mods = [&] { return std::shared_ptr<const armod::Library>(mods); };
+    page.game_on = [] { return std::string("air-race"); };
     std::string why;
     auto refused = [&](const char* k, const char* v) { why.clear(); return page.check(k, v, why) == Check::Bad && !why.empty() && why.size() < 64; };
     auto taken = [&](const std::string& k, const std::string& v) { return page.check(k, v, why) == Check::Ok && page.take(k, v); };
@@ -63,18 +68,19 @@ int main(int argc, char** argv) {
             if (step > 1) CHECK(refused(k.c_str(), std::to_string(lo + 1).c_str()));
         }
     }
-    CHECK(items == 14);
+    CHECK(items == 23);   // (13 of AR's own, 10 of the games')
     CHECK(m["about.quads"].find("No quad has been flown") == 0);
-    CHECK(m["ar_air_race_level"] == "0" && m["ar_race_gap_pct"] == "100" && m["ar_walls_pct"] == "100" && m["ar_style"] == "0");
+    CHECK(m["game.air-race.race_level"] == "0" && m["game.air-race.race_gap"] == "100" && m["ar_walls_pct"] == "100" && !m.count("ar_style") && m["game.worlds.art_style"] == "1" && !m.count("game.popup-gates.art_style") && !m.count("group.game.popup-gates") && !m.count("game.lockdown.art_style"));
+    CHECK(m["ar_sounds"] == "2" && !m.count("ar_sounds_out") && m["part.sound"] == "AR engine" && m["game.lockdown.fire"] == "0" && m["game.lockdown.aim"] == "0" && taken("game.lockdown.aim", "1") && taken("game.lockdown.aim", "default") && taken("game.lockdown.fire", "1") && taken("game.lockdown.fire", "default") && refused("game.lockdown.fire", "2") && refused("ar_sounds", "4"));
     CHECK(m["ar_area_m"] == "120" && m["ar_glow_alpha"] == "50" && m["ar_ground_hz"] == "30" && m["ar_record"] == "on" && m["when.ar_record"] == "restart");
     // Not the page's: the sensors' weights, where things are, anything else.
     for (const char* k : { "ekf_q_accel", "stand_x", "ar_course_id", "ar_areas_dir", "ar_quads_dir", "ar_on", "ar_indoor", "hud_height", "quad.", "quad.AB", "quad.AB.model" })
         CHECK(page.check(k, "1", why) == Check::NotMine);
 
     // Set, and set back: the file keeps only what is not the default.
-    CHECK(taken("ar_area_m", "200") && taken("ar_room_m", "-1") && refused("ar_room_m", "-2") && taken("ar_room_m", "0") && taken("ar_ceiling_m", "85") && taken("ar_together", "off") && taken("ar_gyro", "2") && taken("ar_style", "1") && s.get(hud::setting::ar_style) == 1);
+    CHECK(taken("ar_area_m", "200") && taken("ar_room_m", "-1") && refused("ar_room_m", "-2") && taken("ar_room_m", "0") && taken("ar_ceiling_m", "85") && taken("ar_together", "off") && taken("ar_gyro", "2"));
     CHECK(s.get(hud::setting::ar_area_m) == 200 && s.get(hud::setting::ar_ceiling_m) == 85 && !s.get(hud::setting::ar_together) && s.get(hud::setting::ar_gyro) == 2);
-    for (const char* k : { "ar_room_m", "ar_ceiling_m", "ar_gyro", "ar_style" }) CHECK(taken(k, "default"));
+    for (const char* k : { "ar_room_m", "ar_ceiling_m", "ar_gyro" }) CHECK(taken(k, "default"));
     CHECK(taken("ar_area_m", "default") && taken("ar_together", "default") && s.all_text().find("ar_area_m") == std::string::npos && s.get(hud::setting::ar_together));
     std::set<std::string> q;
     CHECK(page.changed(&q) && q.empty() && !page.changed(&q));
@@ -84,7 +90,7 @@ int main(int argc, char** argv) {
     const std::string a = "00AABBCCDD01", b = "00AABBCCDD02";
     const std::string line = "quad 1 acc 2048 mount 1 24.60 0.50 -0.20 lens 1 141.00 gps 1 0.1000";
     { std::ofstream(quads + "/" + a + ".txt") << line << "\n"; std::ofstream(quads + "/" + b + ".txt") << line << "\n"; std::ofstream(quads + "/notes.txt") << "x\n"; }
-    ArSettings::Quad now{ b, "Ascent Lite+" };
+    ArSettings::Quad now{ b, "Ascent Lite+", "os02k10" };
     int settled = 0;
     page.linked = [&] { return now; };
     page.settle = [&] { settled++; };
@@ -93,7 +99,10 @@ int main(int argc, char** argv) {
     CHECK(settled == 1 && text.find("group.quad." + b) < text.find("group.quad." + a) && text.find("notes") == std::string::npos);
     CHECK(m["group.quad." + b] == "Ascent Lite+ DD02" && m["badge.quad." + b] == "Linked now" && m["group.quad." + a] == "Air unit DD01" && !m.count("badge.quad." + a));
     CHECK(m["facts.quad." + a] == "Camera tilt=25 degrees|Lens width=141 degrees|GPS rate=10 fixes a second|Accelerometer=2048 counts at 1 g");
-    CHECK(m["facts.quad." + b].find("Lens width=127 degrees, known for this air unit") != std::string::npos);
+    CHECK(m["facts.quad." + b].find("Lens width=134 degrees, known for this camera") != std::string::npos);
+    now.sensor = "ps5280";   // (another camera fitted: as learned)
+    CHECK(lines(page.text())["facts.quad." + b].find("Lens width=141 degrees|") != std::string::npos);
+    now.sensor = "os02k10";
     CHECK(m["quad." + a + ".lens"] == "auto" && m["quad." + a + ".gps"] == "m10" && m["item.quad." + a + ".learn"] == "quad." + a + " action");
     CHECK(m["quad." + a + ".tilt"] == "auto" && m["quad." + b + ".fc"] == "10" && m["special.quad." + a + ".tilt"] == "auto=As learned (25 degrees)");
     CHECK(m["special.quad." + a + ".roll"] == "auto=As learned (0 degrees)" && m["choices.quad." + a + ".rate"].find("auto=As learned (10 a second)|5=") == 0);

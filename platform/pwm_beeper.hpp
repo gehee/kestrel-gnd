@@ -4,6 +4,7 @@
 // One player for every target, its tones the same everywhere; each target's
 // module says only which controller, channel, pitch and loudness.
 #include "bsp/bsp.hpp"
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -48,13 +49,13 @@ class PwmBeeper {
     struct Step { int on_ms, off_ms, semitones = 0; };
     bool start(const bsp::BeeperPwm &pwm, bool reclaim);
     bool off();
-    bool set_period(unsigned period_ns);
+    bool set_period(unsigned period_ns, unsigned duty_pct);
     std::vector<Step> pattern(Tone tone) const;
     void run();
     void fail();
 
     std::string sysfs_, controller_, chip_, channel_path_;
-    unsigned channel_ = 0, period_ns_ = 0, alert_period_ns_ = 0, duty_pct_ = 0, current_period_ns_ = 0;
+    unsigned channel_ = 0, period_ns_ = 0, alert_period_ns_ = 0, duty_pct_ = 0, current_period_ns_ = 0, current_duty_ = 0;
     bool owned_ = false, ready_ = false, stop_ = false, cancel_ = false;
     bool startup_stock_ = false, battery_enabled_ = true;
     std::optional<Tone> tone_, playing_;

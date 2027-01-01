@@ -265,6 +265,7 @@ void BgVideoPlayer::decode_loop() {
         frames_++;
         pthread_mutex_lock(&mu_);
         w_ = bf.width; h_ = bf.height;
+        if (!loop_) bf.at_s = times_[(size_t)du->pts % kTimes];
         back_drm_ = std::move(bf);
         std::swap(front_drm_, back_drm_);
         is_drm_    = true;
@@ -387,7 +388,13 @@ void BgVideoPlayer::decode_loop() {
             AVPacket* out = av_packet_alloc();
             while (av_bsf_receive_packet(bsf_ctx, out) == 0) {
                 if (loop_) bg_feed_annexb(vdec_.get(), out->data, out->size, feed_pts++, is_h265);
-                else       bg_feed_access_unit(vdec_.get(), out->data, out->size, feed_pts++, is_h265);
+                else {
+                    const int64_t v = out->pts != AV_NOPTS_VALUE ? out->pts : out->dts;
+                    pthread_mutex_lock(&mu_);
+                    times_[(size_t)feed_pts % kTimes] = v == AV_NOPTS_VALUE ? -1 : (double)v * av_q2d(stream_tb);
+                    pthread_mutex_unlock(&mu_);
+                    bg_feed_access_unit(vdec_.get(), out->data, out->size, feed_pts++, is_h265);
+                }
                 av_packet_unref(out);
             }
             av_packet_free(&out);

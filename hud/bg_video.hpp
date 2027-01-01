@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <pthread.h>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -22,6 +23,7 @@ struct BgDrmFrame {
     uint32_t offset_uv = 0;
     uint64_t modifier  = 0;
     uint32_t drm_fmt   = 0;   // DRM_FORMAT_NV12 etc.
+    double   at_s      = -1;  // the picture's own time in the file; below 0: not known
     std::shared_ptr<void> ref; // keeps AVFrame alive so fd stays valid
     bool valid = false;
 };
@@ -117,6 +119,9 @@ private:
     uint8_t* back_  = nullptr;
 
     bool new_frame_ = false;
+    // The pictures' own times: the decoder is given a number for each, that never starts over.
+    static constexpr int kTimes = 256;
+    std::array<double, kTimes> times_{};   // under mu_
     int w_ = 0, h_ = 0;
 
     std::atomic<bool> paused_{false};

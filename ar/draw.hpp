@@ -6,11 +6,13 @@
 //
 // Colours are premultiplied. kAdd is light (it covers some as well, add_alpha: the VRX
 // Pro's screen drops what has no alpha at all), kOver covers.
+#include <algorithm>
 #include <vector>
 
 #include "ar/geom.hpp"
 #include "ar/lanes.hpp"
 #include "ar/lens.hpp"
+#include "base/scene3d.hpp"
 
 namespace ar {
 
@@ -25,13 +27,17 @@ struct P2 {
     float x, y;   // picture pixels
     float w;      // half the strip's width there
     float k;      // its brightness there (0..1)
+    float z = 0;  // its depth (Mesh2D::deep)
 };
 
 struct Mesh2D {
     std::vector<float> v;   // per vertex x, y, r, g, b, a - premultiplied; triangles
     std::vector<P2> run;    // a line's points while it is drawn (kept, not to allocate them again)
+    // Of what stands among models drawn by the chip (ar/stage): each vertex has a depth as well.
+    bool deep = false;
+    std::vector<float> z;
     int vertices() const { return (int)(v.size() / 6); }
-    void clear() { v.clear(); }
+    void clear() { v.clear(); z.clear(); }
     void vertex(float x, float y, float r, float g, float b, float a) {
         const size_t n = v.size();
         v.resize(n + 6);
@@ -46,6 +52,29 @@ struct Mesh2D {
 };
 
 struct Pose;
+class Stage;
+
+// A front that goes over the world as it comes up (ar/wave): where it is, and what it does to a place.
+struct Front {
+    Vec3 o, n{ 1, 0, 0 };                    // it goes along n, from o
+    double at = 0, lean = 1, foot = 0;       // so far; so much later for each metre over the foot (NED z)
+    double soft = 8, slow = 0;               // so long is its slope; and so much longer by the quad,
+    double rise = 2;                         // from so far below what is behind it comes up
+    double by = 8, free = 25;                // (so near to it, and gone at so far)
+    Vec3 quad;
+    Rgb light;
+    double passed(const Vec3& w) const { return at - dot(w - o, n) - lean * (foot - w.z); }   // how far behind it w is
+    double slope(const Vec3& w) const { return soft + slow * std::clamp((free - norm(w - quad)) / (free - by), 0.0, 1.0); }
+    // Behind the front by this, all of a thing whose nearest is so far from the quad stands as it is.
+    double whole(double off) const { return std::max(1.6 * soft, soft + slow * std::clamp((free - off) / (free - by), 0.0, 1.0)); }
+    static double ease(double x) { x = std::clamp(x, 0.0, 1.0); return x * x * (3 - 2 * x); }
+    double seen(const Vec3& w) const { return ease(passed(w) / slope(w)); }   // 0 nothing, 1 all there
+    double glow(const Vec3& w) const {                                        // the light at its foremost edge
+        const double x = passed(w) / soft;
+        return x <= 0 || x >= 1.6 ? 0 : x < 0.3 ? ease(x / 0.3) : 1 - ease((x - 0.3) / 1.3);
+    }
+    Vec3 place(const Vec3& w) const { return { w.x, w.y, w.z + rise * (1 - ease(passed(w) / soft)) }; }
+};
 
 // A circle in the world: its centre, two unit axes across it, and its radius.
 struct Hoop {
@@ -64,12 +93,26 @@ public:
     const Lens& lens() const { return lens_; }
     const Vec3& eye() const { return eye_; }
     Mesh2D* mesh() const { return out_; }
+    const Front* front() const { return waved_ ? &front_ : nullptr; }
+    void set_front(const Front& f) { front_ = f; waved_ = true; }
+    // Where what stays as it is goes as models, and what does not with its depth. None: all of it into the mesh.
+    Stage* stage() const { return stage_; }
+    void set_stage(Stage* s) { stage_ = s; }
+    // The same pen, into another mesh; what is drawn is nearer than it is by this part of the way.
+    Pen onto(Mesh2D* m, float nearer = 0) const { Pen o = *this; o.out_ = m; o.near_ = 1 - nearer; return o; }
+    float depth(double d) const { return scene3d::depth_of(d * near_); }
+    const float* turn() const { return mf_; }                  // camera from world
+    float add_alpha() const { return add_; }
     float scale() const { return (float)lens_.h / 1080.0f; }   // pixels here to one at 1080p
 
     // From the camera to w, in the camera's axes.
     Vec3 to_camera(const Vec3& w) const {
         const double x = w.x - eye_.x, y = w.y - eye_.y, z = w.z - eye_.z;
         return { m_[0] * x + m_[1] * y + m_[2] * z, m_[3] * x + m_[4] * y + m_[5] * z, m_[6] * x + m_[7] * y + m_[8] * z };
+    }
+    // And back: a place given in the camera's axes.
+    Vec3 from_camera(const Vec3& c) const {
+        return { eye_.x + m_[0] * c.x + m_[3] * c.y + m_[6] * c.z, eye_.y + m_[1] * c.x + m_[4] * c.y + m_[7] * c.z, eye_.z + m_[2] * c.x + m_[5] * c.y + m_[8] * c.z };
     }
     // Where w is in the picture, and how far. False: it cannot be drawn.
     bool point(const Vec3& w, double* u, double* v, double* d = nullptr) const;
@@ -133,8 +176,9 @@ public:
         return point(w, &u, &v) && lens_.inside(u, v, margin);
     }
 
-    void vtx(float x, float y, const Rgb& c, float a, Mode mode) const {
+    void vtx(float x, float y, const Rgb& c, float a, Mode mode, float z = -1) const {
         out_->vertex(x, y, c.r * a, c.g * a, c.b * a, mode == kAdd ? a * add_ : a);
+        if (out_->deep) out_->z.push_back(z);
     }
     // Along 2D points, its middle at alpha a (times each point's k), fading to nothing at its
     // edges: a line of light, or a soft dark line.
@@ -147,13 +191,27 @@ public:
               Mode mode, const std::vector<float>* k = nullptr) const {
         line(pts.data(), (int)pts.size(), closed, width_m, min_px, max_px, c, a, mode, k ? k->data() : nullptr);
     }
-    // A circle s of the hoop's radius, in steps pieces (64 at most).
+    // A circle seen from here, worked out once for all the lines along it.
+    struct Loop {
+        static constexpr int kMost = 64;
+        int n = 0;
+        float u[kMost], v[kMost], d[kMost];
+        bool ok[kMost];
+    };
+    void loop(const Hoop& h, double s, int steps, Loop* out) const;
+    void ring(const Loop& l, double width_m, float min_px, float max_px, const Rgb& c, float a, Mode mode) const;
+    // How many pieces a circle s of the hoop's radius needs here to look round (kRoundPx off at most), of `most`.
+    static constexpr double kRoundPx = 0.2;
+    int pieces(const Hoop& h, double s, int most) const;
+    // Nothing of the hoop, or of a line px wide round it, is in the picture: sure when true.
+    bool misses_hoop(const Hoop& h, double px) const { return misses(h.c, h.r + px * (norm(h.c - eye_) + h.r) / std::max(1.0, lens_.f)); }
+    // A circle s of the hoop's radius, in steps pieces (64 at most; fewer where it is small).
     void ring(const Hoop& h, double s, int steps, double width_m, float min_px, float max_px, const Rgb& c, float a, Mode mode) const;
 
     // Flat shapes, in picture pixels.
     void rect(float x, float y, float w, float h, const Rgb& c, float a) const;
     void disc(float x, float y, float r, const Rgb& c, float a, int sides = 10) const;
-    void glow(float x, float y, float r, const Rgb& c, float a) const;   // a in the middle, nothing at r
+    void glow(float x, float y, float r, const Rgb& c, float a, float z = -1) const;   // a in the middle, nothing at r; z: how deep, in a mesh that has that
     void stroke(float x0, float y0, float x1, float y1, float w, const Rgb& c, float a) const;
     // An arrowhead with its tip at (x, y), pointing along (fx, fy), s long, dark round it.
     void head(float x, float y, float fx, float fy, float s, const Rgb& c, const Rgb& ground, float a = 1) const;
@@ -170,6 +228,10 @@ private:
     float f_, cx_, cy_, k1_, k2_, most_;   // the lens, for corner()
     double edge_y_ = 0, corner_ = -1;             // the picture's upper and lower edge, radians, and the cosine of its corner (0: not worked out)
     Mesh2D* out_;
+    Stage* stage_ = nullptr;
+    float near_ = 1;
+    bool waved_ = false;                          // what is drawn is coming up behind front_
+    Front front_;
 };
 
 }  // namespace ar

@@ -66,38 +66,6 @@ void popup() {
     }
 }
 
-void runner() {
-    for (uint32_t seed = 1; seed <= 24; seed++) {
-        static const double kSizes[] = { 0, 4, 5, 6, 8, 20 };
-        const Field f = indoors(kSizes[seed % 6]);
-        Games gs;
-        gs.set(GameId::kRunner, seed);
-        SkyRunner& g = static_cast<SkyRunner&>(*gs.game());
-        Pilot q;
-        while (-q.p.z < 1.0) { q.to({ 0.3, 0, -1.2 }, 0.5); g.step(q.t, q.pose(), f); }
-        int most = 0;
-        Vec3 past;
-        while (q.t < 90) {
-            Vec3 to[2];
-            const int n = g.targets(to, 2);
-            most = std::max(most, n);
-            if (n) {   // from the side it faces: round to its front first, as a pilot does
-                const Hoop& h = g.ring(0);
-                const Vec3 a{ h.y.y * h.x.z - h.y.z * h.x.y, h.y.z * h.x.x - h.y.x * h.x.z, 0 };
-                past = q.p;
-                q.to(dot(q.p - h.c, a) < -0.3 || std::hypot(q.p.x - h.c.x, q.p.y - h.c.y) < 0.4 ? h.c + a * 0.3 : h.c - a * 0.8, 1.2);
-            } else q.to(q.p, 1, true);
-            g.step(q.t, q.pose(), f);
-            for (int i = 0; i < g.count(); i++) {
-                CHECK(g.ring(i).r == Room::kRadiusM && f.inside(g.ring(i).c, f.room.wall() - 1e-9));
-                CHECK(-g.ring(i).c.z - g.ring(i).r > 0.2 && -g.ring(i).c.z + g.ring(i).r < 2.3);
-                CHECK(norm(g.ring(i).c - q.p) < Room::kNearM + Room::kOnFarM + 1.0);   // all of it near
-            }
-        }
-        CHECK(most == SkyRunner::kIndoorRings && g.best() >= 15);
-    }
-}
-
 // A place that has wandered out of the room is not where the quad is: the room goes with it.
 void wandered() {
     Field f = indoors(5);
@@ -275,21 +243,20 @@ void say(const char* what, const Seen& o) {
 int main(int argc, char** argv) {
     const std::string only = argc > 1 ? argv[1] : "";
     auto part = [&](const char* p) { return only.empty() || only == p; };
-    if (part("rules")) { popup(); runner(); wandered(); }
+    if (part("rules")) { popup(); wandered(); }
     const Box box;
     // As the recorded flights' flight controllers answered, and shook.
     answers = 50;
     shake = 4;
-    for (const Way& w : { Way{ round_room, nose_room }, Way{ eight, nose_eight } })
-        for (GameId g : { GameId::kPopup, GameId::kRunner }) {
-            way = w;
-            const bool round = w.place == round_room;
-            if (round != (g == GameId::kPopup) || !part(round ? "round" : "eight")) continue;   // (each way once: it is slow)
-            const Seen o = fly(box, g, 26, 4);
-            say(round ? "round and round, Pop-up Gates" : "figures of eight, Sky Runner", o);
-            CHECK(o.known > o.seen * 0.95 && o.gates > 0 && o.in_wall == 0);
-            CHECK(at(o.off[1], .5) < 0.6 && at(o.off[1], .9) < 1.2);
-        }
+    for (const Way& w : { Way{ round_room, nose_room }, Way{ eight, nose_eight } }) {
+        way = w;
+        const bool round = w.place == round_room;
+        if (!part(round ? "round" : "eight")) continue;
+        const Seen o = fly(box, GameId::kPopup, 26, 4);
+        say(round ? "round and round" : "figures of eight", o);
+        CHECK(o.known > o.seen * 0.95 && o.gates > 0 && o.in_wall == 0);
+        CHECK(at(o.off[1], .5) < 0.6 && at(o.off[1], .9) < 1.2);
+    }
     if (part("stands")) {   // Standing still in the air it stays where it is: nothing there tells the picture how far anything is.
         way = { stands, nose_stands };
         const Seen o = fly(box, GameId::kPopup, 25, 4);

@@ -96,9 +96,10 @@ struct QuadOwn {
 QuadOwn load_own(const std::string& path);
 bool change_own(const std::string& path, const std::function<void(QuadOwn&)>& change);
 
-// How wide the whole sensor sees on an air unit whose lens is known, by the model it says it is
-// (degrees); 0: not known, to be learned. The lens comes with the air unit, whatever quad it is on.
-double known_lens(const std::string& model);
+// How wide the whole sensor sees on an air unit whose camera is known (degrees); 0: not known, to be
+// learned. By the sensor it says it has: cameras are swapped between air units, and the lens goes with
+// its sensor. By its model only where it does not say (stock, or an older kestrel-air).
+double known_lens(const std::string& model, const std::string& sensor);
 
 class Calibrator {
 public:
@@ -119,7 +120,9 @@ public:
     void seen(double t1, double t2, const Quat& turn, int used, double hfov_deg, const float* swim);
     // Each GPS answer, repeats too.
     void fix(double t, const Vec3& ne, double speed, double course);
-    // Armed: what this flight says is gathered from here. Disarmed: taken, if it says it well.
+    // Armed: what this flight says is gathered from here. Disarmed: taken, if it says it well; and
+    // from then on the lens is left as it is until the next flight (a quad carried about, its camera
+    // at the ground or a hand, says it wrong). One never known can still be learned by hand.
     void armed(bool on);
 
     const Learned& now() const { return now_; }        // learned
@@ -144,6 +147,8 @@ private:
     Learned now_;
     Given given_;
     bool changed_ = false, lens_given_ = false, armed_ = false;
+    bool lens_flown_ = false;                    // the lens is a file's, or a flight's: not changed on the ground
+    bool lens_held() const { return lens_given_ || (lens_flown_ && now_.lens && !armed_); }
     FcGyro fc_;
     int still_n_ = 0;
     double still_g_ = 0;

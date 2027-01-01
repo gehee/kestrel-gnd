@@ -95,7 +95,7 @@ public:
     explicit Watcher(Settings& settings, std::string dir = kDir);
     // A page besides the HUD's settings; outlives this. Before the first publish().
     void add_page(Page* page) { pages_.push_back(page); }
-    void add_files(Files* files) { files_ = files; }   // likewise
+    void add_files(Files* files) { files_.push_back(files); }   // likewise
     // A request waiting? Takes it, applies it to the settings (written to the
     // file at once) and answers it. True when the settings changed: the caller
     // reloads its preferences, then publishes them. Looks at most every 250 ms.
@@ -110,13 +110,14 @@ private:
     void write_current(const std::string& text);
     Settings& settings_;
     std::vector<Page*> pages_;
-    Files* files_ = nullptr;
+    std::vector<Files*> files_;
+    Files* files_of(const std::string& id) const;   // whose "id" or "id/..." it is
     std::string current_;                // as publish() last had it
     std::vector<std::string> parts_;     // the page being read
     std::string shown_;                  // which one that is
     uint64_t shown_until_ = 0;           // a part of it is in `current` until then; 0: none is
     std::string dir_;
-    uint64_t last_us_ = 0;
+    uint64_t last_us_ = 0, busy_until_us_ = 0;
     bool looked_ = false, answer_pending_ = false;
     std::string refused_;                // a page's answer to the request being taken
 };

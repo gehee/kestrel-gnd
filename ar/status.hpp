@@ -56,6 +56,31 @@ private:
     bool fixed_ = false;
     double since_ = 1e18;                             // the fix has been as fixed_ says up to then
 };
+// The room's side in metres (AR panel > Room Size): 0, a room whose size is not known; -1, outdoors. The one
+// kept is for quads without a GPS. A quad with one is outdoors by itself; a size chosen for it is for a room it
+// is in now, so it is not kept: gone once the GPS has a fix, and when the goggles are turned off.
+class RoomSize {
+public:
+    void load(int kept) { kept_ = kept < -1 ? -1 : kept > 100 ? 100 : kept; }
+    // Which quad it is, settled on the ground. fixed: PlaceBy's.
+    void heard(const Facts& f, bool fixed, bool armed) {
+        if (f.have_sensors && (!armed || !known_)) { gps_ = f.sensors & 8; known_ = true; }
+        if (fixed && !fixed_) with_gps_ = -1;
+        fixed_ = fixed;
+    }
+    // Chosen. True: it is to be kept in the settings. With no quad linked it is for the next, whichever that is.
+    bool choose(int m, bool linked) {
+        if (gps_) with_gps_ = m;
+        if (gps_ && linked) return false;
+        kept_ = m;
+        return true;
+    }
+    int now() const { return gps_ ? with_gps_ : kept_; }
+    bool gps() const { return gps_; }
+private:
+    int kept_ = 0, with_gps_ = -1;
+    bool gps_ = false, known_ = false, fixed_ = false;
+};
 // The first of them that stops the gates, in the order one would put them right.
 Need need_of(const Facts& f);
 // As the race's panel says it.

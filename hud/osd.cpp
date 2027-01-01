@@ -58,6 +58,7 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     
     pthread_mutex_init(&osd_mutex, NULL);
     dev->set_flip_hook([](void* c) { static_cast<OSD*>(c)->on_flip(); }, this);
+    if (const char* hz = getenv("KESTREL_FLOAT_HZ")) float_hz_ = std::clamp(atof(hz), 10.0, 240.0);
     if (const char* w = getenv("KESTREL_AR_WAKE")) ar_wake_submit_ = std::string(w) != "flip";
     dev->set_submit_hook([](void* c) { static_cast<OSD*>(c)->on_submit(); }, this);
 
@@ -97,7 +98,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
     bg_video_there_ = access(osd_asset("background.mp4").c_str(), R_OK) == 0;
     bg_video_enabled = bg_video_there_ && settings_.get(hud::setting::bg_video_enabled);
     no_signal_ = settings_.get(base::setting::no_signal);
-    ar_load();   // AR (osd_ar_menu.cpp)
+    ar_mods_load();   // AR's games, each a mod (armod/)
+    ar_load();        // AR (osd_ar_menu.cpp)
     if (!ar_on()) ar_power_ = false;   // (nothing of it chosen: Up turns it on)
     // The HUD's preferences, as every receiver keeps them (ui/settings.hpp,
     // the older keys read as before): the style, Betaflight's OSD, the
@@ -158,11 +160,16 @@ OSD::~OSD() {
     dev->set_flip_hook(nullptr, nullptr);
     dev->set_submit_hook(nullptr, nullptr);
     canvas_->bind_thread();   // the images go here, what it draws with with the canvas
+    ar_covers_.reset();      // joins its thread likewise
     canvas_->free_image(fps_tex);
     canvas_->free_image(lat_tex);
     canvas_->free_image(net_tex);
     canvas_->free_image(logo_tex);
     canvas_->free_image(bg_tex);
+    canvas_->free_image(idle_word_tex_);
+    canvas_->free_image(blades_tex_);
+    canvas_->free_image(arl_kept_tex_);
+    canvas_->free_image(idle_bg_tex_);
     canvas_->free_image(bg_video_tex_);
     canvas_->free_image(bg_ext_tex_);
     clip_player_.reset();    // joins its decoder before the images go
@@ -239,6 +246,9 @@ void OSD::run() {
     //     closer than 16 ms to the previous frame (bursts coalesce)
     //   - new MSP data is parsed, and drawn only if it changed the HUD
     //   - otherwise a steady refresh: see next_render_interval_us()
+    // With no video flowing there are no flips to start frames by: the idle
+    // screen's logo and the menu over it are paced by the refreshes the HUD's
+    // own frames land on (frame_pace), each frame up equally long.
     // Each frame costs a full-screen GPU pass, and on battery the frames not
     // drawn are the saving.
     constexpr uint64_t kMinGapUs = 16000;
@@ -249,7 +259,8 @@ void OSD::run() {
         // next frame, and the timer is only the fallback for when none comes (video stalled).
         const bool lock_flips = phase_lock_.load(std::memory_order_relaxed);
         if (lock_flips && interval < 30000) interval = 30000;
-        uint64_t due = loop_start_us_ + interval;
+        const bool paced = frame_pace(get_time_us()).every > 0;
+        uint64_t due = paced ? frame_pace(get_time_us()).start_us : loop_start_us_ + interval;
 
         pthread_mutex_lock(&osd_mutex);
         // The FC's bytes are taken at most every 33 ms: waiting, they are due
@@ -265,9 +276,11 @@ void OSD::run() {
         // (or queued data) set before its poke, and a poke that comes before
         // the sleep is kept.
         for (;;) {
-            if (render_requested || radio_changed() || (lock_flips && flip_tick_ && anim_pending_) || *signal_stop)
+            // (Paced, whatever else changed goes with the next frame, a
+            // refresh or two away, not in one of its own between two.)
+            if ((!paced && (render_requested || radio_changed() || (lock_flips && flip_tick_ && anim_pending_))) || *signal_stop)
                 break;
-            const uint64_t until = wake_at();    // under the lock: what the sleep below waits for
+            const uint64_t until = paced ? due : wake_at();    // under the lock: what the sleep below waits for
             if (now >= until) break;
             pthread_mutex_unlock(&osd_mutex);
             hud_wake_.wait(until - now);         // > 0: a timeout, never "forever"
@@ -304,6 +317,7 @@ void OSD::run() {
         // on 12-10: 173 frames a second for 100 pictures, most drawn twice).
         // (Each frame draws all of it: nothing is lost by waiting.)
         if (lock_flips && ar_flips_.load(std::memory_order_relaxed) && !tick && now < due) continue;
+        const bool tricks_same = tricks_ver == last_tricks_ver_;
         last_tricks_ver_ = tricks_ver;
         bool timed_out = heartbeat && !requested;
 
@@ -320,12 +334,22 @@ void OSD::run() {
         // of a core and waited for one another 29%: every frame was late,
         // and the screen lagged. Every other flip (30 fps) fits.
         // The AR gates' lock lets a frame follow every flip at 100-120 Hz: the flip paces it.
-        const uint64_t min_gap = analog_sched_low_ ? kAnalogGapUs : !lock_flips ? kMinGapUs
+        const uint64_t min_gap = paced ? 0 : analog_sched_low_ ? kAnalogGapUs : !lock_flips ? kMinGapUs
             : ar_flips_.load(std::memory_order_relaxed) ? 5000 : 12000;
         if (now - loop_start_us_ < min_gap) usleep((useconds_t)(min_gap - (now - loop_start_us_)));
 
+        const bool msp_same = msp_ver == last_msp_ver_;
         last_msp_ver_ = msp_ver;
+        now = get_time_us();
+        const hud::RefreshPace pace = paced ? frame_pace(now) : hud::RefreshPace();
+        frame_shown_us_ = pace.every ? pace.shown_us : now;
+        if (pace.commit_us) layer_->hold_until(pace.commit_us);
         pthread_mutex_lock(&osd_mutex);
+        // An animation's end may be drawn by a frame or two after the last it
+        // asked for: all of the screen until it has settled.
+        if (anim_pending_ || !idle_floats_) anim_last_us_ = now;
+        frame_only_logo_ = pace.every && idle_floats_ && now - anim_last_us_ > 300000 && !requested && !anim_pending_ && msp_same && tricks_same &&
+                           now - frame_whole_us_ < still_interval_us();
         anim_pending_ = false;   // this frame answers it; render_frame asks again if still animating
         pthread_mutex_unlock(&osd_mutex);
         loop_start_us_ = get_time_us();
@@ -363,7 +387,28 @@ void OSD::test_frame() {
     drain_msp();
     last_msp_ver_ = msp_osd.content_version();
     loop_start_us_ = get_time_us();
+    if (!test_float_) { frame_shown_us_ = loop_start_us_; frame_only_logo_ = false; }
+    test_float_ = false;   // (for this frame)
     if (layer_ready_) render_frame();
+}
+
+// The next frame while something moves and no video flows: a frame for every
+// second refresh of a 120 Hz screen, for each of a 60 Hz one's. None (a timer
+// then, or the video's flips) otherwise.
+hud::RefreshPace OSD::frame_pace(uint64_t now) {
+    const uint64_t landed = dev->hud_landed_us();
+    if (!landed || ar_flips_.load(std::memory_order_relaxed)) return {};
+    pthread_mutex_lock(&osd_mutex);
+    const bool anim = anim_pending_;
+    pthread_mutex_unlock(&osd_mutex);
+    if (!anim && !idle_floats_) return {};
+    // ANALOG: the HUD shares its cores with the demodulator (kAnalogGapUs).
+    // AR's panel moving, as one image: 9 ms a frame. At 120 every other one was late, which
+    // is worse to look at than fewer, evenly apart; 80 is every third refresh of a 240 Hz screen.
+    // Recorded, 60 as the recording is: of 80 it would have every third step double.
+    const double most = analog_sched_low_ ? 35 : anim ? (arl_kept_ == Kept::Yes && !DvrRecorder::instance().is_recording() ? 80 : 60) : float_hz_;
+    return hud::RefreshPace::next(landed, dev->frame_period_us(), most, now,
+                                  anim ? hud::RefreshPace::kAllRoomUs : hud::RefreshPace::kRoomUs);
 }
 
 // How long the loop may go without drawing when nothing asks it to.
@@ -372,8 +417,11 @@ uint64_t OSD::next_render_interval_us() {
     bool anim = anim_pending_;
     pthread_mutex_unlock(&osd_mutex);
     if (anim) return 16667;                                  // animating: 60 Hz
-    if (idle_floats_) return 33333;                          // the wordmark's slow drift: 30 Hz, as with a background video
+    if (idle_floats_) return 33333;                          // the wordmark's slow drift, until frame_pace has a refresh to go by
+    return still_interval_us();
+}
 
+uint64_t OSD::still_interval_us() const {
     uint64_t us = (uint64_t)refresh_frequency_ms * 1000;    // idle: 1 s
     // (The HUD moving with the craft asks for frames itself while its spring
     // is settling - see render_frame.)

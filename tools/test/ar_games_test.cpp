@@ -12,6 +12,7 @@
 #include <set>
 
 #include "ar/bando.hpp"
+#include "ar/canyon.hpp"
 #include "ar/playground.hpp"
 #include "ar/session.hpp"
 #include "ar/sky_rock.hpp"
@@ -135,50 +136,6 @@ static void popup() {
     p.p = { NAN, 0, 0 };
     g.step(q.t + 0.02, p, f);
     CHECK(g.up());
-}
-
-static void runner() {
-    for (uint32_t seed = 1; seed <= 16; seed++) {
-        Field f = field(seed % 4 == 0 ? 60 : seed % 4 == 1 ? 80 : 120, seed % 3 ? 120 : 25);
-        Games gs;
-        gs.set(GameId::kRunner, seed);
-        SkyRunner& g = static_cast<SkyRunner&>(*gs.game());
-        Pilot q;
-        q.p = { f.radius * 0.6 * std::cos(seed), f.radius * 0.6 * std::sin(seed), 0 };   // from anywhere in it
-        q.yaw = seed * 77;
-        take_off(q, g, f, 10);
-        const double sp = 8 + seed % 3 * 5;
-        int seen = 0;
-        Hoop last;
-        while (q.t < 240) {
-            Vec3 to[SkyRunner::kRings];
-            const int n = g.targets(to, SkyRunner::kRings);
-            if (n) q.to(to[0], sp); else q.to({ 0, 0, -10 }, sp);
-            f.flown.add(q.p);
-            g.step(q.t, q.pose(), f);
-            if (!g.count() || norm(g.ring(g.count() - 1).c - last.c) < 1e-9) continue;
-            CHECK(g.count() == SkyRunner::kRings);
-            last = g.ring(g.count() - 1);
-            seen++;
-            for (int i = 0; i < g.count(); i++) CHECK(well_placed(g.ring(i), f, SkyRunner::kRadiusM));
-            for (int i = 1; i < g.count(); i++) {   // gentle: each within reach of the one before
-                const Vec3 d = g.ring(i).c - g.ring(i - 1).c;
-                const double l = std::hypot(d.x, d.y);
-                CHECK(l > 8 && l < 70 && std::fabs(d.z) <= 0.12 * 40 + 1e-6);
-                CHECK(std::fabs(f.out(g.ring(i).c)) >= 11);
-            }
-        }
-        CHECK(seen > 30 && g.best() > 25);
-        // Three missed: over. Then the next starts by itself, and the best is kept.
-        const int best = g.best();
-        const Vec3 stay = q.p;
-        bool over = false;
-        for (double t1 = q.t + 60; q.t < t1 && !over;) { q.to(stay, 5, true); g.step(q.t, q.pose(), f); over = g.state() == SkyRunner::kOver; }
-        CHECK(over && g.misses() == SkyRunner::kMisses && !g.count());
-        CHECK(std::strstr(say(g, q.t).sub, "RUN OVER"));
-        for (double t1 = q.t + Game::kAgainS + 1; q.t < t1;) { q.to(stay, 5, true); g.step(q.t, q.pose(), f); }
-        CHECK(g.state() == SkyRunner::kRun && g.passed() == 0 && g.best() == best);
-    }
 }
 
 static std::string temp_dir() {
@@ -701,7 +658,7 @@ static void snake() {
 
 // All through the session, as the goggles drive it.
 static void session() {
-    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kTower, GameId::kCoins, GameId::kAirRace, GameId::kSnake, GameId::kSkyRock }) {
+    for (GameId id : { GameId::kPopup, GameId::kTower, GameId::kCoins, GameId::kAirRace, GameId::kSnake, GameId::kSkyRock, GameId::kCanyon }) {
         Session s;
         SessionConfig c;
         c.lens = Lens::fisheye_hfov(1920, 1080, 150);
@@ -732,12 +689,12 @@ static void session() {
         CHECK(most < 40000);
         const Game* g = s.games().game();
         if (id == GameId::kPopup) CHECK(static_cast<const PopupGates*>(g)->score() > 20);
-        if (id == GameId::kRunner) CHECK(static_cast<const SkyRunner*>(g)->best() > 20);
         if (id == GameId::kTower) CHECK(static_cast<const DiveTower*>(g)->dives() >= 2);
         if (id == GameId::kCoins) CHECK(static_cast<const CoinRun*>(g)->best() > 0);
         if (id == GameId::kAirRace) CHECK(static_cast<const AirRace*>(g)->best() > 2000);
         if (id == GameId::kSnake) CHECK(static_cast<const Snake*>(g)->best() >= 10);
         if (id == GameId::kSkyRock) CHECK(static_cast<const SkyRock*>(g)->lit_passed() >= 5 && static_cast<const SkyRock*>(g)->hits() == 0);
+        if (id == GameId::kCanyon) CHECK(static_cast<const Canyon*>(g)->runs() >= 1 && static_cast<const Canyon*>(g)->found() >= 1);
         CHECK(s.race().laps() == 0);
         // The video goes: the map stays, with where it was.
         CHECK(s.lost_scene(&scene) && scene.map.lost && !scene.world && std::strstr(scene.map.line, "LAST SEEN"));
@@ -802,7 +759,7 @@ static void ghost_lines() {
     const Lens lens = Lens::fisheye_hfov(1920, 1080, 150);
     Pose p;
     p.att = p.pos = p.north = true;
-    p.q = from_euler(0, 0, 0);
+    p.q = motion::qmul(from_euler(0, 0, 0), camera_mount(0));
     auto fly = [&](GhostLines& g, double y, double from, double to) {
         for (double x = from; x <= to; x += 0.2) { p.p = { x, y, -10 }; g.add(p); }
     };
@@ -848,6 +805,7 @@ static void ghost_lines() {
         for (double a = 0; a < 2 * kPi; a += 0.005) { p.p = { 40 * std::cos(a), 40 * std::sin(a), -10.0 - lap * 0.05 }; l.add(p); }
     l.end();
     CHECK(l.points(0) <= GhostLines::kPoints && l.points(0) * l.gap(0) > 60 * 2 * kPi * 40 * 0.9);
+    p.q = motion::qmul(from_euler(0, 0, 180), camera_mount(0));   // (from its edge and from past it: it is to the south)
     for (const double x : { 0.0, 25.0, 40.0, 60.0 }) {   // (in the middle: every line as far off as the next)
         int some = 0;
         for (int i = 0; i < 200; i++) {
@@ -1143,6 +1101,7 @@ static void bando() {
         }
         Games gs;
         gs.set(GameId::kBando, seed);
+        gs.game()->show_at_once();
         Bando& g = static_cast<Bando&>(*gs.game());
         Pilot q;
         q.yaw = seed * 50;
@@ -1285,6 +1244,7 @@ static void bando() {
         }
         Games gs;
         gs.set(GameId::kBando, 5);
+        gs.game()->show_at_once();
         Bando& g = static_cast<Bando&>(*gs.game());
         Pilot q;
         take_off(q, g, f, 6);
@@ -1302,7 +1262,7 @@ static void bando_ground() {
         Pilot q;
         double t = 0;
         double a = 0, b = 0, z = 0;                 // the ground: down, and its slopes
-        Rig(uint32_t seed, const Field& from) : f(from) { gs.set(GameId::kBando, seed); }
+        Rig(uint32_t seed, const Field& from) : f(from) { gs.set(GameId::kBando, seed); gs.game()->show_at_once(); }
         Bando& g() { return static_cast<Bando&>(*gs.game()); }
         void know(const Vec3& p) { f.ground.ok = true; f.ground.a = a; f.ground.b = b; f.ground.x = p.x; f.ground.y = p.y; f.ground.z = z + a * p.x + b * p.y; }
         double ground(const Vec3& p) const { return -(z + a * p.x + b * p.y); }   // over the take-off
@@ -1430,11 +1390,12 @@ static void bando_ground() {
 
 // The Companion's "Solid walls": what the walls of both cover, less and more, and never all of the picture.
 static void solid_walls() {
-    for (const GameId id : { GameId::kBando, GameId::kSkyRock }) {
+    for (const GameId id : { GameId::kBando, GameId::kSkyRock, GameId::kCanyon }) {
         Field f = field(200);
         Games gs;
         Pilot q;
         gs.set(id, 3);
+        gs.game()->show_at_once();
         Game& g = *gs.game();
         take_off(q, g, f, 10);
         for (int i = 0; i < 1500; i++) { q.to({ 0, 0, -10 }, 3); g.step(q.t, q.pose(), f); }
@@ -1489,6 +1450,7 @@ static void sky_rock() {
         }
         Games gs;
         gs.set(GameId::kSkyRock, seed);
+        gs.game()->show_at_once();
         SkyRock& g = rock(gs);
         Pilot q;
         q.yaw = seed * 50;
@@ -1672,6 +1634,7 @@ static void sky_rock() {
         const Field f = field(200, 120);
         Games gs;
         gs.set(GameId::kSkyRock, seed);
+        gs.game()->show_at_once();
         SkyRock& g = rock(gs);
         Pilot q;
         wait(q, g, f);
@@ -1714,6 +1677,7 @@ static void sky_rock() {
         f.room.on = which == 2;
         Games gs;
         gs.set(GameId::kSkyRock, 5);
+        gs.game()->show_at_once();
         SkyRock& g = rock(gs);
         Pilot q;
         take_off(q, g, f, 6);
@@ -1761,6 +1725,7 @@ static void low_poly() {
         const Field f = field(200, seed % 4 == 1 ? 37 : seed % 4 == 2 ? 26 : 120);
         Games gs;
         gs.set(GameId::kSkyRock, seed);
+        gs.game()->show_at_once();
         const SkyRock& g = static_cast<const SkyRock&>(*gs.game());
         Pilot q;
         take_off(q, *gs.game(), f, 10);
@@ -1858,6 +1823,7 @@ static void low_poly() {
         const Field f = field(200, 120);
         Games gs;
         gs.set(GameId::kBando, seed);
+        gs.game()->show_at_once();
         const Bando& g = static_cast<const Bando&>(*gs.game());
         Pilot q;
         take_off(q, *gs.game(), f, 10);
@@ -1930,10 +1896,11 @@ static void low_poly() {
             }
 
     // Every game so: finite, and nothing asked of the memory once it has been drawn.
-    for (GameId id : { GameId::kPopup, GameId::kRunner, GameId::kCoins, GameId::kTower, GameId::kAirRace, GameId::kBando, GameId::kSnake, GameId::kSkyRock }) {
+    for (GameId id : { GameId::kPopup, GameId::kCoins, GameId::kTower, GameId::kAirRace, GameId::kBando, GameId::kSnake, GameId::kSkyRock }) {
         const Field f = field(200, 120);
         Games gs;
         gs.set(id, 5);
+        gs.game()->show_at_once();
         Pilot q;
         take_off(q, *gs.game(), f, 10);
         Scene scene;
@@ -2025,28 +1992,35 @@ static void session_coins() {
     CHECK(!s.take_coins(&out));   // as they are kept already
 }
 
-int main() {
-    flown();
-    popup();
-    runner();
-    coins();
-    tower();
-    snake();
-    mates();
-    ceiling();
-    minimap();
-    session();
-    session_ghost();
-    playground();
-    bando();
-    bando_ground();
-    sky_rock();
-    low_poly();
-    solid_walls();
-    session_trick();
-    ghost_lines();
-    session_lines();
-    session_coins();
+// With parts' names: those alone.
+int main(int n, char** v) {
+    const struct { const char* name; void (*run)(); } parts[] = {
+        { "flown", flown },
+        { "popup", popup },
+        { "coins", coins },
+        { "tower", tower },
+        { "snake", snake },
+        { "mates", mates },
+        { "ceiling", ceiling },
+        { "minimap", minimap },
+        { "session", session },
+        { "session_ghost", session_ghost },
+        { "playground", playground },
+        { "bando", bando },
+        { "bando_ground", bando_ground },
+        { "sky_rock", sky_rock },
+        { "low_poly", low_poly },
+        { "solid_walls", solid_walls },
+        { "session_trick", session_trick },
+        { "ghost_lines", ghost_lines },
+        { "session_lines", session_lines },
+        { "session_coins", session_coins },
+    };
+    for (const auto& p : parts) {
+        bool on = n < 2;
+        for (int i = 1; i < n; i++) on |= !std::strcmp(v[i], p.name);
+        if (on) p.run();
+    }
     std::printf(fails ? "%d failed\n" : "ar_games_test: all passed\n", fails);
     return fails ? 1 : 0;
 }

@@ -40,31 +40,24 @@ constexpr Item kItems[] = {
     { "games", &s::ar_area_m, nullptr, "Distance from the take-off",
       "How far from the take-off the games put anything. In a field with a Play Area, that area is used instead.",
       "m", { 60, 300, 10 }, nullptr, nullptr, nullptr, false },
-    { "games", &s::ar_air_race_level, nullptr, "Air Race level",
-      "Easy: level and 45 degree banks. Medium: 90 degrees too. Hard: upside down and backward as well. Each level keeps its own best score.",
-      nullptr, {}, nullptr, nullptr, "0=Easy|1=Medium|2=Hard", false },
-    { "games", &s::ar_race_gap_pct, nullptr, "Distance between Air Race gates",
-      "100 is the level's own: about 8 seconds of flying on Easy, 5.5 to 7.5 on Medium and Hard. Higher gives more time to get ready for the next gate. "
-      "A small field or Play Area can keep them closer.",
-      "%", { 70, 160, 10 }, nullptr, nullptr, nullptr, false },
     { "games", &s::ar_room_m, nullptr, "Room size",
-      "For a quad without a GPS: the side of the clear floor, a square. What the games put up stays inside it. Not set: a room, but what they put up is ahead of you, walls or not. "
+      "For a quad without a GPS; one with a GPS is outdoors by itself. The side of the clear floor, a square. What the games put up stays inside it. Not set: a room, but what they put up is ahead of you, walls or not. "
       "Outdoors: all of it larger and farther away.",
       "m", { 4, 30, 1 }, "0=Not set|-1=Outdoors", "6=Set the size", nullptr, false },
     { "games", &s::ar_ceiling_m, nullptr, "Ceiling height",
       "The height of the Ceiling, counted from the take-off. The games stay under it. By country: the limit for flying for fun in the country set on "
       "the goggles, where one is known. Check the rules where you fly.",
       "m", { 30, 150, 5 }, "0=By country", "120=Set the height", nullptr, false },
-    { "look", &s::ar_style, nullptr, "Art style",
-      "What the AR is made of. Neon: dark walls and lines of light. Low poly: solid and lit by a sun, with an island of grass, rock, pines and houses. "
-      "What is solid, what is open and the scores are the same in both.",
-      nullptr, {}, nullptr, nullptr, "0=Neon|1=Low poly", false },
     { "look", &s::ar_glow_alpha, nullptr, "Brightness of the AR lines",
       "How strongly the lines and rings cover the picture. Lower lets more of the picture through; higher is easier to see in sunlight.",
       "%", { 20, 100, 5 }, nullptr, nullptr, nullptr, false },
     { "look", &s::ar_walls_pct, nullptr, "Solid walls",
-      "How much the walls of Bando and Floating Island hide of the picture behind them. 100 is as they come. Lower lets you see more of what is really there.",
+      "How much the walls of Bando, Floating Island and Sky Canyon hide of the picture behind them. 100 is as they come. Lower lets you see more of what is really there.",
       "%", { 50, 140, 10 }, nullptr, nullptr, nullptr, false },
+    { "sound", &s::ar_sounds, nullptr, "Sounds",
+      "How loud the games are. They play over HDMI: to the screen's speakers, or headphones on the screen or an audio adapter. Every game brings its own sounds. "
+      "Battery and other warnings are beeps of the goggles, and the games go quiet for them.",
+      nullptr, {}, nullptr, nullptr, "0=Off|1=Low|2=Medium|3=High", false },
     { "quads", &s::ar_gyro, nullptr, "Gyro",
       "Which gyro turns the AR view, on every quad. Auto: the camera's, or Betaflight's where the camera has none. One that is not there: the other is used.",
       nullptr, {}, nullptr, nullptr, "0=Auto|1=Camera|2=Betaflight", false },
@@ -78,6 +71,10 @@ constexpr Item kItems[] = {
       "How many pictures a second are looked at. Fewer is less work for the goggles and less steady. Off: the quad's place "
       "comes from GPS and barometer alone, and the games cannot be played without a GPS.",
       nullptr, {}, nullptr, nullptr, "0=Off|15=15 a second|20=20 a second|30=30 a second", false },
+    { "advanced", nullptr, &s::ar_baro, "Use the barometer",
+      "Holds the height with Betaflight's barometer. Off: with the GPS's height, which wanders by several metres. For trying a quad with "
+      "and without it. Changed while armed, it counts from the next flight.",
+      nullptr, {}, nullptr, nullptr, nullptr, false },
     { "advanced", nullptr, &s::ar_ground_plane, "Follow the ground",
       "Finds the slope and height of the ground, and stands the gates on it. Off: the ground is taken as level with the take-off everywhere.",
       nullptr, {}, nullptr, nullptr, nullptr, true },
@@ -213,12 +210,12 @@ void ArSettings::quad_text(const Quad& q, bool now, const std::string& first, st
     // (its name as one line of plain text: it comes from the air unit)
     std::string name;
     for (char c : q.model.empty() ? own.model : q.model) if (c >= 0x20 && c <= 0x7e && name.size() < 40) name += c;
-    const double known = ar::known_lens(name);
+    const double known = ar::known_lens(name, q.sensor);
     o += "group." + g + ": " + (name.empty() ? "Air unit" : name) + " " + q.id.substr(q.id.size() > 4 ? q.id.size() - 4 : 0) + "\n";
     if (now) o += "badge." + g + ": Linked now\n";
     const std::string none = "not learned yet";
     o += "facts." + g + ": Camera tilt=" + (l.mount ? degrees(l.tilt_deg) : none) +
-         "|Lens width=" + (known > 0 ? number(known, 0) + " degrees, known for this air unit" : l.lens ? number(l.hfov_deg, 0) + " degrees" : none) +
+         "|Lens width=" + (known > 0 ? number(known, 0) + " degrees, known for this camera" : l.lens ? number(l.hfov_deg, 0) + " degrees" : none) +
          "|GPS rate=" + (!l.gps ? none : l.gps_period_s > 0 ? number(1 / l.gps_period_s, 0) + " fixes a second" : "faster than it is asked") +
          "|Accelerometer=" + (l.acc_1g > 0 ? number(l.acc_1g, 0) + " counts at 1 g" : none) + "\n";
 
@@ -286,6 +283,74 @@ void ArSettings::quad_text(const Quad& q, bool now, const std::string& first, st
     for (const OwnItem& i : kOwn) if (i.fine) own_text(i);
 }
 
+// What a mod wrote, on one line of this page: none of the marks that part its lists.
+static std::string word(std::string s) {
+    for (char& c : s) if (c == '|' || c == '=' || c == '\n' || c == '\r') c = '/';
+    return s;
+}
+
+const armod::Manifest::Setting* ArSettings::game_option(const std::string& key, std::string* mod, std::shared_ptr<const armod::Library>* held) const {
+    if (key.rfind("game.", 0) != 0 || !mods) return nullptr;
+    const size_t dot = key.find('.', 5);
+    if (dot == std::string::npos) return nullptr;
+    auto all = mods();
+    const armod::Mod* m = all ? all->find(key.substr(5, dot - 5)) : nullptr;
+    if (!m || !m->ok() || !m->pkg) return nullptr;
+    const armod::Manifest::Setting* o = m->pkg->m.setting(key.substr(dot + 1));
+    if (!o || o->kind == armod::Manifest::Setting::kPage) return nullptr;
+    *mod = m->id;
+    *held = std::move(all);   // (the option is in it)
+    return o;
+}
+
+// A group for each game that has options of its own, as its mod has them: the ones that came with the
+// goggles first, in the panel's order, then the pilot's.
+void ArSettings::games_text(std::string* out) const {
+    const auto all = mods ? mods() : nullptr;
+    if (!all) return;
+    using Kind = armod::Manifest::Setting;
+    std::string& o = *out;
+    const std::string on = game_on ? game_on() : std::string();
+    std::vector<const armod::Mod*> order;
+    for (int slot = 0; slot <= (int)ar::GameId::kMod; slot++)
+        if (const armod::Mod* m = all->slot(slot)) order.push_back(m);
+    for (const armod::Mod* m : all->installed()) order.push_back(m);
+    for (const armod::Mod* m : order) {
+        if (!m->ok() || !m->pkg || !m->game()) continue;
+        const auto& list = m->pkg->m.settings;
+        if (std::none_of(list.begin(), list.end(), [](const Kind& s) { return s.kind != Kind::kPage; })) continue;
+        const std::string g = "game." + m->id;
+        o += "group." + g + ": " + word(m->name) + "\npart." + g + ": Each game\n";
+        if (m->id == on) o += "badge." + g + ": On now\n";
+        if (m->slot < 0) o += "about." + g + ": A mod put on these goggles" + (m->pkg->m.author.empty() ? "" : ", by " + word(m->pkg->m.author)) + ".\n";
+        for (const Kind& s : list) {
+            if (s.kind == Kind::kPage) continue;
+            const std::string k = g + "." + s.id;
+            const int now = options_.get(m->id, s);
+            auto says = [&](int v) { return s.kind == Kind::kSwitch ? std::string(v ? "on" : "off") : std::to_string(v); };
+            o += "item." + k + ": " + g + " " + s.kind_name() + "\n" + k + ": " + says(now) + "\ndefault." + k + ": " + says(s.def) + "\n";
+            o += "label." + k + ": " + word(s.name) + "\n";
+            if (!s.help.empty()) o += "help." + k + ": " + s.help + "\n";
+            if (const Kind* by = s.when.empty() ? nullptr : m->pkg->m.setting(s.when)) {   // of use only while another is one of these
+                o += "shown." + k + ": " + g + "." + by->id + "=";
+                for (size_t i = 0; i < s.when_is.size(); i++) o += (i ? "," : "") + (by->kind == Kind::kSwitch ? std::string(s.when_is[i] ? "on" : "off") : std::to_string(s.when_is[i]));
+                o += "\n";
+            }
+            if (s.kind == Kind::kChoice) {
+                o += "choices." + k + ": ";
+                for (size_t i = 0; i < s.choices.size(); i++) o += (i ? "|" : "") + std::to_string(i) + "=" + word(s.choices[i]);
+                o += "\n";
+            } else if (s.kind == Kind::kNumber) {
+                // (a 0 that is a word: chosen from a list, the numbers after it)
+                const bool zero = !s.zero.empty() && s.from == 0;
+                range_line(k, { zero ? s.step : s.from, s.to, s.step }, &o);
+                if (!s.unit.empty()) o += "unit." + k + ": " + word(s.unit) + "\n";
+                if (zero) o += "special." + k + ": 0=" + word(s.zero) + "\ncustom." + k + ": " + std::to_string(now ? now : s.step) + "=Set the number\n";
+            }
+        }
+    }
+}
+
 std::string ArSettings::text() {
     if (settle) settle();
     const std::vector<Quad> all = quads();
@@ -308,16 +373,24 @@ std::string ArSettings::text() {
             if (i.restart) o += "when." + k + ": restart\n";
         }
     };
-    o += "group.games: Games\n";
+    // AR's own, whatever the game; then each game's; then the quads, and what is left to those who know.
+    o += "group.games: Where the games play\npart.games: AR engine\n";
+    o += "about.games: For every game. A game reads these and cannot change them: the room, the Play Area and the ceiling are yours.\n";
     items("games");
-    o += "group.look: Look\n";
+    o += "group.look: Look\npart.look: AR engine\n";
     items("look");
-    o += "group.quads: Quads\n";
+    o += "group.sound: Sound\npart.sound: AR engine\n";
+    items("sound");
+    games_text(&o);
+    o += "group.quads: Quads\npart.quads: Quads and tuning\n";
     o += all.empty() ? "about.quads: No quad has been flown with AR yet. What the goggles learn of one, and its own settings, are shown here once it has been linked.\n"
                      : "about.quads: What the goggles learned of each air unit from flying it, and settings kept for that one alone. A change made while it is armed waits until it is disarmed.\n";
     items("quads");
-    for (const Quad& q : all) quad_text(q, q.id == now.id, all.front().id, &o);
-    o += "group.advanced: Advanced\nabout.advanced: How the goggles keep track of the quad. The defaults are what AR was flown with; change one at a time.\n";
+    for (const Quad& q : all) {
+        quad_text(q, q.id == now.id, all.front().id, &o);
+        o += "part.quad." + q.id + ": Quads and tuning\n";
+    }
+    o += "group.advanced: Advanced\npart.advanced: Quads and tuning\nabout.advanced: How the goggles keep track of the quad. The defaults are what AR was flown with; change one at a time.\n";
     items("advanced");
     return o;
 }
@@ -327,7 +400,17 @@ ArSettings::Check ArSettings::check(const std::string& key, const std::string& v
     int v = 0;
     bool ok = false;
     std::string id, what;
-    if (const Item* i = item_of(key)) {
+    std::shared_ptr<const armod::Library> held;
+    if (const armod::Manifest::Setting* o = game_option(key, &id, &held)) {
+        // A game's own: one of its values. Not in the air, where the game would start over under the pilot.
+        const std::string why = busy ? busy() : std::string();
+        if (!why.empty()) { error = why; return Check::Bad; }
+        if (o->kind == armod::Manifest::Setting::kSwitch) ok = def || value == "on" || value == "off";
+        else ok = def || (whole(value, &v) && o->takes(v));
+    } else if (key.rfind("game.", 0) == 0) {
+        error = "that game, or that option of it, is not on these goggles";
+        return Check::Bad;
+    } else if (const Item* i = item_of(key)) {
         if (i->flag) ok = def || value == "on" || value == "off";
         else ok = def || lists(i->choices, value) || lists(i->special, value) || (whole(value, &v) && in(i->range, v));
     } else if (quad_key(key, &id, &what) && (what == "lens" || what == "gps" || what == "learn" || own_item(what))) {
@@ -342,8 +425,25 @@ ArSettings::Check ArSettings::check(const std::string& key, const std::string& v
     return ok ? Check::Ok : Check::Bad;
 }
 
+std::string ArSettings::done() {
+    if (games_changed_) options_.flush();
+    games_changed_ = false;
+    return "";
+}
+
 bool ArSettings::take(const std::string& key, const std::string& value) {
     changed_ = true;
+    {
+        std::string mod;
+        std::shared_ptr<const armod::Library> held;
+        if (const armod::Manifest::Setting* o = game_option(key, &mod, &held)) {
+            if (busy && !busy().empty()) return false;
+            const int v = value == "default" ? o->def : o->kind == armod::Manifest::Setting::kSwitch ? value == "on" : std::atoi(value.c_str());
+            const bool kept = options_.set(mod, *o, v);
+            games_changed_ |= kept;
+            return kept;
+        }
+    }
     if (const Item* i = item_of(key)) {
         if (value == "default") { if (i->flag) settings_.remove(*i->flag); else settings_.remove(*i->number); }
         else if (i->flag) settings_.set(*i->flag, value == "on");

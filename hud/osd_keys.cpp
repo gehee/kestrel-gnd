@@ -80,7 +80,8 @@ void OSD::handle_key(kestrel_ui::Key k, bool repeat) {
         else if (key == 13 || key == '\n')                                     gk = Gallery::kEnter;
         else if (key == kKeyBack || key == 27)                                  gk = Gallery::kBack;
         else is_gallery_key = false;   // M and the rest wait until it is closed
-        if (is_gallery_key) {
+        if (ar_sim_key(k)) playback_ui_key_us_ = get_time_us();   // AR's panel over a recording
+        else if (is_gallery_key) {
             gallery_.key(gk);
             playback_ui_key_us_ = get_time_us();   // playback's overlay comes back
         }
@@ -116,8 +117,8 @@ void OSD::handle_key(kestrel_ui::Key k, bool repeat) {
         return;
     }
     if (!menu_open && !ui_.image.showing() && arm_seen_ == 1 && !analog_on() && (k == kestrel_ui::Key::Up || k == kestrel_ui::Key::Down)) {
-        if (k == kestrel_ui::Key::Down && (ar_gates_ || ar_game_ || ar_ghost_ || ar_rabbit_)) ar_command("race");
-        else if (k == kestrel_ui::Key::Up && ar_gates_ && ar_recording()) ar_command("drop 15");
+        if (k == kestrel_ui::Key::Down && (ar_gates_ || ar_game_)) ar_command("race");
+        else if (k == kestrel_ui::Key::Up && ar_courses_on_ && ar_recording()) ar_command("drop 15");
         pthread_mutex_unlock(&osd_mutex);
         return;
     }

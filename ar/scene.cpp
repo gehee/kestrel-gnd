@@ -24,24 +24,30 @@ constexpr double kLineMaxM = 240.0;   // and no farther along than this: a cours
 // The pane: a disc over the hoop's inside, faint in the middle, brighter towards the hoop.
 void pane(const Pen& pen, const Hoop& g, const Rgb& c, float a) {
     if (a <= 0.002f) return;
-    P2 grid[kPaneRings + 1][kPaneSpokes];
-    bool ok[kPaneRings + 1][kPaneSpokes];
-    for (int i = 0; i <= kPaneRings; i++)
-        for (int j = 0; j < kPaneSpokes; j++) {
-            const double rho = 0.97 * i / kPaneRings, th = 2 * kPi * j / kPaneSpokes;
-            double u = 0, v = 0;
-            ok[i][j] = pen.point(g.at(rho * std::cos(th), rho * std::sin(th)), &u, &v);
-            const double edge = rho < 0.7 ? 0 : (rho - 0.7) / 0.3;
-            grid[i][j] = { (float)u, (float)v, 0, (float)(0.12 + 0.88 * edge * edge) };
+    const int spokes = pen.pieces(g, 1, kPaneSpokes);
+    Pen::Loop ring[kPaneRings + 1];
+    float lit[kPaneRings + 1];
+    bool all = true;
+    for (int i = 0; i <= kPaneRings; i++) {
+        const double rho = 0.97 * i / kPaneRings, edge = rho < 0.7 ? 0 : (rho - 0.7) / 0.3;
+        lit[i] = (float)(0.12 + 0.88 * edge * edge);
+        pen.loop(g, rho, spokes, &ring[i]);
+        for (int j = 0; j < spokes; j++) all = all && ring[i].ok[j];
+    }
+    // (as faint as the middle as far out as there: no rings in between, when all of it can be drawn)
+    int even = 0;
+    while (all && even < kPaneRings && lit[even + 1] == lit[0]) even++;
+    for (int i = 0; i < kPaneRings; i = i == 0 && even > 1 ? even : i + 1) {
+        const int o = i == 0 && even > 1 ? even : i + 1;
+        const Pen::Loop &in = ring[i], &out = ring[o];
+        for (int j = 0; j < spokes; j++) {
+            const int j1 = j + 1 < spokes ? j + 1 : 0;
+            if (!in.ok[j] || !out.ok[j] || !out.ok[j1] || !in.ok[j1]) continue;
+            pen.vtx(in.u[j], in.v[j], c, a * lit[i], Pen::kAdd); pen.vtx(out.u[j], out.v[j], c, a * lit[o], Pen::kAdd); pen.vtx(out.u[j1], out.v[j1], c, a * lit[o], Pen::kAdd);
+            if (i == 0) continue;   // (the middle is one point)
+            pen.vtx(in.u[j], in.v[j], c, a * lit[i], Pen::kAdd); pen.vtx(out.u[j1], out.v[j1], c, a * lit[o], Pen::kAdd); pen.vtx(in.u[j1], in.v[j1], c, a * lit[i], Pen::kAdd);
         }
-    for (int i = 0; i < kPaneRings; i++)
-        for (int j = 0; j < kPaneSpokes; j++) {
-            const int j1 = (j + 1) % kPaneSpokes;
-            if (!ok[i][j] || !ok[i + 1][j] || !ok[i + 1][j1] || !ok[i][j1]) continue;
-            const P2 &A = grid[i][j], &B = grid[i + 1][j], &C = grid[i + 1][j1], &D = grid[i][j1];
-            pen.vtx(A.x, A.y, c, a * A.k, Pen::kAdd); pen.vtx(B.x, B.y, c, a * B.k, Pen::kAdd); pen.vtx(C.x, C.y, c, a * C.k, Pen::kAdd);
-            pen.vtx(A.x, A.y, c, a * A.k, Pen::kAdd); pen.vtx(C.x, C.y, c, a * C.k, Pen::kAdd); pen.vtx(D.x, D.y, c, a * D.k, Pen::kAdd);
-        }
+    }
 }
 
 // Through p0..p3 (Catmull-Rom), from p1 to p2.
@@ -70,6 +76,7 @@ void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float p
         if (flash > 0) pane(pen, g, c, 0.8f * flash);
         return;
     }
+    if (!pen.front() && pen.misses_hoop(g, 40)) return;
     // the pane, its rings sliding inwards, a small ring at its centre (no posts: the
     // gates are where they are in the air, nothing holds them up)
     if (pane_i > 0) {
@@ -83,9 +90,15 @@ void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float p
         pen.ring(g, 0.12, 16, 0.04 * thin, 1.0f, 4, c, 0.9f * pane_i, Pen::kAdd);
     }
     // the hoop of light: by day a dark rim under it, then the glow and the core
-    if (st.day) pen.ring(g, 1.0, kHoopSteps, 0.22 * thin, 3.0f, 22, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
-    pen.ring(g, 1.0, kHoopSteps, 0.38 * thin, 3.0f, 36, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
-    pen.ring(g, 1.0, kHoopSteps, 0.09 * thin, 1.2f, 8, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
+    Pen::Loop once;
+    if (!pen.front()) pen.loop(g, 1.0, pen.pieces(g, 1.0, kHoopSteps), &once);
+    auto hoop = [&](double width_m, float min_px, float max_px, const Rgb& col, float a, Pen::Mode mode) {
+        if (pen.front()) pen.ring(g, 1.0, kHoopSteps, width_m, min_px, max_px, col, a, mode);
+        else pen.ring(once, width_m, min_px, max_px, col, a, mode);
+    };
+    if (st.day) hoop(0.22 * thin, 3.0f, 22, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
+    hoop(0.38 * thin, 3.0f, 36, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
+    hoop(0.09 * thin, 1.2f, 8, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
 }
 
 void draw_streaks(const Pen& pen, double since, const SceneState& st) {
@@ -124,7 +137,7 @@ void build_scene(const Lens& lens, const Pose& pose, const std::vector<GateNed>&
     }
     // No position, or no north yet (no compass, not flown forward yet): gates pointing the
     // wrong way are worse than none.
-    if (!pose.att || !pose.pos || !pose.north) return;
+    if (!pose.att || !pose.pos || !pose.north || !st.course) return;
     const Pen pen(lens, pose, st.add_alpha, &out->mesh);
 
     // The racing line, under everything: from here to the next gate, then on along the

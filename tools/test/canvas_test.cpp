@@ -58,7 +58,7 @@ struct Recorder : render::Canvas {
     // The rest draws nothing here.
     void bind_thread() override {}
     void init() override {}
-    void cache_text(const char*) override {}
+    bool cache_text(const char*, bool) override { return false; }
     void begin_frame(int, int) override {}
     void viewport(int, int) override {}
     void clip(int, int, int, int) override {}
@@ -82,7 +82,7 @@ struct Recorder : render::Canvas {
     void copy_quad(render::ImageId, const float*, const float*, float) override {}
     void triangles(const float*, int, const float*, bool strip) override { flag = strip; }
     void solid_quad(const float*, float, float, float, float) override {}
-    float text_quad(const char*, float, float, float, int, const float*, float) override { return 0; }
+    float text_quad(const char*, float, float, float, int, const float*, float, bool) override { return 0; }
 };
 
 int main() {

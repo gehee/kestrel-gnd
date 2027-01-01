@@ -15,26 +15,13 @@ namespace {
 constexpr int kMostColumns = 16;                 // of stone, round it
 constexpr double kStepM = 1.0;                    // along a tunnel while it is looked for
 constexpr double kFirstPieceM = 3.8;              // of a tunnel's walls
-const double kFlat = std::cos(kPi / SkyRock::kSides);   // from a side's middle to its corner
+const double kFlat = std::cos(kPi / Island::kSides);   // from a side's middle to its corner
 
 // Its half width and its height, how many tunnels it is to have and has at least.
 struct Size { double r, h; int want, least; };
 constexpr Size kSizes[] = { { 38, 28, 4, 3 }, { 30, 26, 4, 3 }, { 23, 24, 3, 3 }, { 17.5, 20, 3, 2 }, { 15, 16, 2, 2 } };
 constexpr double kLeastHigh = 16;
 constexpr int kMostBores = 160, kMostAsked = 3000;   // a shape is given up after so many; and so much work for one picture
-
-// Where the ray from a along d meets the triangle, in lengths of d; negative: nowhere ahead.
-double meets(const Vec3& a, const Vec3& d, const Vec3& p, const Vec3& q, const Vec3& r) {
-    const Vec3 e = q - p, f = r - p, h = cross(d, f);
-    const double k = dot(e, h);
-    if (std::fabs(k) < 1e-9) return -1;
-    const Vec3 s = a - p;
-    const double u = dot(s, h) / k;
-    if (u < 0 || u > 1) return -1;
-    const Vec3 g = cross(s, e);
-    const double v = dot(d, g) / k;
-    return v < 0 || u + v > 1 ? -1 : dot(f, g) / k;
-}
 
 // ---- drawing
 
@@ -48,7 +35,7 @@ Rgb cave_rock(const Vec3& n, double day, double cut) {
 // A straight edge, in as many pieces as the lens bends it from here.
 void edge(const Pen& pen, const Vec3& a, const Vec3& b, double width_m, float min_px, float max_px, const Rgb& c, float alpha, Pen::Mode mode) {
     const double d = near_segment(a, b, pen.eye());
-    if (d > SkyRock::kFarM) return;
+    if (d > Island::kFarM) return;
     constexpr int kMost = 12;
     const int n = std::clamp((int)std::ceil(norm(b - a) / std::clamp(0.3 * d, 1.0, 16.0)), 1, kMost);
     Vec3 p[kMost + 1];
@@ -59,14 +46,17 @@ void edge(const Pen& pen, const Vec3& a, const Vec3& b, double width_m, float mi
     }
     pen.line(p, n + 1, false, width_m, min_px, max_px, c, alpha, mode, k);
 }
+// The pen for light and for what is seen through, among models drawn by the chip: over what is solid there, if it is not behind it.
+Pen glass(const Pen& pen, float nearer = 0.01f) { return pen.mesh()->deep ? pen.onto(&pen.stage()->clear, nearer) : pen; }
+
 // The same all the way round a mouth or a guide ring, its corners joined.
 void loop(const Pen& pen, const Vec3* q, double width_m, float min_px, float max_px, const Rgb& c, float alpha, Pen::Mode mode) {
     constexpr int kMost = 5;
-    Vec3 p[SkyRock::kSides * kMost];
-    float k[SkyRock::kSides * kMost];
+    Vec3 p[Island::kSides * kMost];
+    float k[Island::kSides * kMost];
     int n = 0;
-    for (int i = 0; i < SkyRock::kSides; i++) {
-        const Vec3 &a = q[i], &b = q[(i + 1) % SkyRock::kSides];
+    for (int i = 0; i < Island::kSides; i++) {
+        const Vec3 &a = q[i], &b = q[(i + 1) % Island::kSides];
         const int m = std::clamp((int)std::ceil(norm(b - a) / std::clamp(0.25 * near_segment(a, b, pen.eye()), 0.5, 10.0)), 1, kMost);
         for (int j = 0; j < m; j++, n++) {
             p[n] = a + (b - a) * ((double)j / m);
@@ -79,40 +69,54 @@ void loop(const Pen& pen, const Vec3* q, double width_m, float min_px, float max
 
 // ---- its shape
 
-void SkyRock::shape(double r, double h) {
+// Where the ray from a along d meets the triangle, in lengths of d; negative: nowhere ahead.
+double Island::meets(const Vec3& a, const Vec3& d, const Vec3& p, const Vec3& q, const Vec3& r) {
+    const Vec3 e = q - p, f = r - p, h = cross(d, f);
+    const double k = dot(e, h);
+    if (std::fabs(k) < 1e-9) return -1;
+    const Vec3 s = a - p;
+    const double u = dot(s, h) / k;
+    if (u < 0 || u > 1) return -1;
+    const Vec3 g = cross(s, e);
+    const double v = dot(d, g) / k;
+    return v < 0 || u + v > 1 ? -1 : dot(f, g) / k;
+}
+
+void Island::shape(double r, double h) {
+    Rng& dice = host().dice();
     // Columns of stone side by side all the way round, each broken off at a depth of its own: a corner in the cleft between
     // two of them, and two on its face. In from those, on top and underneath, a ring with a corner for each column, and
     // underneath a second one and the lowest point, off to a side.
     const int n = std::clamp((int)std::lround(r / 2.4), 9, kMostColumns);
-    const double f2 = rng_.in(0, 2 * kPi), f3 = rng_.in(0, 2 * kPi), turn = rng_.in(0, 2 * kPi);
+    const double f2 = dice.in(0, 2 * kPi), f3 = dice.in(0, 2 * kPi), turn = dice.in(0, 2 * kPi);
     auto outline = [&](double a) { return r * (1 + 0.08 * std::cos(2 * a + f2) + 0.06 * std::cos(3 * a + f3)); };
     auto spot = [&](double a, double q, double down) { Vec3 v = along(a) * (outline(a) * q); v.z = h * down; return v; };
     double at[kMostColumns + 1], deep[kMostColumns];
     for (int i = 0; i < n; i++) {
-        at[i] = turn + 2 * kPi * (i + rng_.in(-0.2, 0.2)) / n;
-        deep[i] = rng_.in(0.62, 0.86);
+        at[i] = turn + 2 * kPi * (i + dice.in(-0.2, 0.2)) / n;
+        deep[i] = dice.in(0.62, 0.86);
     }
     at[n] = at[0] + 2 * kPi;
-    const Vec3 hang = along(rng_.in(0, 2 * kPi)) * (r * rng_.in(0.1, 0.3));
+    const Vec3 hang = along(dice.in(0, 2 * kPi)) * (r * dice.in(0.1, 0.3));
     // On so many levels: 0 the top's ring, 1 its edge, 2 the columns' feet, 3 and 4 underneath; and the top's middle and the lowest point.
     const int top = 0, edge = n, foot = edge + 3 * n, under = foot + 3 * n, last = under + n, hub = last + n, tip = hub + 1;
     vert_.assign((size_t)(tip + 1), Vec3());
     double wide = 0;
     for (int i = 0; i < n; i++) {
         const int before = (i + n - 1) % n;
-        const double w = at[i + 1] - at[i], out = rng_.in(0.96, 1.05), lean = rng_.in(0.90, 0.99), high = rng_.in(0.025, 0.075);
-        const double cleft = std::min(deep[i], deep[before]) - rng_.in(0.03, 0.08);
-        const double a[3] = { at[i], at[i] + w * rng_.in(0.12, 0.26), at[i] + w * rng_.in(0.72, 0.88) };
+        const double w = at[i + 1] - at[i], out = dice.in(0.96, 1.05), lean = dice.in(0.90, 0.99), high = dice.in(0.025, 0.075);
+        const double cleft = std::min(deep[i], deep[before]) - dice.in(0.03, 0.08);
+        const double a[3] = { at[i], at[i] + w * dice.in(0.12, 0.26), at[i] + w * dice.in(0.72, 0.88) };
         for (int k = 0; k < 3; k++) {
-            const double q = k ? out + rng_.in(-0.015, 0.015) : rng_.in(0.89, 0.93);
-            vert_[(size_t)(edge + 3 * i + k)] = spot(a[k], q, k ? high + rng_.in(-0.012, 0.012) : 0.085);
-            vert_[(size_t)(foot + 3 * i + k)] = spot(a[k], k ? out * lean : q * 0.95, k ? deep[i] + rng_.in(-0.02, 0.02) : cleft);
+            const double q = k ? out + dice.in(-0.015, 0.015) : dice.in(0.89, 0.93);
+            vert_[(size_t)(edge + 3 * i + k)] = spot(a[k], q, k ? high + dice.in(-0.012, 0.012) : 0.085);
+            vert_[(size_t)(foot + 3 * i + k)] = spot(a[k], k ? out * lean : q * 0.95, k ? deep[i] + dice.in(-0.02, 0.02) : cleft);
         }
-        vert_[(size_t)(top + i)] = spot(at[i], rng_.in(0.58, 0.72), rng_.in(0.0, 0.045));
-        vert_[(size_t)(under + i)] = spot(at[i], rng_.in(0.56, 0.72), rng_.in(0.78, 0.93)) + hang * 0.2;
-        vert_[(size_t)(last + i)] = spot(at[i], rng_.in(0.2, 0.34), rng_.in(0.86, 0.97)) + hang * 0.6;
+        vert_[(size_t)(top + i)] = spot(at[i], dice.in(0.58, 0.72), dice.in(0.0, 0.045));
+        vert_[(size_t)(under + i)] = spot(at[i], dice.in(0.56, 0.72), dice.in(0.78, 0.93)) + hang * 0.2;
+        vert_[(size_t)(last + i)] = spot(at[i], dice.in(0.2, 0.34), dice.in(0.86, 0.97)) + hang * 0.6;
     }
-    vert_[(size_t)hub] = { 0, 0, h * rng_.in(0.0, 0.03) };
+    vert_[(size_t)hub] = { 0, 0, h * dice.in(0.0, 0.03) };
     vert_[(size_t)tip] = { hang.x, hang.y, h };
     double high = 1e9;
     for (Vec3& v : vert_) { v.z = std::min(v.z, h); wide = std::max(wide, std::hypot(v.x, v.y)); high = std::min(high, v.z); }
@@ -147,7 +151,7 @@ void SkyRock::shape(double r, double h) {
         for (Tri& t : tri_) t.normal = t.normal * -1.0;
 }
 
-void SkyRock::bound() {
+void Island::bound() {
     box_.clear();
     for (const Tri& t : tri_) {
         const Vec3 &a = vert_[t.v[0]], &b = vert_[t.v[1]], &c = vert_[t.v[2]];
@@ -157,7 +161,7 @@ void SkyRock::bound() {
     }
 }
 
-bool SkyRock::within(const Vec3& p) const {
+bool Island::within(const Vec3& p) const {
     // So many of its faces over p: an odd number, and p is in it.
     bool in = false;
     asked_++;
@@ -179,7 +183,8 @@ bool SkyRock::within(const Vec3& p) const {
 
 // One more tunnel, somewhere through it: where the stone round it is whole but at its two ends,
 // clear of the others, and with nothing before its mouths. False: not this one.
-bool SkyRock::bore(Kind kind, double r, double h, double over_top) {
+bool Island::bore(Kind kind, double r, double h, double over_top) {
+    Rng& dice = host().dice();
     if (kind == kShaft && over_top < kOverTopM) return false;
     constexpr int kMost = 128;
     Vec3 p[kMost], d[kMost];
@@ -203,10 +208,10 @@ bool SkyRock::bore(Kind kind, double r, double h, double over_top) {
     bool room = false;
     for (int ask = 0; ask < 40 && !room; ask++) {
         if (kind == kShaft) {
-            const double a = rng_.in(0, 2 * kPi), bend = rng_.in(7.5, 9.0), straight = rng_.in(3.0, 5.0);
+            const double a = dice.in(0, 2 * kPi), bend = dice.in(7.5, 9.0), straight = dice.in(3.0, 5.0);
             const Vec3 way = along(a), side{ -way.y, way.x, 0 };
             flat = side;
-            Vec3 at = way * (rng_.in(-0.2, 0.55) * r) + side * (rng_.in(-0.4, 0.4) * r);
+            Vec3 at = way * (dice.in(-0.2, 0.55) * r) + side * (dice.in(-0.4, 0.4) * r);
             at.z = -12;
             for (n = 0; n < kMost; n++) {        // down, round, and out a little under level
                 const double s = n * kStepM - 12 - straight, k = std::clamp(s / bend, 0.0, kPi / 2 * 0.96);
@@ -216,17 +221,17 @@ bool SkyRock::bore(Kind kind, double r, double h, double over_top) {
             }
             from = 12 + (int)straight;
         } else {
-            double a = rng_.in(0, 2 * kPi);
-                const double bend = kind == kCurved ? rng_.in(45, 75) * kDeg * (rng_.next() & 1 ? 1 : -1) : 0, round = rng_.in(11, 11 + 0.4 * r);
-                if (n_ && rng_.unit() < 0.7) {   // beside another, rather than across its way
-                    const Tunnel& u = tun_[rng_.next() % (uint32_t)n_];
+            double a = dice.in(0, 2 * kPi);
+                const double bend = kind == kCurved ? dice.in(45, 75) * kDeg * (dice.next() & 1 ? 1 : -1) : 0, round = dice.in(11, 11 + 0.4 * r);
+                if (n_ && dice.unit() < 0.7) {   // beside another, rather than across its way
+                    const Tunnel& u = tun_[dice.next() % (uint32_t)n_];
                     const Vec3 w = u.mouth(1) - u.mouth(0);
-                    a = std::atan2(w.y, w.x) + rng_.in(-0.4, 0.4);
+                    a = std::atan2(w.y, w.x) + dice.in(-0.4, 0.4);
                 }
-            const double slope = (kind == kSloping ? rng_.in(14, 24) : rng_.in(0, 5)) * kDeg * (rng_.next() & 1 ? 1 : -1);
+            const double slope = (kind == kSloping ? dice.in(14, 24) : dice.in(0, 5)) * kDeg * (dice.next() & 1 ? 1 : -1);
             const Vec3 way = along(a), side{ -way.y, way.x, 0 };
-            Vec3 at = side * (rng_.in(-0.62, 0.62) * r) + way * (rng_.in(-0.1, 0.1) * r);
-            at.z = rng_.in(5.0, std::max(5.5, 0.45 * h));
+            Vec3 at = side * (dice.in(-0.62, 0.62) * r) + way * (dice.in(-0.1, 0.1) * r);
+            at.z = dice.in(5.0, std::max(5.5, 0.45 * h));
             n = kMost;
             from = kMost / 2;
             const double half = std::fabs(bend) * round / 2;
@@ -284,7 +289,7 @@ bool SkyRock::bore(Kind kind, double r, double h, double over_top) {
         const Vec3 way = unit(lerp(d[a], d[a + 1], at - a)), x = kind == kShaft ? flat : unit(cross(way, kUp)), y = cross(x, way);
         const bool mouth = i == 0 || i == u.n - 1;
         for (int k = 0; k < kSides; k++) {   // hewn: no nearer than its clear radius, but not even
-            const double an = (k + 0.5) * 2 * kPi / kSides, q = wide / kFlat * (mouth ? 1.0 : rng_.in(1.0, 1.1));
+            const double an = (k + 0.5) * 2 * kPi / kSides, q = wide / kFlat * (mouth ? 1.0 : dice.in(1.0, 1.1));
             u.wall[i][k] = u.at[i] + x * (std::cos(an) * q) + y * (std::sin(an) * q);
         }
     }
@@ -316,7 +321,7 @@ bool SkyRock::bore(Kind kind, double r, double h, double over_top) {
 }
 
 // Round a mouth's collar, and behind it.
-void SkyRock::mouth_planes(int which, int e, Vec3 at[kSides + 1], Vec3 out[kSides + 1]) const {
+void Island::mouth_planes(int which, int e, Vec3 at[kSides + 1], Vec3 out[kSides + 1]) const {
     const Tunnel& u = tun_[which];
     const Vec3 m = u.mouth(e);
     for (int k = 0; k < kSides; k++) {
@@ -329,7 +334,7 @@ void SkyRock::mouth_planes(int which, int e, Vec3 at[kSides + 1], Vec3 out[kSide
 }
 
 // The mouths out of its faces: each face in the pieces that are left of it, each edge likewise.
-void SkyRock::cut() {
+void Island::cut() {
     piece_.clear();
     piece_v_.clear();
     edge_.clear();
@@ -419,7 +424,7 @@ void SkyRock::cut() {
 }
 
 // A corner of one piece on the side of another becomes a corner of that one too: bent by the lens, they would part there.
-void SkyRock::join() {
+void Island::join() {
     std::vector<Piece> piece;
     std::vector<Vec3> v;
     for (Tri& t : tri_) {
@@ -467,7 +472,7 @@ void SkyRock::join() {
 
 // ---- where a place is
 
-int SkyRock::tunnel_at(const Vec3& p, double wider) const {
+int Island::tunnel_at(const Vec3& p, double wider) const {
     for (int i = 0; i < n_; i++) {
         const Tunnel& u = tun_[i];
         if (dot(p - u.mouth(0), u.out[0]) > 0 || dot(p - u.mouth(1), u.out[1]) > 0) continue;
@@ -477,27 +482,22 @@ int SkyRock::tunnel_at(const Vec3& p, double wider) const {
     return -1;
 }
 
-bool SkyRock::in_stone(const Vec3& p) const { return up_ && within(p) && tunnel_at(p) < 0; }
+bool Island::in_stone(const Vec3& p) const { return up_ && within(p) && tunnel_at(p) < 0; }
 
 // ---- the play
 
-void SkyRock::begin(double) {
-    up_ = low_field_ = far_ = stuck_ = placed_ = crowded_ = false;
+void Island::none() {
+    models_.reset();
+    host().rise().none();
+    up_ = low_field_ = stuck_ = placed_ = crowded_ = false;
     n_ = 0;
     lit_ = run_ = last_ = -1;
-    last_t_ = lit_t_ = hit_t_ = pull_t_ = pass_t_ = -1e9;
-    score_ = chain_ = passed_ = lit_passed_ = hits_ = 0;
+    hit_t_ = pull_t_ = -1e9;
 }
 
-void SkyRock::end(double) {
-    best_ = std::max(best_, score_);
-    up_ = placed_ = false;
-    run_ = -1;
-}
-
-std::string SkyRock::best_text() const { return best_ ? std::to_string(best_) + " POINTS" : std::string(); }
-
-SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
+Island::Put Island::put(const Step& s, const Field& f, bool* no_room) {
+    WorldHost& game = host();
+    Rng& dice = game.dice();
     indoors_ = f.room.on;
     if (indoors_) return kNoPlace;
     // Never round the quad, nor right before it: that place again when it is clear of it, or another.
@@ -508,12 +508,12 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
         crowded_ = false;
         const double least = f.low + kOverLowM;
         low_field_ = f.top() - least < kLeastHigh;
-        no_room_ = false;
+        *no_room = false;
         if (low_field_) return kNoPlace;
-        const double ahead = way_of(s);
+        const double ahead = Game::way_of(s);
         double best = -1e9, floor = 0;
         Vec3 at;
-        for (int k = 0; k < (int)std::size(kSizes) && best < -1e8 && !crowded_; k++) {
+        for (int k = big_; k < (int)std::size(kSizes) && best < -1e8 && !crowded_; k++) {
             const double half = kSizes[k].r + kReachM;
             auto high = [&](const Vec3& c, double* low) {   // over the highest ground under it, as far as that is known
                 double rise = f.rise(c);
@@ -529,19 +529,19 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
             };
             if (f.bounded()) {
                 Vec3 spot[60];
-                const int n = f.play.spots(rng_, half + Area::kFenceM, f.home, kHomeM + half, spot, 60);
-                for (int i = 0; i < n; i++) better(spot[i], worth(s, f, spot[i], 35 + half, 65 + half, last_at_));
+                const int n = f.play.spots(dice, half + Area::kFenceM, f.home, kHomeM + half, spot, 60);
+                for (int i = 0; i < n; i++) better(spot[i], game.rate(s, f, spot[i], 35 + half, 65 + half, last_at_));
             }
             for (int i = 0; i < 60 && !f.bounded(); i++) {
-                const double off = rng_.in(-1, 1) * (i < 30 ? 60 * kDeg : kPi);
-                const Vec3 c = s.b + along(ahead + off) * rng_.in(30 + half, 70 + half);
+                const double off = dice.in(-1, 1) * (i < 30 ? 60 * kDeg : kPi);
+                const Vec3 c = s.b + along(ahead + off) * dice.in(30 + half, 70 + half);
                 if (!f.inside(c, half + 2) || f.out(c) < kHomeM + half) continue;
                 double lo, hi;
-                better(c, (f.flown.at(c, &lo, &hi) ? 3 : 0) - std::fabs(off) + rng_.unit());
+                better(c, (f.flown.at(c, &lo, &hi) ? 3 : 0) - std::fabs(off) + dice.unit());
             }
         }
         if (best < -1e8) {
-            no_room_ = f.bounded() && !crowded_;
+            *no_room = f.bounded() && !crowded_;
             return kNoPlace;
         }
         high_ = kSizes[size_].h;
@@ -572,7 +572,7 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
         cut();
         over_m_ = over;
         dress_ = 0;
-        art_rng_ = rng_;
+        art_rng_ = dice;
         return kNotYet;
     }
     if (!dress()) return kNotYet;
@@ -586,7 +586,7 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
     for (Edge& e : edge_) { e.a = e.a + o_; e.b = e.b + o_; }
     for (Tri& t : tri_) {
         t.mid = t.mid + o_;
-        t.light = (float)std::clamp(0.34 + 0.6 * dot(t.normal, sun) + rng_.in(-0.07, 0.07), 0.03, 0.9);
+        t.light = (float)std::clamp(0.34 + 0.6 * dot(t.normal, sun) + dice.in(-0.07, 0.07), 0.03, 0.9);
     }
     for (int i = 0; i < n_; i++) {
         Tunnel& u = tun_[i];
@@ -600,52 +600,39 @@ SkyRock::Put SkyRock::put(const Step& s, const Field& f) {
     lit_ = run_ = last_ = -1;
     stuck_ = false;
     up_ = true;
+    models_.reset();
+    game.rise().put(s.t, middle(), half_, -bottom(), -top());
     quad_ = s.b;
-    light_next();
     return kDone;
 }
 
 // Another entrance: not of the tunnel just flown, and rather one that is seen from here. The shaft is flown down.
-void SkyRock::light_next() {
+void Island::light_next() {
+    Rng& dice = host().dice();
     int pick = -1, end = 0;
     double best = -1e9;
     for (int i = 0; i < n_; i++)
         for (int e = 0; e < (tun_[i].kind == kShaft ? 1 : 2); e++) {
             if (n_ > 1 && i == lit_) continue;
-            const double q = rng_.unit() * (lit_ < 0 ? 0.3 : 1.6) + (tun_[i].kind == kShaft && lit_ >= 0 ? 0.5 : dot(unit(quad_ - tun_[i].mouth(e)), tun_[i].out[e])) - (i == last_ ? 1 : 0);
+            const double q = dice.unit() * (lit_ < 0 ? 0.3 : 1.6) + (tun_[i].kind == kShaft && lit_ >= 0 ? 0.5 : dot(unit(quad_ - tun_[i].mouth(e)), tun_[i].out[e])) - (i == last_ ? 1 : 0);
             if (q > best) { best = q; pick = i; end = e; }
         }
     lit_ = pick;
     lit_end_ = end;
 }
 
-void SkyRock::hit(double t, const Vec3& at) {
-    if (t - hit_t_ > 1) {
-        hits_++;
-        flash(t, false, "INTO THE ROCK");
-    }
-    hit_t_ = t;
-    hit_p_ = at;
-    chain_ = 0;
-    run_ = -1;
-}
-
-void SkyRock::fly(const Step& s, const Field& f) {
-    far_ = f.far(s.b);
+void Island::watch(const Step& s, const Field&) {
     quad_ = s.b;
-    if (!up_) {
-        if (!far_ && s.t >= look_t_ && put(s, f) == kNoPlace) look_t_ = s.t + kLookS;
-        return;
-    }
+    if (!rising().there(s.b)) { stuck_ = true; run_ = -1; return; }   // (it is still coming up here; and round a quad that is there is no hit)
     // Into stone: in the rock, and by the GPS's margin in no tunnel nor before a mouth.
     const Vec3 mid = middle(), d = s.b - s.a;
     const double len = norm(d);
     if (std::hypot(s.b.x - mid.x, s.b.y - mid.y) < half_ + len + 2 && std::fabs(s.b.z - mid.z) < high_ / 2 + len + 8) {
         auto clear = [&](const Vec3& p) {
-            if (tunnel_at(p, kMarginM) >= 0) return true;
+            if (tunnel_at(p, Game::kMarginM) >= 0) return true;
             for (int i = 0; i < n_; i++)
                 for (int e = 0; e < 2; e++)
-                    if (near_segment(tun_[i].mouth(e), tun_[i].mouth(e) + tun_[i].out[e] * 6, p) < tun_[i].r + kMarginM) return true;
+                    if (near_segment(tun_[i].mouth(e), tun_[i].mouth(e) + tun_[i].out[e] * 6, p) < tun_[i].r + Game::kMarginM) return true;
             return false;
         };
         const int n = std::clamp((int)std::ceil(len / 0.5), 1, 24);
@@ -654,7 +641,11 @@ void SkyRock::fly(const Step& s, const Field& f) {
             const Vec3 p = s.a + d * ((double)i / n);
             if (!within(p) || clear(p)) continue;
             stone = true;
-            if (!stuck_) hit(s.t, p);
+            if (stuck_) continue;
+            hit_t_ = s.t;
+            hit_p_ = p;
+            run_ = -1;
+            into_rock(s);
         }
         stuck_ = stone;
     } else {
@@ -665,29 +656,15 @@ void SkyRock::fly(const Step& s, const Field& f) {
         const Tunnel& u = tun_[i];
         for (int e = 0; e < 2; e++) {
             double k;
-            if (!through(u.mouth(e), u.out[e], u.r + kMarginM, s.a, s.b, &k)) continue;
+            if (!through(u.mouth(e), u.out[e], u.r + Game::kMarginM, s.a, s.b, &k)) continue;
             const double tc = s.t0 + (s.t - s.t0) * k;
             if (dot(d, u.out[e]) < 0) { run_ = i; run_end_ = e; continue; }
             const bool whole = run_ == i && run_end_ != e;
             run_ = -1;
             if (!whole) continue;            // turned round in it
             const bool lit = i == lit_ && e != lit_end_;
-            if (!lit && i == last_ && tc - last_t_ < kSameS) { last_t_ = tc; continue; }
             last_ = i;
-            last_t_ = pass_t_ = tc;
-            passed_++;
-            int points = kOtherPoints;
-            if (lit) {
-                chain_ = tc - lit_t_ <= kChainS ? std::min(chain_ + 1, kMostChain) : 1;
-                lit_t_ = tc;
-                lit_passed_++;
-                points = points_of(u.kind) * chain_;
-                light_next();
-            }
-            score_ += points;
-            static const char* const kName[4] = { "TUNNEL", "SLOPE", "CURVE", "SHAFT" };
-            if (lit && chain_ > 1) flash(s.t, true, "%s +%d  x%d", kName[u.kind], points, chain_);
-            else flash(s.t, true, "%s +%d", lit ? kName[u.kind] : "TUNNEL", points);
+            through_tunnel(s, i, lit, tc);
         }
     }
     // Down the shaft so fast that the bend out of it is missed (0.3 s to start, then 2 g).
@@ -697,8 +674,9 @@ void SkyRock::fly(const Step& s, const Field& f) {
     }
 }
 
-int SkyRock::targets(Vec3* out, int max) const {
+int Island::ways_on(Vec3* out, int max) const {
     if (!up_ || max < 1 || lit_ < 0) return 0;
+    if (rising().waiting()) { out[0] = middle(); return 1; }
     out[0] = run_ >= 0 ? tun_[run_].mouth(1 - run_end_) : tun_[lit_].mouth(lit_end_);
     if (max < 2) return 1;
     out[1] = middle();
@@ -707,7 +685,7 @@ int SkyRock::targets(Vec3* out, int max) const {
 
 // ---- the picture
 
-Rgb SkyRock::stone(const SceneState& st, double light, const Vec3& at, double t, float warm) const {
+Rgb Island::stone(const SceneState& st, double light, const Vec3& at, double t, float warm) const {
     const Rgb dark = mix({ 0.014f, 0.016f, 0.02f }, st.pal.ground, 0.25f), pale = mix({ 0.62f, 0.64f, 0.66f }, st.pal.other, 0.5f);
     const Rgb c = mix(dark, mix(pale, { 0.70f, 0.58f, 0.38f }, warm), (float)std::clamp(light, 0.0, 1.0) * 0.72f);
     const double since = t - hit_t_;
@@ -717,7 +695,7 @@ Rgb SkyRock::stone(const SceneState& st, double light, const Vec3& at, double t,
 }
 
 // A stretch of a tunnel's walls, those that face the camera.
-void SkyRock::walls(double t, const Pen& pen, const SceneState& st, const Tunnel& u, int seg, const Clip* c) const {
+void Island::walls(double t, const Pen& pen, const SceneState& st, const Tunnel& u, int seg, const Clip* c) const {
     const Vec3 eye = pen.eye(), mid = (u.at[seg] + u.at[seg + 1]) * 0.5;
     const double deep = std::min(norm(mid - u.mouth(0)), norm(mid - u.mouth(1)));   // daylight comes in at both ends
     const double day = 0.34 + 0.66 * std::exp(-deep / 7);
@@ -749,8 +727,30 @@ void SkyRock::walls(double t, const Pen& pen, const SceneState& st, const Tunnel
     }
 }
 
+// The same as a part of a model, but for what hit it (stone's and struck()'s).
+void Island::wall_model(const Tunnel& u, int seg, const SceneState& st, bool low, Parts* out) const {
+    const Vec3 mid = (u.at[seg] + u.at[seg + 1]) * 0.5;
+    const double deep = std::min(norm(mid - u.mouth(0)), norm(mid - u.mouth(1))), day = 0.34 + 0.66 * std::exp(-deep / 7);
+    for (int k = 0; k < kSides; k++) {
+        const int m = (k + 1) % kSides;
+        const Vec3 q[4] = { u.wall[seg][k], u.wall[seg][m], u.wall[seg + 1][m], u.wall[seg + 1][k] };
+        for (int half = 0; half < 2; half++) {
+            const Vec3 v[3] = { q[0], q[half + 1], q[half + 2] };
+            Vec3 n = unit(cross(v[1] - v[0], v[2] - v[0]));
+            if (dot(mid - v[0], n) < 0) n = n * -1.0;
+            const double cut = 0.07 * ((k * 5 + seg * 3 + half) % 4 - 1.5);
+            float light_at[3];
+            for (int i = 0; i < 3; i++) {
+                const Vec3 p = v[i] - u.mouth(0);
+                light_at[i] = 1 + 0.17f * (float)(std::sin(p.x * 1.1 + p.z * 0.7) * std::cos(p.y * 1.3 - p.z * 0.5));
+            }
+            out->shape(v, 3, n, { low ? cave_rock(n, day, cut) : stone(st, (0.4 + 0.32 * dot(n, kUp) + cut) * day, v[0], -1e9), 1, low ? light_at : nullptr });
+        }
+    }
+}
+
 // The guide ring there: bright ones run on through the lit tunnel, the way it is to be flown.
-void SkyRock::rings(double t, const Pen& pen, const SceneState& st, int which, int seg, const Clip* c) const {
+void Island::rings(double t, const Pen& pen, const SceneState& st, int which, int seg, const Clip* c) const {
     const Tunnel& u = tun_[which];
     if (seg < 1 || seg > u.n - 2 || seg % 2) return;
     const bool run = which == run_, on = run || which == lit_;
@@ -776,8 +776,9 @@ void SkyRock::rings(double t, const Pen& pen, const SceneState& st, int which, i
     if (!c) {
         Vec3 q[kSides];
         for (int k = 0; k < kSides; k++) q[k] = u.at[seg] + (u.wall[seg][k] - u.at[seg]) * 0.96;
-        if (on && st.day) loop(pen, q, 0.16, 2.6f, 14, st.pal.ground, 0.55f, Pen::kOver);
-        loop(pen, q, on ? 0.08 : 0.04, on ? 1.8f : 1.2f, on ? 9 : 4, on ? st.pal.next : st.pal.other, light, Pen::kAdd);
+        const Pen g = glass(pen);
+        if (on && st.day) loop(g, q, 0.16, 2.6f, 14, st.pal.ground, 0.55f, Pen::kOver);
+        loop(g, q, on ? 0.08 : 0.04, on ? 1.8f : 1.2f, on ? 9 : 4, on ? st.pal.next : st.pal.other, light, Pen::kAdd);
         return;
     }
     for (int k = 0; k < kSides; k++) {
@@ -796,7 +797,7 @@ void SkyRock::rings(double t, const Pen& pen, const SceneState& st, int which, i
 }
 
 // The rock is between them.
-bool SkyRock::hidden(const Vec3& eye, const Vec3& p) const {
+bool Island::hidden(const Vec3& eye, const Vec3& p) const {
     const Vec3 d = p - eye;
     const double l = norm(d);
     const float x = (float)d.x, y = (float)d.y, z = (float)d.z, far = (float)l;
@@ -815,7 +816,7 @@ bool SkyRock::hidden(const Vec3& eye, const Vec3& p) const {
 }
 
 // One side of the cut stone round a mouth.
-void SkyRock::collar(double t, const Pen& pen, const SceneState& st, int which, int end, int k) const {
+void Island::collar(double t, const Pen& pen, const SceneState& st, int which, int end, int k) const {
     const Tunnel& u = tun_[which];
     const int m = (k + 1) % kSides;
     const Vec3 q[4] = { u.rim[end][k], u.rim[end][m], u.foot[end][m], u.foot[end][k] };
@@ -829,11 +830,11 @@ void SkyRock::collar(double t, const Pen& pen, const SceneState& st, int which, 
         return;
     }
     Paint{ pen, stone(st, 0.34 + 0.4 * dot(n, kUp) + 0.05 * (k % 3 - 1), mid, t), st.covers(0.86f) }.shape(q, 4);
-    edge(pen, q[0], q[3], 0.03, 1.0f, 3, st.pal.after, 0.35f, Pen::kAdd);
+    edge(glass(pen), q[0], q[3], 0.03, 1.0f, 3, st.pal.after, 0.35f, Pen::kAdd);
 }
 
 // The light round a mouth.
-void SkyRock::frame(double t, const Pen& pen, const SceneState& st, int which, int end, float seen) const {
+void Island::frame(double t, const Pen& pen, const SceneState& st, int which, int end, float seen) const {
     if (st.low_poly()) { paint_frame(t, pen, st, which, end, seen); return; }
     const Tunnel& u = tun_[which];
     const Vec3* in = u.wall[end ? u.n - 1 : 0];
@@ -842,13 +843,14 @@ void SkyRock::frame(double t, const Pen& pen, const SceneState& st, int which, i
     const Rgb c = lit || (exit && run_ >= 0) ? st.pal.next : exit ? st.pal.after : st.pal.other;
     const float beat = lit ? 0.85f + 0.15f * (float)std::sin(t * 6) : exit ? 0.9f : 0.55f;
     const bool strong = lit || (exit && run_ >= 0);
-    if (strong && st.day) loop(pen, in, 0.4, 4.5f, 22, st.pal.ground, 0.6f * seen, Pen::kOver);
-    loop(pen, in, strong ? 0.2 : 0.09, strong ? 2.8f : 1.5f, strong ? 14 : 6, c, beat * seen, Pen::kAdd);
-    if (seen >= 1) loop(pen, u.rim[end], strong ? 0.07 : 0.04, 1.2f, strong ? 6 : 4, c, beat * 0.6f, Pen::kAdd);
+    const Pen g = glass(pen);
+    if (strong && st.day) loop(g, in, 0.4, 4.5f, 22, st.pal.ground, 0.6f * seen, Pen::kOver);
+    loop(g, in, strong ? 0.2 : 0.09, strong ? 2.8f : 1.5f, strong ? 14 : 6, c, beat * seen, Pen::kAdd);
+    if (seen >= 1) loop(g, u.rim[end], strong ? 0.07 : 0.04, 1.2f, strong ? 6 : 4, c, beat * 0.6f, Pen::kAdd);
 }
 
 // A mouth from before it: what is seen of its tunnel through it, and the stone and the light round it.
-void SkyRock::mouth(double t, const Pen& pen, const SceneState& st, int which, int end) const {
+void Island::mouth(double t, const Pen& pen, const SceneState& st, int which, int end) const {
     const Tunnel& u = tun_[which];
     const Vec3 eye = pen.eye(), m = u.mouth(end);
     const Vec3* in = u.wall[end ? u.n - 1 : 0];
@@ -882,14 +884,14 @@ void SkyRock::mouth(double t, const Pen& pen, const SceneState& st, int which, i
     frame(t, pen, st, which, end, 1);
 }
 
-Vec3 SkyRock::over(int which, int end) const {
+Vec3 Island::over(int which, int end) const {
     const Tunnel& u = tun_[which];
     const double side = std::hypot(u.out[end].x, u.out[end].y);   // 0: it opens upwards
     return u.mouth(end) + u.out[end] * 0.6 + kUp * (0.6 + (u.r + kCollarM) * side);
 }
 
 // The arrow over the lit entrance, down at it.
-void SkyRock::pointer(double t, const Pen& pen, const SceneState& st, float seen) const {
+void Island::pointer(double t, const Pen& pen, const SceneState& st, float seen) const {
     const double d = norm(over(lit_, lit_end_) - pen.eye());
     const float near = (float)std::clamp((d - 6) / 6, 0.0, 1.0) * seen;
     if (near <= 0) return;
@@ -914,13 +916,22 @@ void SkyRock::pointer(double t, const Pen& pen, const SceneState& st, float seen
     }
 }
 
-void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
+void Island::draw_island(double t, const Pen& bare, const SceneState& st) const {
+    if (!up_) return;
+    if (rising().waiting()) {
+        rising().marker(bare, t, st);
+        if (bare.stage()) modelled(bare, st);                // (they are made meanwhile)
+        return;
+    }
+    const Pen pen = rising().pen(bare, t, st);
     const Vec3 eye = pen.eye();
-    if (up_ && norm(middle() - eye) < kFarM) {
+    if (norm(middle() - eye) < kFarM) {
         int in = tunnel_at(eye, 0.2);
         const bool deep = within(eye);
-        if (in < 0 && deep) in = tunnel_at(eye, kMarginM);
-        if (in >= 0) {
+        if (in < 0 && deep) in = tunnel_at(eye, Game::kMarginM);
+        if (pen.stage() && modelled(pen, st) && (in >= 0 || !deep)) {   // (until they are made, as without)
+            draw_models(t, bare, pen, st, in);
+        } else if (in >= 0) {
             // In a tunnel: nothing but its walls is in the way of the picture.
             const Tunnel& u = tun_[in];
             int here = 0;
@@ -1025,27 +1036,100 @@ void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
         }
         if (lit_ >= 0 && (run_ < 0 || in < 0)) {
             const Vec3 to = run_ < 0 ? tun_[lit_].mouth(lit_end_) : tun_[run_].mouth(1 - run_end_);
-            if (!pen.sees(to, 40)) pen.arrow(pen.to_camera(to), st.pal.next, st.pal.ground, 70, 40);
+            if (!pen.sees(to, 40) && !rising().running()) pen.arrow(pen.to_camera(to), st.pal.next, st.pal.ground, 70, 40);
         }
     }
-    draw_streaks(pen, t - pass_t_, st);
 }
 
-void SkyRock::labels(double t, const Pen& pen, const SceneState& st, Scene* out) const {
-    if (!up_ || lit_ < 0 || run_ >= 0 || out->labels >= Scene::kLabels) return;
+bool Island::label_lit(const Pen& pen, const SceneState& st, Scene* out, const char* text) const {
+    if (!up_ || lit_ < 0 || run_ >= 0 || out->labels >= Scene::kLabels || !rising().over()) return false;
     const Vec3 tip = over(lit_, lit_end_);
     const double far = norm(tip - pen.eye());
     double u, v;
-    if (far < 14 || far > 160 || !pen.point(tip + kUp * (std::clamp(far * 0.05, 2.4, 7.0) * 1.55), &u, &v) || !pen.lens().inside(u, v)) return;
-    if (v < 215 * pen.scale() && std::fabs(u - pen.lens().w / 2.0) < 420 * pen.scale()) return;   // (the score is there)
-    static const char* const kName[4] = { "STRAIGHT", "SLOPING", "CURVED", "SHAFT" };
-    const int times = chain_ > 0 && t - lit_t_ < kChainS ? std::min(chain_ + 1, kMostChain) : 1;
+    if (far < 14 || far > 160 || !pen.point(tip + kUp * (std::clamp(far * 0.05, 2.4, 7.0) * 1.55), &u, &v) || !pen.lens().inside(u, v)) return false;
+    if (v < 215 * pen.scale() && std::fabs(u - pen.lens().w / 2.0) < 420 * pen.scale()) return false;   // (the score is there)
     Label& l = out->label[out->labels++];
     l.x = (float)u;
     l.y = (float)(v - 14 * pen.scale());
     l.colour = st.pal.text;
     l.alpha = (float)std::clamp((far - 14) / 6, 0.0, 1.0);
-    std::snprintf(l.text, sizeof(l.text), "%s %d", kName[tun_[lit_].kind], points_of(tun_[lit_].kind) * times);
+    std::snprintf(l.text, sizeof(l.text), "%s", text);
+    return true;
+}
+
+// ---- the game
+
+void SkyRock::begin(double) {
+    none();
+    far_ = false;
+    last_through_ = -1;
+    last_t_ = lit_t_ = rock_t_ = pass_t_ = -1e9;
+    score_ = chain_ = passed_ = lit_passed_ = hits_ = 0;
+}
+
+void SkyRock::end(double) {
+    best_ = std::max(best_, score_);
+    take_down();
+}
+
+std::string SkyRock::best_text() const { return best_ ? std::to_string(best_) + " POINTS" : std::string(); }
+
+void SkyRock::fly(const Step& s, const Field& f) {
+    far_ = f.far(s.b);
+    if (up_) { watch(s, f); return; }
+    if (far_ || s.t < look_t_) return;
+    const Put did = put(s, f, &no_room_);
+    if (did == kDone) light_next();
+    else if (did == kNoPlace) look_t_ = s.t + kLookS;
+}
+
+void SkyRock::into_rock(const Step& s) {
+    if (s.t - rock_t_ > 1) {
+        hits_++;
+        cue(Cue::kCrash);
+        flash(s.t, false, "INTO THE ROCK");
+    }
+    rock_t_ = s.t;
+    chain_ = 0;
+}
+
+void SkyRock::through_tunnel(const Step& s, int which, bool lit, double tc) {
+    if (!lit && which == last_through_ && tc - last_t_ < kSameS) { last_t_ = tc; return; }
+    last_through_ = which;
+    last_t_ = pass_t_ = tc;
+    passed_++;
+    const Kind kind = tunnel(which).kind;
+    int points = kOtherPoints;
+    if (lit) {
+        chain_ = tc - lit_t_ <= kChainS ? std::min(chain_ + 1, kMostChain) : 1;
+        lit_t_ = tc;
+        lit_passed_++;
+        points = points_of(kind) * chain_;
+        light_next();
+    }
+    const bool best = best_ > 0 && score_ <= best_ && score_ + points > best_;
+    score_ += points;
+    cue(best ? Cue::kBest : lit && chain_ > 1 ? Cue::kBonus : lit ? Cue::kPoint : Cue::kPass);
+    static const char* const kName[4] = { "TUNNEL", "SLOPE", "CURVE", "SHAFT" };
+    if (lit && chain_ > 1) flash(s.t, true, "%s +%d  x%d", kName[kind], points, chain_);
+    else flash(s.t, true, "%s +%d", lit ? kName[kind] : "TUNNEL", points);
+}
+
+int SkyRock::targets(Vec3* out, int max) const { return ways_on(out, max); }
+
+void SkyRock::draw(double t, const Pen& pen, const SceneState& st) const {
+    draw_island(t, pen, st);
+    if (!up_ || !wave_.waiting()) draw_streaks(wave_.pen(pen, t, st), t - pass_t_, st);
+}
+
+void SkyRock::labels(double t, const Pen& pen, const SceneState& st, Scene* out) const {
+    if (lit_ < 0) return;
+    static const char* const kName[4] = { "STRAIGHT", "SLOPING", "CURVED", "SHAFT" };
+    const int times = chain_ > 0 && t - lit_t_ < kChainS ? std::min(chain_ + 1, kMostChain) : 1;
+    const Kind kind = tunnel(lit_).kind;
+    char text[sizeof(Label::text)];
+    std::snprintf(text, sizeof(text), "%s %d", kName[kind], points_of(kind) * times);
+    label_lit(pen, st, out, text);
 }
 
 void SkyRock::say(double t, GameText* o) const {
@@ -1060,28 +1144,28 @@ void SkyRock::say(double t, GameText* o) const {
         }
         return;
     }
-    if (t - pull_t_ < 0.4) {
+    if (pull_out(t)) {
         std::snprintf(o->title, sizeof(o->title), "PULL OUT");
         std::snprintf(o->sub, sizeof(o->sub), "THE SHAFT BENDS OUT TO THE SIDE");
         o->warn = true;
         return;
     }
     std::snprintf(o->title, sizeof(o->title), up_ ? "FLOATING ISLAND %d" : "FLOATING ISLAND", score_);
-    if (indoors_) {
+    if (indoors()) {
         std::snprintf(o->sub, sizeof(o->sub), "NOT INDOORS");
         o->warn = true;
-    } else if (low_field_) {
+    } else if (low_field()) {
         std::snprintf(o->sub, sizeof(o->sub), "NO ROOM UNDER THE CEILING SET");
         o->warn = true;
     } else if (say_place(far_, o)) {
     } else if (!up_) {
-        std::snprintf(o->sub, sizeof(o->sub), crowded_ ? "FLY CLEAR: IT COMES UP WHERE YOU ARE" : "LOOKING FOR ROOM");
-    } else if (run_ >= 0) {
-        std::snprintf(o->sub, sizeof(o->sub), "%s", run_ == lit_ && run_end_ == lit_end_ ? "ON THROUGH TO THE EXIT" : "NOT THE LIT WAY: ON THROUGH");
+        std::snprintf(o->sub, sizeof(o->sub), crowded() ? "FLY CLEAR: IT COMES UP WHERE YOU ARE" : "LOOKING FOR ROOM");
+    } else if (running() >= 0) {
+        std::snprintf(o->sub, sizeof(o->sub), "%s", running() == lit_ && run_end() == lit_end_ ? "ON THROUGH TO THE EXIT" : "NOT THE LIT WAY: ON THROUGH");
     } else if (lit_ >= 0) {
         static const char* const kName[4] = { "STRAIGHT TUNNEL", "SLOPING TUNNEL", "CURVED TUNNEL", "SHAFT, FROM THE TOP" };
         const double left = kChainS - (t - lit_t_);
-        const Kind k = tun_[lit_].kind;
+        const Kind k = tunnel(lit_).kind;
         if (chain_ > 0 && left > 0) {
             std::snprintf(o->sub, sizeof(o->sub), "LIT: %s   x%d NOW", kName[k], std::min(chain_ + 1, kMostChain));
             o->bar = (float)std::clamp(left / kChainS, 0.0, 1.0);

@@ -1,5 +1,6 @@
 #pragma once
 #include "platform/panel_logic.hpp"
+#include "platform/pwm_beeper.hpp"
 #include <memory>
 #include <string>
 #include <vector>

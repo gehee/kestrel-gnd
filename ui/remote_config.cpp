@@ -169,13 +169,13 @@ bool Watcher::show(const std::string& text, uint64_t now_us) {
     if (in.fail() || in >> more) { answer("error: no such page"); return true; }
     Page* page = nullptr;
     for (Page* p : pages_) if (id == p->id()) page = p;
-    const bool file = !page && files_ && (id == files_->id() || id.rfind(files_->id() + "/", 0) == 0);
-    if (!page && !file) { answer("error: no such page"); return true; }
+    Files* const files = page ? nullptr : files_of(id);
+    if (!page && !files) { answer("error: no such page"); return true; }
     if (part == 1) {
         parts_.clear();
         std::string all;
         if (page) all = page->text();
-        else if (!files_->text(id == files_->id() ? "" : id.substr(files_->id().size() + 1), &all)) { answer("error: it is not on the goggles"); return true; }
+        else if (!files->text(id == files->id() ? "" : id.substr(files->id().size() + 1), &all)) { answer("error: it is not on the goggles"); return true; }
         parts_ = split(all);
         shown_ = id;
     }
@@ -188,20 +188,30 @@ bool Watcher::show(const std::string& text, uint64_t now_us) {
     return true;
 }
 
+Files* Watcher::files_of(const std::string& id) const {
+    for (Files* f : files_)
+        if (id == f->id() || id.rfind(f->id() + "/", 0) == 0) return f;
+    return nullptr;
+}
+
 bool Watcher::files(const std::string& text) {
-    if (!files_ || text.rfind(files_->id() + ":", 0) != 0) return false;
+    Files* files = nullptr;
+    for (Files* f : files_)
+        if (text.rfind(f->id() + ":", 0) == 0) files = f;
+    if (!files) return false;
     const size_t end = text.find('\n');
-    const std::string what = trim(text.substr(files_->id().size() + 1, end == std::string::npos ? end : end - files_->id().size() - 1));
-    const std::string why = files_->change(what, end == std::string::npos ? "" : text.substr(end + 1));
+    const std::string what = trim(text.substr(files->id().size() + 1, end == std::string::npos ? end : end - files->id().size() - 1));
+    const std::string why = files->change(what, end == std::string::npos ? "" : text.substr(end + 1));
     shown_until_ = 0; parts_.clear();
     write_current(current_);
-    std::printf("configurator: %s: %s\n", files_->id().c_str(), why.empty() ? "changed" : why.c_str());
+    std::printf("configurator: %s: %s\n", files->id().c_str(), why.empty() ? "changed" : why.c_str());
     answer(why.empty() ? "ok" : "error: " + why);
     return true;
 }
 
 bool Watcher::poll(uint64_t now_us) {
-    if (looked_ && now_us - last_us_ < 250000) return false;
+    // Four times a second; in every picture while a mod comes in, part after part (32 MB took the better part of an hour).
+    if (looked_ && now_us >= busy_until_us_ && now_us - last_us_ < 250000) return false;
     looked_ = true; last_us_ = now_us;
     if (shown_until_ && now_us > shown_until_) {   // left there: the next to read expects the usual one
         shown_until_ = 0; parts_.clear();
@@ -217,7 +227,10 @@ bool Watcher::poll(uint64_t now_us) {
         text = all.str();
     }
     unlink(path.c_str());
-    if (st.st_size <= off_t(kMaxRequest) && (show(text, now_us) || files(text))) return false;
+    if (st.st_size <= off_t(kMaxRequest)) {
+        if (show(text, now_us)) return false;
+        if (files(text)) { busy_until_us_ = now_us + 2000000; return false; }
+    }
     std::vector<std::pair<std::string, std::string>> changes;
     std::string error;
     if (st.st_size > off_t(kMaxRequest) || !parse(text, changes, error, pages_)) {
@@ -250,7 +263,7 @@ void Watcher::publish(const UiPreferences& p) {
     current_ = snapshot(p);
     std::string pages;
     for (const Page* p : pages_) pages += (pages.empty() ? "" : ",") + p->id();
-    if (files_) pages += (pages.empty() ? "" : ",") + files_->id();
+    for (const Files* f : files_) pages += (pages.empty() ? "" : ",") + f->id();
     if (!pages.empty()) current_ += "pages: " + pages + "\n";
     shown_until_ = 0; parts_.clear();
     write_current(current_);

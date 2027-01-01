@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -60,6 +61,7 @@ bool GlesHudLayer::init() {
             (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
         if (!pfn_eglDestroySyncKHR || !pfn_eglDupNativeFenceFDANDROID) pfn_eglCreateSyncKHR = nullptr;
     }
+    ages_ = ext && strstr(ext, "EGL_EXT_buffer_age");
     if (prof::enabled())
         printf("[OSD] prof: native fences %s\n", pfn_eglCreateSyncKHR ? "available" : "NOT available");
     return true;
@@ -68,6 +70,12 @@ bool GlesHudLayer::init() {
 void GlesHudLayer::begin() {
     release_unused_bos();
     eglMakeCurrent(GlContext::instance().display(), surface_, surface_, GlContext::instance().context());
+}
+
+int GlesHudLayer::buffer_age() {
+    EGLint age = 0;
+    if (!ages_ || !eglQuerySurface(GlContext::instance().display(), surface_, EGL_BUFFER_AGE_EXT, &age)) return 0;
+    return age;
 }
 
 // Hand buffers back to GBM - so the GPU may draw into them again - once the
@@ -217,10 +225,15 @@ void GlesHudLayer::present(const display::Tile& tile) {
     constexpr int kNeverMs = 2000;
     if (done.fd >= 0 && !fence_done(done.fd, kNeverMs)) {
         fprintf(stderr, "[OSD] the GPU did not finish a frame in %d ms: left out\n", kNeverMs);
+        hold_us_ = 0;
         release_unused_bos();
         prof::frame_end();
         return;
     }
+    // Asleep at most a few refreshes, whatever was asked.
+    const uint64_t now = get_time_us();
+    if (hold_us_ > now) usleep((useconds_t)std::min<uint64_t>(hold_us_ - now, 50000));
+    hold_us_ = 0;
     dev_.stage_tile(tile);   // the picture's rectangle goes with this frame
     dev_.set_osd_fb(fb_id);
     prof::mark(prof::kHandoff);

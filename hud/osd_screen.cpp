@@ -157,12 +157,12 @@ float OSD::px_text_w(const char* s, float font_px) {
 
 // align: 0 left of x, 1 centred on it, 2 right of it. `baseline` is where the
 // letters sit. Returns the width drawn.
-float OSD::px_text(const char* s, float x, float baseline, float font_px, int align, const float* c, float a) {
+float OSD::px_text(const char* s, float x, float baseline, float font_px, int align, const float* c, float a, bool large) {
     a *= px_a_;
     if (!s || !s[0] || a <= 0.003f) return 0.0f;
     px_flush();                         // what was gathered goes under the text
     const float scale = font_px * 1.6f;
-    return canvas_->text_quad(s, x, px_H_ - (baseline + 0.25f * scale), scale, align, c, a);
+    return canvas_->text_quad(s, x, px_H_ - (baseline + 0.25f * scale), scale, align, c, a, large);
 }
 
 float OSD::px_text_fx(const char* s, float x, float baseline, float font_px, int align, const float* c, float a,

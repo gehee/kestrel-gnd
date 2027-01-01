@@ -134,7 +134,9 @@ public:
 #ifdef KESTREL_AR
     // AR's panel (ui/ar_launcher.hpp): up, and its cursor. The strip under it is the receiver's (backend.ar).
     bool launcher_open = false;
-    int launcher_focus = 0;
+    ArCursor launcher_at;
+    // The main screen is up, live or idle: AR's strip and panel are over nothing else (the receiver says).
+    bool ar_main = false;
 #endif
     // HUD > Stats (view_stats.cpp): open, and its window (0..4: 2 s, 5 s, 10 s,
     // 1 min, 3 min - the VRX Pro's), 10 s at first.

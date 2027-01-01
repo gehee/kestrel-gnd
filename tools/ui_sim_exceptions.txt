@@ -29,7 +29,10 @@ link_up_t5800   *  all                 AR9311: a still idle picture, no floating
 # DVR: the AR9311s start recordings and open the gallery from the menu, and
 # format the whole card; the VRX Pro formats only its recordings partition
 # (ui/menu_rows_tests.cpp: DVR on each).
-*_dvr*          *  0,0.10,0.34,0.53    AR9311: Recording and Gallery rows, Format SD Card (the whole card) where the VRX Pro formats its DVR partition
+# Two rows more, so their list ends two rows lower (to 0.61 with Audio Record
+# and Wind Filter on both). The VRX Pro's sim has those two only in an image
+# with libopus-dev (UI_SIM_IMAGE).
+*_dvr*          *  0,0.10,0.34,0.62    AR9311: Recording and Gallery rows, Format SD Card (the whole card) where the VRX Pro formats its DVR partition
 row_dvr_*       *  0,0.85,0.34,1       AR9311: Recording and Gallery rows, Format SD Card (the whole card) where the VRX Pro formats its DVR partition
 # The cursor walks those two rows more: from row 4 it stands on another row
 # (row 4's help, rows 5 and 7's list where it scrolled to).

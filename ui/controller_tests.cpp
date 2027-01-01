@@ -17,11 +17,16 @@
 #include "ui/text_wrap.hpp"
 #include "ui/bind_guard.hpp"
 #include "ui/record_on_arm.hpp"
+#include <array>
+#include <algorithm>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 using namespace kestrel_ui;
 namespace {
@@ -67,6 +72,31 @@ void edit(Controller& c, const std::string& id) {
     c.key(Key::Enter);
     check(m.stage == MenuStage::Edit, "editing " + id);
 }
+#ifdef KESTREL_AR
+// A row of a game's page, as the goggles fill one (hud/osd_ar_launcher.cpp): asked for as "opt." and its id.
+ArLauncher::Option ar_row(const char* id, const char* name, const char* value, int now, int less, int more, int ok) {
+    ArLauncher::Option o;
+    o.id = id; o.set = std::string("opt.") + id; o.name = name; o.value = value;
+    o.help = std::string("helps with ") + id + ".";
+    o.now = now; o.less = less; o.more = more; o.ok = ok;
+    return o;
+}
+// AR's cards with so many of the pilot's mods after them: "mod:ring-0" and on.
+ArLauncher ar_with_mods(int mods) {
+    ArLauncher a = ar_launcher_base();
+    // (what a game is, beside its page: as long as the longest that came with the goggles)
+    std::string game;
+    while (game.size() + 9 < 290) game += "gameword ";
+    for (auto& c : a.cards) c.help = game + "gameword.";
+    for (int i = 0; i < mods; i++) {
+        ArLauncher::Card c;
+        c.id = "mod:ring-" + std::to_string(i); c.name = "TEN RINGS " + std::to_string(i + 1);
+        c.help = game + "gameword.";
+        a.cards.push_back(c);
+    }
+    return a;
+}
+#endif
 }
 int main() {
     try {
@@ -340,7 +370,10 @@ int main() {
         {   // AR's strip and panel: Up, Up, and Down or Back a step at a time
             Model m; Controller c(m);
             auto& a = m.backend.ar;
+            m.ar_main = true;
             a = ar_launcher_base();
+            check(int(a.cards.size()) == ArLauncher::kCards && a.cards[ArLauncher::kNone].id == "ar_none" && a.options.empty(),
+                  "The games that came with the goggles, NONE with them, and no page");
             a.chosen = 1;
             std::string said; int with = -1;
             c.apply_receiver = [&](const std::string& id, int v) { said = id; with = v; if (id == "ar_on") a.on = a.strip = v != 0; return std::string(); };
@@ -349,41 +382,87 @@ int main() {
             m.menu.hud.ar_gates = true;
             c.key(Key::Down);
             check(said.empty(), "AR off: Down does nothing");
+            m.ar_main = false;
+            c.key(Key::Up); c.key(Key::Up); c.key(Key::Down);
+            check(said.empty() && !m.menu_open && !m.launcher_open, "Not the main screen: Up and Down do nothing");
+            a.on = a.strip = true;
+            c.key(Key::Up); c.key(Key::Down); c.key(Key::Enter);
+            check(said.empty() && !m.launcher_open, "AR on, not the main screen: no panel, and it is not turned off either");
+            c.key(Key::Menu);
+            a.on = a.strip = m.menu_open = false;
+            m.stage = MenuStage::Pick; m.scene = SceneMode::Live;
+            m.ar_main = true;
             c.key(Key::Up);
             check(said == "ar_on" && with == 1 && !m.menu_open, "Up: AR on, the strip");
             c.key(Key::Up, true);
             check(!m.launcher_open, "Held, Up goes no further");
             c.key(Key::Up);
-            check(m.launcher_open && m.menu_open && m.launcher_focus == 1, "Up again: the panel, on the game that is on");
+            check(m.launcher_open && m.menu_open && m.launcher_at.card == 1 && m.launcher_at.where == ArCursor::Games,
+                  "Up again: the panel, on the game that is on");
+            c.key(Key::Up); c.key(Key::Up, true);
+            check(m.launcher_open && m.launcher_at.card == 1 && m.launcher_at.where == ArCursor::Games, "Up goes no further than the games");
             c.key(Key::Right); a.cards[2].off = true; said.clear(); c.key(Key::Enter);
             check(said.empty() && m.launcher_open, "OK on a game this quad cannot play does nothing");
             a.cards[2].off = false; c.key(Key::Enter);
-            check(said == "ar_popup" && with == 1 && m.launcher_open, "OK on another game chooses it, the panel stays");
-            c.key(Key::Down); c.key(Key::Down);
-            for (int i = 0; i < ArLauncher::kPlaceTiles; i++) c.key(Key::Right);   // (to the row's end)
-            check(m.launcher_focus == ArLauncher::kCards + ArLauncher::kPlaceTiles - 1, "Down past the cards: the tiles under them");
-            a.tiles[ArLauncher::kPlaceTiles - 1].off = true; said.clear();
-            c.key(Key::Enter);
-            check(said.empty(), "OK on a tile with no use does nothing");
-            {   // Race Level: of use with Air Race alone, and a step at a time
-                size_t level = 0;
-                while (level < a.tiles.size() && a.tiles[level].id != "ar_air_race_level") level++;
-                check(level < size_t(ArLauncher::kPlaceTiles) && !a.tiles[level].extra, "Race Level is a tile of the first row");
-                while (m.launcher_focus > ArLauncher::kCards + int(level)) c.key(Key::Left);
-                a.tiles[level].off = true; said.clear();
-                c.key(Key::Enter);
-                check(said.empty(), "Race Level without Air Race: nothing");
-                a.tiles[level].off = false; a.tiles[level].next = 2;
-                c.key(Key::Enter);
-                check(said == "ar_air_race_level" && with == 2 && m.launcher_open, "With it, OK sets the next level");
-                for (int i = 0; i < ArLauncher::kPlaceTiles; i++) c.key(Key::Right);
-            }
-            c.key(Key::Down); a.tiles[ArLauncher::kTiles - 1].next = 1;
-            c.key(Key::Enter);
-            check(said == "ar_ceiling" && with == 1, "OK on a tile sets it to its next");
+            check(said == "ar_coins" && with == 1 && m.launcher_open && m.launcher_at.where == ArCursor::Games, "OK on another game chooses it, the panel stays");
+            for (int i = 0; i < 30; i++) c.key(Key::Left, i > 0);
+            check(m.launcher_at.card == ArLauncher::kNone, "Left, held too, to the first, NONE, and no further");
+            c.key(Key::Right);
+            check(m.launcher_at.card == 0, "...the first game beside it");
+            for (int i = 0; i < 30; i++) c.key(Key::Right, i > 0);
+            check(m.launcher_at.card == ArLauncher::kNone - 1, "Right to the last game and no further");
+            for (int i = 0; i < 6; i++) c.key(Key::Left);
+            // What is set for every game: the row under them, and the page of all of it.
+            c.key(Key::Down); said.clear();
+            check(m.launcher_open && m.launcher_at.where == ArCursor::Chips && m.launcher_at.chip == 0 && m.launcher_at.card == 2, "Down: the row under the games");
             c.key(Key::Down, true);
-            check(m.launcher_open, "Held, Down stops at the last row");
-            c.key(Key::Down);
+            check(m.launcher_open, "Held, Down stops there");
+            const int home = ar_chip_tile(a, 0), ceiling = ar_chip_tile(a, 1);
+            const auto chips_say = [&](std::vector<std::string> ids) {
+                bool ok = ar_chips(a) == int(ids.size()) + 1 && ar_chip_tile(a, int(ids.size())) < 0;
+                for (int i = 0; ok && i < int(ids.size()); i++) { const int t = ar_chip_tile(a, i); ok = t >= 0 && a.tiles[size_t(t)].id == ids[size_t(i)]; }
+                return ok;
+            };
+            check(chips_say({"ar_home", "ar_ceiling", "ar_map", "ar_signal"}), "...what can be in the picture beside a game, and ALL SETTINGS the last");
+            a.tiles[size_t(home)].off = true;
+            check(chips_say({"ar_room_m", "ar_sounds", "ar_gyro"}), "Without a GPS: what is set in a room");
+            a.tiles[size_t(home)].off = false;
+            c.key(Key::Left); c.key(Key::Right);
+            a.tiles[size_t(ceiling)].off = true; c.key(Key::Enter);
+            check(said.empty() && m.launcher_at.chip == 1, "OK on one with no use does nothing");
+            a.tiles[size_t(ceiling)].off = false; a.tiles[size_t(ceiling)].next = 1; c.key(Key::Enter);
+            check(said == "ar_ceiling" && with == 1 && m.launcher_open && m.launcher_at.where == ArCursor::Chips, "With a use, OK sets it to its next");
+            said.clear(); c.key(Key::Enter, true);
+            check(said.empty(), "Held, OK steps nothing on");
+            for (int i = 0; i < 9; i++) c.key(Key::Right, i > 0);
+            check(m.launcher_at.chip == ar_chips(a) - 1 && said.empty(), "Right to ALL SETTINGS, the last, and no further; nothing is changed on the way");
+            c.key(Key::Enter);
+            check(m.launcher_at.where == ArCursor::Settings && m.launcher_at.tile == 0 && said.empty(), "OK there: all settings, on the first");
+            c.key(Key::Back);
+            check(m.launcher_open && m.launcher_at.where == ArCursor::Chips && m.launcher_at.chip == ar_chips(a) - 1, "Back: the row under the games, on ALL SETTINGS");
+            c.key(Key::Enter);
+            check(m.launcher_at.where == ArCursor::Settings && m.launcher_at.tile == 0, "OK on ALL SETTINGS: on the first of them");
+            {   // a game's own options are rows of its page (below), no settings of all games
+                bool none = true;
+                for (const auto& t : a.tiles)
+                    for (const char* id : {"ar_air_race_level", "ar_lockdown_fire", "ar_lockdown_aim", "ar_canyon_no", "ar_courses", "ar_style", "ar_ghost", "ar_lines", "ar_rabbit", "ar_mods"}) none = none && t.id != id;
+                check(none, "No game's own option is one of them");
+            }
+            for (int i = 0; i < 20; i++) c.key(Key::Down, i > 0);
+            check(m.launcher_open && m.launcher_at.tile == ArLauncher::kPlaceTiles - 1, "Down to the foot of its column and no further");
+            c.key(Key::Right);
+            check(m.launcher_at.tile == ArLauncher::kTiles - 1, "Right: the extras, the last where that column is shorter");
+            a.tiles[ArLauncher::kTiles - 1].next = 1; c.key(Key::Enter);
+            check(said == "ar_ceiling" && with == 1 && m.launcher_at.where == ArCursor::Settings, "OK sets one to its next");
+            c.key(Key::Right); for (int i = 0; i < 9; i++) c.key(Key::Up);
+            check(m.launcher_at.tile == ArLauncher::kPlaceTiles, "Up to the first extra and no further");
+            c.key(Key::Left);
+            check(m.launcher_at.tile == 0, "Left: the first column");
+            c.key(Key::Back, true);
+            check(m.launcher_at.where == ArCursor::Settings, "Held, Back closes no page");
+            c.key(Key::Back); c.key(Key::Up);
+            check(m.launcher_at.where == ArCursor::Games && m.launcher_at.card == 2, "Back, and Up: the game it was on");
+            c.key(Key::Down); c.key(Key::Down);
             check(!m.launcher_open && !m.menu_open && a.on, "Down past the last row: the strip");
             c.key(Key::Down, true);
             check(a.on, "Held, Down does not turn AR off");
@@ -404,10 +483,256 @@ int main() {
             a.armed = false; a.making = true; c.key(Key::Down); c.key(Key::Up);
             check(a.on && !m.launcher_open, "Making a play area, the arrows are its");
             c.key(Key::Enter);
-            check(m.launcher_open && a.tiles[size_t(m.launcher_focus - ArLauncher::kCards)].id == "ar_area", "...and OK opens the panel on it, to finish");
+            check(m.launcher_open && m.launcher_at.where == ArCursor::Settings && a.tiles[size_t(m.launcher_at.tile)].id == "ar_area", "...and OK opens the panel on it, to finish");
+            c.key(Key::Back);
+            check(m.launcher_open && m.launcher_at.where == ArCursor::Chips && m.launcher_at.chip == ar_chips(a) - 1, "Back from there: ALL SETTINGS, which it is one of");
             c.key(Key::Back);
             a.making = false; m.menu.analog.on = true; c.key(Key::Up);
             check(!m.launcher_open, "In ANALOG Up is not AR's");
+        }
+        {   // the page of the game that is on: OK on its card where it has options, a row for each, and what each key asks for
+            Model m; Controller c(m);
+            auto& a = m.backend.ar;
+            m.ar_main = true;
+            auto& at = m.launcher_at;
+            a = ar_launcher_base();
+            a.on = a.strip = true; m.menu.hud.ar_gates = true;
+            const int game = 4;
+            check(a.cards[size_t(game)].id == "ar_air_race", "(Air Race's card)");
+            a.chosen = game;
+            const auto rows = [] {
+                std::vector<ArLauncher::Option> o{
+                    ar_row("level", "RACE LEVEL", "EASY", 0, 0, 1, 1),                 // a choice, on its first
+                    ar_row("distance", "GATE DISTANCE", "100 %", 100, 90, 110, 100),   // a number: OK has nothing to do
+                    ar_row("laps", "LAPS", "5", 2, 1, 2, 0),                           // a choice, on its last: OK goes round to the first
+                    ar_row("courses", "AR COURSES", "THE BIG OAK", 0, -1, 1, 0),       // a page of the goggles' own
+                    ar_row("ghost", "GHOST QUAD", "OFF", 0, -1, 1, 1),                 // of no use as things are
+                };
+                o[3].open = true; o[3].set = "ar_courses";
+                o[4].off = true; o[4].note = "NEEDS GPS";
+                return o;
+            };
+            std::vector<std::pair<std::string, int>> asked;
+            // The receiver, as far as the page goes: Gate Distance, 50 to 150 by 10, is as it was last asked for.
+            c.apply_receiver = [&](const std::string& id, int v) {
+                asked.push_back({id, v});
+                for (auto& o : a.options)
+                    if (id == "opt.distance" && o.set == id) {
+                        o.now = o.ok = v; o.less = std::max(50, v - 10); o.more = std::min(150, v + 10);
+                        o.value = std::to_string(v) + " %"; o.changed = v != 100;
+                    }
+                return std::string();
+            };
+            const auto last = [&](size_t n, const std::string& id, int v) { return asked.size() == n && asked.back() == std::make_pair(id, v); };
+            c.key(Key::Up);
+            check(m.launcher_open && at.card == game && at.where != ArCursor::Page, "The panel, on Air Race");
+            c.key(Key::Enter);
+            check(!m.launcher_open && !m.menu_open && at.where != ArCursor::Page && asked.empty(), "A game with no options: OK on it closes the panel, as before");
+            a.options = rows();
+            c.key(Key::Up);
+            check(m.launcher_open && at.card == game && at.where != ArCursor::Page, "With options: the panel still opens as the panel");
+            c.key(Key::Left); c.key(Key::Enter);
+            check(last(1, "ar_tower", 1) && at.where != ArCursor::Page && m.launcher_open, "OK on a game that is not on chooses it: no page");
+            c.key(Key::Down); c.key(Key::Right); c.key(Key::Right);
+            const auto& look = a.tiles[size_t(ar_chip_tile(a, 2))];
+            a.tiles[size_t(ar_chip_tile(a, 2))].next = 2; c.key(Key::Enter);
+            check(at.where == ArCursor::Chips && last(2, look.id, 2), "OK under the games is that setting's: no page");
+            c.key(Key::Up);
+            check(at.where == ArCursor::Games && at.card == 3, "Up: the game it was on");
+            c.key(Key::Right);
+            asked.clear(); c.key(Key::Enter, true);
+            check(at.card == game && at.where != ArCursor::Page && m.launcher_open, "Held, OK opens no page");
+            c.key(Key::Enter);
+            check(m.launcher_open && m.menu_open && at.where == ArCursor::Page && at.row == 0 && at.card == game && asked.empty(),
+                  "OK on the game that is on: its page, on the first row, nothing asked");
+            // The first row, a choice on its first value.
+            c.key(Key::Up); c.key(Key::Up, true);
+            check(at.where == ArCursor::Page && at.row == 0 && asked.empty(), "Up stops at the first row");
+            c.key(Key::Left); c.key(Key::Left, true);
+            check(asked.empty(), "Left at the first value asks for nothing");
+            c.key(Key::Right);
+            check(last(1, "opt.level", 1), "Right asks for the next value, by the row's own name for it");
+            c.key(Key::Right, true);
+            check(last(2, "opt.level", 1), "Held, Right still asks");
+            c.key(Key::Enter);
+            check(last(3, "opt.level", 1), "OK asks for the row's next");
+            c.key(Key::Enter, true);
+            check(asked.size() == 3, "Held, OK asks for nothing");
+            // A number: held, it steps on, as far as it goes.
+            c.key(Key::Down); asked.clear();
+            c.key(Key::Enter);
+            check(at.row == 1 && asked.empty(), "OK where its next is what it is already: nothing");
+            c.key(Key::Right);
+            check(last(1, "opt.distance", 110), "Right: a step more");
+            for (int i = 0; i < 3; i++) c.key(Key::Right, true);
+            check(last(4, "opt.distance", 140), "Held, Right steps the number on and on");
+            c.key(Key::Right); c.key(Key::Right); c.key(Key::Right, true);
+            check(last(5, "opt.distance", 150) && a.options[1].value == "150 %", "Right at the last value asks for nothing");
+            c.key(Key::Left, true); c.key(Key::Left, true);
+            check(last(7, "opt.distance", 130), "Held, Left steps it back");
+            // A choice on its last value.
+            c.key(Key::Down); asked.clear();
+            c.key(Key::Right); c.key(Key::Right, true);
+            check(at.row == 2 && asked.empty(), "Right at a choice's last asks for nothing");
+            c.key(Key::Left);
+            check(last(1, "opt.laps", 1), "Left: the one before");
+            c.key(Key::Enter);
+            check(last(2, "opt.laps", 0), "OK at the last: round to the first");
+            // A row that opens a page of the goggles' own.
+            c.key(Key::Down); asked.clear();
+            c.key(Key::Left); c.key(Key::Right); c.key(Key::Left, true); c.key(Key::Right, true);
+            check(at.row == 3 && asked.empty(), "A row that opens a page: Left and Right are not its");
+            c.key(Key::Enter);
+            check(last(1, "ar_courses", 0) && at.where == ArCursor::Page && m.launcher_open, "...OK asks for it, whatever its numbers");
+            c.key(Key::Enter, true);
+            check(asked.size() == 1, "...a press at a time");
+            // A row of no use as things are.
+            c.key(Key::Down); asked.clear();
+            c.key(Key::Left); c.key(Key::Right); c.key(Key::Enter); c.key(Key::Left, true); c.key(Key::Right, true); c.key(Key::Enter, true);
+            check(at.row == 4 && at.where == ArCursor::Page && asked.empty(), "A greyed row: nothing from any key");
+            // Under the rows, BACK TO DEFAULTS.
+            c.key(Key::Down);
+            check(at.row == int(a.options.size()) && at.where == ArCursor::Page, "Down past the last option: BACK TO DEFAULTS");
+            c.key(Key::Down); c.key(Key::Down, true);
+            check(at.row == int(a.options.size()) && at.where == ArCursor::Page && m.launcher_open, "Down stops there: not the tiles, not the strip");
+            for (auto& o : a.options) o.changed = false;
+            asked.clear();
+            c.key(Key::Enter); c.key(Key::Left); c.key(Key::Right);
+            check(asked.empty(), "BACK TO DEFAULTS with every option as it came: nothing");
+            a.options[4].changed = true;
+            c.key(Key::Left); c.key(Key::Right);
+            check(asked.empty(), "...Left and Right are never its");
+            c.key(Key::Enter);
+            check(last(1, "opt.defaults", 1), "...with one changed, OK asks for them all back");
+            c.key(Key::Enter, true);
+            check(asked.size() == 1, "...a press at a time");
+            for (int i = 0; i < 8; i++) c.key(Key::Up, i > 2);
+            check(at.row == 0 && at.where == ArCursor::Page, "Up, held too, back to the first row and no further");
+            c.key(Key::Down); c.key(Key::Down);
+            // Back, a step at a time.
+            asked.clear(); c.key(Key::Back, true);
+            check(at.where == ArCursor::Page && at.row == 2 && m.launcher_open, "Held, Back does nothing");
+            c.key(Key::Back);
+            check(m.launcher_open && m.menu_open && at.where != ArCursor::Page && at.card == game && asked.empty(), "Back: the page closed, the panel still up, the cursor on the game");
+            c.key(Key::Back, true);
+            check(m.launcher_open, "Held, Back does not close the panel either");
+            c.key(Key::Back);
+            check(!m.launcher_open && !m.menu_open && a.on && asked.empty(), "Back again: the panel closed, the strip");
+            c.key(Key::Up);
+            check(m.launcher_open && at.where != ArCursor::Page && at.card == game, "Opened again: the panel, not the page");
+            c.key(Key::Enter);
+            check(at.where == ArCursor::Page && at.row == 0, "...and its page on its first row again");
+            c.key(Key::Down); c.key(Key::Menu);
+            check(!m.launcher_open && !m.menu_open && at.where != ArCursor::Page && m.scene == SceneMode::Live && a.on && asked.empty(), "Menu on the page: all of it closed at once");
+            c.key(Key::Up);
+            check(m.launcher_open && at.where != ArCursor::Page, "...and the panel next time");
+            // The game stopped, or another chosen, under the open page: the next key finds the panel.
+            c.key(Key::Enter);
+            a.options.clear();
+            c.key(Key::Up);
+            check(m.launcher_open && at.where != ArCursor::Page && at.card == game && asked.empty(), "The game's options gone under the page: the panel, nothing asked");
+            a.options = rows();
+            c.key(Key::Enter);
+            check(at.where == ArCursor::Page, "(the page again)");
+            a.chosen = 2;
+            c.key(Key::Down);
+            check(m.launcher_open && at.where != ArCursor::Page && asked.empty(), "Another game on under the page: the panel, nothing asked");
+        }
+        {   // a setting with all it can be on a page (Room Size): from the row under the games or from all settings
+            ArLauncher a = ar_launcher_base();
+            for (auto& t : a.tiles) if (t.id == "ar_home") t.off = true;   // (no GPS: Room Size is the first of the row)
+            auto& room = a.tiles[size_t(ar_chip_tile(a, 0))];
+            check(room.id == "ar_room_m", "Room Size, the first without a GPS");
+            room.picks = {{-1, "OUTDOORS", ""}, {0, "NOT SET", ""}, {4, "4 M", ""}, {6, "6 M", ""}, {10, "10 M", ""}};
+            room.now = 6;
+            ArCursor at = ar_cursor_at(a, 1);
+            ar_panel_key(a, &at, ArKey::Down, false);
+            ArAsk k = ar_panel_key(a, &at, ArKey::Ok, false);
+            check(k.what == ArAsk::kNothing && at.where == ArCursor::Pick && at.pick == 3, "OK: all of them, on the one it is, nothing changed");
+            k = ar_panel_key(a, &at, ArKey::Ok, true);
+            check(k.what == ArAsk::kNothing && at.where == ArCursor::Pick, "Held, OK takes none");
+            for (int i = 0; i < 5; i++) k = ar_panel_key(a, &at, ArKey::Right, i > 0);
+            check(k.what == ArAsk::kNothing && at.pick == 4, "Right to the last and no further, nothing changed on the way");
+            k = ar_panel_key(a, &at, ArKey::Back, false);
+            check(k.what == ArAsk::kNothing && at.where == ArCursor::Chips && at.chip == 0, "Back: as it was, where it was opened");
+            ar_panel_key(a, &at, ArKey::Ok, false);
+            for (int i = 0; i < 9; i++) ar_panel_key(a, &at, ArKey::Left, i > 0);
+            check(at.pick == 0, "Left, held, to the first");
+            k = ar_panel_key(a, &at, ArKey::Ok, false);
+            check(k.what == ArAsk::kSet && k.id == "ar_room_m" && k.value == -1 && at.where == ArCursor::Chips, "OK takes the one it is on, and is back");
+            for (int i = 0; i < 9; i++) ar_panel_key(a, &at, ArKey::Right, i > 0);
+            ar_panel_key(a, &at, ArKey::Ok, false);
+            check(at.where == ArCursor::Settings && at.tile == 0, "All settings, on Room Size");
+            ar_panel_key(a, &at, ArKey::Ok, false);
+            check(at.where == ArCursor::Pick, "...OK opens it there too");
+            k = ar_panel_key(a, &at, ArKey::Ok, false);
+            check(k.what == ArAsk::kNothing && at.where == ArCursor::Settings && at.tile == 0, "OK on the one it is: back, nothing to change");
+            ar_panel_key(a, &at, ArKey::Ok, false);
+            room.picks.clear();
+            ar_cursor_fit(a, &at);
+            check(at.where == ArCursor::Settings, "None of them any more: back where it was opened");
+        }
+        {   // ar_panel_key itself: held, a key moves and steps a number on, and does nothing a press should be needed for
+            ArLauncher a = ar_launcher_base();
+            a.chosen = 5;
+            a.options = {ar_row("distance", "GATE DISTANCE", "100 %", 100, 90, 110, 120)};
+            ArCursor at = ar_cursor_at(a, a.chosen);
+            check(at.card == 5 && at.where != ArCursor::Page && at.row == 0, "As the panel opens: on the game that is on, no page");
+            ArAsk k = ar_panel_key(a, &at, ArKey::Ok, true);
+            check(k.what == ArAsk::kNothing && at.where != ArCursor::Page, "Held, OK opens no page");
+            k = ar_panel_key(a, &at, ArKey::Ok, false);
+            check(k.what == ArAsk::kNothing && at.where == ArCursor::Page && at.row == 0, "OK: the page, nothing asked");
+            k = ar_panel_key(a, &at, ArKey::Right, true);
+            check(k.what == ArAsk::kSet && k.id == "opt.distance" && k.value == 110, "Held, Right asks for more");
+            k = ar_panel_key(a, &at, ArKey::Left, true);
+            check(k.what == ArAsk::kSet && k.id == "opt.distance" && k.value == 90, "Held, Left asks for less");
+            k = ar_panel_key(a, &at, ArKey::Ok, true);
+            check(k.what == ArAsk::kNothing, "Held, OK on a row asks for nothing");
+            k = ar_panel_key(a, &at, ArKey::Ok, false);
+            check(k.what == ArAsk::kSet && k.id == "opt.distance" && k.value == 120, "OK asks for what the row says is its next");
+            k = ar_panel_key(a, &at, ArKey::Down, true);
+            check(k.what == ArAsk::kNothing && at.row == 1, "Held, Down moves over the rows");
+            k = ar_panel_key(a, &at, ArKey::Down, false);
+            check(k.what == ArAsk::kNothing && at.row == 1 && at.where == ArCursor::Page, "Down on BACK TO DEFAULTS: nothing, and not the strip");
+            k = ar_panel_key(a, &at, ArKey::Ok, true);
+            check(k.what == ArAsk::kNothing, "Held, OK on BACK TO DEFAULTS asks for nothing");
+            a.options[0].changed = true;
+            k = ar_panel_key(a, &at, ArKey::Ok, true);
+            check(k.what == ArAsk::kNothing, "...changed or not");
+            k = ar_panel_key(a, &at, ArKey::Back, false);
+            check(k.what == ArAsk::kNothing && at.where != ArCursor::Page && at.card == 5, "Back on the page: the panel, the cursor on the game");
+            k = ar_panel_key(a, &at, ArKey::Back, false);
+            check(k.what == ArAsk::kLeave && at.card == 5, "Back on the panel: leave");
+        }
+        {   // armed with the page open: all of it out of the way, nothing asked; and the panel, not the page, after the landing
+            Model m; Controller c(m);
+            auto& a = m.backend.ar;
+            m.ar_main = true;
+            a = ar_launcher_base();
+            a.on = a.strip = true; m.menu.hud.ar_gates = true;
+            a.chosen = 5;
+            a.options = {ar_row("level", "RACE LEVEL", "MEDIUM", 1, 0, 2, 2), ar_row("distance", "GATE DISTANCE", "100 %", 100, 90, 110, 110)};
+            int asked = 0;
+            c.apply_receiver = [&](const std::string&, int) { asked++; return std::string(); };
+            uint64_t t = 100000000;
+            const auto fc = [&](int arm) { t += 10000; m.backend.flight.stamp_us = t; m.backend.flight.arm = arm; a.armed = arm == 1; c.tick(t); };
+            fc(0);
+            c.key(Key::Up); c.key(Key::Enter); c.key(Key::Down);
+            fc(0);
+            check(m.launcher_open && m.menu_open && m.launcher_at.where == ArCursor::Page && m.launcher_at.row == 1 && !asked, "Disarmed: the page stays open");
+            fc(1);
+            check(!m.launcher_open && !m.menu_open && m.scene == SceneMode::Live && !asked, "Armed with the page open: the panel and the page closed, nothing asked");
+            c.key(Key::Up); c.key(Key::Down); c.key(Key::Left); c.key(Key::Right); c.key(Key::Back);
+            check(!m.launcher_open && !m.menu_open && !asked, "Armed, nothing of AR's opens and nothing is asked");
+            c.key(Key::Enter);
+            check(m.menu_open && !m.launcher_open && !asked, "...OK is the menu's then, not the page's");
+            c.key(Key::Menu);
+            check(!m.menu_open && !m.launcher_open && !asked, "...and Menu closes that");
+            fc(1); fc(0);
+            c.key(Key::Up);
+            check(m.launcher_open && m.launcher_at.where != ArCursor::Page && m.launcher_at.card == 5 && !asked, "Landed, Up: the panel on the game, not the page it was closed on");
+            c.key(Key::Right, true); c.key(Key::Left); c.key(Key::Left);
+            check(!asked && m.launcher_at.where != ArCursor::Page && m.launcher_at.card == 4, "...its arrows the panel's, no option's");
         }
         {   // when the strip shows
             ArStrip s; const uint64_t sec = 1000000; uint64_t t = 100 * sec;
@@ -431,55 +756,419 @@ int main() {
             k.update(t += 9 * sec, true, true, true, 5); k.update(t += sec, true, true, false, 0);
             check(k.hints(t), "...and again after a landing");
         }
-        {   // every step of the cursor stays on the page, and every place is reached
-            const int n = ArLauncher::kCards + ArLauncher::kTiles;
-            std::vector<bool> seen(size_t(n), false);
-            std::vector<int> next{0};
-            while (!next.empty()) {
-                const int at = next.back(); next.pop_back();
-                if (seen[size_t(at)]) continue;
-                seen[size_t(at)] = true;
-                for (ArMove mv : {ArMove::Up, ArMove::Down, ArMove::Left, ArMove::Right}) {
-                    const int to = ar_launcher_move(at, mv);
-                    check(to >= 0 && to < n, "The launcher's cursor stays on it");
-                    next.push_back(to);
+        {   // the pilot's mods, further games in the row, NONE the first: every step of the cursor stays on something, and all of it is reached
+            for (int mods : {0, 1, 6, 13}) {
+                const ArLauncher a = ar_with_mods(mods);
+                const int n = ArLauncher::kCards + mods;
+                const std::string with = " (" + std::to_string(mods) + " mods)";
+                std::set<int> cards;
+                bool round = true;
+                for (int i = 0; i < n; i++) { cards.insert(ar_card_at(a, i)); round = round && ar_place_of(a, ar_card_at(a, i)) == i; }
+                check(int(cards.size()) == n && *cards.begin() == 0 && *cards.rbegin() == n - 1 && round, "Every card has a place in the row of its own" + with);
+                check(ar_card_at(a, 0) == ArLauncher::kNone && ar_card_at(a, 1) == 0 && ar_card_at(a, n - 1) == (mods ? n - 1 : ArLauncher::kNone - 1) && (!mods || ar_card_at(a, ArLauncher::kCards) == ArLauncher::kCards), "NONE is the first, then the games, then the mods" + with);
+                std::set<int> card, chip, tile;
+                std::set<std::array<int, 4>> seen;
+                std::vector<ArCursor> next{ar_cursor_at(a, 0)};
+                bool on = true, quiet = true;
+                while (!next.empty()) {
+                    const ArCursor at = next.back(); next.pop_back();
+                    // (the places it keeps of where it is not are left out: they are only looked at again there)
+                    if (!seen.insert({at.where, at.where == ArCursor::Games ? at.card : 0, at.where == ArCursor::Chips ? at.chip : 0, at.where == ArCursor::Settings ? at.tile : 0}).second) continue;
+                    if (at.where == ArCursor::Games) card.insert(at.card);
+                    if (at.where == ArCursor::Chips) chip.insert(at.chip);
+                    if (at.where == ArCursor::Settings) tile.insert(at.tile);
+                    for (ArKey key : {ArKey::Up, ArKey::Down, ArKey::Left, ArKey::Right})
+                        for (bool held : {false, true}) {
+                            ArCursor to = at;
+                            const ArAsk ask = ar_panel_key(a, &to, key, held);
+                            const bool past = at.where == ArCursor::Chips && key == ArKey::Down && !held;
+                            quiet = quiet && ask.what == (past ? ArAsk::kLeave : ArAsk::kNothing) && ask.id.empty();
+                            on = on && to.where != ArCursor::Page && to.card >= 0 && to.card < n && to.chip >= 0 && to.chip < ar_chips(a) && to.tile >= 0 && to.tile < ArLauncher::kTiles;
+                            next.push_back(to);
+                        }
+                    if (at.where == ArCursor::Chips && ar_chip_tile(a, at.chip) < 0) { ArCursor to = at; ar_panel_key(a, &to, ArKey::Ok, false); next.push_back(to); }
                 }
+                check(on, "The cursor stays on what there is" + with);
+                check(quiet, "The arrows ask for nothing but, past the last row, the strip" + with);
+                check(int(card.size()) == n && int(chip.size()) == ar_chips(a) && int(tile.size()) == ArLauncher::kTiles, "Every game and every setting is reached" + with);
             }
-            check(std::count(seen.begin(), seen.end(), true) == n, "Every card and tile is reached by the arrows");
+        }
+        {   // the panel's own movement
+            const ArLauncher a = ar_with_mods(3);
+            ArEase e;
+            ArCursor at = ar_cursor_at(a, int(a.cards.size()) - 1);
+            ArRise r;
+            check(!e.step(a, at, 0.016f) && e.place == float(a.cards.size() - 1), "Opened: on its game at once, nothing moving");
+            at.card = ArLauncher::kNone;
+            check(e.step(a, at, 0.016f) && e.place < 12 && e.place > 8, "Another game: the row on its way to it");
+            float was = e.place;
+            bool back = false;
+            int n = 0;
+            for (; n < 200 && e.step(a, at, 0.016f); n++) { back = back || e.place > was; was = e.place; }
+            check(e.place == 0 && !back && n > 5 && n < 60, "...there within a second, and it stops");
+            at.where = ArCursor::Settings; e.step(a, at, 0.05f); e.to(&r);
+            check(r.settings > 0 && r.settings < 1 && r.page == 0 && r.place == 0, "A page comes up");
+            e.closed();
+            check(e.place < 0 && e.settings == 0, "The panel gone: from the start again");
+        }
+        {   // a mod's card is chosen as any other is, and has a page as any other has
+            Model m; Controller c(m);
+            auto& a = m.backend.ar;
+            m.ar_main = true;
+            a = ar_with_mods(9);
+            a.on = a.strip = true; m.menu.hud.ar_gates = true;
+            a.chosen = 13;
+            std::string said; int with = -1, times = 0;
+            c.apply_receiver = [&](const std::string& id, int v) { said = id; with = v; times++; return std::string(); };
+            c.key(Key::Up);
+            check(m.launcher_open && m.launcher_at.card == 13, "The panel on a mod that is on");
+            c.key(Key::Right); c.key(Key::Enter);
+            check(times == 1 && said == a.cards[14].id && said == "mod:ring-4" && with == 1 && m.launcher_open, "OK on a mod's card chooses it: its id, 1");
+            for (int i = 0; i < 4; i++) c.key(Key::Right);
+            c.key(Key::Enter);
+            check(m.launcher_at.card == 18 && times == 2 && said == "mod:ring-8" && with == 1, "...the last mod too");
+            a.cards[18].off = true; c.key(Key::Enter);
+            check(times == 2, "...not one this quad cannot play");
+            a.cards[18].dead = true; c.key(Key::Enter);
+            check(times == 3 && said == "ar_mods" && m.launcher_open, "One these goggles cannot run at all: the list it is taken off in");
+            a.cards[18].dead = false; times = 2;
+            for (int i = 0; i < 5; i++) c.key(Key::Left);
+            check(m.launcher_at.card == 13, "(back on the mod that is on)");
+            a.options = {ar_row("rings", "RINGS", "10", 10, 5, 15, 15)};
+            c.key(Key::Enter);
+            check(m.launcher_at.where == ArCursor::Page && times == 2, "A mod that is on, with options: its page");
+            c.key(Key::Right);
+            check(times == 3 && said == "opt.rings" && with == 15, "...and its rows asked for as any game's");
+            c.key(Key::Back); a.options.clear(); c.key(Key::Enter);
+            check(!m.launcher_open && times == 3, "A mod that is on, with none: OK closes the panel");
+        }
+        {   // what the cursor is on taken away under it
+            ArLauncher a = ar_with_mods(9);
+            ArCursor at = ar_cursor_at(a, 18);
+            check(at.card == 18, "On the last mod");
+            a.cards.resize(13);
+            ar_cursor_fit(a, &at);
+            check(at.card == 12 && at.where == ArCursor::Games, "Mods taken off under the cursor: on the last of them");
+            a.cards.resize(ArLauncher::kCards);
+            ar_cursor_fit(a, &at);
+            check(at.card == ArLauncher::kNone, "The last mod taken off: on NONE");
+            a = ar_with_mods(9); at = ar_cursor_at(a, 18); at.where = ArCursor::Settings; at.tile = 7;
+            a.cards.resize(ArLauncher::kCards);
+            ar_cursor_fit(a, &at);
+            check(at.where == ArCursor::Settings && at.tile == 7 && at.card == ArLauncher::kNone, "On a setting: it stays there, over a game there is");
+            const std::vector<ArLauncher::Option> three{ar_row("a", "A", "1", 1, 0, 2, 2), ar_row("b", "B", "ON", 1, 0, 1, 0), ar_row("c", "C", "5 M", 5, 4, 6, 6)};
+            const auto opened = [&](int mods, int chosen) {   // the page of a game that is on, the cursor on its third row
+                a = ar_with_mods(mods); a.chosen = chosen; a.options = three;
+                at = ar_cursor_at(a, chosen);
+                ar_panel_key(a, &at, ArKey::Ok, false); ar_panel_key(a, &at, ArKey::Down, false); ar_panel_key(a, &at, ArKey::Down, false);
+                return at.where == ArCursor::Page && at.row == 2 && at.card == chosen;
+            };
+            check(opened(3, 12), "(a mod's page open)");
+            a.options.resize(1);
+            ar_cursor_fit(a, &at);
+            check(at.where == ArCursor::Page && at.row == 1 && at.card == 12, "Fewer options under the cursor: on BACK TO DEFAULTS, the page still open");
+            a.options.clear();
+            ar_cursor_fit(a, &at);
+            check(at.where != ArCursor::Page && at.card == 12, "The game stopped, no options left: the page closed, the cursor on its card");
+            check(opened(3, 12), "(open again)");
+            a.chosen = 3;
+            ar_cursor_fit(a, &at);
+            check(at.where != ArCursor::Page && at.card == 12, "Another game on: the page closed");
+            check(opened(3, 12), "(open again)");
+            a.cards.resize(ArLauncher::kCards); a.chosen = ArLauncher::kNone; a.options.clear();
+            ar_cursor_fit(a, &at);
+            check(at.where != ArCursor::Page && at.card == ArLauncher::kNone, "The mod taken off with its page open: closed, on the last card");
+            check(opened(3, 12), "(open again)");
+            a.cards.resize(ArLauncher::kCards);   // (the cards said before what is on)
+            ar_cursor_fit(a, &at);
+            check(at.where != ArCursor::Page && at.card == ArLauncher::kNone, "...closed as soon as its card is gone");
+            check(opened(0, 4), "(a built-in game's page open)");
+            ArCursor same = at;
+            ar_cursor_fit(a, &same);
+            check(same.where == ArCursor::Page && same.row == at.row && same.card == at.card, "Nothing changed: the cursor where it was");
         }
         {   // the strip's words, and all of them inside the picture at every UI Scaling
             ArLauncher a = ar_launcher_base();
             check(ar_launcher_line(a) == "NO GAME CHOSEN", "Nothing on");
             a.tiles[ArLauncher::kTiles - 2].on = true; a.tiles[ArLauncher::kTiles - 1].on = true;
             check(ar_launcher_line(a) == "MINI-MAP  \xE2\x80\xA2  CEILING", "Extras alone");
-            a.chosen = 4;
+            a.chosen = 3;
             check(ar_launcher_line(a, 1) == "FREESTYLE PLAYGROUND  \xE2\x80\xA2  MINI-MAP  \xE2\x80\xA2  1 MORE", "The game, the extras, the rest counted");
             a.on = a.strip = true; a.place = "GPS 17 SATS"; a.need = "NO FLIGHT CONTROLLER DATA";
             for (auto& c : a.cards) { c.pill = "NO FLIGHT CONTROLLER DATA"; c.best = "1:02.40"; }
             for (auto& t : a.tiles) { t.value = "OFF"; t.note = "FLY A LAP FIRST"; t.on = t.extra; }
             const PageWidth wide = [](const std::string& s, float px) { return float(s.size()) * px * 0.62f; };
-            bool inside = true, apart = true, between = true;
+            // A word's ends: from where to where it is, left to right.
+            const auto ends = [&](const PageOp& o) {
+                const float w = wide(o.text, o.size), x0 = o.align == 1 ? o.x - w / 2 : o.align == 2 ? o.x - w : o.x;
+                return std::make_pair(x0, x0 + w);
+            };
+            const auto in_picture = [&](const PageOp& o) {
+                const auto e = ends(o);
+                return e.first >= 10 && e.second <= 1271 && o.y > 20 && o.y < 719 && (o.size > 5 || o.text == "1" || o.text == "2");   // (the posts' numbers in AR Gates' sign: drawn, not read)
+            };
+            const float kScales[] = {0.5f, 0.8f, 1.0f, 1.3f, 2.0f};
+            bool inside = true, apart = true, between = true, clear = true;
             float top = 0;
-            for (float scale : {0.5f, 0.8f, 1.0f, 1.3f, 2.0f})
-                for (int f = -1; f < ArLauncher::kCards + ArLauncher::kTiles; f++) {
-                    std::vector<std::pair<float, float>> strip;
-                    ArRise up; up.strip = up.hints = 1; up.panel = f >= 0 ? 1 : 0;
-                    const StripEnd end = ar_strip_end(1280, 720, scale);
-                    for (const auto& o : ar_panel_page(a, f, up, 0, 0, 1280, 720, scale, end, hud_theme_at(0), wide)) {
-                        if (o.kind == PageOp::Slab) top = o.y;
-                        if (o.kind != PageOp::Text) continue;
-                        const float w = wide(o.text, o.size), x0 = o.align == 1 ? o.x - w / 2 : o.align == 2 ? o.x - w : o.x;
-                        inside = inside && x0 >= 10 && x0 + w <= 1271 && o.y > 20 && o.y < 719 && o.size > 5;
-                        if (f < 0) between = between && x0 >= end.at + (720 - o.y) * end.lean && x0 + w <= 1280 - end.at - (720 - o.y) * end.lean;
-                        if (f < 0 ? o.y < top + 34 * std::min(1.0f, scale) : o.y > 720 - 34 * std::min(1.0f, scale)) strip.push_back({x0, x0 + w});
+            // The games alone, and with nine of the pilot's mods among them.
+            ArLauncher more = a;
+            for (const auto& c : ar_with_mods(9).cards) if (c.sign < 0) { more.cards.push_back(c); more.cards.back().pill = "MADE FOR OTHER GOGGLES"; }
+            more.chosen = 16;
+            for (const ArLauncher* l : {&a, &more})
+                for (float scale : kScales) {
+                    std::vector<ArCursor> places(1);   // the strip alone, then every place of the cursor
+                    for (int i = 0; i < int(l->cards.size()); i++) places.push_back(ar_cursor_at(*l, i));
+                    for (int i = 0; i < ar_chips(*l); i++) { ArCursor k = ar_cursor_at(*l, 7); k.where = ArCursor::Chips; k.chip = i; places.push_back(k); }
+                    for (int i = 0; i < ArLauncher::kTiles; i++) { ArCursor k = ar_cursor_at(*l, 7); k.where = ArCursor::Settings; k.tile = i; places.push_back(k); }
+                    for (int f = -1; f + 1 < int(places.size()); f++) {
+                        const ArCursor& at = places[size_t(f + 1)];
+                        std::vector<std::pair<float, float>> strip;
+                        ArRise up; up.strip = up.hints = 1; up.panel = f >= 0 ? 1 : 0; up.settings = at.where == ArCursor::Settings ? 1 : 0;
+                        const StripEnd end = ar_strip_end(1280, 720, scale);
+                        // (each word's box: over the capitals, under the base line; and the side of the page it is on)
+                        std::vector<std::array<float, 4>> words;
+                        for (const auto& o : ar_panel_page(*l, at, up, 0, 0, 1280, 720, scale, end, hud_theme_at(0), wide)) {
+                            if (o.kind == PageOp::Slab) top = o.y;
+                            if (o.kind != PageOp::Text || o.alpha <= 0.003f) continue;
+                            const auto e = ends(o);
+                            if (!in_picture(o) && inside) std::printf("  \"%s\" x %.1f to %.1f, y %.1f, size %.1f; scale %.1f, place %d\n", o.text.c_str(), e.first, e.second, o.y, o.size, scale, f);
+                            inside = inside && in_picture(o);
+                            if (f < 0) between = between && e.first >= end.at + (720 - o.y) * end.lean && e.second <= 1280 - end.at - (720 - o.y) * end.lean;
+                            if (f < 0 ? o.y < top + 34 * std::min(1.0f, scale) : o.y > 720 - 34 * std::min(1.0f, scale)) strip.push_back(e);
+                            if (f >= 0) words.push_back({e.first, o.y - 0.68f * o.size, e.second, o.y});
+                        }
+                        std::sort(strip.begin(), strip.end());
+                        for (size_t i = 1; i < strip.size(); i++) apart = apart && strip[i].first >= strip[i - 1].second - 1;
+                        for (size_t i = 0; i < words.size(); i++)
+                            for (size_t j = 0; j < i; j++) {
+                                const auto& p = words[i]; const auto& q = words[j];
+                                if (p[0] + 1 < q[2] && q[0] + 1 < p[2] && p[1] + 0.5f < q[3] && q[1] + 0.5f < p[3] && clear) {
+                                    std::printf("  words over each other at x %.1f, y %.1f and x %.1f, y %.1f; scale %.1f, place %d\n", p[0], p[3], q[0], q[3], scale, f);
+                                    clear = false;
+                                }
+                            }
                     }
-                    std::sort(strip.begin(), strip.end());
-                    for (size_t i = 1; i < strip.size(); i++) apart = apart && strip[i].first >= strip[i - 1].second - 1;
                 }
             check(inside, "The panel's words stay in the picture");
+            check(clear, "...and none is over another");
             check(apart, "The strip's words do not run into each other");
             check(between, "...nor over its slanted ends");
-            check(ar_panel_page(a, 0, ArRise(), 0, 0, 1280, 720, 1, ar_strip_end(1280, 720, 1), hud_theme_at(0), wide).empty(), "Down: nothing drawn");
+            check(ar_panel_page(a, ArCursor(), ArRise(), 0, 0, 1280, 720, 1, ar_strip_end(1280, 720, 1), hud_theme_at(0), wide).empty(), "Down: nothing drawn");
+            {   // The panel folding into the strip, and back: no step anywhere, and at its end the strip itself.
+                bool even = true, held = true, same = true, one = true;
+                for (float scale : {0.5f, 0.8f, 1.0f, 1.3f}) for (float hints : {0.0f, 1.0f}) {
+                    const StripEnd end = ar_strip_end(1920, 1080, scale);
+                    const auto page = [&](float panel) {
+                        ArRise up; up.strip = 1; up.hints = hints; up.panel = panel;
+                        return ar_panel_page(a, ar_cursor_at(a, 7), up, 0, 0, 1920, 1080, scale, end, hud_theme_at(0), wide);
+                    };
+                    float edge = -1, side = 0;
+                    for (int i = 1000; i >= 4; i--) {
+                        const float panel = i / 1000.0f;
+                        const auto ops = page(panel);
+                        ArRise up; up.strip = 1; up.hints = hints; up.panel = panel;
+                        const int covers = ar_panel_covers(up, 0, 1080, scale);
+                        const PageOp& body = ops[ops[0].alpha < 0.5f ? 1 : 0];   // (after the picture's dimming)
+                        const bool slab = body.kind == PageOp::Slab;
+                        held = held && (covers < 0) == slab && (slab || (body.alpha == 1 && body.x <= 0 && body.w >= 1920 && int(body.y) == covers));
+                        if (edge >= 0) even = even && body.y >= edge && body.y - edge < 4 && body.x - side < 12 && body.x >= side - 1;
+                        edge = body.y; side = std::max(0.0f, body.x);
+                        up.kept = true;      // as one image: the same body, and the image on it wherever its words show
+                        const auto kept = ar_panel_page(a, ar_cursor_at(a, 7), up, 0, 0, 1920, 1080, scale, end, hud_theme_at(0), wide);
+                        const auto whole = std::count_if(kept.begin(), kept.end(), [&](const PageOp& o) { return o.kind == PageOp::Whole && o.y == body.y; });
+                        const PageOp& under = kept[kept[0].alpha < 0.5f ? 1 : 0];
+                        const bool title = std::any_of(ops.begin(), ops.end(), [](const PageOp& o) { return o.kind == PageOp::Text && o.size > 46; });
+                        one = one && under.kind == body.kind && under.y == body.y && under.x == body.x && (whole == 1) == title && whole <= 1;
+                    }
+                    const auto last = page(0.004f), strip = page(0);
+                    same = same && !strip.empty() && last.size() == strip.size() + 1;
+                    for (size_t i = 0; same && i < strip.size(); i++) {
+                        const PageOp& p = last[i + 1]; const PageOp& q = strip[i];
+                        same = p.kind == q.kind && p.text == q.text && std::fabs(p.x - q.x) < 6 && std::fabs(p.y - q.y) < 6 && std::fabs(p.alpha - q.alpha) < 0.02f;
+                    }
+                }
+                check(even, "The panel closing: its edge and its sides move without a step");
+                check(held, "...what is behind it is left out only where it hides it");
+                check(same, "...and its last picture is the strip");
+                check(one, "...the same moved as one image");
+            }
+            {   // The pictures: the one of the game shown, large, and small ones in the row; two large ones between two games; a drawing where there is none.
+                ArLauncher g = ar_with_mods(9);
+                for (size_t i = 0; i < g.cards.size(); i++) if (int(i) != ArLauncher::kNone && i != 5) g.cards[i].cover = "m" + std::to_string(i) + "/cover.jpg";
+                const auto shown = [&](int card, float place, bool small) {
+                    ArRise up; up.strip = up.panel = 1; up.place = place;
+                    std::vector<PageOp> v;
+                    for (const auto& o : ar_panel_page(g, ar_cursor_at(g, card), up, 0, 0, 1920, 1080, 1, ar_strip_end(1920, 1080, 1), hud_theme_at(0), wide))
+                        if (o.kind == PageOp::Image && o.small == small) v.push_back(o);
+                    return v;
+                };
+                const auto lit = [](const std::vector<PageOp>& v) { std::vector<std::string> n; for (const auto& o : v) if (o.alpha > 0.003f) n.push_back(o.text); return n; };
+                using Names = std::vector<std::string>;
+                check(lit(shown(2, -1, false)) == Names{"m2/cover.jpg"}, "The game shown has its picture");
+                check(shown(2, -1, false).size() == 3, "...and those beside it are made ready");
+                check(lit(shown(3, 3.5f, false)) == Names({"m2/cover.jpg", "m3/cover.jpg"}), "Between two games: both");
+                check(lit(shown(5, -1, false)).empty() && lit(shown(ArLauncher::kNone, -1, false)).empty(), "A game without one: none");
+                const auto row = shown(2, -1, true), last = shown(18, -1, true);
+                bool in = !row.empty() && !last.empty() && row[0].text == "m0/cover.jpg" && last.back().text == "m18/cover.jpg";
+                for (const auto& o : row) in = in && o.clip0 == 0 && o.clip1 == 1920 && o.x < 1920 && o.x + o.w > 0 && o.w > o.h;
+                check(in, "The row: small ones, only those on the screen, to the last mod at its end");
+                check(row[2].w > row[1].w * 1.2f && row[2].h > row[1].h * 1.2f, "...the one shown larger");
+            }
+            {   // A game's page, on its way out of the card and open: nine rows, their words as long as they come.
+                ArLauncher g = more;
+                for (auto& c : g.cards) c.help = more.cards.back().help;   // (words that are found again beside the rows)
+                // A name is 20 letters at the most, a choice 12, a number's word for 0 is 16 (armod/package.cpp);
+                // a course's name and what a row lacks are the goggles' own.
+                g.options = {
+                    ar_row("level", "DIFFICULTY OF A RACE", "UPSIDE DOWN!", 2, 1, 2, 0),
+                    ar_row("distance", "GATE DISTANCE FACTOR", "-9999 KM/H", 100, 90, 110, 110),
+                    ar_row("courses", "COURSES RECORDED NOW", "THE BIG OAK BY THE RIVER", 0, 0, 0, 1),
+                    ar_row("ghost", "GHOST QUAD OF A LAP!", "ON", 1, 0, 1, 0),
+                    ar_row("rabbit", "PACE RABBIT IS AHEAD", "NO RABBIT AT ALL", 0, 0, 5, 5),
+                    ar_row("wide", "WWWWWWWWWWWWWWWWWWWW", "WWWWWWWWWWWW", 0, 0, 1, 1),
+                    ar_row("switch", "A SWITCH OF THE GAME", "OFF", 0, 0, 1, 1),
+                    ar_row("number", "NUMBER OF THE CANYON", "KEEP NO. 9999", 9999, 9998, 9999, 0),
+                    ar_row("remove", "REMOVE THIS MOD, NOW", "", 0, 0, 0, 1),
+                };
+                g.options[0].changed = g.options[5].changed = true;
+                g.options[2].open = g.options[8].open = true; g.options[2].set = "ar_courses";
+                g.cards[17].third = true; g.cards[17].by = "SOMEBODY WITH A NAME THAT DOES NOT END, AND SONS";
+                g.options[3].note = "NEEDS A COURSE RECORDED HERE";
+                g.options[4].note = "FLY A LAP FIRST"; g.options[4].off = true;
+                g.options[5].note = "NEEDS GPS";
+                bool twenty = int(g.options.size()) == ArLauncher::kMostOptions;
+                for (auto& c : g.cards) c.best = "";   // (its best has that place: the longest pill beside it is looked at above)
+                for (auto& o : g.options) {
+                    twenty = twenty && o.name.size() == 20;
+                    o.help.clear();   // one line of 120 letters, said under the rows
+                    while (o.help.size() + 6 < 120) o.help += "helps ";
+                    o.help += "helps.";
+                }
+                check(twenty, "(nine rows, each name as long as a mod may make it)");
+                const int rows = int(g.options.size());
+                bool page_inside = true, found = true, rows_apart = true, rows_wide = true, under_head = true, over_help = true, help_over_foot = true;
+                bool words_in_row = true, words_apart = true, marks_clear = true, game_over = true, foot_apart = true, marked = true;
+                std::map<const bool*, std::string> why;   // (the first thing found wrong for each, with its numbers)
+                const auto wrong = [&](bool* ok, const std::string& what) { if (*ok) why[ok] = what; *ok = false; };
+                const auto num = [](float v) { char b[32]; std::snprintf(b, sizeof(b), "%.1f", v); return std::string(b); };
+                for (int chosen : {4, 0, 17}) {   // in the first row; its first card; a mod in the last of four
+                    g.chosen = chosen;
+                    for (float scale : kScales)
+                        for (float page : {0.0f, 0.5f, 1.0f})
+                            for (int row = 0; row <= rows; row++) {
+                                ArCursor at = ar_cursor_at(g, chosen);
+                                at.where = ArCursor::Page; at.row = row;
+                                ArRise up; up.strip = up.hints = up.panel = 1; up.page = page;
+                                const std::string where = " (game " + std::to_string(chosen) + ", UI scale " + num(scale) + ", page " + num(page) + ", cursor on row " + std::to_string(row) + ")";
+                                const auto ops = ar_panel_page(g, at, up, 0, 0, 1280, 720, scale, ar_strip_end(1280, 720, scale), hud_theme_at(0), wide);
+                                // (what has faded out altogether is not there: the tiles and the other cards, once the page is open)
+                                const auto there = [](const PageOp& o) { return o.alpha > 0.003f; };
+                                for (const auto& o : ops)
+                                    if (o.kind == PageOp::Text && there(o) && !in_picture(o))
+                                        wrong(&page_inside, "\"" + o.text + "\" from x " + num(ends(o).first) + " to " + num(ends(o).second) + ", y " + num(o.y) + ", size " + num(o.size) + where);
+                                if (page < 1) continue;
+                                // The page open. Its foot: the last band from edge to edge.
+                                float foot = 0;
+                                for (const auto& o : ops) if (o.kind == PageOp::Fill && o.x == 0 && o.w == 1280) foot = std::max(foot, o.y);
+                                // Its head: down to what the game lacks, the lowest outline over the rows. Its rows: the box each name is written on.
+                                struct Box { float x0, y0, x1, y1; };
+                                Box head{0, 0, 0, 0};
+                                std::vector<Box> boxes;
+                                for (size_t i = 0; i < ops.size(); i++) {
+                                    const auto& o = ops[i];
+                                    if (o.kind == PageOp::Frame && there(o) && o.y < 720 - 550 * std::min(1.0f, scale)) head = {0, 0, 1280, std::max(head.y1, o.y + o.h)};
+                                    if (o.kind != PageOp::Text || !there(o)) continue;
+                                    bool name = o.text == "BACK TO DEFAULTS";
+                                    for (const auto& q : g.options) name = name || o.text == q.name;
+                                    if (!name) continue;
+                                    size_t k = i;
+                                    while (k > 0 && !(ops[k].kind == PageOp::Fill && ops[k].w > 20)) k--;
+                                    boxes.push_back({ops[k].x, ops[k].y, ops[k].x + ops[k].w, ops[k].y + ops[k].h});
+                                }
+                                if (int(boxes.size()) != rows + 1 || foot <= 0 || head.x1 <= head.x0) { wrong(&found, std::to_string(boxes.size()) + " rows found" + where); continue; }
+                                for (size_t i = 0; i < boxes.size(); i++) {
+                                    const Box& b = boxes[i];
+                                    if (i && b.y0 < boxes[i - 1].y1) wrong(&rows_apart, "row " + std::to_string(i) + " from y " + num(b.y0) + ", the one over it to " + num(boxes[i - 1].y1) + where);
+                                    if (b.x0 < head.x0 || b.x1 > head.x1 || b.x1 - b.x0 < 100 * std::min(1.0f, scale)) wrong(&rows_wide, "row " + std::to_string(i) + " from x " + num(b.x0) + " to " + num(b.x1) + where);
+                                }
+                                if (boxes.front().y0 < head.y1) wrong(&under_head, "the first row from y " + num(boxes.front().y0) + ", the head to " + num(head.y1) + where);
+                                // The help of the row with the cursor, and what the game is: the lines of each (0.8 of a size up, 0.25 down).
+                                float help_top = 1e9f, help_foot = 0, game_foot = 0;
+                                for (const auto& o : ops) {
+                                    if (o.kind != PageOp::Text || !there(o)) continue;
+                                    if (o.text.find("helps") != std::string::npos || o.text.find("Every option") != std::string::npos) {
+                                        help_top = std::min(help_top, o.y - 0.8f * o.size); help_foot = std::max(help_foot, o.y + 0.25f * o.size);
+                                    } else if (o.text.find("gameword") != std::string::npos) {
+                                        game_foot = std::max(game_foot, o.y + 0.25f * o.size);
+                                    }
+                                }
+                                if (help_foot <= 0 || game_foot <= 0) { wrong(&found, "no help line, or no line of the game's" + where); continue; }
+                                if (boxes.back().y1 > help_top) wrong(&over_help, "BACK TO DEFAULTS to y " + num(boxes.back().y1) + ", the help from " + num(help_top) + where);
+                                if (help_foot > foot || boxes.back().y1 > foot) wrong(&help_over_foot, "the help to y " + num(help_foot) + ", the foot from " + num(foot) + where);
+                                if (game_foot > boxes.front().y0) wrong(&game_over, "the game's lines to y " + num(game_foot) + ", the first row from " + num(boxes.front().y0) + where);
+                                // Each row's words: inside its box, clear of each other and of the marks of Left and Right.
+                                for (int i = 0; i < int(boxes.size()); i++) {
+                                    const Box& b = boxes[size_t(i)];
+                                    std::vector<std::pair<float, float>> words, marks;
+                                    for (const auto& o : ops) {
+                                        if (o.kind == PageOp::Text && there(o) && o.y > b.y0 && o.y < b.y1 && ends(o).first < b.x1) {
+                                            words.push_back(ends(o));
+                                            if (o.y - 0.8f * o.size < b.y0 || o.y + 0.25f * o.size > b.y1 || ends(o).first < b.x0 || ends(o).second > b.x1)
+                                                wrong(&words_in_row, "\"" + o.text + "\" from x " + num(ends(o).first) + " to " + num(ends(o).second) + ", y " + num(o.y) + ", size " + num(o.size) +
+                                                      "; its row x " + num(b.x0) + " to " + num(b.x1) + ", y " + num(b.y0) + " to " + num(b.y1) + where);
+                                        }
+                                        if (o.kind == PageOp::Line && there(o) && o.y > b.y0 && o.y < b.y1 && o.h > b.y0 && o.h < b.y1 && o.x < b.x1) {
+                                            // (as wide as it is drawn: half its width out, across the way it goes)
+                                            const float len = std::hypot(o.w - o.x, o.h - o.y), out = len > 0 ? o.size / 2 * std::fabs(o.h - o.y) / len : 0;
+                                            marks.push_back({std::min(o.x, o.w) - out, std::max(o.x, o.w) + out});
+                                            if (marks.back().first < b.x0 || marks.back().second > b.x1) wrong(&marks_clear, "a mark from x " + num(marks.back().first) + " to " + num(marks.back().second) + " outside its row" + where);
+                                        }
+                                    }
+                                    std::sort(words.begin(), words.end());
+                                    for (size_t k = 1; k < words.size(); k++)
+                                        if (words[k].first < words[k - 1].second - 1) wrong(&words_apart, "row " + std::to_string(i) + ": a word to x " + num(words[k - 1].second) + ", the next from " + num(words[k].first) + where);
+                                    for (const auto& mk : marks)
+                                        for (const auto& w : words)
+                                            if (mk.second > w.first && mk.first < w.second) wrong(&marks_clear, "row " + std::to_string(i) + ": a mark from x " + num(mk.first) + " to " + num(mk.second) + ", a word from " + num(w.first) + " to " + num(w.second) + where);
+                                    // The row with the cursor says what Left and Right would do: none greyed, one that opens, else two.
+                                    const bool here = i == row && i < rows && !g.options[size_t(i)].off;
+                                    if (int(marks.size()) != (here ? g.options[size_t(i)].open ? 2 : 4 : 0)) wrong(&marked, "row " + std::to_string(i) + ": " + std::to_string(marks.size()) + " strokes of marks" + where);
+                                }
+                                std::vector<std::pair<float, float>> low;
+                                for (const auto& o : ops) if (o.kind == PageOp::Text && there(o) && o.y > foot) low.push_back(ends(o));
+                                std::sort(low.begin(), low.end());
+                                for (size_t k = 1; k < low.size(); k++)
+                                    if (low[k].first < low[k - 1].second - 1) wrong(&foot_apart, "a word of the foot to x " + num(low[k - 1].second) + ", the next from " + num(low[k].first) + where);
+                            }
+                }
+                const auto said = [&](const bool& ok, const char* what) { return std::string(what) + (why.count(&ok) ? ": " + why[&ok] : ""); };
+                check(found, said(found, "The page's head, rows, help and foot are all there"));
+                check(page_inside, said(page_inside, "A game's page, closed, half open and open: its words stay in the picture"));
+                check(rows_apart, said(rows_apart, "No row of the page runs into the next"));
+                check(rows_wide, said(rows_wide, "...each as wide as it should be, inside the head's width"));
+                check(under_head, said(under_head, "...the first under the head"));
+                check(over_help, said(over_help, "...BACK TO DEFAULTS over the help lines"));
+                check(help_over_foot, said(help_over_foot, "...and the help over the foot"));
+                check(game_over, said(game_over, "What the game is, over the rows"));
+                check(words_in_row, said(words_in_row, "A row's words are inside it"));
+                check(words_apart, said(words_apart, "...and do not run into each other"));
+                check(marks_clear, said(marks_clear, "...nor into the marks of Left and Right"));
+                check(marked, said(marked, "Only the row with the cursor has the marks: two, or the one of a row that opens"));
+                check(foot_apart, said(foot_apart, "The foot's words, the page's keys among them, do not run into each other"));
+                // Drawn before the cursor is put where there is something (a mod taken off, the game stopped): nothing breaks.
+                ArCursor stale = ar_cursor_at(g, 17);
+                stale.where = ArCursor::Page; stale.row = rows;
+                g.cards.resize(ArLauncher::kCards); g.options.resize(1);
+                ArRise up; up.strip = up.panel = up.page = 1;
+                bool drawn = true;
+                for (int chosen : {17, int(ArLauncher::kNone), 4}) {
+                    g.chosen = chosen;
+                    const auto ops = ar_panel_page(g, stale, up, 0, 0, 1280, 720, 1, ar_strip_end(1280, 720, 1), hud_theme_at(0), wide);
+                    drawn = drawn && !ops.empty();
+                    for (const auto& o : ops) if (o.kind == PageOp::Text && o.alpha > 0.003f) drawn = drawn && in_picture(o);
+                }
+                check(drawn, "A cursor on what is no longer there is drawn all the same, in the picture");
+            }
             // Its ends: beside the blades at their own slant, at every size and place they can have.
             const StripEnd e = ar_strip_end(1920, 1080, 1);
             const auto tip = canopy::project(1920, 1080, true, 300, 526), foot = canopy::project(1920, 1080, true, 252, 590);

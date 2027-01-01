@@ -5,8 +5,10 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 #include "app/signals.hpp"
@@ -18,6 +20,9 @@
 #include "bsp/bsp.hpp"
 #include "dvr/dvr.hpp"
 #include "hud/osd.hpp"
+#ifdef KESTREL_AR
+#include "sound/game_sound.hpp"
+#endif
 #include "platform/native_panel.hpp"
 #include "platform/rc_buttons.hpp"
 #include "ui/clock.hpp"
@@ -66,10 +71,26 @@ namespace {
 // as haptics (platform/rc_buttons.hpp). Only that thread beeps.
 static platform::RcButtonSource* g_radio_haptics = nullptr;
 
+// A tone is heard over whatever a game plays (sound/game_sound): the games are quiet for as long as it takes, and a
+// little after. A key's click is not worth that.
+void games_hush(platform::PanelTone tone) {
+#ifdef KESTREL_AR
+	switch (tone) {
+	case platform::PanelTone::Click: return;
+	case platform::PanelTone::Failure:
+	case platform::PanelTone::Critical: return sound::GameSound::instance().hush(1200);
+	default: return sound::GameSound::instance().hush(700);
+	}
+#else
+	(void)tone;
+#endif
+}
+
 // A sound of kind (ui/beeps.hpp), where ALERTS has it on; with no OSD
 // (--no-osd), as the defaults have them. The radio buzzes for it too.
 void beep(platform::NativePanel& panel, OSD* osd, int kind, platform::PanelTone tone = platform::PanelTone::Click) {
 	if (!(osd ? osd->beep_on(kind) : kestrel_ui::beep_on(kestrel_ui::kBeepDefault, kind))) return;
+	games_hush(tone);
 	panel.beep(tone);
 	if (g_radio_haptics) g_radio_haptics->buzz(int(tone));
 }
@@ -154,6 +175,9 @@ void* vrx_button_thread_func(void* arg) {
 	};
 	int bind_heard = -1;   // the bind state the beeper last followed
 	uint32_t radio_version = 0;
+#ifdef KESTREL_AR
+	uint64_t bind_quiet_us = 0;
+#endif
 	int alarm_tick = 0;
 	while (!signal_stop) {
 		// The signal handler only sets a flag: DvrRecorder::toggle() takes a
@@ -176,6 +200,12 @@ void* vrx_button_thread_func(void* arg) {
 			const int heard = !osd || osd->beep_on(kestrel_ui::kBeepPairing) ? st : 0;   // gnd::BIND_IDLE
 			if (heard != bind_heard) { bind_heard = heard; panel->follow_bind(heard); }
 		}
+#ifdef KESTREL_AR
+		if (bind_heard > 0) {   // (the pairing window's tones go on for as long as it is open; its last, a second and a half)
+			if (bind_heard == gnd::BIND_RUNNING) bind_quiet_us = kestrel_ui::monotonic_us() + 1800000;
+			if (kestrel_ui::monotonic_us() < bind_quiet_us) sound::GameSound::instance().hush(200);
+		}
+#endif
 		// Both batteries, as every receiver sounds them (ui/battery_alarm.hpp), ten times a second.
 		if (osd && ++alarm_tick >= 5) {
 			alarm_tick = 0;
@@ -188,6 +218,7 @@ void* vrx_button_thread_func(void* arg) {
 		if (osd) {
 			const int t = osd->take_cal_tone();
 			if (t >= 0) {
+				games_hush((platform::PanelTone)t);
 				panel->beep((platform::PanelTone)t);
 				if (g_radio_haptics) g_radio_haptics->buzz(t);
 			}

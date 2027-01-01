@@ -4,7 +4,7 @@
 // pressed as the buttons would, and each screen it draws written to OUTDIR as
 // a PNG, with a digest of its pixels:
 //
-//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog | ar | idle] [render node]
+//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog | ar | sim | idle | float] [render node]
 //
 // canopy (the default) takes the idle screen, the HUD, every tab of the
 // menu and the channel page, and with HUD_SHOT_DVR the gallery; the other
@@ -17,9 +17,16 @@
 // ar draws what is flown over the picture beside the gates (ar/games, the ghost, the ceiling, the
 // mini-map) as a made-up quad flies it (tools/test/ar_pilot.hpp), a .png over black and a .pam each.
 //
+// sim opens the gallery's newest recording (HUD_SHOT_DVR, with its thumbnail; the flight in its ar/ folder) and
+// flies AR's games over it HUD_SHOT_SIM seconds in. Nothing decodes a video here: its preview stands for it.
+//
 // idle draws the idle screen as its wordmark comes in and floats, a picture
 // each half second for eight seconds, then the zoom out of it
 // (HUD_SHOT_ZOOM_MS in: 150).
+//
+// float checks the floating logo drawn a part at a time, as between two frames
+// where nothing else has changed, against the same moments drawn whole: exit 1
+// if a pixel differs. The menu's blades shut, then one open.
 //
 // canopy then draws, and scenes draws alone, the UI simulator's scenes
 // (ui/sim_scenes.hpp: the same states kestrel-ui-shot draws on the AR9311s'
@@ -76,6 +83,7 @@
 #include "ar/air_race.hpp"
 #include "ar/bando.hpp"
 #include "ar/playground.hpp"
+#include "ar/lockdown.hpp"
 #include "ar/sky_rock.hpp"
 #include "ar/snake.hpp"
 #include "motion/tricks.hpp"
@@ -135,9 +143,10 @@ public:
     void begin() override {
         eglMakeCurrent(GlContext::instance().display(), surface_, surface_, GlContext::instance().context());
     }
-    void present(const display::Tile&) override { glFinish(); }
+    int buffer_age() override { return frames_ ? 1 : 0; }   // one buffer, kept from frame to frame
+    void present(const display::Tile&) override { glFinish(); frames_++; }
 private:
-    int w_, h_;
+    int w_, h_, frames_ = 0;
     EGLSurface surface_ = EGL_NO_SURFACE;
 };
 
@@ -344,7 +353,6 @@ void ar_scenes(Rig& r) {
     add("popup", [](Extras& x) { x.game = GameId::kPopup; }, false, 0, [](const Session&, const Scene& s, double t) { return t > 30 && s.game.bar < 0.6 && s.game.bar > 0.4; });
     add("popup_passed", [](Extras& x) { x.game = GameId::kPopup; }, false, 0, [](const Session&, const Scene& s, double t) { return t > 30 && s.game.flash[0]; });
     add("popup_arrow", [](Extras& x) { x.game = GameId::kPopup; }, false, 0, [](const Session&, const Scene& s, double t) { return t > 30 && s.game.bar > 0.97; });
-    add("runner", [](Extras& x) { x.game = GameId::kRunner; }, false, 0, after(25));
     add("coins_setting", [](Extras& x) { x.game = GameId::kCoins; }, false, 0, after(14));
     add("coins", [](Extras& x) { x.game = GameId::kCoins; }, false, 0, [](const Session&, const Scene& s, double) { return std::strncmp(s.game.sub, "6 OF 20", 7) == 0; });
     add("tower_top", [](Extras& x) { x.game = GameId::kTower; }, false, 0, [](const Session& s, const Scene&, double t) { return t > 3 && t < 9 && -s.pose(t).p.z > 14; });
@@ -516,6 +524,15 @@ void ar_scenes(Rig& r) {
         rock("rock_below", [](const SkyRock&) { return leg == 1000; }, 1);
         rock("rock_above", [](const SkyRock&) { return leg == 1000; }, 2);
     }
+    // Lockdown: one taking aim, some downed, and an overseer.
+    auto lock = [&](const char* name, std::function<bool(const Lockdown&, double t)> when) {
+        add(name, [](Extras& x) { x.game = GameId::kLockdown; }, false, 0, [when = std::move(when)](const Session& s, const Scene&, double t) {
+            return when(*static_cast<const Lockdown*>(s.games().game()), t);
+        });
+    };
+    lock("lockdown_warden", [](const Lockdown& g, double t) { return g.aimed() >= 0 && g.machine(g.aimed()).kind == Lockdown::kWarden && t - g.machine(g.aimed()).born > 1.2; });
+    lock("lockdown_down", [](const Lockdown& g, double t) { static double t0; static int n; if (g.downed() != n) { n = g.downed(); t0 = t; } return n >= 6 && t - t0 > 0.25; });
+    lock("lockdown_overseer", [](const Lockdown& g, double t) { return g.aimed() >= 0 && g.machine(g.aimed()).kind == Lockdown::kOverseer && t - g.machine(g.aimed()).born > 1.6; });
     add("ceiling_near", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 104, after(45));
     add("ceiling_over", [&](Extras& x) { limit(x, 120, "FRANCE"); }, false, 127, after(50));
     add("ceiling_unknown", [&](Extras& x) { limit(x, 0, "NO LIMIT KNOWN FOR KENYA"); }, false, 0, after(2));
@@ -551,8 +568,9 @@ void ar_scenes(Rig& r) {
     r.osd->test_ar([](Scene* out) { out->clear(); });
     r.video(6000);   // out of the idle screen
     const char* only = getenv("UI_SIM_ONLY");
+    const bool walk_only = getenv("HUD_SHOT_WALK") != nullptr;   // (none of the flights: the walk through the panel alone)
     for (const Case& c : cases) {
-        if (only && (std::string("ar_") + c.name).rfind(only, 0) != 0) continue;
+        if (walk_only || (only && (std::string("ar_") + c.name).rfind(only, 0) != 0)) continue;
         Session s;
         SessionConfig sc;
         sc.lens = Lens::fisheye_hfov(1920, 1080, 127);
@@ -624,16 +642,52 @@ void ar_scenes(Rig& r) {
     r.scene_shot("ar_strip_new", 0);
     r.key(kUp, 40);
     r.scene_shot("ar_panel", 600);
-    for (int k : { kLeft, kLeft, kLeft, kUp, kOk }) r.key(k, 80);   // Sky Runner
-    r.scene_shot("ar_panel_runner", 600);
-    for (int k : { kDown, kDown, kLeft, kLeft, kLeft, kLeft, kOk, kOk }) r.key(k, 80);   // Room Size twice
+    if (getenv("HUD_SHOT_MODS")) {
+        // With the pilot's mods of that folder on (made-up ones, of every kind): the panel with a game's card, then
+        // its page, and from its REMOVE THIS MOD (over the last row) the list of them by kind.
+        for (int i = 0; i < 9; i++) r.key(kRight, 80);   // (the first of them, after the nine games)
+        r.key(kOk, 80);
+        r.scene_shot("ar_panel_modkit", 600);
+        r.key(kOk, 80);
+        r.scene_shot("ar_page_modkit", 600);
+        for (int k : { kDown, kDown, kDown, kDown, kDown, kDown, kDown, kDown, kDown, kUp, kOk }) r.key(k, 80);
+        r.scene_shot("ar_mods_by_kind", 600);
+        r.key(kDown, 300);
+        r.scene_shot("ar_mods_by_kind_next", 0);
+        return;
+    }
+    // No game is on: the cursor is on the first game, and Pop-up Gates is the one after it.
+    for (int k : { kRight, kOk }) r.key(k, 80);   // Pop-up Gates: a game with no options, no page
+    r.scene_shot("ar_panel_popup", 600);
+    for (int k : { kDown, kRight, kRight, kRight, kRight, kOk, kOk, kRight, kRight }) r.key(k, 80);   // ALL SETTINGS: Room Size, the first of them, and two on
+    r.scene_shot("ar_room_picking", 600);
+    r.key(kOk, 80);
     r.scene_shot("ar_panel_indoor", 600);
-    for (int k : { kRight, kOk }) r.key(k, 300);
+    // AR Gates: OK turns it on, OK again opens its page; its first row opens AR Courses.
+    r.key(OSD::kKeyBack, 80);
+    for (int k : { kUp, kLeft, kOk }) r.key(k, 80);
+    r.scene_shot("ar_panel_gates_on", 600);
+    r.key(kOk, 60);
+    r.scene_shot("ar_page_gates_opening", 0);   // (a few pictures in: on its way)
+    r.scene_shot("ar_page_gates", 600);
+    r.key(kOk, 300);
     r.scene_shot("ar_panel_courses", 600);
     r.key(OSD::kKeyBack, 300);
-    for (int k : { kRight, kDown, kOk }) r.key(k, 80);   // Ghost Lines: the last flight, the last three, off again
-    r.scene_shot("ar_panel_lines", 600);
-    for (int k : { kOk, kOk }) r.key(k, 80);
+    for (int k : { kDown, kOk, kDown, kRight, kDown, kRight, kRight }) r.key(k, 80);   // Ghost Quad on, Ghost Lines the last one, Pace Rabbit 2 %
+    r.scene_shot("ar_page_gates_set", 600);
+    r.key(OSD::kKeyBack, 60);
+    r.scene_shot("ar_page_gates_closing", 0);
+    r.scene_shot("ar_panel_gates_back", 600);   // (the cursor on the same game)
+    // Air Race: its level and its gates' distance, then back to defaults.
+    for (int k : { kRight, kRight, kRight, kRight, kOk, kOk, kRight, kRight, kDown, kRight }) r.key(k, 80);
+    r.scene_shot("ar_page_air_race", 600);
+    for (int k : { kDown, kDown, kOk }) r.key(k, 80);
+    r.scene_shot("ar_page_air_race_defaults", 600);
+    r.key(OSD::kKeyBack, 300);
+    for (int k : { kLeft, kLeft, kLeft, kOk }) r.key(k, 80);   // Pop-up Gates again
+    for (int k : { kDown, kLeft, kOk }) r.key(k, 80);   // Signal Map on
+    r.scene_shot("ar_panel_extras", 600);
+    r.key(kOk, 80);
     r.key(kDown, 600);
     r.scene_shot("ar_strip_back", 0);
     r.key(kDown, 600);
@@ -677,14 +731,14 @@ int main(int argc, char** argv) {
     // anything asks platform::caps().
     setenv("KESTREL_SIM_REFRESH_SYNC", "1", 1);
     if (argc < 2) {
-        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|ar|idle] [render node]\n", argv[0]);
+        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|ar|sim|idle] [render node]\n", argv[0]);
         return 2;
     }
     const std::string style = argc > 2 ? argv[2] : "canopy";
     const char* node = argc > 3 ? argv[3] : "/dev/dri/renderD128";
     const bool scenes_only = style == "scenes";
-    const bool analog = style == "analog", ar_only = style == "ar", idle_only = style == "idle";
-    const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog || ar_only || idle_only) ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
+    const bool analog = style == "analog", ar_only = style == "ar", idle_only = style == "idle", float_only = style == "float";
+    const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog || ar_only || idle_only || float_only || style == "sim") ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
     if (overlay < 0) { fprintf(stderr, "unknown style %s\n", style.c_str()); return 2; }
     const char* hs = getenv("HUD_SHOT_HEIGHT");
     const int screen_h = hs && atoi(hs) == 720 ? 720 : 1080, screen_w = screen_h == 720 ? 1280 : 1920;
@@ -700,11 +754,17 @@ int main(int argc, char** argv) {
     // The idle screen's background, from HUD_SHOT_ASSETS (a background.png
     // of the caller's) - none on a PC otherwise.
     if (const char* assets = getenv("HUD_SHOT_ASSETS")) osd_set_assets_dir(assets);
+    // float: the background read as the goggle reads it (app/main.cpp), before
+    // the OSD is made - only that way is it known to cover the whole screen,
+    // and only then is the logo's part drawn alone. It needs HUD_SHOT_ASSETS.
+    if (float_only) osd_prefetch_assets_async();
     Settings settings;
     settings.set(hud::setting::clock_show, 0);
     settings.set(hud::setting::bg_video_enabled, false);
     settings.set(hud::setting::hud_overlay, overlay);
     if (ar_only) settings.set(hud::setting::ar_home, true);   // (any of them: the AR is drawn)
+    if (ar_only) settings.set(Setting<bool>{ "ar_runner", false }, true);   // (kept by an older fpvOS, for a game that is gone: no game is on)
+    if (const char* mods = getenv("HUD_SHOT_MODS")) settings.set(hud::setting::mods_dir, std::string(mods));   // (the pilot's mods: a folder of them)
     if (analog) settings.set(region::setting::time_zone, std::string("Europe/Paris"));   // rules to hatch
     zones::load(settings);
 
@@ -782,6 +842,10 @@ int main(int argc, char** argv) {
             r.scene_shot(name, 0);
             for (int k = 0; k < 14; k++) { osd.test_frame(); std::this_thread::sleep_for(std::chrono::milliseconds(33)); }
         }
+        if (getenv("HUD_SHOT_AR")) {   // AR's strip and panel over it, no quad linked
+            for (const char* name : { "idle_ar_strip", "idle_ar_panel" }) { r.key(0x101, 600); r.scene_shot(name, 600); }
+            return 0;
+        }
         for (int i = 0; i < 400 && !osd.test_zooming(); i++) r.video(16);
         // (one picture of it: writing one takes longer than the zoom does)
         const char* at = getenv("HUD_SHOT_ZOOM_MS");
@@ -789,8 +853,82 @@ int main(int argc, char** argv) {
         r.scene_shot("zoom", 0);
         return 0;
     }
+    if (float_only) {
+        // At a moment s: drawn as asked, and its pixels.
+        auto at = [&](double s, bool part) {
+            osd.test_float(s, part);
+            g_want = true;
+            osd.test_frame();
+            g_want = false;
+            return g_pixels;
+        };
+        int bad = 0;
+        for (const bool menu : {false, true}) {
+            if (menu) { r.key(OSD::kKeyBack, 1200); r.key(13, 1200); }
+            at(20, false);
+            double part_ms = 0, whole_ms = 0, share = 0;
+            int parts = 0;
+            for (int i = 1; i <= 24; i++) {
+                const double s = 20 + i * 0.7;   // (0.7 s of drift between two: more than any two frames)
+                const auto t0 = std::chrono::steady_clock::now();
+                const auto part = at(s, true);
+                const auto t1 = std::chrono::steady_clock::now();
+                const hud::Box a = osd.test_area();
+                if (!a.empty()) { parts++; share += (double)(a.x1 - a.x0) * (a.y1 - a.y0) / (g_w * g_h); }
+                if (i % 6) continue;             // the parts drawn over one another in between
+                const auto t2 = std::chrono::steady_clock::now();
+                const auto whole = at(s, false);
+                const auto t3 = std::chrono::steady_clock::now();
+                part_ms += std::chrono::duration<double, std::milli>(t1 - t0).count();
+                whole_ms += std::chrono::duration<double, std::milli>(t3 - t2).count();
+                size_t off = 0;
+                for (size_t k = 0; k < whole.size(); k += 4) off += memcmp(&whole[k], &part[k], 4) != 0;
+                if (off) { bad++; printf("%s %.1f s: %zu pixels differ\n", menu ? "menu" : "idle", s, off); }
+            }
+            if (parts != 24) bad++;
+            printf("%s: %d of 24 drawn in part, %.0f%% of the screen; %.1f ms, whole %.1f ms here\n", menu ? "menu" : "idle",
+                   parts, 100 * share / std::max(1, parts), part_ms / 4, whole_ms / 4);
+            at(20, false);
+            write_pam(r.out + (menu ? "/float_menu.pam" : "/float_idle.pam"));
+            write_png(r.out + (menu ? "/float_menu.png" : "/float_idle.png"));
+        }
+        return bad ? 1 : 0;
+    }
     if (ar_only) {
         ar_scenes(r);
+        return 0;
+    }
+    if (style == "sim") {
+        const char* dvr = getenv("HUD_SHOT_DVR");
+        const char* at = getenv("HUD_SHOT_SIM");
+        if (!dvr || !at) { fprintf(stderr, "sim: HUD_SHOT_DVR and HUD_SHOT_SIM\n"); return 2; }
+        dvr_lib::set_dir(dvr);
+        const int kUp = 0x101, kDown = 0x102, kLeft = 0x104, kRight = 0x103, kOk = 13, kBack = OSD::kKeyBack;
+        osd.set_video_resolution(1920, 1080);
+        r.video(2500);
+        r.key(kBack, 1500);
+        r.key(kLeft, 1200);
+        r.key(kOk, 1500);
+        osd.test_clip_at(atof(at));
+        r.shot("sim_playing");
+        r.key(kUp, 1500);
+        r.shot("sim_panel");
+        // The card the cursor is on, then OK on the one that is on: the panel goes.
+        auto choose = [&](const char* name) { r.key(kOk, 300); r.key(kOk, 5000); r.shot(name); };
+        choose("sim_first");
+        r.key(kUp, 800);
+        for (int i = 0; i < 5; i++) r.key(kRight, 100);
+        choose("sim_sixth");
+        r.key(kUp, 800);
+        r.key(kDown, 300);
+        r.shot("sim_panel_on");
+        r.key(kLeft, 100);
+        choose("sim_eleventh");
+        osd.test_clip_at(1e5);      // where the flight has nothing
+        r.shot("sim_nothing");
+        r.key(kBack, 1500);
+        r.key(kBack, 1500);
+        r.shot("sim_closed");
         return 0;
     }
     if (scenes_only) {
@@ -799,12 +937,16 @@ int main(int argc, char** argv) {
         // latency and menu tab set, and a settled frame taken.
         using kestrel_ui::sim::Link;
         const int kRight = 0x103, kLeft = 0x104, kOk = 13, kBack = OSD::kKeyBack;
-        bool menu_open = false, picker_only = false, in_image = false;
+        bool menu_open = false, picker_only = false, in_image = false, in_page = false;
+        // HUD_SHOT_SCENES=ar_p: only the scenes whose name starts so (the others' state is not needed by them).
+        const char* only_scenes = getenv("HUD_SHOT_SCENES");
         const int kDown = 0x102;
         osd.set_video_resolution(1920, 1080);
         for (const auto& sc : kestrel_ui::sim::scenes()) {
+            if (only_scenes && std::strncmp(sc.name, only_scenes, std::strlen(only_scenes)) != 0) continue;
             // Back out of it: a tab, then the picker (the picker alone: once).
             if (in_image) { r.key(kBack); in_image = false; }   // VIDEO > Image: to the menu
+            if (in_page) { r.key(kBack); in_page = false; }     // AR's panel, a game's page: to the panel
             if (menu_open) { r.key(kBack); if (!picker_only) r.key(kBack); menu_open = false; picker_only = false; }
             osd.test_launcher(nullptr);
             // Arm state and recording let go for a frame (ui/sim_scenes.hpp).
@@ -944,14 +1086,17 @@ int main(int argc, char** argv) {
             };
             r.video(300);
             if (sc.launcher) {   // on the live picture: the strip; Up, the panel
+                if (const char* v = getenv("HUD_SHOT_UI_SCALE")) osd.set_ui_scale((float)atof(v));
                 auto a = kestrel_ui::ar_launcher_base();
                 sc.launcher(a);
                 osd.test_launcher(&a);
                 r.video(600);
-                if (sc.launcher_focus >= 0) {
+                if (sc.launcher_open) {
                     r.key(0x101, 150);
-                    osd.test_launcher(&a, sc.launcher_focus);
+                    osd.test_launcher(&a, sc.launcher_at, sc.launcher_page, sc.launcher_place);
                     menu_open = picker_only = true;
+                    in_page = sc.launcher_at.where == kestrel_ui::ArCursor::Page || sc.launcher_at.where == kestrel_ui::ArCursor::Settings;
+                    r.video(1200);   // (all the way up, on a slow machine too)
                 }
             }
             if (sc.menu_tab < 0 && sc.menu_pick >= 0) {

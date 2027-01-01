@@ -25,6 +25,7 @@ int main(int argc, char** argv) {
     bool ahead = true;
     std::string dump, seats;
     bool seat = true;
+    bool no_baro = false;
     double alone = 1e18;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
         else if (a == "--px") vc.px = atof(v);
         else if (a == "--drag") vc.drag = atof(v);
         else if (a == "--north") vc.find_north = atoi(v) != 0;   // 0: the heading at take-off believed, as before
+        else if (a == "--no-baro") no_baro = atoi(v) != 0;
         else if (a == "--plane") vc.plane = atoi(v);
         else if (a == "--plane-m") vc.plane_m = atof(v);
         else if (a == "--plane-baro") vc.plane_baro_m = atof(v);
@@ -78,6 +80,7 @@ int main(int argc, char** argv) {
     s.configure(sc);
     const bool one = eye == "one";
     s.set_together(0, one);
+    if (no_baro) s.set_baro(0, false);
     VioFlight fl;
     fl.configure(vc);
     FILE* f = std::fopen(kar.c_str(), "r");

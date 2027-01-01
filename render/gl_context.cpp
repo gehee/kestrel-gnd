@@ -1,6 +1,7 @@
 #include "render/gl_context.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 
@@ -75,12 +76,27 @@ bool GlContext::init(int drm_fd, bool msaa) {
         EGL_ALPHA_SIZE, 8,
         EGL_NONE
     };
+    // With a depth buffer for the AR's models (render/scene3d_gles). It is in the chip's own tile memory and never
+    // written out: a picture that does not use it pays next to nothing. KESTREL_AR_DRAW=old: as it was, without.
+    const EGLint config_attribs_depth[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24,
+        EGL_NONE
+    };
+    const char* draw = getenv("KESTREL_AR_DRAW");
+    const bool deep = !draw || strcmp(draw, "old");
 
     EGLint num_configs = 0;
     const bool try_msaa = msaa;
     if (!try_msaa || !eglChooseConfig(egl_display_, config_attribs_msaa, &egl_config_, 1, &num_configs) || num_configs == 0) {
         if (try_msaa) fprintf(stderr, "No 4x MSAA EGL config available; retrying without MSAA\n");
-        if (!eglChooseConfig(egl_display_, config_attribs_plain, &egl_config_, 1, &num_configs) || num_configs == 0) {
+        if ((!deep || !eglChooseConfig(egl_display_, config_attribs_depth, &egl_config_, 1, &num_configs) || num_configs == 0) &&
+            (!eglChooseConfig(egl_display_, config_attribs_plain, &egl_config_, 1, &num_configs) || num_configs == 0)) {
             fprintf(stderr, "Failed to choose EGL config (error: 0x%x)\n", eglGetError());
             return false;
         }
@@ -133,7 +149,7 @@ bool GlContext::init_surfaceless() {
     const EGLint attribs[] = {
         EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24,
         EGL_NONE
     };
     EGLint n = 0;

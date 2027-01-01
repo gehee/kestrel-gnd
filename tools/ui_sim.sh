@@ -23,6 +23,8 @@
 #
 # Needs Docker (on a Mac: Colima) and an image with the PC build's packages
 # (gbm, EGL/GLES with Mesa, cairo, drm, cmake, ninja): kg-lead-pc by default.
+# With libopus-dev too the VRX Pro's DVR menu has its Audio Record row, as the
+# receiver's own build has; without it row_dvr_07 differs.
 # Inputs, each overridable:
 #   UI_SIM_IMAGE    kg-lead-pc:latest
 #   UI_SIM_ARLIBRE  ~/Sandbox/ar_libre (lib/arlink.c: the radio client the PC build links)

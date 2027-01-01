@@ -342,7 +342,7 @@ void OSD::draw_canopy_ui(int W, int H, const CanopyIn& geo) {
     // Picking: each blade's name over it, slanted and in depth with it
     // (draw_canopy_pick), under anything unfolding.
     // (not behind AR's panel, which rises from the picture)
-    const float pick = ui_arl_ > 0.003f ? 0.0f : ui_wake_ * (1.0f - open_any) * (1.0f - ui_band_);
+    const float pick = ui_arl_ > 0.003f ? 0.0f : ui_blades_ * (1.0f - open_any) * (1.0f - ui_band_);
     if (pick > 0.003f) {
         px_flush();
         draw_canopy_pick(geo, pick);

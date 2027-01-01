@@ -43,6 +43,8 @@ inline void clip(const Shape& in, const Vec3& at, const Vec3& normal, double kee
 
 inline float shown(double d) { return (float)(0.3 + 0.7 * std::clamp((d - 0.6) / 3.0, 0.0, 1.0)); }   // very near, more of the picture is seen through it
 
+bool wave_shape(const Pen& pen, const Rgb& c, float a, const Vec3* v, int n, const float* k);   // (ar/wave)
+
 struct Dot { Vec3 w; double d = 0; float x = 0, y = 0, a = 0, k = 1; bool ok = false; };   // k: how light there
 struct Paint {
     const Pen& pen;
@@ -84,6 +86,7 @@ struct Paint {
                 o[5] = at->a;
                 o += 6;
             }
+            if (pen.mesh()->deep) for (const Dot* at : { &p, &q, &r }) pen.mesh()->z.push_back(pen.depth(at->d));
             return;
         }
         if (!p.ok && !q.ok && !r.ok) {   // all of it behind the camera
@@ -109,6 +112,7 @@ struct Paint {
     // Of corners v (k: how light at each); far: all of it is within this of the first, where that is known.
     void shape(const Vec3* v, int n, const float* k = nullptr, double far = -1) const {
         if (n < 3) return;
+        if (pen.front() && wave_shape(pen, c, a, v, n, k)) return;
         if (far < 0) {
             double far2 = 0;
             for (int i = 1; i < n; i++) {
@@ -118,7 +122,7 @@ struct Paint {
             far = std::sqrt(far2);
         }
         if (pen.misses(v[0], far)) return;
-        if (n <= kMostSides && flat(norm(v[0] - pen.eye()), far)) {
+        if (n <= kMostSides && !pen.mesh()->deep && flat(norm(v[0] - pen.eye()), far)) {
             Spots<kMostSides> at;
             if (spots(v, k, n, &at)) { fan(at, n); return; }
         }
@@ -186,7 +190,8 @@ struct Paint {
                 if ((p & r & t) || ((p | r | t) & 16)) continue;
             }
             std::copy(f[0], f[0] + 6, q);
-            std::copy(f[i - 1], f[i - 1] + 12, q + 6);
+            std::copy(f[i - 1], f[i - 1] + 6, q + 6);     // (each row by itself: one row's pointer does not reach the next row)
+            std::copy(f[i], f[i] + 6, q + 12);
             q += 18;
             made++;
         }

@@ -185,6 +185,11 @@ public:
     // committed, since the last call: <5 <10 <20 <35 <60 more ms (KESTREL_PROF).
     virtual void take_hud_age_hist(uint32_t out[6]) = 0;
 
+    // The refresh the last HUD frame went up on (CLOCK_MONOTONIC us), where the
+    // display put it up by itself, no video flowing: what the next one is
+    // counted from (hud/refresh_pace.hpp). 0: a video flip carries it.
+    virtual uint64_t hud_landed_us() const { return 0; }
+
     // ---- a screen recording ---------------------------------------------------
     virtual ScreenTap& tap() = 0;                   // what the screen showed (display/screen_tap.hpp)
     virtual void start_screen_tap() = 0;            // seeded with what is on screen now

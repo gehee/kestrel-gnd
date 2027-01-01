@@ -24,8 +24,15 @@
 // new course (refused while one is raced); held 2 s, the course is finished: its gates
 // turned to face along it, saved, raced (ar::Session::command). Nothing on the flight controller acts on the mode unless
 // it is wired to a PINIO (set pinio_box = 40,... lists it in the Modes tab).
+#include "armod/mod_kinds.hpp"
+#include "armod/saves.hpp"
+#include "armod/script_game.hpp"
+#include "ar/places.hpp"
 #include "hud/osd_detail.hpp"
 
+#include <chrono>
+#include <functional>
+#include <filesystem>
 #include <cctype>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -41,10 +48,12 @@
 #include "dvr/dvr_library.hpp"
 #include "dvr/writer.hpp"
 #include "hud/ar_files.hpp"
+#include "hud/ar_view.hpp"
 #include "hud/ar_vision.hpp"
 #include "ui/hud_theme.hpp"
 #include "region/zones.hpp"
 #include "hud/settings.hpp"
+#include "sound/game_sound.hpp"
 #include "system/gnd/link_range.hpp"
 #include "motion/imu_stream.hpp"
 #include "base/fc_answers.hpp"
@@ -81,7 +90,7 @@ struct ArState {
     ar::QuadOwn own;                 // what is set for this quad alone (the Companion's AR page)
     ar::Learned kept;                // its file as it was read: the lens learned, while its own is used instead
     bool quad_again = false;         // its files were changed from outside: to be read again, on the ground
-    double lens_known = 0;           // or as the air unit's model has it (0: learned)
+    double lens_known = 0;           // or as the air unit's camera has it (0: learned)
     // The flight controller's gyro, for a camera without one, or chosen.
     ar::CameraFromFc stand;
     ar::Learned stand_mount;         // as given to it
@@ -93,10 +102,10 @@ struct ArState {
     uint64_t no_ar_us = 0;           // since when the air unit is known but does not say ar=1
     float glow_alpha = 0.5f;         // ar_glow_alpha
     float cover = 1;                 // ar_walls_pct
-    double race_gap = 1;             // ar_race_gap_pct
     bool patches = false;            // ar_test_patches
     std::vector<float> buf;
     ar::UserButton user1;            // the pilot's button (Betaflight's USER1 mode)
+    bool user1_held = false;         // as the session was told last
     bool noticed = false;            // a course nearby was said, once a session
     // The eye (hud/ar_vision), and when a picture was last handed to it.
     ArVision vision;
@@ -113,6 +122,9 @@ struct ArState {
     ArVision ground_eye;
     // That eye finds the place, without a GPS or with what one says besides (ar/vio).
     bool together = true;            // ar_together
+    bool baro = true;                // ar_baro
+    int drawn_n = 0;                 // pictures since the last line of the log, and how long draw_ar took
+    double drawn_ms = 0, drawn_most_ms = 0;
     int no_gps = 1;                  // ar_no_gps
     ar::PlaceBy place_by;
     double place_t = -1e9;
@@ -132,6 +144,9 @@ struct ArState {
     struct LoadedCoins { std::atomic<bool> done{false}; bool found = false; ar::CoinRun::Kept coins; };
     std::shared_ptr<LoadedCoins> loading_coins;
     std::string coins_dir;
+    struct LoadedPlace { std::atomic<bool> done{false}; ar::Places::Place place; };
+    std::shared_ptr<LoadedPlace> loading_place;
+    std::shared_ptr<std::atomic<bool>> saving = std::make_shared<std::atomic<bool>>(false);
     // The play area, likewise.
     struct LoadedArea { std::atomic<bool> done{false}; bool found = false; ar::AreaFiles::Kept area; };
     std::shared_ptr<LoadedArea> loading_area;
@@ -174,12 +189,12 @@ bool room_to_record(const std::string& dir) {
 void take_live(ArState& a, Settings& settings) {
     a.glow_alpha = std::min(100, std::max(0, settings.get(hud::setting::ar_glow_alpha))) / 100.0f;
     a.cover = std::clamp(settings.get(hud::setting::ar_walls_pct), 50, 140) / 100.0f;
-    a.race_gap = std::clamp(settings.get(hud::setting::ar_race_gap_pct), 70, 160) / 100.0;
     a.area_m = settings.get(hud::setting::ar_area_m);
     a.vision_on = settings.get(hud::setting::ar_vision);
     const int hz = settings.get(hud::setting::ar_ground_hz);
     a.ground_period = hz >= 1 ? 1.0 / std::min(hz, 60) : 0;
     a.together = settings.get(hud::setting::ar_together) && a.ground_period > 0;
+    a.baro = settings.get(hud::setting::ar_baro);
 }
 
 // The session, made the first time it is needed: the courses' folder (the older single
@@ -264,13 +279,13 @@ std::string quad_file(const char* mac) {
     return any ? s : std::string();
 }
 
-// The quad linked now: what its file says of it, the lens of its air unit's model where that is
+// The quad linked now: what its file says of it, the lens of its air unit's camera where that is
 // known, and the file again when more is learned.
-void follow_quad(ArState& a, const char* mac, const std::string& model, double t) {
+void follow_quad(ArState& a, const char* mac, const std::string& model, const std::string& sensor, double t) {
     const std::string id = quad_file(mac);
     // The model comes a moment after the link, and could still be the last unit's then: another
     // quad's lens is not left in what is known of this one.
-    const double lens = model.empty() ? a.lens_known : ar::known_lens(model);
+    const double lens = model.empty() ? a.lens_known : ar::known_lens(model, sensor);
     const bool other = !id.empty() && id != a.quad_id;
     // Its files changed from outside: read again as if it had just come, but not in the air.
     const bool again = !other && a.quad_again && !a.quad_id.empty() && a.s.armed() != 1;
@@ -289,7 +304,7 @@ void follow_quad(ArState& a, const char* mac, const std::string& model, double t
     }
     if (!again && !a.lens_set && !a.quad_id.empty() && !other && lens != a.lens_known && lens > 0) {
         a.s.fix_lens(t, a.lens_known = lens);
-        printf("ar: the lens of the %s: %.0f degrees\n", model.c_str(), lens);
+        printf("ar: the lens of the %s%s%s: %.0f degrees\n", model.c_str(), sensor.empty() ? "" : ", camera ", sensor.c_str(), lens);
     } else if (other || again || (!a.lens_set && lens != a.lens_known && !a.quad_id.empty())) {
         if (other) { a.quad_id = id; a.model.clear(); }
         if (!a.lens_set) a.s.fix_lens(t, a.lens_known = 0);
@@ -364,6 +379,30 @@ void follow_signal(ArState& a, const gnd::LinkStats& link, int air_live_dbm, int
         });
 }
 
+// What a mod keeps, to its file. (Also when nothing is drawn: a result of the last two seconds waits for its turn, and
+// the quad may be unplugged by then.)
+void keep_saves(ArState& a) {
+    if (armod::Saves::instance().waiting() && !a.saving->exchange(true))
+        a.files.run([on = a.saving] { armod::Saves::instance().write(); on->store(false); });
+}
+
+// The same; and the field's number, for a mod that is told where it is only so.
+void follow_mod(ArState& a) {
+    keep_saves(a);
+    double lat = 0, lon = 0;
+    if (!a.loading_place && a.s.want_place(&lat, &lon)) {
+        a.loading_place = std::make_shared<ArState::LoadedPlace>();
+        a.files.run([to = a.loading_place, lat, lon] {
+            to->place = ar::Places(hud::setting::kPlacesFile).here(lat, lon);
+            to->done.store(true, std::memory_order_release);
+        });
+    }
+    if (a.loading_place && a.loading_place->done.load(std::memory_order_acquire)) {
+        a.s.give_place(a.loading_place->place.id, a.loading_place->place.lat, a.loading_place->place.lon);
+        a.loading_place.reset();
+    }
+}
+
 // Coin Run's coins, from and to the file of this place.
 void follow_coins(ArState& a) {
     if (!a.s.games().game() || a.s.games().id() != ar::GameId::kCoins) { a.loading_coins.reset(); return; }
@@ -423,8 +462,21 @@ int bit(unsigned g) {
 }
 
 
+
+// What is missing, or waited for, by the name of what is on.
+const char* name_on(bool area, bool gates, const char* game, bool signal, bool home) {
+    return area ? "PLAY AREA" : game && *game ? game : gates ? "AR GATES" : signal ? "SIGNAL MAP" : home ? "HOME POINT" : "AR";
+}
+
+// For the menu: 0 there is none, 1 there is one here, 2 one is being made, 3 just made and shown.
+int area_state(const ArState& a) {
+    return a.s.area_maker().on() ? 2 : a.s.area_showing() ? 3 : a.s.area().ok() ? 1 : 0;
+}
+
+}  // namespace
+
 // The ceiling: the pilot's, or the country's where one is known - or why there is none.
-ar::Ceiling ceiling_of(int set_m) {
+ar::Ceiling ar_ceiling_of(int set_m) {
     ar::Ceiling c;
     const int cc = zones::selected_country();
     const zones::HeightLimit* l = cc >= 0 ? zones::height_limit(cc) : nullptr;
@@ -441,17 +493,19 @@ ar::Ceiling ceiling_of(int set_m) {
     return c;
 }
 
-// What is missing, or waited for, by the name of what is on.
-const char* name_on(bool area, bool gates, int game, bool signal, bool home) {
-    return area ? "PLAY AREA" : gates ? "AR GATES" : game ? ar::game_name((ar::GameId)game) : signal ? "SIGNAL MAP" : home ? "HOME POINT" : "AR";
+void ar_dress(ar::Session& s, float add_alpha, float cover, int style) {
+    const HudTheme& th = hud_theme_current();
+    ar::Palette pal;
+    pal.next = rgb(th.accent);
+    pal.after = rgb(th.data);
+    pal.other = rgb(th.quiet);
+    pal.ground = rgb(th.ground);
+    pal.text = rgb(th.text);
+    s.set_look(pal, true, true, true);
+    s.set_add_alpha(add_alpha);
+    s.set_cover(cover);
+    s.set_style((ar::Look)style);
 }
-
-// For the menu: 0 there is none, 1 there is one here, 2 one is being made, 3 just made and shown.
-int area_state(const ArState& a) {
-    return a.s.area_maker().on() ? 2 : a.s.area_showing() ? 3 : a.s.area().ok() ? 1 : 0;
-}
-
-}  // namespace
 
 bool OSD::ar_command(const char* cmd) {
     bool ok;
@@ -478,7 +532,7 @@ void OSD::ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, 
     k->fc_alive = sei && now - sei < 3000000;
     for (int i = 0; i < MspOsd::kTelemGroups; i++) k->fc_alive |= us[i] && now - us[i] < 3000000;
     k->have_sensors = m.have_sensors;
-    k->sensors = m.sensors;
+    k->sensors = m.sensors | (settings_.get(hud::setting::ar_baro) ? 0 : 2);   // (not used: not missed)
     k->have_gps = m.have_gps;
     k->fix = m.fix != 0;
     k->sats = m.sats;
@@ -489,7 +543,7 @@ OSD::ArNow OSD::ar_now(const char* mac) {
     ArNow n;
     const std::string id = quad_file(mac);
     std::lock_guard<std::mutex> l(ar_mu_);
-    if (ar_gates_) ensure(ar_, settings_);   // (its course and best lap)
+    if (ar_courses_on_) ensure(ar_, settings_);   // (its course and best lap)
     if (ar_) {
         const ar::Session& s = ar_->s;
         n.recording = s.recording();
@@ -497,10 +551,14 @@ OSD::ArNow OSD::ar_now(const char* mac) {
         n.flown = s.ghost_lines().flights() > 0;
         n.turns_by = ar_->turns_by;
         n.course = s.course_id().empty() ? std::string() : s.course_name();
-        if (ar_gates_) {
-            if (s.course_best() > 0) n.best = ar::format_time(s.course_best());
+        if (ar_courses_on_) {
+            if (const ar::Game* g = s.games().game(); g && g->own_course()) {   // (one the game made: its best is the game's own)
+                n.best = g->best_text();
+                n.lap = !n.best.empty();
+            } else if (s.course_best() > 0) n.best = ar::format_time(s.course_best());
         } else if (ar_game_ && (int)s.games().id() == ar_game_ && s.games().game()) {
             n.best = s.games().game()->best_text();
+            n.offers = s.games().game()->offers();
         }
     }
     if (!ar_) {   // (none is made for this: with one a recording begins)
@@ -532,11 +590,11 @@ OSD::ArNow OSD::ar_now(const char* mac) {
 
 // The Companion's AR page (hud/ar_settings): the quad linked, and what is on its way to the files.
 void OSD::ar_page_start() {
-    ar_page_ = std::make_unique<ArSettings>(settings_);
+    ar_page_ = std::make_unique<ArSettings>(settings_, &ar_options_);
     ar_page_->linked = [this] {
         ArSettings::Quad q;
         pthread_mutex_lock(&osd_mutex);
-        if (osd_vars.radio_link.state == gnd::kLinkUp && !analog_on()) q = { quad_file(osd_vars.radio_link.peer_mac), air_unit_.info.get("model") };
+        if (osd_vars.radio_link.state == gnd::kLinkUp && !analog_on()) q = { quad_file(osd_vars.radio_link.peer_mac), air_unit_.info.get("model"), air_unit_.info.get("sensor") };
         pthread_mutex_unlock(&osd_mutex);
         return q;
     };
@@ -544,6 +602,16 @@ void OSD::ar_page_start() {
         std::lock_guard<std::mutex> l(ar_mu_);
         if (ar_) ar_->files.wait();
     };
+    // Each game's own options, from its mod, as AR's panel has them.
+    ar_page_->mods = [this] { return ar_mods(); };
+    ar_page_->game_on = [this] {
+        pthread_mutex_lock(&osd_mutex);
+        const ArChoice c = ar_choice();
+        pthread_mutex_unlock(&osd_mutex);
+        const armod::Mod* m = c.mod_on();
+        return m ? m->id : std::string();
+    };
+    ar_page_->busy = [this]() -> std::string { return msp_osd.get_telem().arm == 1 ? "not while the aircraft is armed" : ""; };
     configurator_->add_page(ar_page_.get());
     ar_courses_ = std::make_unique<ArCoursesPage>(settings_.get(hud::setting::ar_courses_dir));
     ar_courses_->busy = [this]() -> std::string {
@@ -565,6 +633,53 @@ void OSD::ar_page_start() {
     };
     ar_courses_->changed = [this](const std::string& id, bool gone) { ar_course_changed(id, gone); };
     configurator_->add_files(ar_courses_.get());
+    ar_maps_page_ = std::make_unique<ArMapsPage>(ar_maps_);
+    ar_maps_page_->busy = [this]() -> std::string { return msp_osd.get_telem().arm == 1 ? "not while the aircraft is armed" : ""; };
+    ar_maps_page_->mods = [this] { ar_options_home(); return ar_mods(); };
+    ar_maps_page_->changed = [this] {   // (the game that is on takes it with the next picture: ar_choice)
+        pthread_mutex_lock(&osd_mutex);
+        if (arp_open_) arp_refresh();
+        pthread_mutex_unlock(&osd_mutex);
+        signal_render(prof::kWakeOther);
+    };
+    configurator_->add_files(ar_maps_page_.get());
+
+    const int mod_slot = armod::Library::kModSlot;
+    ar_mods_page_ = std::make_unique<ArModsPage>(settings_.get(hud::setting::mods_dir));
+    ar_mods_page_->card = [this] { return ar_card_mods_dir(); };
+    // DVR > Format erases the card, the pilot's mods on it too: they are taken into the goggles' own
+    // memory first, as many as fit in 8 MB of it, and go back to the card the next time the mods are
+    // read (after the format, which restarts kestrel-gnd; at once if the format did not start).
+    format_card_.on_card = [this](bool back) {
+        if (back) { ar_mods_load(); return; }
+        const std::string card = ar_card_mods_dir();
+        if (card.empty()) return;
+        int left = 0;
+        const int kept = armod::move_mods(card, settings_.get(hud::setting::mods_dir), 8u << 20, &left);
+        if (kept || left) printf("mods: before the format, %d taken off the SD card to be put back, %d too large to keep\n", kept, left);
+    };
+    ar_mods_page_->busy = [this]() -> std::string { return msp_osd.get_telem().arm == 1 ? "not while the aircraft is armed" : ""; };
+    ar_mods_page_->mods = [this] { return ar_mods(); };
+    ar_mods_page_->chosen = [this, mod_slot] { return ar_game_ == mod_slot ? ar_mod() : std::string(); };
+    ar_mods_page_->changed = [this, mod_slot] {
+        pthread_mutex_lock(&osd_mutex);
+        ar_mods_load();
+        if (ar_game_ == mod_slot && !ar_mods()->source(mod_slot, ar_mod())) ar_stop(mod_slot);   // (the one that was on is gone)
+        if (arp_open_ && arp_mods_) arp_refresh();
+        pthread_mutex_unlock(&osd_mutex);
+        signal_render(prof::kWakeOther);
+    };
+    ar_mods_page_->choose = [this, mod_slot](const std::string& id) {
+        pthread_mutex_lock(&osd_mutex);
+        const bool can = id.empty() || ar_mods()->source(mod_slot, id);
+        if (id.empty() && ar_game_ == mod_slot) ar_stop(mod_slot);
+        else if (can && !id.empty()) ar_play_mod(id);
+        if (arp_open_ && arp_mods_) arp_refresh();
+        pthread_mutex_unlock(&osd_mutex);
+        signal_render(prof::kWakeOther);
+        return can;
+    };
+    configurator_->add_files(ar_mods_page_.get());
 }
 
 // The Companion wrote or deleted a course: the one raced is read again, or put away.
@@ -593,9 +708,10 @@ void OSD::ar_page_taken() {
     pthread_mutex_lock(&osd_mutex);
     ar_ceiling_m_ = std::clamp(settings_.get(hud::setting::ar_ceiling_m), 0, 500);
     ar_gyro_ = std::clamp(settings_.get(hud::setting::ar_gyro), 0, 2);
-    ar_style_ = std::clamp(settings_.get(hud::setting::ar_style), 0, 1);
-    ar_race_level_ = std::clamp(settings_.get(hud::setting::ar_air_race_level), 0, 2);
-    ar_room_m_ = std::clamp(settings_.get(hud::setting::ar_room_m), -1, 100);
+    ar_sounds_ = std::clamp(settings_.get(hud::setting::ar_sounds), 0, 3);
+    sound::GameSound::instance().loud(ar_sounds_);
+    ar_room_.load(settings_.get(hud::setting::ar_room_m));
+    ar_options_take();   // (a game's own options, set on the page of its group)
     if (!quads.empty()) arl_quad_id_ = "?";   // (read again)
     {
         std::lock_guard<std::mutex> l(ar_mu_);
@@ -613,7 +729,8 @@ bool OSD::ar_recording() {
 }
 
 void OSD::draw_ar(Frame& f) {
-    const bool gates_on = ar_gates_, signal_on = ar_signal_, home_on = ar_home_;
+    const auto began = std::chrono::steady_clock::now();
+    const bool gates_on = ar_courses_on_, signal_on = ar_signal_, home_on = ar_home_;
     const bool any = ar_on();
     // The air unit polls for them (base/ar_request.hpp), and while the strip or the panel says what the quad lacks.
     const bool said = ar_power_ && arm_seen_ != 1 && !analog_on();
@@ -623,7 +740,22 @@ void OSD::draw_ar(Frame& f) {
         base::fc_answers_take(&q);
         if (!q.empty()) ar_sei_us_ = get_time_us();
     }
-    if (!any || analog_on() || !dev) return;
+    if (!any || analog_on() || !dev) {
+        // Nothing of it is on: the game that was out is put away, and a mod's own program ends with it.
+        if (!any) {
+            std::lock_guard<std::mutex> l(ar_mu_);
+            if (ar_ && ar_->extras.game != ar::GameId::kNone) {
+                ar_->extras.game = ar::GameId::kNone;
+                ar_->extras.mod.reset();
+                ar_->s.set_extras(ar_->extras);
+                // Its models too, here and on the chip: up to 64 MB of them, and nothing is drawn any more that would drop them.
+                ar_->scene.clear();
+                if (canvas_->has_models()) canvas_->models(ar_->scene.stage.whole(), px_mvp_);
+            }
+            if (ar_) keep_saves(*ar_);
+        }
+        return;
+    }
     if (test_ar_) {
         std::lock_guard<std::mutex> l(ar_mu_);
         ensure(ar_, settings_);
@@ -635,6 +767,10 @@ void OSD::draw_ar(Frame& f) {
         return;
     }
     if (!hud_connected_ || !f.v_width || !f.v_height) {
+        {
+            std::lock_guard<std::mutex> l(ar_mu_);
+            if (ar_) keep_saves(*ar_);
+        }
         if (ar_map_) draw_ar_lost(f);
         return;
     }
@@ -660,6 +796,9 @@ void OSD::draw_ar(Frame& f) {
     }
     a.s.set_tilt(msp_osd.cam_tilt_deg());
 
+    // Worlds from models on the chip, where it has a depth buffer (KESTREL_AR_DRAW=old: every triangle worked out here).
+    a.scene.stage.on = canvas_->has_models();
+
 #ifdef KESTREL_AR_REPLAY
     if (const char* poses = getenv("KESTREL_AR_REPLAY")) {
         if (!a.replay_asked) {
@@ -681,7 +820,8 @@ void OSD::draw_ar(Frame& f) {
         st.pal.text = rgb(th.text);
         st.add_alpha = a.glow_alpha;
         st.cover = a.cover;
-        st.look = (ar::Look)ar_style_;
+        static const char* const look = getenv("KESTREL_AR_LOOK");   // neon, lowpoly; else as it is set
+        st.look = look ? (!strcmp(look, "neon") ? ar::Look::kNeon : ar::Look::kLowPoly) : (ar::Look)ar_style_;
         a.replay->frame(clock.pass, (int)((cap + period / 4 - std::min(cap, start)) / period), a.lens_w, a.lens_h, st, &a.scene);
         draw_ar_scene(f, a, true);
         l.unlock();
@@ -735,7 +875,7 @@ void OSD::draw_ar(Frame& f) {
     const double t = stale ? held_t : air ? (double)acap * 1e-6 : (double)(gcap ? gcap : now) * 1e-6;
     a.last_t = t;
     if (!stale) a.s.clock(t, (double)(gcap ? gcap : now) * 1e-6);
-    follow_quad(a, f.link_copy.peer_mac, air_unit_.info.get("model"), t);
+    follow_quad(a, f.link_copy.peer_mac, air_unit_.info.get("model"), air_unit_.info.get("sensor"), t);
     if (air && !stale && stand_in != a.stand_in) {
         a.stand_in = stand_in;
         a.s.gyro_reset(t);
@@ -891,8 +1031,10 @@ void OSD::draw_ar(Frame& f) {
         ar_fc_facts(m, us, now, &k);
         if (a.s.quad().gps) k.gps_period_s = a.s.quad().gps_period_s;
         // The picture unless the quad has a GPS (ar::PlaceBy), whatever is on: a game turned on later finds it going.
-        const bool can = ar::Session::plays_by_picture((ar::GameId)ar_game_) && ar_area_ != 2;
-        const bool by_picture = a.place_by.picture(t, k, a.no_gps, can, ar_room_m_ > 0, m.have_arm && m.armed, a.s.by_picture());
+        const bool can = ar_by_picture(ar_game_) && ar_area_ != 2;
+        const bool armed = m.have_arm && m.armed;
+        ar_room_.heard(k, a.place_by.fixed(), armed);
+        const bool by_picture = a.place_by.picture(t, k, a.no_gps, can, ar_room_.now() > 0, armed, a.s.by_picture());
         ar_gps_fixed_ = a.place_by.fixed();
         if (by_picture != a.s.by_picture()) {
             a.s.set_by_picture(t, by_picture);
@@ -900,6 +1042,7 @@ void OSD::draw_ar(Frame& f) {
             printf("ar: the place by %s\n", by_picture ? "the picture" : "GPS and barometer");
         }
         // (it goes by the flight controller's gyro: none coming, as before)
+        if (!armed) a.s.set_baro(t, a.baro);
         a.s.set_together(t, a.together && a.sei_imu_us && now - a.sei_imu_us < 3000000);
         k.by_picture = by_picture && can;
         k.word = a.place_word;
@@ -910,31 +1053,23 @@ void OSD::draw_ar(Frame& f) {
     if (a.ceiling_m != ar_ceiling_m_ || a.zone_gen != zones::generation()) {
         a.ceiling_m = ar_ceiling_m_;
         a.zone_gen = zones::generation();
-        a.extras.ceiling = ceiling_of(a.ceiling_m);
+        a.extras.ceiling = ar_ceiling_of(a.ceiling_m);
     }
-    a.extras.game = (ar::GameId)ar_game_;
-    a.extras.race_level = ar_race_level_;
-    a.extras.race_gap = a.race_gap;
-    a.extras.ghost = ar_ghost_;
-    a.extras.rabbit = ar_rabbit_ / 100.0;
-    a.extras.ceiling_on = ar_ceiling_;
-    a.extras.map = ar_map_;
-    a.extras.lines = ar_lines_;
+    const ar::Extras before = a.extras;
+    ar_choice().extras(&a.extras);
     a.extras.area_m = a.area_m;
-    const bool indoors = ar_room_m_ >= 0;   // (by the picture alone: Session::set_extras)
-    const int room = std::max(0, ar_room_m_);
-    if (a.extras.indoor != indoors || a.extras.room_m != room) printf("ar: by the picture, %s, room %d m\n", indoors ? "in a room" : "outdoors", room);
-    a.extras.indoor = indoors;
-    a.extras.room_m = room;
+    if (a.extras.indoor != before.indoor || a.extras.room_m != before.room_m)
+        printf("ar: by the picture, %s, room %.0f m\n", a.extras.indoor ? "in a room" : "outdoors", a.extras.room_m);
     a.extras.angle_mode = m.have_modes && !std::strcmp(m.mode, "ANGL");
     a.extras.coin_files = a.extras.area_files = true;
     a.s.set_extras(a.extras);
     follow_area(a);
     follow_coins(a);
+    follow_mod(a);
     if (signal_on) follow_signal(a, f.link_copy, air_live_dbm(), link_warning_.level(), t, stale, now);
 
     // Arriving with no course out: one near here, said once.
-    if (gates_on && !a.noticed && m.have_gps && m.fix && m.sats >= 6 && a.s.course_id().empty() && !a.s.recording()) {
+    if (gates_on && !a.noticed && m.have_gps && m.fix && m.sats >= 6 && a.s.course_id().empty() && !a.s.recording() && !a.s.own_course()) {
         a.noticed = true;
         const std::vector<ar::CourseInfo> near = a.s.library().nearby(m.lat, m.lon, 300);
         if (!near.empty()) a.s.notify("course nearby: " + near[0].name, t);
@@ -957,20 +1092,13 @@ void OSD::draw_ar(Frame& f) {
     case ar::UserButton::kHold:  run("user1 hold"); break;
     default: break;
     }
+    if (a.user1_held && !a.user1.held()) run("user1 up");   // (let go, or not heard of any more)
+    a.user1_held = a.user1.held();
     ar_area_ = area_state(a);
 
     // The scene, in the theme's colours.
     const HudTheme& th = hud_theme_current();
-    ar::Palette pal;
-    pal.next = rgb(th.accent);
-    pal.after = rgb(th.data);
-    pal.other = rgb(th.quiet);
-    pal.ground = rgb(th.ground);
-    pal.text = rgb(th.text);
-    a.s.set_look(pal, true, true, true);
-    a.s.set_add_alpha(a.glow_alpha);
-    a.s.set_cover(a.cover);
-    a.s.set_style((ar::Look)ar_style_);
+    ar_dress(a.s, a.glow_alpha, a.cover, ar_style_);
     // Drawn for the picture this frame will go up with, not the one shown now (HudLead).
     double lead = 0;
     if (air && !stale) {
@@ -984,6 +1112,12 @@ void OSD::draw_ar(Frame& f) {
                    lead * 1e3, a.ahead_n ? a.ahead_left_us * 1e-3 / a.ahead_n : 0.0, a.ahead_n);
             a.ahead_n = 0;
             a.ahead_left_us = 0;
+            const armod::Waits w = armod::take_waits();
+            if (a.drawn_n)
+                printf("ar: %d HUD pictures, %.1f ms of the processor's each (%.1f the most); the game waited for in %d: %.2f ms each, %.1f the most, late in %d\n", a.drawn_n,
+                       a.drawn_ms / a.drawn_n, a.drawn_most_ms, w.pictures, w.pictures ? w.ms / w.pictures : 0.0, w.most_ms, w.late);
+            a.drawn_n = 0;
+            a.drawn_ms = a.drawn_most_ms = 0;
         }
     }
     // The camera's turn up to then by its own samples, which are ahead of the pictures.
@@ -998,6 +1132,7 @@ void OSD::draw_ar(Frame& f) {
     }
     place_ar_map(f, a);
     a.s.frame(t + lead, &a.scene);
+    ar_hear(a.s, ar_choice());
     if (ar_map_ && a.pic_us && now - a.pic_us > 1500000) a.s.lost_scene(&a.scene);   // the picture stands still
     {
         std::string id;
@@ -1022,6 +1157,10 @@ void OSD::draw_ar(Frame& f) {
     // Gates on the live picture: a frame for every picture, else they stand still on every
     // other one at 100 Hz (the 12-10 21:27 flight: drawn 60 times a second, they shook).
     const bool every_picture = air && a.scene.world;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    a.drawn_n++;
+    a.drawn_ms += ms;
+    a.drawn_most_ms = std::max(a.drawn_most_ms, ms);
     l.unlock();
     if (every_picture) {
         ar_flips_.store(true, std::memory_order_relaxed);
@@ -1032,14 +1171,13 @@ void OSD::draw_ar(Frame& f) {
 
 // Where the mini-map goes: top left under the strip, the race's lap counter's other side.
 void OSD::place_ar_map(Frame& f, ArState& a) {
-    int px, py, pw, ph;
-    dev->picture_rect(f.screen_w, f.screen_h, px, py, pw, ph);
-    const float u = (float)ph / 1080.0f * f.s;
-    a.map_x = 48.0f * u;
-    a.map_y = 120.0f * u;
-    a.map_size = 230.0f * u;
-    const float k = (float)a.lens_h / (float)ph;   // (a picture is not stretched by more than a hair)
-    a.s.set_map_box(a.map_x * (float)a.lens_w / (float)pw, a.map_y * k, a.map_size * k);
+    ArView v{ a.scene, a.lens_w, a.lens_h };
+    dev->picture_rect(f.screen_w, f.screen_h, v.x, v.y, v.w, v.h);
+    v.place_map(f.s);
+    v.box(&a.s);
+    a.map_x = v.map_x;
+    a.map_y = v.map_y;
+    a.map_size = v.map_size;
 }
 
 // The link is down, or no picture has come since it was up: the mini-map alone, as the flight
@@ -1054,12 +1192,32 @@ void OSD::draw_ar_lost(Frame& f) {
 // Under ar_mu_.
 void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
     if (f.image) return;   // VIDEO > Image: nothing over the picture
+    ArView v{ a.scene, a.lens_w, a.lens_h };
+    dev->picture_rect(f.screen_w, f.screen_h, v.x, v.y, v.w, v.h);
+    v.map_x = a.map_x;
+    v.map_y = a.map_y;
+    v.map_size = a.map_size;
+    v.armed = armed;
+    v.by_picture = a.s.by_picture();
+    v.patches = a.patches;
+    v.making = ar_area_ == 2;
+    v.gates = ar_courses_on_;
+    v.signal = ar_signal_;
+    v.home = ar_home_;
+    v.game = ar_game_;
+    if (ar_game_ || ar_gates_) v.game_name = ar_choice().game_name();
+    v.room_m = ar_room_.now();
+    v.said = ui_strip_ >= 0.5f;
+    paint_ar_scene(f, v);
+}
+
+void OSD::paint_ar_scene(Frame& f, const ArView& a) {
+    const bool armed = a.armed;
     const HudTheme& th = hud_theme_current();
-    const bool gates_on = ar_gates_;
+    const bool gates_on = a.gates;
     // Onto the screen: the picture's pixels into picture_rect.
     const int W = f.screen_w, H = f.screen_h;
-    int px, py, pw, ph;
-    dev->picture_rect(W, H, px, py, pw, ph);
+    const int px = a.x, py = a.y, pw = a.w, ph = a.h;
     const float top = (float)(H - py - ph);
     const float sx = (float)pw / (float)a.lens_w, sy = (float)ph / (float)a.lens_h;
     px_begin(W, H, 0, 0, 1.0f, 1.0f);
@@ -1071,10 +1229,32 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
         m[8 + k] = px_mvp_[8 + k];
         m[12 + k] = px_mvp_[12 + k] + px_mvp_[k] * (float)px + px_mvp_[4 + k] * ((float)H - top);
     }
+    if (a.scene.stage.on) canvas_->models(a.scene.stage.whole(), m);
     if (a.scene.mesh.vertices()) {
         canvas_->triangles(a.scene.mesh.v.data(), a.scene.mesh.vertices(), m);
         canvas_->set_transform(px_mvp_);
     }
+#ifdef KESTREL_AR_REPLAY
+    // KESTREL_AR_SHOTS=DIR:N,N,...: what is drawn at those pictures of the first pass, as RGBA rows from the bottom.
+    static const char* const shots = getenv("KESTREL_AR_SHOTS");
+    if (shots && ar_ && ar_->replay) {
+        static std::vector<int> want;
+        static std::string dir;
+        if (dir.empty()) {
+            const char* p = strchr(shots, ':');
+            dir.assign(shots, p ? (size_t)(p - shots) : strlen(shots));
+            while (p) { want.push_back(atoi(p + 1)); p = strchr(p + 1, ','); }
+        }
+        const int n = ar_->replay->picture();
+        const auto at = std::find(want.begin(), want.end(), n);
+        if (at != want.end()) {
+            want.erase(at);
+            std::vector<uint8_t> px((size_t)W * (size_t)H * 4);
+            canvas_->read_drawn(W, H, px.data());
+            if (FILE* o = fopen((dir + "/" + std::to_string(n) + "-" + std::to_string(W) + "x" + std::to_string(H) + ".rgba").c_str(), "wb")) { fwrite(px.data(), 1, px.size(), o); fclose(o); }
+        }
+    }
+#endif
 
     // The next two gates' numbers, on plates of the theme's ground.
     for (const ar::Plate& p : a.scene.plates) {
@@ -1110,27 +1290,27 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
         const bool warn = game.warn || r.no_heading;
         const float y0 = top + 120.0f * u, w = std::max(300.0f * u, std::max(px_text_w(game.title, 46.0f * u), px_text_w(sub, 18.0f * u)) + 64.0f * u);
         panels[0] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + 86.0f * u };
-        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, 0.62f);
+        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, a.plate);
         px_text(game.title, cx, y0 + 48.0f * u, 46.0f * u, 1, warn && !r.no_heading ? kBehind : th.text, 1.0f);
         px_text(sub, cx, y0 + 74.0f * u, 18.0f * u, 1, warn ? kBehind : th.quiet, 0.95f);
         if (game.bar >= 0) {
             px_fill(cx - w * 0.5f, y0 + 82.0f * u, w, 4.0f * u, th.quiet, 0.35f);
             px_fill(cx - w * 0.5f, y0 + 82.0f * u, w * std::min(1.0f, game.bar), 4.0f * u, game.bar < 0.25f ? kBehind : th.accent, 1.0f);
         }
-    } else if ((r.show || game.show || ((missing || learning) && !armed && ui_strip_ < 0.5f)) && !r.summary.show) {
+    } else if ((r.show || game.show || ((missing || learning) && !armed && !a.said)) && !r.summary.show) {
         char lap[48], sub[128], delta[16] = "";
         if (r.recording) {
             std::snprintf(lap, sizeof(lap), "RECORDING");
             std::snprintf(sub, sizeof(sub), "%d %s    HOLD TO FINISH", r.gates, r.gates == 1 ? "GATE" : "GATES");
             if (missing) std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
         } else if (missing) {
-            std::snprintf(lap, sizeof(lap), "NO %s", name_on(ar_area_ == 2, gates_on, ar_game_, ar_signal_, ar_home_));
+            std::snprintf(lap, sizeof(lap), "NO %s", name_on(a.making, gates_on, a.game_name.c_str(), a.signal, a.home));
             std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
         } else if (learning) {
             std::snprintf(lap, sizeof(lap), "LEARNING THIS QUAD  %d%%", r.learning);
-            if (gates_on && ar_area_ != 2) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
-            else if (ar_room_m_ >= 0 && a.s.by_picture()) std::snprintf(sub, sizeof(sub), "FLY AND LOOK LEFT AND RIGHT: %s STARTS BY ITSELF", name_on(false, false, ar_game_, ar_signal_, ar_home_));
-            else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(ar_area_ == 2, false, ar_game_, ar_signal_, ar_home_));
+            if (gates_on && !a.making) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
+            else if (a.room_m >= 0 && a.by_picture) std::snprintf(sub, sizeof(sub), "FLY AND LOOK LEFT AND RIGHT: %s STARTS BY ITSELF", name_on(false, false, a.game_name.c_str(), a.signal, a.home));
+            else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(a.making, false, a.game_name.c_str(), a.signal, a.home));
         } else {
             if (r.in_lap) std::snprintf(lap, sizeof(lap), "LAP %d   %s", r.lap, ar::format_time(r.lap_s).c_str());
             else std::snprintf(lap, sizeof(lap), "GATE 1 TO START");
@@ -1146,7 +1326,7 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
         const float wl = px_text_w(lap, 46.0f * u), wd = delta[0] ? px_text_w(delta, 30.0f * u) + 18.0f * u : 0.0f;
         const float w = std::max(wl + wd, px_text_w(sub, 18.0f * u)) + 64.0f * u;
         panels[0] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + 86.0f * u };
-        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, 0.62f);
+        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, a.plate);
         px_text(lap, cx - wd * 0.5f, y0 + 48.0f * u, 46.0f * u, 1, th.text, 1.0f);
         if (delta[0])
             px_text(delta, cx - wd * 0.5f + wl * 0.5f + 18.0f * u, y0 + 46.0f * u, 30.0f * u, 0,
@@ -1319,8 +1499,28 @@ void OSD::draw_ar_scene(Frame& f, ArState& a, bool armed) {
 // courses near here - within 2 km, nearest first, by the GPS - to race, the one out put
 // away. Left twice on a course deletes it. Picking anything closes the menu, to fly.
 
+// ---- A mod's own page > REMOVE THIS MOD: the same page, with the mods the pilot put on ----
+//
+// Each is a card of the panel too, where it is turned on and has its options; this is where one is
+// read about and taken off the goggles.
+//
+// One row each, with who made it and for which receivers; one that cannot be played says why.
+// Enter turns one on (or, on the one that is on, off); Left twice takes it off the goggles.
+void OSD::arp_open_mods() {
+    if (msp_osd.get_telem().arm != 1) ar_mods_load();   // (a card put in since. Not in flight: every mod on the card is read, and the HUD stands still for it)
+    if (ar_game_ == armod::Library::kModSlot && !ar_mods()->source(armod::Library::kModSlot, ar_mod())) ar_stop(armod::Library::kModSlot);
+    arp_open_ = true;
+    arp_mods_ = true;
+    arp_sel_ = 0;
+    arp_confirm_.clear();
+    arp_refresh();
+    for (size_t i = 0; i < arp_rows_.size(); i++) if (arp_rows_[i].kind == ArRow::kMod && arp_rows_[i].current) arp_sel_ = (int)i;   // (come from its page)
+    printf("menu: AR mods open\n");
+}
+
 void OSD::arp_open() {
     arp_open_ = true;
+    arp_mods_ = false;
     arp_sel_ = 0;
     arp_confirm_.clear();
     arp_refresh();
@@ -1329,6 +1529,42 @@ void OSD::arp_open() {
 
 // Under osd_mutex.
 void OSD::arp_refresh() {
+    if (arp_mods_) {
+        // By kind, each under its heading: the kinds this fpvOS takes, then what is of none of them.
+        std::vector<ArRow> rows;
+        const auto mods = ar_mods();
+        const std::string on = ar_game_ == armod::Library::kModSlot ? ar_mod() : std::string();
+        const std::vector<const armod::Mod*> all = mods->removable();
+        auto list = [&](const char* heading, const char* under, const std::function<bool(const armod::Mod&)>& of) {
+            bool any = false;
+            for (const armod::Mod* m : all) {
+                if (!of(*m)) continue;
+                if (!any) rows.push_back({ ArRow::kNote, "", heading, under, false });
+                any = true;
+                std::string d;
+                if (!m->ok()) d = m->problem;
+                else {
+                    const armod::Manifest& f = m->pkg->m;
+                    d = "VERSION " + upper(f.version) + (f.author.empty() ? "" : "   BY " + upper(f.author));
+                    if (!m->included.empty()) d += "   AN UPDATE: TAKEN OFF, " + upper(m->included) + " IS BACK";
+                    if (!f.help.empty()) d += "   " + upper(f.help.substr(0, f.help.find('.')));
+                }
+                rows.push_back({ ArRow::kMod, m->id, upper(m->name), d,
+                                 m->slot < 0 ? m->id == on : m->slot ? ar_game_ == m->slot : ar_gates_, !m->ok(), m->path });
+            }
+        };
+        for (const armod::ModKind& k : armod::kModKinds)
+            list(k.names, "", [&](const armod::Mod& m) { return m.kind == k.id; });   // (one that is not used yet says so itself)
+        list("OTHER", "NOT FOR THIS fpvOS, OR NOT A MOD", [](const armod::Mod& m) { return !armod::mod_kind(m.kind); });
+        if (rows.empty()) rows.push_back({ ArRow::kNote, "", "NO MODS PUT ON", "PUT ONE ON WITH THE FPVOS COMPANION, OR IN THE FOLDER FPVOS/MODS ON THE SD CARD", false });
+        arp_title_ = std::any_of(all.begin(), all.end(), [](const armod::Mod* m) { return !m->included.empty(); }) ? "MODS AND UPDATES PUT ON" : "THIRD-PARTY MODS";
+        arp_rows_ = rows;
+        arp_sel_ = std::max(0, std::min(arp_sel_, (int)arp_rows_.size() - 1));
+        // (a heading is not a place for the cursor: the mod under it, or the one over it)
+        while (arp_sel_ + 1 < (int)arp_rows_.size() && arp_rows_[arp_sel_].kind == ArRow::kNote) arp_sel_++;
+        while (arp_sel_ > 0 && arp_rows_[arp_sel_].kind == ArRow::kNote) arp_sel_--;
+        return;
+    }
     uint64_t us[MspOsd::kTelemGroups];
     const MspTelemState m = msp_osd.polled(us);
     const uint64_t gps_us = us[bit(MspTelem::G_GPS)];
@@ -1386,6 +1622,42 @@ void OSD::arp_key(int key) {
         return;
     }
     const ArRow row = arp_rows_[std::max(0, std::min(n - 1, arp_sel_))];
+    if (row.kind == ArRow::kMod) {
+        const int slot = armod::Library::kModSlot;
+        if (left || (enter && arp_confirm_ == row.id)) {
+            if (arp_confirm_ != row.id) { arp_confirm_ = row.id; return; }   // the first Left: asked
+            arp_confirm_.clear();
+            // Off the goggles: its folder or zip, where the pilot's are kept and nowhere else. The row's own:
+            // of two with one id, the first by that id is the other one (or a game that came with the goggles).
+            const armod::Mod* m = ar_mods()->find(row.id);
+            const std::string path = row.path;
+            const bool played = !m || m->path == path;   // (it is the one a game of that id is made from)
+            bool ours = false;
+            for (const std::string& dir : { settings_.get(hud::setting::mods_dir), dvr_lib::dir() + "/" + hud::setting::kModsOnCard,
+                                            std::string(hud::setting::kModsDirBefore), dvr_lib::dir() + "/" + hud::setting::kModsOnCardBefore })
+                ours |= !dir.empty() && path.size() > dir.size() + 1 && path.compare(0, dir.size() + 1, dir + "/") == 0 && path.find("/../") == std::string::npos;
+            if (ours) {
+                std::error_code ec;
+                std::filesystem::remove_all(path, ec);
+                armod::write_from(path, "");
+                printf("mods: %s taken off (%s)\n", row.id.c_str(), ec ? ec.message().c_str() : "gone");
+            }
+            if (played && ar_game_ == slot && ar_mod() == row.id) ar_stop(slot);
+            ar_mods_load();
+            arp_refresh();
+            return;
+        }
+        arp_confirm_.clear();
+        if (!enter || row.off) return;
+        // (an update is played in the place of the game that came)
+        const armod::Mod* m = ar_mods()->find(row.id);
+        const int place = m && m->slot >= 0 ? m->slot : slot;
+        if (row.current) ar_stop(place);
+        else if (place == slot) ar_play_mod(row.id);
+        else ar_play(place);
+        arp_refresh();
+        return;
+    }
     if (row.kind == ArRow::kCourse && (left || (enter && arp_confirm_ == row.id))) {
         if (arp_confirm_ != row.id) { arp_confirm_ = row.id; return; }   // the first Left: asked
         arp_confirm_.clear();
@@ -1402,9 +1674,10 @@ void OSD::arp_key(int key) {
     case ArRow::kNone:   ar_command("none"); break;
     case ArRow::kCourse: ar_command(("select " + row.id).c_str()); break;
     case ArRow::kNote:   return;
+    case ArRow::kMod:    return;
     }
     // Done: out of the menu, to fly. AR Gates comes on with it.
-    if (!ar_gates_) ar_play(0);
+    if (!ar_courses_on_) ar_play(0);
     arp_open_ = false;
     menu_open = false;
 }
@@ -1414,6 +1687,7 @@ void OSD::draw_ar_page(int W, int H, float x0, float y0, float pw, float ph, flo
     const std::vector<ArRow> rows = arp_rows_;
     const int sel = arp_sel_;
     const std::string title = arp_title_, confirm = arp_confirm_;
+    const bool mods = arp_mods_;
     pthread_mutex_unlock(&osd_mutex);
 
     const HudTheme& th = hud_theme_current();
@@ -1430,7 +1704,7 @@ void OSD::draw_ar_page(int W, int H, float x0, float y0, float pw, float ph, flo
     const float y = y0 + (ph - h) * 0.5f;
     px_fill(x, y, w, h, th.ground, 0.9f * t);
     px_fill(x, y, w, 4.0f * u, th.accent, t);
-    px_text("AR COURSES", x + 40.0f * u, y + 72.0f * u, 44.0f * u, 0, th.text, t);
+    px_text(mods ? "MODS" : "AR COURSES", x + 40.0f * u, y + 72.0f * u, 44.0f * u, 0, th.text, t);
     px_text(title.c_str(), x + 40.0f * u, y + 112.0f * u, 20.0f * u, 0, th.quiet, t);
     for (int i = first; i < n && i < first + shown; i++) {
         const ArRow& r = rows[i];
@@ -1440,14 +1714,16 @@ void OSD::draw_ar_page(int W, int H, float x0, float y0, float pw, float ph, flo
             px_fill(x + 24.0f * u, ry + 4.0f * u, w - 48.0f * u, row_h - 8.0f * u, th.accent, 0.14f * t);
             px_fill(x + 24.0f * u, ry + 4.0f * u, 6.0f * u, row_h - 8.0f * u, th.accent, t);
         }
-        const float* c = r.kind == ArRow::kNote ? th.quiet : on ? th.accent : th.text;
+        const float* c = r.kind == ArRow::kNote || r.off ? th.quiet : on ? th.accent : th.text;
         px_text(r.label.c_str(), x + 52.0f * u, ry + 34.0f * u, 28.0f * u, 0, c, t);
-        const bool asking = r.kind == ArRow::kCourse && confirm == r.id;
-        const std::string detail = asking ? "LEFT AGAIN TO DELETE" : r.detail;
-        px_text(detail.c_str(), x + 52.0f * u, ry + 62.0f * u, 18.0f * u, 0, asking ? kAmber : th.quiet, t);
-        if (r.current) px_text("RACING", x + w - 52.0f * u, ry + 34.0f * u, 20.0f * u, 2, th.data, t);
+        const bool asking = (r.kind == ArRow::kCourse || r.kind == ArRow::kMod) && confirm == r.id;
+        const std::string detail = asking ? r.kind == ArRow::kMod ? "LEFT AGAIN TO TAKE IT OFF THE GOGGLES" : "LEFT AGAIN TO DELETE" : r.detail;
+        const float room = w - 104.0f * u, wide = px_text_w(detail.c_str(), 18.0f * u);   // (smaller, to stay inside)
+        px_text(detail.c_str(), x + 52.0f * u, ry + 62.0f * u, 18.0f * u * std::min(1.0f, room / std::max(1.0f, wide)), 0, asking || r.off ? kAmber : th.quiet, t);
+        if (r.current) px_text(mods ? "ON" : "RACING", x + w - 52.0f * u, ry + 34.0f * u, 20.0f * u, 2, th.data, t);
     }
-    px_text("UP / DOWN  CHOOSE     ENTER  GO     LEFT TWICE  DELETE     BACK  LEAVE",
+    px_text(mods ? "UP / DOWN  CHOOSE     ENTER  ON / OFF     LEFT TWICE  TAKE OFF     BACK  LEAVE"
+                 : "UP / DOWN  CHOOSE     ENTER  GO     LEFT TWICE  DELETE     BACK  LEAVE",
             x + w * 0.5f, y + h - 24.0f * u, 16.0f * u, 1, th.quiet, t);
     px_flush();
 }

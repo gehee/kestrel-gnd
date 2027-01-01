@@ -39,6 +39,7 @@ CanvasGles::~CanvasGles() {
 // ---- the frame ------------------------------------------------------------------
 
 void CanvasGles::begin_frame(int w, int h) {
+    part_ = in_layer_ = none_ = false;
     glViewport(0, 0, w, h);
     glClearColor(0, 0, 0, 0);
     // The clear must be the whole buffer, every frame. Scissor state persists
@@ -47,15 +48,38 @@ void CanvasGles::begin_frame(int w, int h) {
     // whatever was drawn there before the picture shrank - stale HUD pixels
     // flickering outside the picture while the setting is being nudged.
     glDisable(GL_SCISSOR_TEST);
-    glClear(GL_COLOR_BUFFER_BIT);
+    glDepthMask(GL_TRUE);
+    glClearDepthf(1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);   // (both at once, before anything is drawn: free on a chip that draws by tiles)
+    models_drawn_ = false;
+}
+
+// The GPU draws only the tiles the scissor touches when nothing is cleared, so
+// the rest of the frame costs nothing.
+bool CanvasGles::begin_part(int w, int h, int x, int y, int pw, int ph) {
+    glViewport(0, 0, w, h);
+    part_ = true;
+    in_layer_ = false;
+    part_x_ = x; part_y_ = y; part_w_ = pw; part_h_ = ph;
+    unclip();
+    return true;
 }
 
 void CanvasGles::clip(int x, int y, int w, int h) {
+    if (part_ && !in_layer_) {
+        const int x1 = std::min(x + w, part_x_ + part_w_), y1 = std::min(y + h, part_y_ + part_h_);
+        x = std::max(x, part_x_); y = std::max(y, part_y_);
+        w = std::max(0, x1 - x); h = std::max(0, y1 - y);
+    }
+    none_ = w <= 0 || h <= 0;   // nothing drawn can show: the driver is not asked
     glEnable(GL_SCISSOR_TEST);
-    glScissor(x, y, w, h);
+    glScissor(x, y, std::max(0, w), std::max(0, h));
 }
 
-void CanvasGles::unclip() { glDisable(GL_SCISSOR_TEST); }
+void CanvasGles::unclip() {
+    if (part_ && !in_layer_) clip(part_x_, part_y_, part_w_, part_h_);
+    else { none_ = false; glDisable(GL_SCISSOR_TEST); }
+}
 
 void CanvasGles::viewport(int w, int h) { glViewport(0, 0, w, h); }
 
@@ -206,6 +230,7 @@ void CanvasGles::image_warp_quad(ImageId tex, const float* verts, const float* m
 // demodulator) it starved the HUD's loop, buttons and all. Client arrays go
 // through the driver's own streaming upload buffer.
 void CanvasGles::submit_strip(const float* v, int n, GLint pos, GLint uv) {
+    if (none_) return;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     const char* vb = (const char*)(v);
     glEnableVertexAttribArray(pos);
@@ -247,6 +272,8 @@ bool CanvasGles::begin_layer(ImageId& image, int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, layer_fbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    in_layer_ = true;
+    if (part_) unclip();
     glViewport(0, 0, w, h);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -255,6 +282,8 @@ bool CanvasGles::begin_layer(ImageId& image, int w, int h) {
 
 void CanvasGles::end_layer(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    in_layer_ = false;
+    if (part_) unclip();
     glViewport(0, 0, w, h);
     glUseProgram(gl_.program);
 }
@@ -275,6 +304,7 @@ void CanvasGles::copy_quad(ImageId tex, const float* verts, const float* mvp, fl
 // In one draw, with the flat-colour program; the 2D program back after.
 void CanvasGles::triangles(const float* v, int n, const float* mvp, bool strip) {
     if (!gl_.flat || n <= 0) return;
+    if (none_) { set_transform(mvp); return; }
     if (!gl_.flat_vbo) glGenBuffers(1, &gl_.flat_vbo);
     glUseProgram(gl_.flat);
     glUniformMatrix4fv(gl_.flat_mvp, 1, GL_FALSE, mvp);
@@ -290,6 +320,18 @@ void CanvasGles::triangles(const float* v, int n, const float* mvp, bool strip) 
     set_transform(mvp);
 }
 
+void CanvasGles::models(const scene3d::List& l, const float* mvp) {
+    if (none_) return;
+    scene3d_.draw(l, mvp, models_drawn_);
+    models_drawn_ = true;
+    blend_over();
+    glUseProgram(gl_.program);
+}
+
+void CanvasGles::read_drawn(int w, int h, uint8_t* rgba) {
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+}
+
 void CanvasGles::solid_quad(const float* v, float r, float g, float b, float a) {
     glUniform1i(gl_.u_is_text, 0);
     glUniform1i(gl_.u_use_shading, 0);
@@ -298,8 +340,41 @@ void CanvasGles::solid_quad(const float* v, float r, float g, float b, float a) 
     submit_strip(v, 4, gl_.a_pos, gl_.a_uv);
 }
 
-float CanvasGles::text_quad(const char* s, float x, float gy, float scale, int align, const float* c, float a) {
-    const TextCache::Entry* it = text_.get(s);
+void CanvasGles::letters_quads(const TextCache::Set& set, float x, float y, float scale, const float* c, float a) {
+    float v[64 * 6 * 5];
+    float* o = v;
+    const float k = scale / 64.0f;   // 64 of the texture's pixels are the text's height
+    auto put = [&](float px, float py, float u, float w) { o[0] = px; o[1] = py; o[2] = 0; o[3] = u; o[4] = w; o += 5; };
+    for (int i = 0; i < set.n; i++) {
+        const TextCache::Letter& l = *set.letter[i];
+        const float x0 = x + (2 + set.at[i] + l.off) * k, x1 = x0 + l.w * k;   // (2: the string starts there in its texture)
+        const float u0 = (float)l.x / TextCache::kSheetW, u1 = (float)(l.x + l.w) / TextCache::kSheetW;
+        const float v0 = (float)l.y / TextCache::kSheetH, v1 = (float)(l.y + 64) / TextCache::kSheetH;
+        put(x0, y, u0, v1);   // (twice, and the last one too: one strip, with nothing between the letters)
+        put(x0, y, u0, v1);
+        put(x1, y, u1, v1);
+        put(x0, y + scale, u0, v0);
+        put(x1, y + scale, u1, v0);
+        put(x1, y + scale, u1, v0);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, set.tex);
+    glUniform1i(gl_.u_tex, 0);
+    glUniform1i(gl_.u_is_text, 1);
+    glUniform1i(gl_.u_use_shading, 0);
+    glUniform4f(gl_.u_color, c[0], c[1], c[2], 1.0f);
+    glUniform1f(gl_.u_alpha, a);
+    submit_strip(v, set.n * 6, gl_.a_pos, gl_.a_uv);
+}
+
+float CanvasGles::text_quad(const char* s, float x, float gy, float scale, int align, const float* c, float a, bool large) {
+    TextCache::Set set;
+    if (!large && text_.letters(s, &set)) {
+        const float tw = set.text_w / 64.0f * scale;
+        letters_quads(set, align == 1 ? x - tw * 0.5f : align == 2 ? x - tw : x, gy, scale, c, a);
+        return tw;
+    }
+    const TextCache::Entry* it = text_.get(s, large);
     if (!it) return 0.0f;
     const float tw = it->text_w / 64.0f * scale;
     const float tx = align == 1 ? x - tw * 0.5f : align == 2 ? x - tw : x;
@@ -369,7 +444,7 @@ void CanvasGles::panel(float x, float y, float w, float h, float alpha, float r,
     glEnableVertexAttribArray(uv_loc);
     glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!none_) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void CanvasGles::icon(ImageId tex, float x, float y, float w, float h, float r, float g, float b, float alpha) {
@@ -403,7 +478,7 @@ void CanvasGles::image_quad(ImageId tex, const float* verts, float r, float g, f
     glEnableVertexAttribArray(uv_loc);
     glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!none_) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 // Draw a texture over an arbitrary quad (bl, br, tr, tl) rather than an
@@ -438,7 +513,7 @@ void CanvasGles::icon_quad(ImageId tex, math::Vec2 bl, math::Vec2 br,
     glEnableVertexAttribArray(uv_loc);
     glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!none_) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void CanvasGles::trapezoid(float x, float y, float w, float h, float top_scale, float slant, float alpha, float r, float g, float b) {
@@ -471,7 +546,7 @@ void CanvasGles::trapezoid(float x, float y, float w, float h, float top_scale, 
     glEnableVertexAttribArray(uv_loc);
     glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
     
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!none_) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void CanvasGles::poly(const std::vector<math::Vec2>& points, float alpha, float r, float g, float b) {
@@ -507,7 +582,7 @@ void CanvasGles::poly(const std::vector<math::Vec2>& points, float alpha, float 
     glEnableVertexAttribArray(uv_loc);
     glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
-    glDrawArrays(GL_TRIANGLES, 0, points.size() * 3);
+    if (!none_) glDrawArrays(GL_TRIANGLES, 0, points.size() * 3);
 }
 
 // The video link warning's glow: a rail along the top of the picture and one
@@ -563,7 +638,7 @@ void CanvasGles::rail_glow(float fw, float fh, float depth, float alpha,
         glEnableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
+    if (!none_) glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
         glDisableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttrib1f(gl_.a_alpha_factor, 1.0f);
@@ -647,7 +722,7 @@ void CanvasGles::glow_line(const std::vector<math::Vec2>& points, float width, f
         GLint uv_loc = gl_.a_uv;
         glEnableVertexAttribArray(uv_loc);
         glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, (int)verts.size() / 5);
+        if (!none_) glDrawArrays(GL_TRIANGLE_STRIP, 0, (int)verts.size() / 5);
     }
 }
 
@@ -815,7 +890,7 @@ void CanvasGles::hex_panel(float x, float y, float w, float h, float alpha, floa
             glVertexAttribPointer(alpha_loc, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
         }
 
-        glDrawArrays(GL_TRIANGLES, 0, bg_verts.size() / 6);
+        if (!none_) glDrawArrays(GL_TRIANGLES, 0, bg_verts.size() / 6);
 
         if (alpha_loc != -1) {
             glDisableVertexAttribArray(alpha_loc);
@@ -922,7 +997,7 @@ void CanvasGles::arc(float cx, float cy, float r_in, float r_out, float start_an
     glEnableVertexAttribArray(uv_loc);
     glVertexAttribPointer(uv_loc, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
-    glDrawArrays(GL_TRIANGLES, 0, segments * 6);
+    if (!none_) glDrawArrays(GL_TRIANGLES, 0, segments * 6);
 }
 
 void CanvasGles::grid_arc(float cx, float cy, float r_inner, float r_outer, float start_angle, float end_angle, float alpha) {
@@ -966,6 +1041,12 @@ float CanvasGles::text_width(const char* text, float scale) {
 
 void CanvasGles::text(const char* text, float x, float y, float scale, bool right_align, float r, float g, float b) {
     if (!text || !text[0]) return;
+    TextCache::Set set;
+    if (text_.letters(text, &set)) {
+        const float c[3] = { r, g, b };
+        letters_quads(set, right_align ? x - (set.text_w / 64.0f) * scale : x, y, scale, c, 1.0f);
+        return;
+    }
     const TextCache::Entry* hit = text_.get(text);
     if (!hit) return;
     const auto& cached = *hit;
@@ -1044,7 +1125,7 @@ void CanvasGles::text_wipe(const char* text, float x, float y, float scale,
     glEnableVertexAttribArray(gl_.a_uv);
     glVertexAttribPointer(gl_.a_uv, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), vb + 3 * sizeof(float));
 
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!none_) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 
@@ -1154,7 +1235,7 @@ void CanvasGles::seg_track(float x, float y, float w, float h, int segs,
         glEnableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
+    if (!none_) glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
         glDisableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttrib1f(gl_.a_alpha_factor, 1.0f);   // restore for every other draw
@@ -1203,7 +1284,7 @@ void CanvasGles::fade_wedge(const float* xs, const float* tops, const float* bot
         glEnableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
+    if (!none_) glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
         glDisableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttrib1f(gl_.a_alpha_factor, 1.0f);
@@ -1245,7 +1326,7 @@ void CanvasGles::fade_rule(float x0, float y0, float x1, float y1, float thick,
         glEnableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttribPointer(gl_.a_alpha_factor, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), vb + 5 * sizeof(float));
     }
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
+    if (!none_) glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(v.size() / 6));
     if (gl_.a_alpha_factor != -1) {
         glDisableVertexAttribArray(gl_.a_alpha_factor);
         glVertexAttrib1f(gl_.a_alpha_factor, 1.0f);

@@ -1,7 +1,9 @@
 // DISPLAY > HDMI Sound: the resampler (8 kHz to 48 kHz, its step trimmed)
 // and the live player's cushion on an output that plays in made-up time -
 // steady sound, a microphone clock that runs fast, a stall and its burst,
-// sound the link lost, and off.
+// sound the link lost, and off. And the same player the way the goggles run
+// it: into the one owner of the device (sound/output.hpp), which plays it on -
+// late pictures and a stall, by what the device was given to play.
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
@@ -39,6 +41,8 @@ struct FakeSink : sound::PcmSink {
     double queued = 0;
     long peak = 0, opens = 0;
     uint64_t written = 0;
+    bool keep = false;             // what it was given, to look through (the left channel)
+    std::vector<int16_t> heard;
     bool open() override {
         if (refuse) return false;
         opened = true;
@@ -54,10 +58,11 @@ struct FakeSink : sound::PcmSink {
         stopped = false;
         return true;
     }
-    long write(const int16_t*, size_t n) override {
+    long write(const int16_t* frames, size_t n) override {
         if (stopped) return -1;
         const long room = buffer_frames() - long(queued);
         const long w = std::min<long>(long(n), room);
+        for (long i = 0; keep && i < w; ++i) heard.push_back(frames[2 * i]);
         queued += double(w);
         written += uint64_t(w);
         running = true;
@@ -85,16 +90,59 @@ dvr::rec::AudioMsg message(uint32_t first, int samples) {
     return m;
 }
 
+// A loud rough tone, 500 Hz: never near nothing for 2 ms unless it stopped.
+dvr::rec::AudioMsg loud(uint32_t first, int samples) {
+    dvr::rec::AudioMsg m;
+    m.codec = 3;
+    m.first = first;
+    m.samples = uint16_t(samples);
+    m.codes.assign(size_t(samples) * 3 / 8, 0);
+    for (int i = 0; i < samples; ++i) {
+        const int code = ((first + uint32_t(i)) / 8) % 2 ? 3 : 4;
+        for (int k = 0; k < 3; ++k)
+            if (code >> k & 1) m.codes[size_t(i * 3 + k) / 8] |= uint8_t(1u << ((i * 3 + k) % 8));
+    }
+    return m;
+}
+
+// Gaps one hears in what a device was given from `from` on: stretches of 2 ms
+// or more of next to nothing. Their number, and how long they are in all (ms).
+struct Gaps { int count = 0; double ms = 0; };
+Gaps gaps(const std::vector<int16_t>& x, size_t from) {
+    Gaps g;
+    size_t run = 0;
+    for (size_t i = from; i <= x.size(); ++i) {
+        if (i < x.size() && std::abs(int(x[i])) < 40) { ++run; continue; }
+        if (run >= 96) { ++g.count; g.ms += double(run) / 48; }
+        run = 0;
+    }
+    return g;
+}
+
 // The player through `ms` of time in 1 ms steps: a message of 80 samples
 // each `every_ms` (the microphone's 10 ms, by its own clock), a tick each 2.
 // late(i): how much later than that message i comes (ms); those after it
-// wait for it, as pictures do.
+// wait for it, as pictures do. joined: not on a device of its own but as the
+// goggles run it - into the output that owns the device (Output::live()),
+// which is ticked beside it and plays on what it is given; the tone is the
+// loud one, and the device keeps what it got.
 struct Run {
     FakeSink sink;
-    sound::LivePlayer player{sink};
+    sound::Output output{sink};
+    const bool joined;
+    sound::PcmSink& to;            // what the player writes to: its cushion
+    sound::LivePlayer player;
     double t = 0, next_msg = 0, last_came = 0;
     uint32_t sample = 0, index = 0;
     std::function<double(uint32_t)> late;
+    explicit Run(bool join = false) : joined(join), to(join ? static_cast<sound::PcmSink&>(output.live()) : sink), player(to) {
+        sink.keep = join;
+    }
+    dvr::rec::AudioMsg next() {
+        const auto m = joined ? loud(sample, 80) : message(sample, 80);
+        sample += 80;
+        return m;
+    }
     void go(double ms, double every_ms, bool on = true, bool sending = true) {
         const double end = t + ms;
         for (; t < end; t += 1.0) {
@@ -102,24 +150,26 @@ struct Run {
             if (sending) {
                 while (std::max(last_came, next_msg + (late ? late(index) : 0.0)) <= t) {
                     last_came = std::max(last_came, next_msg + (late ? late(index) : 0.0));
-                    player.push(message(sample, 80));
-                    sample += 80;
+                    player.push(next());
                     ++index;
                     next_msg += every_ms;
                 }
             } else {
                 next_msg = t + 1.0;
             }
-            if (long(t) % 2 == 0) player.tick(on, uint64_t(t * 1000.0) + 1);
+            if (long(t) % 2 == 0) {
+                player.tick(on, uint64_t(t * 1000.0) + 1);
+                if (joined) output.tick(uint64_t(t * 1000.0) + 1);
+            }
         }
     }
     long cushion_ms() {
         const auto st = player.stats();
         char b[160];
-        snprintf(b, sizeof b, "cushion %ld ms of %d, trim %+.3f%%, ran out %llu, dropped %llu, muted %d", sink.delay() / 48,
+        snprintf(b, sizeof b, "cushion %ld ms of %d, trim %+.3f%%, ran out %llu, dropped %llu, muted %d", to.delay() / 48,
                  st.target_ms, st.trim * 100, (unsigned long long)st.dry, (unsigned long long)st.dropped, int(st.muted));
         state = b;
-        return sink.delay() * 1000 / sound::PcmSink::kRate;
+        return to.delay() * 1000 / sound::PcmSink::kRate;
     }
 };
 
@@ -217,10 +267,7 @@ int main() {
         r.go(150, 10.0, true, false);
         check(r.sink.is_open() && r.sink.delay() >= 0, "a stall: the output kept running");
         check(r.player.stats().silence > before.silence && r.player.stats().dry == before.dry + 1, "a stall: on silence");
-        for (int i = 0; i < 15; ++i) {   // the 150 ms that were held back
-            r.player.push(message(r.sample, 80));
-            r.sample += 80;
-        }
+        for (int i = 0; i < 15; ++i) r.player.push(r.next());   // the 150 ms that were held back
         r.go(30, 10.0);
         const auto after = r.player.stats();
         check(after.dropped > 0, "a burst after a stall: its excess dropped");
@@ -228,6 +275,82 @@ int main() {
         check(!after.muted, "a short stall: not muted");
         r.go(3000, 10.0);
         check(std::labs(r.cushion_ms() - r.player.stats().target_ms) <= 10, "after a stall: the cushion at its target again");
+    }
+    // The same as the goggles run it: the player writes into the output that
+    // owns the device, and the output plays on. Even pictures first: nothing
+    // to hear but the tone, on the shortest cushion.
+    {
+        Run r(true);
+        r.go(3000, 10.0);
+        const size_t from = r.sink.heard.size();
+        r.go(27000, 10.0);
+        const auto s = r.player.stats();
+        const Gaps g = gaps(r.sink.heard, from);
+        printf("live_sound_test: through the output, even pictures: ran out %llu times, cushion of %d ms, %d gaps heard\n",
+               (unsigned long long)s.dry, s.target_ms, g.count);
+        check(!s.muted && s.dry == 0 && s.dropped == 0 && s.target_ms == least, "through the output, steady sound: never out, the shortest cushion");
+        check(std::labs(r.cushion_ms() - least) <= 10, "through the output, steady sound: the cushion at its target");
+        check(g.count == 0, "through the output, steady sound: no gap heard");
+        check(r.output.stats().dry == 0, "through the output, steady sound: the device never ran dry");
+    }
+    // Every fifth picture 25 ms late, through the output: the player must
+    // see its cushion run out though the device is kept playing, grow it,
+    // and then no gap is heard any more.
+    {
+        Run r(true);
+        r.late = [](uint32_t i) { return i % 5 == 4 ? 25.0 : 0.0; };
+        r.go(30000, 10.0);
+        const auto mid = r.player.stats();
+        const size_t from = r.sink.heard.size();
+        r.go(30000, 10.0);
+        const auto s = r.player.stats();
+        const Gaps g = gaps(r.sink.heard, from);
+        r.cushion_ms();
+        printf("live_sound_test: through the output, every fifth picture 25 ms late: ran out %llu times, cushion of %d ms, then in 30 s "
+               "%d gaps heard (%.0f ms)\n", (unsigned long long)s.dry, s.target_ms, g.count, g.ms);
+        check(mid.dry >= 1 && mid.target_ms > least, "through the output, late pictures: the cushion grew");
+        check(mid.target_ms <= LivePlayer::kMaxMs, "through the output, late pictures: not past its longest");
+        check(s.dry == mid.dry && s.mutes == 0, "through the output, late pictures: then it never ran out again");
+        check(g.count == 0, "through the output, late pictures: then no gap is heard");
+        r.late = nullptr;
+        r.sink.keep = false;
+        r.go(240000, 10.0);
+        check(r.player.stats().target_ms < s.target_ms, "through the output, even pictures again: the cushion shortens");
+        check(r.player.stats().dry == s.dry, "... without running out");
+    }
+    // A resend now and then - every 20th picture 40 ms late.
+    {
+        Run r(true);
+        r.late = [](uint32_t i) { return i % 20 == 19 ? 40.0 : 0.0; };
+        r.go(30000, 10.0);
+        const auto mid = r.player.stats();
+        const size_t from = r.sink.heard.size();
+        r.go(30000, 10.0);
+        const auto s = r.player.stats();
+        const Gaps g = gaps(r.sink.heard, from);
+        r.cushion_ms();
+        printf("live_sound_test: through the output, every 20th picture 40 ms late: ran out %llu times, cushion of %d ms, then in 30 s "
+               "%d gaps heard (%.0f ms)\n", (unsigned long long)s.dry, s.target_ms, g.count, g.ms);
+        check(mid.dry >= 1 && mid.target_ms > least, "through the output, a resend now and then: the cushion grew");
+        check(s.dry == mid.dry && g.count == 0, "through the output, a resend now and then: then no gap is heard");
+    }
+    // A stall of 150 ms and its burst, through the output.
+    {
+        Run r(true);
+        r.go(3000, 10.0);
+        const auto before = r.player.stats();
+        r.go(150, 10.0, true, false);
+        check(r.to.is_open() && r.sink.is_open() && r.sink.delay() >= 0, "through the output, a stall: the device kept running");
+        r.cushion_ms();
+        check(r.player.stats().silence > before.silence && r.player.stats().dry == before.dry + 1, "through the output, a stall: on silence");
+        for (int i = 0; i < 15; ++i) r.player.push(r.next());
+        r.go(30, 10.0);
+        const auto after = r.player.stats();
+        check(after.dropped > 0, "through the output, a burst after a stall: its excess dropped");
+        check(r.cushion_ms() <= after.target_ms + slack + 12, "through the output, a burst after a stall: the cushion not left long");
+        check(!after.muted, "through the output, a short stall: not muted");
+        r.go(3000, 10.0);
+        check(std::labs(r.cushion_ms() - r.player.stats().target_ms) <= 10, "through the output, after a stall: the cushion at its target again");
     }
     // A link that carries half the sound: muted within a second and a bit,
     // nothing played while it lasts; back a second after it is whole again.

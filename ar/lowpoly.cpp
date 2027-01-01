@@ -36,6 +36,7 @@ void Props::face(int a, int b, int c, int d, const Rgb& base, const Vec3& heart,
     Face f;
     f.v[0] = (uint8_t)a; f.v[1] = (uint8_t)b; f.v[2] = (uint8_t)c; f.v[3] = (uint8_t)(d < 0 ? a : d);
     f.fine = false;
+    f.over = 0;
     f.normal = unit(cross(v[b] - q, v[c] - q));
     if (dot(f.normal, q - heart) < 0) f.normal = f.normal * -1.0;
     f.c = shade(vary(base, rng, by), f.normal);
@@ -74,6 +75,7 @@ void Props::add(Kind k, const Vec3& at, double r, double h, double turn, Rng& rn
             face(p0, p1, p2, p3, c, heart, rng, 0.03);
             if (lit) face_.back().c = c;
             face_.back().fine = fine;
+            face_.back().over = (uint8_t)std::lround((off - 0.01) / 0.02);
         };
         auto window = [&](int side, double u0, double u1, double z0, double z1) {
             const double e = 0.045 * r, m = (u0 + u1) / 2, t = 0.018 * r;
@@ -112,6 +114,7 @@ void Props::add(Kind k, const Vec3& at, double r, double h, double turn, Rng& rn
                 auto on = [&](double u, double k, double lift, float tone) { return corner(spot(u, s * ew * (1 - k), eave + (h - eave) * k + lift), tone); };
                 const int e0 = on(-el, k0, 0.05, 1.10f), e1 = on(el, k0, 0.05, 1.10f), r1 = on(el, i + 1 < kRows ? k1 + 0.05 : 1, 0, 0.80f), r0 = on(-el, i + 1 < kRows ? k1 + 0.05 : 1, 0, 0.80f);
                 face(e0, e1, r1, r0, roof, under, rng, 0.09);
+                face_.back().over = (uint8_t)i;
             }
         layer();
         const double cx = l * 0.45, cw = r * 0.13, cy = -w * 0.12;
@@ -241,12 +244,34 @@ void Props::draw(const Pen& pen, float alpha, double nearest, double farthest) c
         order_.push_back({ d, i });
     }
     std::sort(order_.begin(), order_.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& o : order_) draw_one(pen, o.second, alpha);
+}
+
+Rgb Props::tone(int i) const {
+    const Prop& p = prop_[(size_t)i];
+    Rgb c{ 0, 0, 0 };
+    int n = 0;
+    for (int k = p.layers > 1 ? p.layer[1] : 0; k < p.faces; k++, n++) {
+        const Rgb& f = face_[p.face + (uint32_t)k].c;
+        c = { c.r + f.r, c.g + f.g, c.b + f.b };
+    }
+    const float w = 1.0f / (float)std::max(1, n);
+    return { c.r * w, c.g * w, c.b * w };
+}
+
+void Props::draw_one(const Pen& pen, int which, float alpha) const {
     Dot dot_[kCorners];
     Paint::Spots<kCorners> spot;
-    for (const auto& o : order_) {
-        const Prop& p = prop_[(size_t)o.second];
+    {
+        const Prop& p = prop_[(size_t)which];
+        const std::pair<double, int> o{ norm(p.at + kUp * (p.h / 2) - pen.eye()), which };
         const double d = o.first - std::max(p.r, p.h / 2);
-        const float a = alpha * (float)std::clamp((d - kGoneM) / (kFadeM - kGoneM), 0.0, 1.0), far = haze(o.first);
+        if (d < kGoneM) return;
+        const Front* wave = pen.front();     // (small: all of it comes up at once behind the front, ar/wave)
+        const Vec3 mid = p.at + kUp * (p.h / 2);
+        const float up = wave ? (float)wave->seen(mid) : 1, lit = wave ? 0.7f * (float)wave->glow(mid) : 0;
+        if (up <= 0) return;
+        const float a = alpha * up * (float)std::clamp((d - kGoneM) / (kFadeM - kGoneM), 0.0, 1.0), far = haze(o.first);
         const Paint at{ pen, {}, a };
         const int n = std::min<int>(p.verts, kCorners);
         const bool near = pen.lens().f * p.r > 24 * pen.scale() * o.first;
@@ -262,7 +287,7 @@ void Props::draw(const Pen& pen, float alpha, double nearest, double farthest) c
                 if (dot(pen.eye() - vert_[p.vert + f.v[0]], f.normal) <= 0) {
                     if (p.kind != kHouse || which != 1) continue;     // (a roof is seen from under its eaves as well)
                 }
-                const Paint paint{ pen, mix(f.c, kHaze, far), a };
+                const Paint paint{ pen, wave ? mix(mix(f.c, kHaze, far), wave->light, lit) : mix(f.c, kHaze, far), a };
                 if (flat) {
                     paint.three(spot, f.v[0], f.v[1], f.v[2]);
                     if (f.v[3] != f.v[0]) paint.three(spot, f.v[0], f.v[2], f.v[3]);
@@ -272,6 +297,61 @@ void Props::draw(const Pen& pen, float alpha, double nearest, double farthest) c
                 if (f.v[3] != f.v[0]) paint.tri(dot_[f.v[0]], dot_[f.v[2]], dot_[f.v[3]], deep);
             }
         }
+    }
+}
+
+bool Props::model(int which, Parts* out) const {
+    if (which >= 2 * count()) return false;
+    const bool fine = which >= count();
+    const Prop& p = prop_[(size_t)(which % count())];
+    out->next();
+    for (int l = 0; l < p.layers; l++) {
+        const int end = l + 1 < p.layers ? p.layer[l + 1] : p.faces;
+        for (int i = p.layer[l]; i < end; i++) {
+            const Face& f = face_[p.face + (uint32_t)i];
+            if (f.fine != fine) continue;
+            Vec3 v[4];
+            float k[4];
+            const int n = f.v[3] != f.v[0] ? 4 : 3;
+            for (int c = 0; c < n; c++) { v[c] = vert_[p.vert + f.v[c]]; k[c] = tone_[p.vert + f.v[c]]; }
+            Parts::Look how{ f.c, 1, k };
+            how.layer = f.over;
+            out->shape(v, n, f.normal, how);
+            if (p.kind == kHouse && l == 1) { how.layer = 0; out->shape(v, n, f.normal * -1.0, how); }   // (a roof is seen from under its eaves as well)
+        }
+    }
+    return true;
+}
+
+void Props::draw(const Parts& parts, const Pen& pen, float alpha, scene3d::List* l, double nearest, double farthest, const uint8_t* seen) const {
+    const int n = count();
+    level_.assign((size_t)(2 * n), Parts::kNot);
+    scene3d::Draw d;
+    order_.clear();
+    for (int i = 0; i < n; i++) {
+        if (seen && !seen[i]) continue;
+        const Prop& p = prop_[(size_t)i];
+        const Vec3 mid = p.at + kUp * (p.h / 2);
+        const double far = norm(mid - pen.eye()), size = std::max(p.r, p.h / 2), off = far - size;
+        int8_t &base = level_[(size_t)i], &fine = level_[(size_t)(n + i)];
+        if (far <= nearest || far > farthest || off < kGoneM) { base = fine = Parts::kHidden; continue; }
+        if (pen.misses(mid, size * 1.6)) continue;
+        const int8_t at = (int8_t)Parts::level(off);
+        const bool near = pen.lens().f * p.r > 24 * pen.scale() * far;
+        if (off < kFadeM) { order_.push_back({ off, i }); base = fine = Parts::kHidden; continue; }
+        base = at;
+        fine = near ? at : (int8_t)Parts::kNot;
+    }
+    d.alpha = alpha;
+    parts.draw(l, pen.eye(), level_.data(), d);
+    // Those that fade, one by one, the farthest first.
+    std::sort(order_.begin(), order_.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    d.pass = scene3d::Draw::kFading;
+    for (const auto& o : order_) {
+        std::fill(level_.begin(), level_.end(), (int8_t)Parts::kHidden);
+        level_[(size_t)o.second] = level_[(size_t)(n + o.second)] = (int8_t)Parts::level(o.first);
+        d.alpha = alpha * (float)std::clamp((o.first - kGoneM) / (kFadeM - kGoneM), 0.0, 1.0);
+        parts.draw(l, pen.eye(), level_.data(), d);
     }
 }
 

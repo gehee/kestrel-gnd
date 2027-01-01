@@ -1,6 +1,7 @@
 #include "sound/live_sound.hpp"
 
 #include "base/scheduling_helper.hpp"
+#include "sound/game_sound.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -242,6 +243,8 @@ void LivePlayer::tick(bool on, uint64_t now_us) {
 
 // ---- the receiver's one player -------------------------------------------------------------
 
+LiveSound::LiveSound() : pcm_(GameSound::instance().live()) {}
+
 LiveSound& LiveSound::instance() {
     static LiveSound s;
     return s;
@@ -280,6 +283,7 @@ void LiveSound::run() {
     LivePlayer::Stats last{};
     while (!quit_) {
         const bool on = on_.load();
+        if (on) GameSound::instance().run();   // (the output's own thread: not before anything is to be heard)
         const uint64_t now = steady_us();
         player_.tick(on, now);
         if (on && !pcm_.is_open()) {

@@ -3,6 +3,7 @@
 #include "ui/idle_float.hpp"
 #include "hud/osd_detail.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 void OSD::draw_backdrop(Frame& f) {
@@ -23,9 +24,10 @@ void OSD::draw_backdrop(Frame& f) {
     // The time the wordmark floats by: from the idle screen coming up, and
     // held through the zoom out of it, which starts from where things are.
     if (vs == VideoState::Background) {
-        const uint64_t now = get_time_us();
-        if (!idle_since_us_) idle_since_us_ = now;
-        idle_seconds_ = (now - idle_since_us_) * 1e-6;
+        // By when the frame is on the screen, not when it is drawn: the steps
+        // are then as even as the refreshes.
+        if (!idle_since_us_) idle_since_us_ = frame_shown_us_;
+        idle_seconds_ = (frame_shown_us_ - std::min(frame_shown_us_, idle_since_us_)) * 1e-6;
         // A background video wakes the loop for each of its pictures;
         // without one the wordmark asks for its own.
         idle_floats_ = !(bg_video_enabled && bg_have_frame_);
@@ -45,6 +47,21 @@ void OSD::draw_backdrop(Frame& f) {
             canvas_->set_fade(1.0f);
             // (solid_quad covers by the square of its alpha: gles_2d.cpp)
             canvas_->solid_quad(quad, 0.0f, 0.0f, 0.0f, std::sqrt(dim * (warp ? kestrel_ui::VideoReveal::alpha(t) : 1.0f)));
+        } else if (!warp && bg_opaque_ && dim == kestrel_ui::idle_float::kDim && (!dev || dev->picture_scale() == 100)) {
+            const int w = f.screen_w, h = f.screen_h;
+            if (!idle_bg_tex_ || idle_bg_w_ != w || idle_bg_h_ != h) {
+                canvas_->unclip();
+                const bool ok = canvas_->begin_layer(idle_bg_tex_, w, h);
+                if (ok) draw_bg_png(frustum_w, frustum_h, mvp_c, 0, dim);
+                canvas_->end_layer(w, h);
+                clip_picture(w, h);
+                idle_bg_w_ = ok ? w : 0; idle_bg_h_ = h;
+            }
+            const float quad[] = { -frustum_w, -frustum_h, 0, 0, 0,   frustum_w, -frustum_h, 0, 1, 0,
+                                   -frustum_w,  frustum_h, 0, 0, 1,   frustum_w,  frustum_h, 0, 1, 1 };
+            if (idle_bg_w_) canvas_->copy_quad(idle_bg_tex_, quad, mvp_c, 1.0f);
+            else draw_bg_png(frustum_w, frustum_h, mvp_c, 0, dim);
+            canvas_->set_transform(mvp_c);
         } else {
             draw_bg_png(frustum_w, frustum_h, mvp_c, t, dim);
         }
@@ -66,6 +83,95 @@ void OSD::draw_backdrop(Frame& f) {
     // TRANSITION: stretched out from the sides on a quad of its own, fading
     //             with the same curve as the background's warp-zoom, so the
     //             letters visibly stretch away as the picture comes in.
+}
+
+// Only the middle of the wordmark's images, where the letters are
+// (render_idle_title: half the width, 0.52 of the height), from their top left.
+static constexpr float kWordU0 = 0.24f, kWordU1 = 0.76f, kWordV0 = 0.23f, kWordV1 = 0.77f;
+static constexpr float kWordShadow = 0.007f;   // of the image's height
+
+// Where the logo is: the wordmark (its image's size and centre), the octagon,
+// and how a blade of the menu unfolding moves and shrinks both.
+OSD::IdlePlace OSD::idle_place(float frustum_w, float frustum_h) const {
+    auto ease = [](float t) { return t * t * (3.0f - 2.0f * t); };
+    const float open_l = ease(ui_open_[0]), open_r = ease(ui_open_[1]);
+    const float kPanel = 0.34f;
+    IdlePlace p;
+    p.pose = kestrel_ui::idle_float::pose((float)idle_seconds_);
+    p.dx = (open_l - open_r) * kPanel * frustum_w;
+    p.base_h = frustum_h * p.pose.word_h;
+    p.base_w = p.base_h * (float)idle_title_w_ / (float)std::max(1, idle_title_h_);
+    // The ink is under half the texture's width (render_idle_title);
+    // fit that to 80% of what the panel leaves.
+    const float fit = std::min(1.0f, 0.8f * (1.0f - kPanel) * 2.0f * frustum_w / std::max(1e-3f, p.base_w * 0.5f));
+    p.k = 1.0f + (fit - 1.0f) * std::max(open_l, open_r);
+    p.base_h *= p.k;
+    p.base_w *= p.k;
+    p.mid_x = p.dx + p.pose.word_x * frustum_h;
+    p.mid_y = p.pose.word_y * frustum_h;
+    p.ring_x = p.dx + p.pose.ring_x * frustum_h;
+    p.ring_y = p.pose.ring_y * frustum_h;
+    return p;
+}
+
+// Every pixel of a w x h frame the logo touches.
+hud::Box OSD::idle_box(int w, int h) const {
+    namespace fl = kestrel_ui::idle_float;
+    if (!idle_title_tex_ || h <= 0) return {};
+    const float aspect = (float)w / h;
+    const IdlePlace p = idle_place(aspect, 1.0f);      // in half screen heights
+    float x0 = p.mid_x + (kWordU0 - 0.5f) * p.base_w, x1 = p.mid_x + (kWordU1 - 0.5f) * p.base_w;
+    float y0 = p.mid_y + (0.5f - kWordV1) * p.base_h, y1 = p.mid_y + (0.5f - kWordV0) * p.base_h;
+    for (const fl::Point& c : fl::ring(p.pose, fl::kOuter + 1.5f / 540.0f)) {
+        const float k = p.k * p.pose.ring_scale;
+        x0 = std::min(x0, p.ring_x + c.x * k); x1 = std::max(x1, p.ring_x + c.x * k);
+        y0 = std::min(y0, p.ring_y + c.y * k); y1 = std::max(y1, p.ring_y + c.y * k);
+    }
+    const float half = 0.5f * h * (dev ? dev->picture_scale() / 100.0f : 1.0f);   // (frame_begin's scale)
+    return { (int)std::floor(0.5f * w + x0 * half) - 1, (int)std::floor(0.5f * h + y0 * half) - 1,
+             (int)std::ceil(0.5f * w + x1 * half) + 1, (int)std::ceil(0.5f * h + y1 * half) + 1 };
+}
+
+// The wordmark as it is on the idle screen, in one image at its images' own
+// size: the shadow, then the two halves in the theme's colours. Drawn once and
+// again when the colours change, not six quads in every frame.
+void OSD::make_idle_word(const Frame& f, const float* text, const float* accent) {
+    const float ink[6] = { text[0], text[1], text[2], accent[0], accent[1], accent[2] };
+    if (idle_word_tex_ && std::equal(ink, ink + 6, idle_word_ink_)) return;
+    const int w = (int)std::lround((kWordU1 - kWordU0) * idle_title_w_), h = (int)std::lround((kWordV1 - kWordV0) * idle_title_h_);
+    canvas_->unclip();
+    if (canvas_->begin_layer(idle_word_tex_, w, h)) {
+        const math::Mat4 whole = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+        canvas_->set_transform(whole);
+        canvas_->blend_over();
+        // dx, dy: to the right and down, in the images' pixels.
+        auto word = [&](render::ImageId tex, float dx, float dy, const float* c) {
+            const float x = 2 * dx / w, y = -2 * dy / h;
+            const float q[] = { x - 1, y - 1, 0, kWordU0, kWordV1,   x + 1, y - 1, 0, kWordU1, kWordV1,
+                                x - 1, y + 1, 0, kWordU0, kWordV0,   x + 1, y + 1, 0, kWordU1, kWordV0 };
+            if (tex) canvas_->image_quad(tex, q, c[0], c[1], c[2], 1.0f);
+        };
+        // Short and part transparent: the wordmark is set large, and a
+        // deeper one read as a slab under it rather than a shadow.
+        const float sh = idle_title_h_ * kWordShadow;
+        const struct { float d, c[3], a; } shadow_passes[] = {
+            { sh * 2.0f, { 0.00f, 0.00f, 0.05f }, 0.35f },
+            { sh,        { 0.00f, 0.00f, 0.03f }, 0.60f },
+        };
+        // The shadow is cast by the word, not by either half of it, so
+        // both layers drop it before either is inked.
+        for (auto& p : shadow_passes) {
+            canvas_->set_fade(p.a);
+            word(idle_title_tex_,    p.d, p.d, p.c);
+            word(idle_title_os_tex_, p.d, p.d, p.c);
+        }
+        canvas_->set_fade(1.0f);
+        word(idle_title_tex_,    0, 0, text);
+        word(idle_title_os_tex_, 0, 0, accent);
+        std::copy(ink, ink + 6, idle_word_ink_);
+    }
+    canvas_->end_layer(f.screen_w, f.screen_h);
+    clip_picture(f.screen_w, f.screen_h);
 }
 
 // The octagon behind the wordmark, in the theme's accent, about cx, cy: k its
@@ -114,26 +220,13 @@ void OSD::draw_idle_title(Frame& f) {
     if (idle_title_tex_) {
         const HudTheme& TT = hud_theme_current();
         auto ease = [](float t) { return t * t * (3.0f - 2.0f * t); };
-        const float open_l = ease(ui_open_[0]), open_r = ease(ui_open_[1]);
         // The radio's own link state (as the AR9311s' link_valid), not the HUD's
         // debounced hud_connected_, which holds through a loss already idle.
         const float ready_a = osd_vars.radio_link.state == 2 ? 0.0f : 1.0f - ease(ui_band_);
-        const float kPanel = 0.34f;
-        const float title_dx = (open_l - open_r) * kPanel * frustum_w;
-        const kestrel_ui::idle_float::Pose pose = kestrel_ui::idle_float::pose((float)idle_seconds_);
-        float base_h = frustum_h * pose.word_h;
-        float s = 1.0f;
-        float base_w = base_h * (float)idle_title_w_ / (float)idle_title_h_;
-        {
-            // The ink is under half the texture's width (render_idle_title);
-            // fit that to 80% of what the panel leaves.
-            const float fit = std::min(1.0f, 0.8f * (1.0f - kPanel) * 2.0f * frustum_w / (base_w * 0.5f));
-            s = 1.0f + (fit - 1.0f) * std::max(open_l, open_r);
-            base_h *= s;
-            base_w *= s;
-        }
-        const float mid_x = title_dx + pose.word_x * frustum_h, mid_y = pose.word_y * frustum_h;
-        const float ring_x = title_dx + pose.ring_x * frustum_h, ring_y = pose.ring_y * frustum_h;
+        const IdlePlace at = idle_place(frustum_w, frustum_h);
+        const kestrel_ui::idle_float::Pose& pose = at.pose;
+        const float title_dx = at.dx, s = at.k, base_w = at.base_w, base_h = at.base_h;
+        const float mid_x = at.mid_x, mid_y = at.mid_y, ring_x = at.ring_x, ring_y = at.ring_y;
         float cx = mid_x - base_w * 0.5f;
         float cy = mid_y - base_h * 0.5f;
 
@@ -141,33 +234,13 @@ void OSD::draw_idle_title(Frame& f) {
             draw_idle_ring(mvp_c, ring_x, ring_y, frustum_h * s, pose.in);
             canvas_->set_transform(mvp_c);
 
-            // Only the middle of the images, where the letters are
-            // (render_idle_title: half the width, 0.52 of the height): the
-            // rest is clear, and drawn six times over it was most of the frame.
-            auto word = [&](render::ImageId tex, float dx, float dy, const float* c) {
-                constexpr float u0 = 0.24f, u1 = 0.76f, v0 = 0.23f, v1 = 0.77f;
-                const float x0 = cx + dx + u0 * base_w, x1 = cx + dx + u1 * base_w;
-                const float y0 = cy + dy + (1 - v1) * base_h, y1 = cy + dy + (1 - v0) * base_h;
-                const float q[] = { x0, y0, 0, u0, v1,   x1, y0, 0, u1, v1,   x0, y1, 0, u0, v0,   x1, y1, 0, u1, v0 };
-                if (tex) canvas_->image_quad(tex, q, c[0], c[1], c[2], 1.0f);
-            };
-            // Short and part transparent: the wordmark is set large, and a
-            // deeper one read as a slab under it rather than a shadow.
-            float sh = base_h * 0.007f;
-            struct { float dx, dy, c[3], a; } shadow_passes[] = {
-                { sh * 2.0f, -sh * 2.0f, { 0.00f, 0.00f, 0.05f }, 0.35f },
-                { sh,        -sh,        { 0.00f, 0.00f, 0.03f }, 0.60f },
-            };
-            // The shadow is cast by the word, not by either half of it, so
-            // both layers drop it before either is inked.
-            for (auto& p : shadow_passes) {
-                canvas_->set_fade(p.a);
-                word(idle_title_tex_,    p.dx, p.dy, p.c);
-                word(idle_title_os_tex_, p.dx, p.dy, p.c);
-            }
-            canvas_->set_fade(1.0f);
-            word(idle_title_tex_,    0, 0, TT.text);
-            word(idle_title_os_tex_, 0, 0, TT.accent);
+            float_area_.at(idle_box(f.screen_w, f.screen_h));   // as drawn: the menu's blades may have moved it
+            make_idle_word(f, TT.text, TT.accent);
+            const float wx = cx + kWordU0 * base_w, wy = cy + (1 - kWordV1) * base_h;
+            const float ww = (kWordU1 - kWordU0) * base_w, wh = (kWordV1 - kWordV0) * base_h;
+            const float q[] = { wx, wy, 0, 0, 0,   wx + ww, wy, 0, 1, 0,   wx, wy + wh, 0, 0, 1,   wx + ww, wy + wh, 0, 1, 1 };
+            canvas_->copy_quad(idle_word_tex_, q, mvp_c, 1.0f);
+            canvas_->set_transform(mvp_c);
 
             // "HD Ready": the receiver in the HUD's white, "Ready" in the
             // theme's live-state colour (its accent, the canopy's lime) - or

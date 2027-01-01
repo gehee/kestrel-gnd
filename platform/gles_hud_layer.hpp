@@ -24,6 +24,8 @@ public:
     ~GlesHudLayer() override;
     bool init() override;
     void begin() override;
+    int buffer_age() override;
+    void hold_until(uint64_t us) override { hold_us_ = us; }
     void present(const display::Tile& tile) override;
 
 private:
@@ -34,6 +36,8 @@ private:
     EGLSurface surface_ = EGL_NO_SURFACE;
     std::map<struct gbm_bo*, uint32_t> bo_to_fb_;   // each buffer's framebuffer, made once
     struct gbm_bo* locked_bo_ = nullptr;
+    bool ages_ = false;       // EGL tells a buffer's age
+    uint64_t hold_us_ = 0;    // hold_until's, for the next present()
     std::vector<struct gbm_bo*> bo_release_queue_;
     // Native fences (EGL_ANDROID_native_fence_sync): a frame goes to the
     // display once the GPU has drawn it; and its real completion, profiling.

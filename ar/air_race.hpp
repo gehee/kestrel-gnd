@@ -39,7 +39,7 @@ public:
     static constexpr double kSpunMarginM = 3.0;            // so it is wider to hit (kMarginM for the rest)
     static constexpr double kUprightDeg = 55.0;            // and leaned over farther than this it is not flying, but flipping, through
     static constexpr double kHomeM = 15.0;                 // from the take-off
-    static constexpr double kEdgeM = kRadiusM + Area::kFenceM, kTightM = 8.0;   // in a play area, as SkyRunner's
+    static constexpr double kEdgeM = kRadiusM + Area::kFenceM, kTightM = 8.0;   // in a play area
     static constexpr double kFirstM = 45.0;
     static constexpr double kSlowMs = 8.0, kFastMs = 14.0; // the speeds a gap is reckoned with: slower, it is no shorter; faster, no longer
     static constexpr double kLiftM = 25.0;                 // nearer than this a gate stays where it is

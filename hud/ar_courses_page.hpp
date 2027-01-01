@@ -1,5 +1,5 @@
 #pragma once
-// The AR courses kept on the goggles, for the fpvOS Companion's Course Builder: ui/remote_config's
+// The AR courses kept on the goggles, for the fpvOS Companion's Map Editor: ui/remote_config's
 // files "courses".
 //
 // The list, a course a line, with nothing of where any of them is:

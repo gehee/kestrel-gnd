@@ -90,9 +90,12 @@ struct Scene {
     // (0 GROUND UNIT, 1 AIR UNIT), no tab opened.
     int menu_pick = -1;    // a step setting it back to -1: BACK, the picker closed
 #ifdef KESTREL_AR
-    // AR on, as this fills it (ui/ar_launcher.hpp): the panel up, its cursor there; -1, the strip alone.
+    // AR on, as this fills it (ui/ar_launcher.hpp): the panel up, its cursor there; or the strip alone.
     std::function<void(ArLauncher&)> launcher;
-    int launcher_focus = 0;
+    bool launcher_open = false;
+    ArCursor launcher_at;
+    // Its page held so far up, 0 to 1, and the row of games held at a place between two (-1: as they come, all the way).
+    float launcher_page = -1, launcher_place = -1;
 #endif
     bool standby = false;  // the air unit radiating at standby power (STANDBY on the right blade)
     float vtx_c = 55.0f;   // the air unit's SoC (cmd 0x05 byte 1)

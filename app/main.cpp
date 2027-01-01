@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "app/signals.hpp"
 #include "app/settings.hpp"
 #include "app/wiring.hpp"
+#include "armod/shader.hpp"
 #include "analog/receiver.hpp"
 #include "base/ltrace.hpp"
 #include "base/restart.hpp"
@@ -25,6 +27,7 @@
 #include "hal/wifi_ap.hpp"
 #include "hud/osd.hpp"
 #include "hud/settings.hpp"
+#include "app/shader_trial.hpp"
 #include "kestrel_gnd_config.h"
 #include "kestrel_gnd_features.h"
 #include "platform/platform.hpp"
@@ -42,6 +45,8 @@ static Settings g_settings;
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], armod::kShaderTrialWord)) return render::shader_trial();
+	armod::shader_trial_program = "/proc/self/exe";
 	// Before any thread: every signal unblocked (a re-exec from the stop
 	// watchdog's SIGALRM handler hands SIGALRM on blocked, and the next wedged
 	// stop would never time out), and the scheduling the process started
@@ -153,6 +158,10 @@ int main(int argc, char **argv)
 	input_set_radio(&radio_model.radio());
 	input_set_rc_buttons(g_settings.get(app::setting::rc_buttons_channel));
 
+	// Where the recordings are (the dvr_dir setting), told before anything reads it: the OSD looks there
+	// for the card's mods as it is made, and its threads for the gallery and AR as soon as they run.
+	dvr_lib::set_dir(g_settings.get(dvr::setting::dvr_dir));
+
 	std::shared_ptr<OSD> osd;
 	std::shared_ptr<display::Presenter> renderer;
 	std::shared_ptr<Vdec> vdec;
@@ -239,7 +248,6 @@ int main(int argc, char **argv)
     DvrRecorder::instance().configure(
         g_settings, codec, dvr_framerate > 0 ? dvr_framerate : 60, dvr_format, &signal_stop,
         g_settings.get(dvr::setting::dvr_dir));
-    dvr_lib::set_dir(g_settings.get(dvr::setting::dvr_dir));
 
     // Live video in a browser: http://<goggle>/ on the USB link or WiFi.
     WebStream::instance().set_radio(&radio_model.radio());

@@ -1,5 +1,6 @@
 #include "platform/pwm_beeper.hpp"
 #include <pthread.h>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -91,12 +92,12 @@ bool PwmBeeper::available() const {
 
 bool PwmBeeper::off() { return write_value(channel_path_ + "/enable", 0); }
 
-bool PwmBeeper::set_period(unsigned period_ns) {
-    if (current_period_ns_ == period_ns) return true;
+bool PwmBeeper::set_period(unsigned period_ns, unsigned duty_pct) {
+    if (current_period_ns_ == period_ns && current_duty_ == duty_pct) return true;
     const bool ok = off() && write_value(channel_path_ + "/duty_cycle", 0) &&
                     write_value(channel_path_ + "/period", period_ns) &&
-                    write_value(channel_path_ + "/duty_cycle", period_ns * duty_pct_ / 100);
-    if (ok) current_period_ns_ = period_ns;
+                    write_value(channel_path_ + "/duty_cycle", unsigned(uint64_t(period_ns) * duty_pct / 100));
+    if (ok) { current_period_ns_ = period_ns; current_duty_ = duty_pct; }
     return ok;
 }
 
@@ -122,7 +123,7 @@ bool PwmBeeper::start(const bsp::BeeperPwm &pwm, bool reclaim) {
             return false;
         owned_ = true;
         controller_ = pwm.controller;
-        return set_period(period_ns_);
+        return set_period(period_ns_, duty_pct_);
     }
     return false;
 }
@@ -182,17 +183,17 @@ void PwmBeeper::run() {
     std::unique_lock<std::mutex> lock(mutex_);
     const auto preempted = [this] { return stop_ || cancel_ || (tone_ && *tone_ != Tone::Click); };
     while (!stop_) {
-        wake_.wait(lock, [this] { return stop_ || tone_.has_value(); });
+        wake_.wait(lock, [this] { return stop_ || tone_; });
         if (stop_) break;
         playing_ = tone_;
         cancel_ = false;
         const auto steps = pattern(*tone_);
         tone_.reset();
         const unsigned base = *playing_ == Tone::CriticalBattery ? alert_period_ns_ : period_ns_;
-        if (!set_period(base)) { fail(); return; }
+        if (!set_period(base, duty_pct_)) { fail(); return; }
         for (const auto &step : steps) {
             if (stop_) break;
-            if (!set_period(step_period(base, step.semitones))) { fail(); return; }
+            if (!set_period(step_period(base, step.semitones), duty_pct_)) { fail(); return; }
             if (!write_value(channel_path_ + "/enable", 1)) { fail(); return; }
             const bool interrupted = wake_.wait_for(lock, std::chrono::milliseconds(step.on_ms), preempted);
             if (!off()) { fail(); return; }

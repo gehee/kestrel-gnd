@@ -9,6 +9,7 @@
 
 #include "ar/area.hpp"
 #include "ar/geom.hpp"
+#include "ar/lens.hpp"
 
 namespace ar {
 
@@ -64,7 +65,6 @@ struct Room {
     static constexpr double kRadiusM = 0.5;           // a gate's
     static constexpr double kNearM = 3.0, kFarM = 5.0;   // from the quad,
     static constexpr double kLeastM = 1.5;            // and where the room has no place for that
-    static constexpr double kOnM = 2.0, kOnFarM = 2.5;   // Sky Runner's second, from its first
     static constexpr double kLowM = 1.0, kHighM = 1.7;   // the middle of a gate over the floor,
     static constexpr double kStepM = 0.4;             // but no farther than this up or down from where the quad is
     static constexpr double kWallM = 1.0;             // the middle of a gate from a wall
@@ -114,6 +114,7 @@ struct Field {
     GroundPlane ground;                       // where the ground is, if it is known (else as high as the take-off)
     Room room;                                // on: this, and none of the above but home
     Quat body_from_cam = camera_mount(25);    // how the camera sits on the quad: its own attitude, from the camera's
+    Lens lens;                                // and what it sees
     bool angle_mode = false;                  // Betaflight levels it: it banks no farther than its angle limit
 
     double flying() const { return room.on ? Room::kFlyingM : kFlyingM; }

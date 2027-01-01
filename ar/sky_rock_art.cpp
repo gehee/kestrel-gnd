@@ -24,7 +24,7 @@ Vec3 halfway(const Vec3& a, const Vec3& b) {
 }
 }  // namespace
 
-bool SkyRock::dress() {
+bool Island::dress() {
     constexpr int kFaces = 14;                      // so many of its faces, or
     const int all = (int)tri_.size(), parts = (all + kFaces - 1) / kFaces;
     if (!dress_) art_rng_.next();
@@ -33,7 +33,7 @@ bool SkyRock::dress() {
     return dress_++ == parts;
 }
 
-void SkyRock::dress_faces(Rng& rng, int from, int to) {
+void Island::dress_faces(Rng& rng, int from, int to) {
     const int n = ((int)vert_.size() - 2) / 9;      // columns, as shape() laid its corners out
     const int edge = n, foot = 4 * n, under = 7 * n, hub = 9 * n;
     // How far under the grass's hem a corner is, m: the same for every face it is in, so the hem runs on.
@@ -142,7 +142,7 @@ void SkyRock::dress_faces(Rng& rng, int from, int to) {
     }
 }
 
-bool SkyRock::top_at(double x, double y, double* z) const {
+bool Island::top_at(double x, double y, double* z) const {
     for (const Tri& t : tri_) {
         if (dot(t.normal, kUp) < 0.5) continue;
         const Vec3* e[4] = { &vert_[t.v[0]], &vert_[t.v[1]], &vert_[t.v[2]], &vert_[t.v[0]] };
@@ -156,7 +156,7 @@ bool SkyRock::top_at(double x, double y, double* z) const {
     return false;
 }
 
-void SkyRock::dress_top(Rng& rng) {
+void Island::dress_top(Rng& rng) {
     props_.clear();
     shadow_.clear();
     path_.clear();
@@ -336,7 +336,7 @@ void SkyRock::dress_top(Rng& rng) {
     }
 }
 
-void SkyRock::move_art(const Vec3& by) {
+void Island::move_art(const Vec3& by) {
     for (Vec3& v : art_v_) v = v + by;
     for (Fleck& f : fleck_) for (Vec3& v : f.v) v = v + by;
     for (auto* l : { &path_, &shadow_, &stream_ })
@@ -349,13 +349,13 @@ void SkyRock::move_art(const Vec3& by) {
 // ---- the picture
 
 // Where the quad has just gone into it, amber for a moment.
-Rgb SkyRock::struck(const Rgb& c, const Vec3& at, double t) const {
+Rgb Island::struck(const Rgb& c, const Vec3& at, double t) const {
     const double since = t - hit_t_;
     if (since > 0.8 || since < 0) return c;
     return mix(c, kWarn, (float)((1 - since / 0.8) * std::clamp(1.4 - norm(at - hit_p_) / 9, 0.0, 0.85)));
 }
 
-void SkyRock::paint_face(double t, const Pen& pen, const SceneState& st, int which) const {
+void Island::paint_face(double t, const Pen& pen, const SceneState& st, int which) const {
     const Tri& f = tri_[(size_t)which];
     const float a = st.covers(0.94f);
     for (int k = f.art; k < f.art + f.arts; k++) {
@@ -367,7 +367,7 @@ void SkyRock::paint_face(double t, const Pen& pen, const SceneState& st, int whi
     if ((which == fall_ || which == fall_ - 1) && drawn_[(size_t)(which == fall_ ? fall_ - 1 : fall_)] != kSeen) paint_fall(t, pen, st);
 }
 
-void SkyRock::paint_top(double, const Pen& pen, const SceneState& st) const {
+void Island::paint_top(double, const Pen& pen, const SceneState& st) const {
     const float far = lowpoly::haze(norm(o_ - pen.eye()));
     for (const Patch& p : path_) Paint{ pen, mix(p.c, lowpoly::kHaze, far), st.covers(0.9f) }.shape(p.v, 4);
     for (const Patch& p : stream_) Paint{ pen, mix(p.c, lowpoly::kHaze, far), st.covers(0.94f) }.shape(p.v, 4);
@@ -378,8 +378,12 @@ void SkyRock::paint_top(double, const Pen& pen, const SceneState& st) const {
     }
 }
 
-void SkyRock::paint_props(double t, const Pen& pen, const SceneState& st) const {
+void Island::paint_props(double t, const Pen& pen, const SceneState& st) const {
     props_.draw(pen, st.covers(0.95f));
+    paint_smoke(t, pen);
+}
+
+void Island::paint_smoke(double t, const Pen& pen) const {
     // Smoke from every other chimney, thin, and gone 4 m up.
     int n = 0;
     for (int i = 0; i < props_.count(); i++) {
@@ -400,7 +404,7 @@ void SkyRock::paint_props(double t, const Pen& pen, const SceneState& st) const 
 }
 
 // Water down its side, and a little farther, where it is gone in the air.
-void SkyRock::paint_fall(double t, const Pen& pen, const SceneState& st) const {
+void Island::paint_fall(double t, const Pen& pen, const SceneState& st) const {
     const double far = norm((fall_top_ + fall_foot_) * 0.5 - pen.eye());
     const Vec3 down = fall_foot_ - fall_top_;
     const double len = norm(down), all = len + 4.5, piece = std::max(1.5, all / 14);
@@ -434,14 +438,14 @@ void SkyRock::paint_fall(double t, const Pen& pen, const SceneState& st) const {
     }
 }
 
-Rgb SkyRock::mouth_colour(const SceneState& st, int which, int end) const {
+Rgb Island::mouth_colour(const SceneState& st, int which, int end) const {
     const bool lit = run_ < 0 && which == lit_ && end == lit_end_;
     const bool exit = run_ >= 0 ? which == run_ && end != run_end_ : which == lit_ && end != lit_end_;
     return lit || (exit && run_ >= 0) ? st.pal.next : exit ? st.pal.after : lowpoly::kCut;
 }
 
 // The hewn stones round a mouth: the lit one's in the accent all over, with a little light round them.
-void SkyRock::paint_frame(double t, const Pen& pen, const SceneState& st, int which, int end, float seen) const {
+void Island::paint_frame(double t, const Pen& pen, const SceneState& st, int which, int end, float seen) const {
     const Tunnel& u = tun_[which];
     const Vec3 *in = u.wall[end ? u.n - 1 : 0], *rim = u.rim[end];
     const bool strong = run_ < 0 ? which == lit_ && end == lit_end_ : which == run_ && end != run_end_;
@@ -449,7 +453,8 @@ void SkyRock::paint_frame(double t, const Pen& pen, const SceneState& st, int wh
     const float beat = strong ? 0.92f + 0.08f * (float)std::sin(t * 6) : 1;
     Rgb c = mix({ 0, 0, 0 }, mouth_colour(st, which, end), beat);
     if (plain) c = mix(lowpoly::shade(c, u.out[end]), lowpoly::kHaze, lowpoly::haze(norm(u.mouth(end) - pen.eye())));
-    if (strong) pen.line(rim, kSides, true, 0.9, 6, 44, c, 0.40f * seen, Pen::kAdd);
+    // (among models: just behind the stones, which cover the half of it that is on them)
+    if (strong) (pen.mesh()->deep ? pen.onto(&pen.stage()->clear, -0.02f) : pen).line(rim, kSides, true, 0.9, 6, 44, c, 0.40f * seen, Pen::kAdd);
     if (dot(pen.eye() - u.mouth(end), u.out[end]) < 0) {   // from inside: a rim round the way out
         Vec3 lip[kSides];
         for (int k = 0; k < kSides; k++) lip[k] = u.mouth(end) + (in[k] - u.mouth(end)) * (plain ? 0.97 : 0.90);

@@ -1,5 +1,5 @@
 #pragma once
-// The low-poly look (AR panel > ART STYLE): things cut from flat facets, each of one colour, lit
+// The low-poly look (Worlds' ART STYLE): things cut from flat facets, each of one colour, lit
 // by one low, warm sun and a cool sky. The light is worked out once, when a thing is put up; a
 // picture only turns, sorts and projects its facets.
 #include <cstdint>
@@ -8,6 +8,7 @@
 #include "ar/draw.hpp"
 #include "ar/field.hpp"
 #include "ar/solid.hpp"
+#include "ar/stage.hpp"
 
 namespace ar {
 namespace lowpoly {
@@ -52,10 +53,18 @@ public:
     const Prop& operator[](int i) const { return prop_[(size_t)i]; }
     // All of them, the farthest first; from: only those farther from here than that, to: no farther.
     void draw(const Pen& pen, float alpha, double nearest = 0, double farthest = 1e9) const;
+    // One of them, alone and whatever its distance (for those who sort it among other things themselves), and its colour from afar.
+    void draw_one(const Pen& pen, int i, float alpha) const;
+    Rgb tone(int i) const;
     int facets() const { return (int)face_.size(); }
+    // All of them as a model's parts (ar/stage): count() of them, then as many more with what is only seen from near.
+    // One at a time, in that order, from which on: false when there is no more.
+    bool model(int which, Parts* out) const;
+    // How they are drawn of it: solid, but for those near enough to fade.
+    void draw(const Parts& p, const Pen& pen, float alpha, scene3d::List* l, double nearest = 0, double farthest = 1e9, const uint8_t* seen = nullptr) const;   // seen: one for each, 0 where it is not
 
 private:
-    struct Face { uint8_t v[4]; bool fine; Vec3 normal; Rgb c; };   // v[3] == v[0]: three corners; fine: only seen from near
+    struct Face { uint8_t v[4]; bool fine; uint8_t over; Vec3 normal; Rgb c; };   // v[3] == v[0]: three corners; fine: only seen from near; over: lies on what it is part of, so many deep
     void face(int a, int b, int c, int d, const Rgb& base, const Vec3& heart, Rng& rng, double by = 0.05);
     static constexpr int kCorners = 200;          // of one, at most
     int corner(const Vec3& v, float tone = 1) { vert_.push_back(v); tone_.push_back(tone); return (int)(vert_.size() - prop_.back().vert) - 1; }
@@ -65,6 +74,7 @@ private:
     std::vector<float> tone_;                     // how light each corner is: darker where little of the sky is seen
     std::vector<Face> face_;
     mutable std::vector<std::pair<double, int>> order_;   // (kept, not to allocate while drawing)
+    mutable std::vector<int8_t> level_;
 };
 
 // Round q's corners (n of them) and r's, the flat band between: each piece a shade of its own.
