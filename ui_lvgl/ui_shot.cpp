@@ -357,8 +357,8 @@ int main(int argc, char** argv) {
                 rs={}; rs.known=rs.enabled=true; rs.value=4; rs.text="AUTO";
                 rs.choices={{0,"OFF"},{4,"AUTO"},{2,"FOLLOW"},{3,"LEAD"}};
                 rs.choice_help={"The screen keeps its own timing: the pictures land wherever its refresh is.",
-                    "FOLLOW, and LEAD where the screen's clock cannot reach the camera's rate. Running FOLLOW.",
-                    "The screen's clock follows the camera's 100.00 fps, by a fraction of a percent. Holding now.",
+                    "Runs LEAD. The camera is held to this screen's 100.00 Hz, which is left alone. Holding now.",
+                    "The screen's clock follows the camera's 100.00 fps, by a fraction of a percent.",
                     "The camera is held to this screen's 100.00 Hz, which is left alone."};
                 controller.open_menu(); model.focus_row("refresh_sync",now); model.stage=MenuStage::Browse;
                 shot("refresh_sync_row");

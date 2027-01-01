@@ -709,7 +709,7 @@ bool OSD::ui_own_apply(const std::string& id, int value) {
             return true;
         }
         if (!sync_confirm_) sync_confirm_prev_ = was;
-        // AUTO runs FOLLOW where calibration saw it, else LEAD.
+        // AUTO runs LEAD.
         const int run = screen::sync_run(value, facts);
         if (dev) {
             dev->set_sync_mode(run);

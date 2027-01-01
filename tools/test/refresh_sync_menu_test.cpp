@@ -30,24 +30,25 @@ int main() {
     CHECK(!screen::sync_takes(sv::kFollow, f));
 
     // The same screen on an AR9311: FOLLOW (the clock trim) not offered
-    // either until calibration saw it; then offered, and AUTO runs it.
+    // either until calibration saw it; then offered, and AUTO stays LEAD.
     f.clock_follow = true;
     r = screen::sync_row(f);
     CHECK(!offers(r, sv::kFollow) && offers(r, sv::kLead));
     CHECK(screen::sync_run(sv::kAuto, f) == sv::kLead);
-    CHECK(screen::sync_help(sv::kAuto, f).find("Runs LEAD here") != std::string::npos);
+    CHECK(screen::sync_help(sv::kAuto, f).find("Runs LEAD.") != std::string::npos);
     f.bits = sv::kFollowTried;   // it blanked
     r = screen::sync_row(f);
     CHECK(!offers(r, sv::kFollow) && r.helps[0].find("blanked") != std::string::npos);
     f.bits = sv::kFollowTried | sv::kFollowOk;
     r = screen::sync_row(f);
     CHECK(offers(r, sv::kFollow) && offers(r, sv::kLead));
-    CHECK(screen::sync_run(sv::kAuto, f) == sv::kFollow);
+    CHECK(screen::sync_run(sv::kAuto, f) == sv::kLead && screen::sync_run(sv::kFollow, f) == sv::kFollow);
+    CHECK(screen::sync_takes(sv::kFollow, f));
     CHECK(screen::sync_help(sv::kFollow, f).find("clock follows the camera's 60.00 fps") != std::string::npos);
     f.now.mode = sv::kFollow;
     f.now.holding = true;
     CHECK(screen::sync_help(sv::kFollow, f).find("Holding now.") != std::string::npos);
-    CHECK(screen::sync_help(sv::kAuto, f).find("Runs FOLLOW here") != std::string::npos);
+    CHECK(screen::sync_help(sv::kAuto, f).find("Runs LEAD.") == 0 && screen::sync_help(sv::kAuto, f).find("FOLLOW") == std::string::npos);
 
     // A 50 fps camera on a 100 Hz screen: each picture shown twice, which LEAD
     // holds and the clock trim does not.
@@ -61,7 +62,7 @@ int main() {
         CHECK(screen::sync_help(sv::kFollow, g).find("Cannot hold here: the screen shows each picture 2 times") == 0);
         CHECK(screen::sync_help(sv::kLead, g).find("held to this screen's 100.00 Hz") != std::string::npos);
         CHECK(screen::sync_help(sv::kLead, g).find("Holding now.") != std::string::npos);
-        CHECK(screen::sync_help(sv::kAuto, g).find("Runs LEAD here") != std::string::npos);
+        CHECK(screen::sync_help(sv::kAuto, g).find("Runs LEAD.") != std::string::npos);
         CHECK(!screen::needs_calibration(g.modes, 50, false));
         g.clock_follow = false;   // the VRX Pro stretches frames: it can
         CHECK(screen::sync_help(sv::kFollow, g).find("100.00 Hz run at 100.00 Hz") != std::string::npos);
@@ -108,7 +109,7 @@ int main() {
     CHECK(r.helps[0].find("FOLLOW: this panel's pixel clock is not trimmed") != std::string::npos);
     CHECK(screen::sync_run(sv::kAuto, f) == sv::kLead);
     CHECK(!screen::sync_takes(sv::kFollow, f) && screen::sync_takes(sv::kLead, f));
-    CHECK(screen::sync_help(sv::kAuto, f).find("Runs LEAD here") != std::string::npos);
+    CHECK(screen::sync_help(sv::kAuto, f).find("Runs LEAD.") != std::string::npos);
     if (fails) return 1;
     std::printf("refresh_sync_menu: ok\n");
     return 0;

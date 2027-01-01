@@ -5,8 +5,8 @@
 // asks whoever wears it whether the picture stayed on; the answer is kept per
 // screen (display::setting::screen_cal_sync), and the menu offers FOLLOW only
 // where seen - with LEAD, which changes nothing of the screen's timing, where
-// a mode of the screen is in step with the camera, and AUTO, which picks
-// between them (docs/screen-calibration.md).
+// a mode of the screen is in step with the camera, and AUTO, which is LEAD:
+// FOLLOW is only ever the pilot's own pick (docs/screen-calibration.md).
 namespace display {
 namespace sync_verified {
 
@@ -15,8 +15,8 @@ namespace sync_verified {
 constexpr int kNudgeTried = 1, kNudgeOk = 2, kFollowTried = 4, kFollowOk = 8;
 
 // Refresh Sync's values as saved (display::setting::display_lock): 0 OFF,
-// 1 NUDGE (removed: read as AUTO), 2 FOLLOW, 3 LEAD, 4 AUTO - FOLLOW where
-// calibration saw the screen take it, else LEAD, which holds wherever a mode
+// 1 NUDGE (removed: read as AUTO), 2 FOLLOW, 3 LEAD, 4 AUTO - LEAD
+// whatever calibration saw, which holds wherever a mode
 // is in step with the camera and does nothing elsewhere. The display lock
 // runs 0, 2 or 3 (effective).
 constexpr int kOff = 0, kNudge = 1, kFollow = 2, kLead = 3, kAuto = 4;
@@ -28,7 +28,7 @@ constexpr int kOff = 0, kNudge = 1, kFollow = 2, kLead = 3, kAuto = 4;
 inline int effective(int saved, int bits) {
     switch (saved) {
     case kNudge:
-    case kAuto: return (bits & kFollowOk) ? kFollow : kLead;
+    case kAuto: return kLead;
     case kFollow: return (bits & kFollowOk) ? kFollow : kOff;
     case kLead: return kLead;
     default: return kOff;

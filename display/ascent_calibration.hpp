@@ -149,8 +149,8 @@ struct AscentCalibration {
         ScreenProfile p = ScreenProfile::load(settings, screen_id);
         run->apply(p);
         p.save(settings);
-        // Refresh Sync AUTO after it, as on the VRX Pro: FOLLOW where it was
-        // seen, else LEAD.
+        // Refresh Sync AUTO after it, as on the VRX Pro: LEAD, whatever
+        // FOLLOW's step said - that only puts FOLLOW in the menu.
         settings.set(setting::display_lock(screen_id), sync_verified::kAuto);
         settings.flush();
         saved = found = true;

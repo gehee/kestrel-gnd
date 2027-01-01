@@ -55,7 +55,7 @@ inline MadeSetting<int> screen_cal_sync(const std::string& screen_id) {
 }
 // DISPLAY > Refresh Sync, the screen's own too: 0 OFF, 1 NUDGE (removed: read
 // as AUTO), 2 FOLLOW (was FREE), 3 LEAD (the screen left alone, the air unit's
-// camera held to it), 4 AUTO - FOLLOW where calibration saw it, else LEAD
+// camera held to it), 4 AUTO - LEAD
 // (display/sync_verified.hpp). AUTO by default: LEAD never touches the
 // screen's timing, and holds only where a mode is in step.
 inline MadeSetting<int> display_lock(const std::string& screen_id) {

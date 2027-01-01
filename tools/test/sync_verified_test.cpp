@@ -1,6 +1,6 @@
 // Host test of display/sync_verified.hpp: DISPLAY > Refresh Sync offers only
-// what Calibrate Screen saw the screen take, AUTO picks FOLLOW where seen and
-// LEAD otherwise, and NUDGE is gone.
+// what Calibrate Screen saw the screen take, AUTO is LEAD even
+// where FOLLOW was seen, and NUDGE is gone.
 //   g++ -std=c++17 -I. -o sync_verified_test tools/test/sync_verified_test.cpp
 #include <cstdio>
 #include <cstring>
@@ -19,11 +19,11 @@ int main() {
     CHECK(!allowed(kNudge, kNudgeTried | kNudgeOk, true));
     CHECK(allowed(kFollow, kFollowTried | kFollowOk, false));
     CHECK(!allowed(5, ~0, true) && !allowed(-1, ~0, true));
-    // What runs: AUTO is FOLLOW where seen, else LEAD; a NUDGE saved before is
-    // AUTO; FOLLOW not seen starts OFF; LEAD and OFF as they are; junk OFF.
-    CHECK(effective(kAuto, 0) == kLead && effective(kAuto, kFollowTried | kFollowOk) == kFollow);
+    // What runs: AUTO is LEAD, FOLLOW seen or not; a NUDGE saved before is
+    // AUTO; FOLLOW picked runs where seen; FOLLOW not seen starts OFF; LEAD and OFF as they are; junk OFF.
+    CHECK(effective(kAuto, 0) == kLead && effective(kAuto, kFollowTried | kFollowOk) == kLead);
     CHECK(effective(kAuto, kFollowTried) == kLead);
-    CHECK(effective(kNudge, 0) == kLead && effective(kNudge, kNudgeOk | kFollowOk) == kFollow);
+    CHECK(effective(kNudge, 0) == kLead && effective(kNudge, kNudgeOk | kFollowOk) == kLead);
     CHECK(effective(kFollow, kNudgeOk) == kOff && effective(kFollow, kFollowOk) == kFollow);
     CHECK(effective(kLead, 0) == kLead && effective(kOff, ~0) == kOff && effective(7, ~0) == kOff);
     CHECK(start_mode(kAuto, 0) == kLead);

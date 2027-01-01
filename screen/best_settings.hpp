@@ -118,7 +118,7 @@ struct Facts {
     std::vector<ScreenMode> screens;   // those this screen shows
     int camera_now = -1;               // the camera mode's index
     std::string screen_now;            // the screen mode's key, as it runs
-    bool can_sync = false;             // the camera can be held to the screen, or the screen to the camera
+    bool can_sync = false;             // the camera can be held to the screen (Refresh Sync AUTO: LEAD)
     int link_now = kLeave;             // Radio Priority; kLeave where the radio has none (stock firmware)
     int frame_now = kLeave;            // Frame Mode; kLeave where the receiver has none
     bool early = false;                // this receiver has EARLY FRAME

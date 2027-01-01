@@ -160,9 +160,8 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 	const bool have_screen_id = screen_id_probe(screen_id_buf, sizeof(screen_id_buf));
 	screen_id_str = have_screen_id ? screen_id_buf : "";
 	std::string screen_mode_str = settings.get(display::setting::screen_mode(screen_id_str));
-	// DISPLAY > Refresh Sync is the screen's too, AUTO unless set: FOLLOW
-	// only where calibration saw the screen take it, else LEAD, which never
-	// touches the screen's timing. A screen with no EDID ID cannot be told
+	// DISPLAY > Refresh Sync is the screen's too, AUTO unless set: LEAD,
+	// which never touches the screen's timing. A screen with no EDID ID cannot be told
 	// from another, so it starts OFF every time (the menu still turns it on
 	// for the run).
 	{
@@ -170,7 +169,7 @@ int read_start_options(int argc, char** argv, Settings& settings, StartOptions& 
 			? settings.get(display::setting::display_lock(screen_id_buf)) : 0;
 		// OFF, FOLLOW, LEAD, AUTO - FOLLOW only where calibration saw the
 		// screen keep its picture through it; AUTO (and a NUDGE saved
-		// before it was removed) FOLLOW there, else LEAD (sync_verified.hpp).
+		// before it was removed) is LEAD (sync_verified.hpp).
 		o.sync_mode = display::sync_verified::start_mode(v, display::ScreenProfile::load(settings, screen_id_str).sync);
 		printf("display: Refresh Sync %d saved - running %d\n", v, o.sync_mode);
 	}

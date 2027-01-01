@@ -156,10 +156,11 @@ is not enough:
 
 - NUDGE is removed: LEAD does the same job by moving the camera instead of the
   screen, and screens hate frame-length changes. A saved NUDGE becomes AUTO.
-- New: AUTO, the default - FOLLOW where calibration saw the screen take it,
-  else LEAD (which holds wherever a mode is in step, and does nothing
-  elsewhere). Calibration leaves the screen on AUTO.
-- FOLLOW is still tested in calibration (in the fastest listed mode).
+- New: AUTO, the default - LEAD, which holds wherever a mode is in step, and
+  does nothing elsewhere. Calibration leaves the screen on AUTO.
+- FOLLOW is still tested in calibration (in the fastest listed mode). A screen
+  that passes gets FOLLOW in the menu; calibration does not turn it on or
+  suggest it, and AUTO never runs it (until 2026-12-27 AUTO ran it there).
 - LEAD also holds a camera at half the screen's rate or less: a Lite's 1080p50
   or 720p50 on a 100 Hz screen, each picture shown exactly twice (60 fps there
   is shown unevenly). Calibration with such a camera leaves the fastest mode in
@@ -174,11 +175,9 @@ it; how it moves the screen differs:
 
 - VRX Pro: the screen's frame length moved, offered once calibration saw the
   screen take it.
-- AR9311s: the pixel clock trimmed (display/clock_lock.hpp). AUTO, where
-  calibration saw it, runs it, and LEAD where the trim is pinned at its
-  limit (a camera more than ~0.25% off the refresh) and LEAD can hold - a
-  100 fps camera on 720p100, say - or where the screen shows each picture
-  several times, which the trim does not hold: 50 fps on 100 Hz. Out of FOLLOW the trim is never moved:
+- AR9311s: the pixel clock trimmed (display/clock_lock.hpp). It
+  cannot hold a camera more than ~0.25% off the refresh, nor a screen that
+  shows each picture several times (50 fps on 100 Hz): LEAD can. Out of FOLLOW the trim is never moved:
   held where it is, and none at all at start where FOLLOW will not run. No
   trial on picking it: calibration already saw it steady.
 
@@ -187,11 +186,12 @@ it; how it moves the screen differs:
 A screen with an EDID ID and no calibration on record is offered calibration
 once a run, 5 s into the pictures, whatever its listed modes - Back skips it
 for this run, and it is offered again next time. Until then Screen Mode Auto
-uses what the screen lists and Refresh Sync AUTO is LEAD (safe: it never
+uses what the screen lists; Refresh Sync AUTO is LEAD (safe: it never
 touches the screen's timing).
 
 ## Caveat: the P1 Air
 
 The P1 Air holds its camera only with the SC231AI driver that takes a frame
 length range (fpvOS `screen-lock` b84b70e, not on `next` yet). Until that
-lands, a P1 Air has no LEAD - and with NUDGE gone, no Refresh Sync but FOLLOW.
+lands, a P1 Air has no LEAD - and with NUDGE gone, no Refresh Sync but FOLLOW,
+picked by hand.

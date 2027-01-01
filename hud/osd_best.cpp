@@ -28,8 +28,8 @@ best::Facts OSD::best_facts() {
     f.early = platform::caps().stream_decode;
     const display::ScreenProfile prof = profile();
     f.calibrated = prof.calibrated();
-    f.can_sync = platform::caps().phase_lock &&
-                 (g_camera_lead_mfps.load(std::memory_order_relaxed) != 0 || prof.follow_ok());
+    // AUTO is LEAD, whatever FOLLOW's calibration step said.
+    f.can_sync = platform::caps().phase_lock && g_camera_lead_mfps.load(std::memory_order_relaxed) != 0;
     if (dev && dev->has_output()) {
         const display::Mode now = dev->mode();
         const std::string saved = settings_.get(display::setting::screen_mode(screen_id_));

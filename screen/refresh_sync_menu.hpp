@@ -5,11 +5,9 @@
 // where it cannot hold (the Screen Mode in step, or calibrating). The VRX Pro's
 // HUD (hud/osd_menu_rows.cpp) and the AR9311s' (app/ascent_main.cpp) both
 // make their row from it. On both FOLLOW is offered only once Calibrate
-// Screen saw the screen take it - not every screen does - and AUTO runs it
-// there, else LEAD. Only how FOLLOW moves the screen differs: the VRX Pro
-// changes its frame length, the AR9311s trim its pixel clock (clock_follow),
-// and there AUTO also runs LEAD where the trim cannot reach the camera or the
-// screen shows each picture several times.
+// Screen saw the screen take it - not every screen does - and never picked for
+// the pilot: AUTO is LEAD. Only how FOLLOW moves the screen differs: the VRX Pro
+// changes its frame length, the AR9311s trim its pixel clock (clock_follow).
 // docs/screen-calibration.md.
 #include <cmath>
 #include <cstdarg>
@@ -126,9 +124,8 @@ inline bool lead_in_step(const SyncFacts& f) {
     const float fps = f.now.camera_fps > 0 ? f.now.camera_fps : f.camera_fps;
     return f.lead_capable && mode_in_step(f.modes, fps);
 }
-// What the display runs for a saved value: AUTO and FOLLOW as calibration saw
-// the screen (sync_verified::effective; the AR9311s may still move AUTO to
-// LEAD where the trim cannot reach).
+// What the display runs for a saved value: AUTO is LEAD, FOLLOW runs where
+// calibration saw the screen take it (sync_verified::effective).
 inline int sync_run(int value, const SyncFacts& f) { return display::sync_verified::effective(value, sync_bits(f)); }
 
 // Value mode's help, one line: what it does, with the screen's refresh and
@@ -153,7 +150,7 @@ inline std::string sync_help(int mode, const SyncFacts& f) {
                        mode_advice(f.modes, fps, f.calibrated, f.has_auto);
             if (live && !sv::trim_fits(1e6 / hz, 1e6 / fps))
                 return sync_text("Cannot hold here: the screen shows each picture %.0f times, and its clock follows "
-                                 "only one that it shows once. AUTO and LEAD can hold it.", std::round(hz / fps));
+                                 "only one that it shows once. LEAD can hold it.", std::round(hz / fps));
             if (live) return sync_text("The screen's clock follows the camera's %.2f fps, by a fraction of a percent.%s",
                                        fps, now.c_str());
             return "The screen's clock follows the camera's, by a fraction of a percent.";
@@ -172,16 +169,9 @@ inline std::string sync_help(int mode, const SyncFacts& f) {
             return "Cannot hold here. " + mode_advice(f.modes, fps, f.calibrated, f.has_auto);
         if (live) return sync_text("The camera is held to this screen's %.2f Hz, which is left alone.%s", hz, now.c_str());
         return "The camera is held to the screen, which is left alone.";
-    case sv::kAuto: {
-        if (!f.pixel_clock_trim)
-            return "Runs LEAD here: this panel's pixel clock is not trimmed, so FOLLOW is not offered.";
-        const int eff = sv::effective(sv::kAuto, sync_bits(f));
-        if (f.clock_follow && eff == sv::kFollow)
-            return sync_text("Runs %s here: FOLLOW, seen on this screen, and LEAD where the screen's clock cannot reach "
-                             "the camera's rate.", refresh_sync_label(running == sv::kLead ? sv::kLead : sv::kFollow));
-        return sync_text("Runs %s here: FOLLOW where calibration saw this screen take it, else LEAD.",
-                         refresh_sync_label(eff));
-    }
+    case sv::kAuto:
+        // What LEAD says, and that it is LEAD.
+        return "Runs LEAD. " + sync_help(sv::kLead, f);
     default: return "The screen keeps its own timing: the pictures land wherever its refresh is.";
     }
 }

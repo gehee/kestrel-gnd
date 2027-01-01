@@ -753,8 +753,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // DISPLAY > Refresh Sync, as on the VRX Pro (screen/refresh_sync_menu.hpp):
         // FOLLOW is the screen's clock trimmed to the camera, offered once
         // calibration saw the screen take it; LEAD the camera held to the
-        // screen; AUTO FOLLOW where seen (LEAD where the clock cannot reach),
-        // else LEAD. The screen's own, saved by its EDID ID.
+        // screen; AUTO is LEAD. The screen's own, saved by its EDID ID.
         auto sync_facts=[&]{
             screen::SyncFacts f;
             f.bits=screen_profile.sync;
@@ -787,8 +786,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
                                     radio_model.encoder().state(),radio_model.radio().state(),linked_now());
             screen::best::stored_facts(f,settings,screen);
             f.calibrated=screen_profile.calibrated();
-            f.can_sync=g_camera_lead_mfps.load(std::memory_order_relaxed)!=0 ||
-                       (screen_profile.follow_ok() && board.pixel_clock_trim);
+            // AUTO is LEAD, whatever FOLLOW's calibration step said.
+            f.can_sync=g_camera_lead_mfps.load(std::memory_order_relaxed)!=0;
             for(const auto& c:screen_choices) if(c.value) {
                 const auto m=display::AscentMode::from_id(c.value);
                 f.screens.push_back({m.name(),m.width(),m.height,m.hz,
