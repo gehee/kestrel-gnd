@@ -124,7 +124,7 @@ struct aaf {
     int wk_mode, wk_sig, wk_want, wk_st, wk_row, wk_n, wk_h, wkv, wv_n; float wv_e[64], wv_c1, wv_c2, wv_m1, hq; int64_t wv_seen; uint64_t wv_cnt, wv_F, wv_last; uint8_t wk_hm[3][AAF_COLS + 32];
     int cr_mode, cr_on; int16_t cr_p[2];       // click repair (weak signal): the rates of the two steps before the group's first
     int wloop; int wsoft;                                 // weak stage 1: passes of (1 2 1) / 4 along the row after the median (AAF_WSOFT)
-    int sig_wk, nr_wk, nr_str;                         // the weak signal's noise filter: wanted by the signal (under 15 dB C/N, off over 16: the classic's test), and for the row at hand
+    int sig_wk, nr_wk, nr_str, nr_idle;                         // the weak signal's noise filter: wanted by the signal (under 15 dB C/N, off over 16: the classic's test), and for the row at hand
     int nr_on; uint8_t nr_ok[AAF_MAX_FIELD_LINES], nr_prev[AAF_MAX_FIELD_LINES][AAF_COLS];   // the noise reduction: the row as the field before showed it
       // the weak-signal row filter: setting, stage wanted, stage of this field, the last row filtered, rows of history, which is the newest
     int64_t fade_end; int nosig, ns_row, ns_tog, ns_on, ns_pal, ns_lev, vprov, hits, levbad, v_conf, v_altn, v_off, v_offn; int64_t v_alt; double ns_t, ns_L; int64_t ns_lev_end; float rip[2], envm[2], clipq, levq;   // rows; the raster without a picture; the envelope per antenna
@@ -178,7 +178,7 @@ struct aaf {
     // output level, the burst's blanking), those the table was made for, the table per output byte (Q12); the radio's
     // colour gain G(f) on a grid for the standard lf_gpal (lf_model)
     // (lf_ver: the model, 1 = colourfix-lf's, 2 = refitted on the known-source bench (explore/picolour); lf_gver the grid's)
-    int lf_on, lf_ver, lf_gver, lf_tpal, lf_gpal, lf_m1; float lf_n0, lf_n1; float lf_fblk, lf_mpl, lf_fb, lf_tb, lf_tm, lf_tfb; int16_t lf_c[256], lf_s1[256], lf_s2[256];
+    int lf_on, lf_ver, lf_gver, lf_tpal, lf_gpal, lf_m1; float lf_n0, lf_n1; float lf_fblk, lf_mpl, lf_fb, lf_tb, lf_tm, lf_tfb; int16_t lf_k[256][4];   // (a level's C, S1, S2: lf_row)
     float lf_G[241][2]; uint64_t lf_builds; int lf_row0, lf_wq;   // (lf_wq: how much of the fix this line takes, Q15: the colour gate's weight)
     int16_t lco[NPH][8][24] AL16;       // luma filter per grid position and pixel of the burst, Q15
     int tab_pal, tab_colour, tab_sharp, tab_detail;
@@ -1507,7 +1507,7 @@ static void lf_build(aaf_t *d) {
         else if (k2 < 0.0625) { const double s = 0.25 / sqrt(k2 > 1e-12 ? k2 : 1e-12); kr *= s; ki *= s; }
         for (int j = b ? b - st + 1 : 0; j <= b && j < 256; j++) {
             const double w = (double)(b - j) / st, xr = 4096.0 * (kr + w * (k0r - kr)), xi = 4096.0 * (ki + w * (k0i - ki));
-            d->lf_c[j] = (int16_t)lrint(xr); d->lf_s1[j] = (int16_t)lrint(xi / r); d->lf_s2[j] = (int16_t)lrint(xi * r);
+            int16_t *k = d->lf_k[j]; k[0] = (int16_t)lrint(xr); k[1] = (int16_t)lrint(xi / r); k[2] = (int16_t)lrint(xi * r);
         }
         k0r = kr; k0i = ki;
     }
@@ -1523,10 +1523,32 @@ static void lf_row(aaf_t *d, int row, uint8_t *pc, int ou, int ov) {
     if (fabsf(d->lf_fblk - d->lf_tb) > 0.03f * tol || fabsf(d->lf_mpl - d->lf_tm) > 0.01f * tol * d->lf_mpl || fabsf(d->lf_fb - d->lf_tfb) > 0.03f * tol || d->lf_tpal != d->pal || !(d->lf_tm > 0)) lf_build(d);
     const uint8_t *y = d->field[row]; const int wq = d->lf_wq;
     if (wq <= 0) return;
-    for (int i = 0; i < NC; i++) {
-        const uint8_t *p = y + 4 * i;
-        const int32_t C = d->lf_c[p[0]] + d->lf_c[p[1]] + d->lf_c[p[2]] + d->lf_c[p[3]], S1 = d->lf_s1[p[0]] + d->lf_s1[p[1]] + d->lf_s1[p[2]] + d->lf_s1[p[3]];
-        const int32_t S2 = d->lf_s2[p[0]] + d->lf_s2[p[1]] + d->lf_s2[p[2]] + d->lf_s2[p[3]], u = pc[4 * i] - ou, v = pc[4 * i + 1] - ov;
+    const int16_t (*const k)[4] = (const int16_t (*)[4])d->lf_k; int i = 0;
+#ifdef AAF_NEON
+    // (four cells a step, the same to the bit: a pixel's three numbers in one load, 9 us a frame less on a Cortex-A53)
+    if (!d->ref) {
+        const int32x4_t vou = vdupq_n_s32(ou), vov = vdupq_n_s32(ov), ff = vdupq_n_s32(255), z = vdupq_n_s32(0), w = vdupq_n_s32(wq);
+#define LFC(q) vaddq_s32(vaddl_s16(vld1_s16(k[(q)[0]]), vld1_s16(k[(q)[1]])), vaddl_s16(vld1_s16(k[(q)[2]]), vld1_s16(k[(q)[3]])))
+        for (; i + 4 <= NC; i += 4) {
+            const uint8_t *p = y + 4 * i;
+            const int32x4_t a = LFC(p), b = LFC(p + 4), c = LFC(p + 8), e = LFC(p + 12);
+            const int32x4_t t0 = vtrn1q_s32(a, b), t1 = vtrn2q_s32(a, b), t2 = vtrn1q_s32(c, e), t3 = vtrn2q_s32(c, e);
+            const int32x4_t C = vcombine_s32(vget_low_s32(t0), vget_low_s32(t2)), S1 = vcombine_s32(vget_low_s32(t1), vget_low_s32(t3)), S2 = vcombine_s32(vget_high_s32(t0), vget_high_s32(t2));
+            const int32x4_t o = vreinterpretq_s32_u8(vld1q_u8(pc + 4 * i));
+            const int32x4_t u = vsubq_s32(vandq_s32(o, ff), vou), v = vsubq_s32(vandq_s32(vshrq_n_s32(o, 8), ff), vov);
+            int32x4_t nu = vrshrq_n_s32(vmlsq_s32(vmulq_s32(C, u), S1, v), 14), nv = vrshrq_n_s32(vmlaq_s32(vmulq_s32(S2, u), C, v), 14);
+            if (wq < 32767) { nu = vaddq_s32(u, vrshrq_n_s32(vmulq_s32(vsubq_s32(nu, u), w), 15)); nv = vaddq_s32(v, vrshrq_n_s32(vmulq_s32(vsubq_s32(nv, v), w), 15)); }
+            nu = vminq_s32(vmaxq_s32(vaddq_s32(nu, vou), z), ff); nv = vminq_s32(vmaxq_s32(vaddq_s32(nv, vov), z), ff);
+            const int32x4_t h = vorrq_s32(nu, vshlq_n_s32(nv, 8));
+            vst1q_u8(pc + 4 * i, vreinterpretq_u8_s32(vorrq_s32(h, vshlq_n_s32(h, 16))));
+        }
+#undef LFC
+    }
+#endif
+    for (; i < NC; i++) {
+        const uint8_t *p = y + 4 * i; int32_t s[3];
+        for (int n = 0; n < 3; n++) s[n] = k[p[0]][n] + k[p[1]][n] + k[p[2]][n] + k[p[3]][n];
+        const int32_t C = s[0], S1 = s[1], S2 = s[2], u = pc[4 * i] - ou, v = pc[4 * i + 1] - ov;
         int nu = (C * u - S1 * v + 8192) >> 14, nv = (S2 * u + C * v + 8192) >> 14;
         if (wq < 32767) { nu = u + (((nu - u) * wq + 16384) >> 15); nv = v + (((nv - v) * wq + 16384) >> 15); }   // (a noisy burst: less of the fix)
         nu += ou; nv += ov;
@@ -2741,6 +2763,9 @@ HOT static void line_end(aaf_t *d) {
     const double wa = d->ln_ta, wb = wa + AAF_COLS * PXS;
     const int dip = d->wk_mode && ((wa < BI(wf_s1) && wb > BI(wf_s0)) || (wa < BI(wf_q1) && wb > BI(wf_q0)));   // (a short weak stretch in it)
     if (BI(wk_want) | d->wk_st | dip) weak_row(d, row, dip);
+    // (two slow cores: no noise filter on a picture without noise - over 28 dB C/N, again under 25. It took off half a level of
+    // grain there and cost 19 us of a frame's 272; at 12 dB it takes 5 of 7.7. aaf_nr_idle)
+    if (d->sp) { const int au = d->bi.share_b > 0.5; const float r = d->bi.rip_ok[au] ? d->bi.rip[au] : 1.0f; d->nr_idle = r < (d->nr_idle ? 0.0398f : 0.0282f); }
     d->nr_str = BI(nr_wk) | dip;                                        // (a picture's row; the rows without one, nosig_row, keep the plain table: snow stays snow)
     if (d->nr_on) nr_row(d, row);
     // (a row whose line ran into a fade: its colour stays the field before's until held_fill)
@@ -3451,7 +3476,7 @@ static void nosig_run(aaf_t *d, int64_t have) {
             const int keep = !d->nosig && !hold && (d->fluid & 4) && keep_row(d, row, d->ns_t);   // (the lock just lost)
             if (keep) d->st.kept_rows++;
             if (d->nosig != 2 && !hold && !keep) nosig_row(d, row, d->ns_t);
-            d->nr_str = 0;
+            d->nr_str = d->nr_idle = 0;
             if (d->nr_on && !keep) nr_row(d, row);
             if (d->lcb) d->lcb(d->user, row, d->field[row], d->fieldc[row & ~1], d->ns_pal);
         }
@@ -4562,6 +4587,7 @@ void aaf_set_pair_edges(aaf_t *d, double slots) { if (!getenv("AAF_PFEC")) d->pf
 void aaf_pair_cheap(aaf_t *d, int on) { d->pf_cheap = on != 0; }
 const uint8_t *aaf_nr_table(int rest) { if (!tabs_done) tabs_init(); return rest == 3 ? NRES : rest == 2 ? NR8S : rest ? NRE : NR8; }
 int aaf_nr_strong(const aaf_t *d) { return d->nr_str; }
+int aaf_nr_idle(const aaf_t *d) { return d->nr_idle && !d->nr_str; }
 void aaf_set_noise_reduction(aaf_t *d, int on) { on = on != 0; if (on != d->nr_on) sp_sync(d); if (on && !d->nr_on) memset(d->nr_ok, 0, sizeof d->nr_ok); d->nr_on = on; }
 void aaf_set_nosignal(aaf_t *d, int mode) { d->nosig = mode < 0 || mode > 2 ? 0 : mode; }
 void aaf_set_fade_hold(aaf_t *d, int ms) { if (!getenv("AAF_HOLD")) d->hold_ms = ms < 0 ? 0 : ms > 5000 ? 5000 : ms; }   // (the menu's Fade hold, ms; 0 off. AAF_HOLD holds for tests)

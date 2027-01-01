@@ -274,6 +274,13 @@ void Receiver::set_no_signal(int mode) {
     }
 }
 
+// On the AR9311 the decoder takes three quarters of both cores: a redraw of the
+// menu, 8 ms of work, took 65 to 180.
+void Receiver::set_menu_open(bool open) {
+    menu_open_ = open;
+    if (running_) aa_set_half_rate(open && paths_.ar9311);
+}
+
 void Receiver::search() {
     if (!running_) return;
     // Search Bands COMMON: the first six bands (A B E F R L), the table's
@@ -446,6 +453,7 @@ void Receiver::apply_settings() {
     aa_set_dma_chroma_gates(20, 35, 0, 0);
     aa_set_no_signal(engine_no_signal(no_signal_.load()));
     aa_set_rest(rests(no_signal_.load()));
+    aa_set_half_rate(menu_open_.load() && paths_.ar9311);
     aa_set_antenna(settings_.get(setting::analog_antenna));
     aa_tune(settings_.get(setting::analog_freq_mhz) * 1000);
     apply_option(gnd::kOptFineTune);
@@ -601,7 +609,8 @@ void Receiver::on_field(const uint8_t* l, int lines, int pal, double line_us) {
     const int fa = first_active(pal), vis = visible(pal);
     if (line_us > 50 && line_us < 80) line_us_ = line_us;
     if (fields_) {
-        if (!withhold())
+        // (the menu open: the field left out comes too, all of it the one before's)
+        if (!withhold() && !(menu_open_.load(std::memory_order_relaxed) && aa_field_stale()))
             fields_->field(l, aa_field_chroma(), lines, fa, vis, flip_.load(std::memory_order_relaxed),
                            aspect_.load(std::memory_order_relaxed));
         return;

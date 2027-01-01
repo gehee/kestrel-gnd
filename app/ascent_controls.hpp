@@ -75,7 +75,7 @@ private:
     // made again at once).
     uint64_t analog_made_us_ = 0;
     int analog_mode_ = -1, analog_hud_ = 1;
-    bool analog_open_ = false;
+    bool analog_open_ = false, analog_told_ = false;   // (analog_told_: the receiver knows the menu is open)
 };
 
 }  // namespace ascent

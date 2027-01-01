@@ -100,7 +100,7 @@ static int eng_rxfilter_pending(void);
 static int64_t eng_head(void);
 static void eng_stats(ardsp_stats_t *st);
 static int scanning(void);
-static volatile int rest_want, rest_now, rest_up;   // (aa_rest.h: aa_set_rest; the decoder rests; another channel, decode every frame again)
+static volatile int rest_want, rest_now, rest_up, half_want;   // (aa_rest.h: aa_set_rest; the decoder rests; another channel, decode every frame again)
 
 static volatile int fw_level;                      // the radio image's feature level, from the stream frames (byte 27)
 static aa_config_t cfg; static aa_sink_t sink;
@@ -1271,7 +1271,7 @@ int aa_way(aa_way_t *o) {
     o->way_us = way_.packets ? way_.sum / (double)way_.packets : 0; o->way_max_us = way_.max; o->pause_max_us = way_.pause;
     const unsigned long a = late_.c_all, s = late_.c_shed, l = late_.c_late; if (a < a0) a0 = s0 = l0 = 0;
     o->left_out = s - s0; o->late = l - l0; o->decoded = a - a0 - o->left_out - o->late; a0 = a; s0 = s; l0 = l;
-    o->front_us = (double)(f >= f0 ? f - f0 : f) * 1e-3; f0 = f; o->back_us = (double)(b >= b0 ? b - b0 : b) * 1e-3; b0 = b; o->one_of = late_.n;
+    o->front_us = (double)(f >= f0 ? f - f0 : f) * 1e-3; f0 = f; o->back_us = (double)(b >= b0 ? b - b0 : b) * 1e-3; b0 = b; o->one_of = late_of(&late_);
     __atomic_store_n(&way_new, 1, __ATOMIC_RELAXED);
     return o->packets > 0;
 }
@@ -1314,6 +1314,7 @@ static void *reader(void *arg) {
             const int64_t t0 = mono_ns(); if ((int64_t)sr.rx_ns > t0 || t0 - (int64_t)sr.rx_ns > 2000000000) sr.rx_ns = 0;   // (no such clock: nothing is old)
             way_packet((int64_t)sr.rx_ns, p, len);
             struct pollfd more = {.fd = sfd, .events = POLLIN};
+            late_.least = half_want ? 2 : 0;                           // (aa_set_half_rate)
             if (late_due(&late_)) {
                 const int64_t c = thread_ns(); const unsigned long d = late_.c_all - late_.c_shed - late_.c_late;
                 const int was = late_.n; const double took = (double)(c - late_cpu) * 1e-3;
@@ -3552,6 +3553,8 @@ void aa_colour_info(aa_colour_info_t *ci) {
 }
 void aa_set_rest(int on) { rest_want = on != 0; }
 int  aa_resting(void) { return rest_now; }
+void aa_set_half_rate(int on) { half_want = on != 0; }
+int  aa_field_stale(void) { return fast_live() && aa_fast_stale(); }
 void aa_set_no_signal(int mode) { if (dsp) ardsp_set_nosignal(dsp, mode); aa_fast_set_nosignal(mode); }
 void aa_set_standard(int mode) { if (dsp) ardsp_set_standard(dsp, mode); aa_fast_set_standard(mode); }
 void aa_set_antenna(int mode) { ant_want = mode >= 0 && mode <= 2 ? mode : 0; rxl_options_changed(); }

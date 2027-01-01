@@ -80,6 +80,9 @@ public:
     // (nothing to the screen, the HUD's idle screen instead) or LAST PICTURE.
     // The setting is the HUD's to save; this tells the running receiver.
     virtual void set_no_signal(int mode) = 0;
+    // The menu is open: a receiver whose decoder leaves the menu no CPU time
+    // shows every second field until it is closed.
+    virtual void set_menu_open(bool open) { (void)open; }
     // The channel page's search over the whole table (analog/channels.hpp's
     // order); the receiver tunes back when it ends or is cancelled.
     virtual void search() = 0;

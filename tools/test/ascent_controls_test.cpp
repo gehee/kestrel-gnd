@@ -28,6 +28,8 @@ struct FakeAnalog : gnd::Analog {
     void set_noise_reduction(bool on) override { st.noise_reduction = on; }
     void set_colour(bool on) override { st.colour = on; }
     void set_no_signal(int) override {}
+    int menu = 0, menu_told = 0;   // open now; how often it was told
+    void set_menu_open(bool open) override { menu = open; menu_told++; }
     void search() override {}
     void search_cancel() override {}
 };
@@ -74,6 +76,7 @@ int main() {
     // HD: the receiver's row at every turn, the link's state new at each.
     for (const bool open : {false, true}) {
         model.menu_open = open;
+        const int told = analog.menu_told;
         int missing = 0;
         for (int i = 0; i < 200; i++, now += 5000) {
             radio.publish();
@@ -82,6 +85,7 @@ int main() {
             if (at == rows.end() || !at->second.known || !at->second.enabled || at->second.choices.size() != 2) missing++;
         }
         CHECK(missing == 0);
+        CHECK(analog.menu == open && analog.menu_told - told == (open ? 1 : 0));   // at a change only
     }
     // Switched: seen at the next turn, not to be changed while the radio restarts.
     analog.set_analog(true);

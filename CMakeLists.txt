@@ -446,6 +446,7 @@ if(KESTREL_TESTS)
     kestrel_test(picture_seen_test)   # analog/picture_seen.hpp, ui/video_reveal.hpp: header only
     kestrel_test(analog_trace_test analog)   # the fast decoder on made-up signals, and which count as a picture
     kestrel_test(analog_rest_test analog)   # the same with no picture for a while: the decoder rests (aa_rest.h)
+    kestrel_test(analog_half_test analog)   # every second field while the menu is open (aa_late.h), no noise filter without noise
     kestrel_test(analog_receiver_test analog)
     target_link_options(analog_receiver_test PRIVATE -Wl,--wrap=aa_field_chroma)   # the fields' colour, the test's
     kestrel_test(power_test)   # system/air/power.hpp: header only

@@ -50,6 +50,7 @@ public:
     void set_noise_reduction(bool on) override;
     void set_colour(bool on) override;
     void set_no_signal(int mode) override;
+    void set_menu_open(bool open) override;
     void search() override;
     void search_cancel() override;
     void set_option(int id, int value) override;
@@ -99,6 +100,7 @@ private:
     double pulse_share();
     bool rests(int no_signal) const;
     bool withhold() const;                  // nothing to the screen now (see the .cpp)
+    std::atomic<bool> menu_open_{false};
     std::atomic<int> no_signal_{base::kNoSignalIdle};   // DISPLAY > No Signal, for the engine's threads
     PictureSeen seen_;                      // the engine's lock, once it counts as a picture (poll_engine)
     PictureSeen search_seen_;               // the same for a search's stops

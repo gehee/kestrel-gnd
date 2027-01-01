@@ -230,8 +230,8 @@ static inline void row_claim(uint8_t *row) {
 // (AA_FAST_NRWEAK=0: the weak signal's table never; AA_FAST_NRWEAKC=1: for the colour rows too)
 static int nr_now, nr_chk, nr_weak = 1, nr_weakc; static uint64_t nr_rows, nr_bad;
 static inline void rows_720(int row, const uint8_t *luma, const uint8_t *chroma, int pal) {
-    const int nm = nr_now && nr_weak && aaf_nr_strong(fd) ? 2 : 1; const uint8_t *const stp = nm == 2 ? nr_step_s : nr_step;
-    if (!nr_now) { row_claim(y720[row]); luma_720(lm[pal], luma, y720[row], 0); }
+    const int on = nr_now && !aaf_nr_idle(fd), nm = on && nr_weak && aaf_nr_strong(fd) ? 2 : 1; const uint8_t *const stp = nm == 2 ? nr_step_s : nr_step;
+    if (!on) { row_claim(y720[row]); luma_720(lm[pal], luma, y720[row], 0); }
     else {
         if (row + 1 < ROWS) for (int k = 0; k < COLS; k += 64) __builtin_prefetch(y720[row + 1] + k, 1);
         if (nr_chk) {
@@ -243,7 +243,7 @@ static inline void rows_720(int row, const uint8_t *luma, const uint8_t *chroma,
     }
     if (row & 1) return;
     const int nmc = nm == 2 && nr_weakc ? 2 : 1;
-    if (!nr_now) { row_claim(c720[row]); chroma_720(cm[pal], chroma, c720[row], 0); }
+    if (!on) { row_claim(c720[row]); chroma_720(cm[pal], chroma, c720[row], 0); }
     else {
         if (row + 2 < ROWS) for (int k = 0; k < COLS; k += 64) __builtin_prefetch(c720[row + 2] + k, 1);
         if (nr_chk) {
@@ -655,6 +655,7 @@ void aa_fast_stop(void) {
     aaf_free(fd); fd = NULL; free(fq); fq = NULL; free(y720); free(c720); y720 = c720 = NULL;
 }
 int aa_fast_on(void) { return f_on; }
+int aa_fast_stale(void) { return fd && aaf_field_holes(fd) >= AAF_STALE_PCT; }
 int aa_fast_inline(void) { return f_on && f_inline; }   // (decoded where it is read)
 int aa_fast_now(int *pal, uint64_t *fresh, int64_t *back_ns) {
     if (!f_on || !fd) { *pal = 0; *fresh = 0; *back_ns = 0; return 0; }

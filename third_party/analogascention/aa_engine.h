@@ -169,6 +169,10 @@ void aa_colour_info(aa_colour_info_t *ci);
  * off by default. aa_resting: now. */
 void aa_set_rest(int on);
 int  aa_resting(void);
+/* (kestrel-gnd's) Every second field decoded and shown while on: half the decoder's CPU time for something else. Only
+ * where the decoder runs on the reader's thread (mode 59); off by default. */
+void aa_set_half_rate(int on);
+int  aa_field_stale(void);               /* inside sink.field: 1 where the field is the one before's, its samples left out or lost */
 void aa_set_no_signal(int mode);         /* without a lock: 0 = snow, 1 = black, 2 = keep the last picture */
 void aa_set_standard(int mode);           /* 0 = automatic NTSC / PAL, 1 = NTSC only, 2 = PAL only */
 const uint8_t *aa_field_chroma(void);

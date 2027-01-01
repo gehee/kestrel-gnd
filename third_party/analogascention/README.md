@@ -45,11 +45,18 @@ already links (ar_libre's `libar8030_client`), which has the three calls AnalogA
 that library's header. The engine calls no other function of it than before. (Its copy's change since beta4 - its
 timed waits on the monotonic clock instead of the wall clock - is that library's business, not the engine's.)
 
-Changed for kestrel-gnd, in one place: with no picture for a while the decoder rests (`aa_rest.h`, a file of ours; in
+Changed for kestrel-gnd, in four places, all for the AR9311's two slow cores; a new copy of the engine needs them put
+back.
+
+1. With no picture for a while the decoder rests (`aa_rest.h`, a file of ours; in
 `aa_engine.c` the lines that name it or `rest_`; `aa_set_rest` and `aa_resting` in `aa_engine.h`). It looks for a
 picture in bursts of 40 ms, 0.2 s apart, where on an empty channel it took both cores of an AR9311 whole. Off unless
-asked for: `analog/receiver.cpp` asks on the AR9311 receivers, not with No Signal SNOW. A new copy of the engine
-needs it put back.
+asked for: `analog/receiver.cpp` asks on the AR9311 receivers, not with No Signal SNOW.
+2. Every second field while the menu is open (`least` in `aa_late.h`, `aa_set_half_rate`, `aa_field_stale`): the menu's redraws get the
+CPU time. Off unless asked for, as above.
+3. No noise filter on a picture without noise (`aaf_nr_idle` in `aaf.{c,h}`, asked in `aa_fast.c`'s `rows_720`): over
+28 dB C/N, until under 25. Only with the decoder in two stages.
+4. The level colour fix four cells a step (`lf_row`, its table `lf_k`): the same picture to the bit, in less time.
 
 The other files are AnalogAscention's as they are. What kestrel-gnd needs (HD and analog in
 one process) is AnalogAscention's own now: each `aa_start()` starts from scratch (queue, sequence counters, threads,

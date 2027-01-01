@@ -13,6 +13,8 @@
 //   when the cost says they fit and 5 s are over; it is remembered when they did not after all: 20 s, 80 s, up to 10
 //   minutes. (Each try that fails is seen: half a second at twice the rate.)
 //
+// (kestrel-gnd's) least: somebody else needs the CPU for a moment (an open menu): no more than one field of that many.
+//
 // All of it on the reader's thread.
 #ifndef AA_LATE_H
 #define AA_LATE_H
@@ -32,6 +34,7 @@
 
 typedef struct {
     int n;                             // one field of n is decoded (1, 2, 4)
+    int least;                         // ... and never more than one of this many (0, 1: no matter)
     int late, skip, look, hard, ban, banned, drops;
     uint64_t fields;
     double cost_us, fail_us;           // CPU time a decoded frame takes, over the last look; the same when it did not fit
@@ -50,10 +53,11 @@ static inline int late_take(aa_late_t *s, int64_t now_ns, int64_t rx_ns, int mor
     return 1;
 }
 // The frame was decoded. picture: line and field lock; fields: the fields finished so far.
+static inline int late_of(const aa_late_t *s) { return s->least > s->n ? s->least : s->n; }
 static inline void late_field(aa_late_t *s, int picture, int pal, uint64_t fields) {
     const int ended = fields != s->fields; s->fields = fields;
     if (!picture) { s->skip = 0; return; }                    // (it is looked for with all there is)
-    if (ended && s->n > 1) s->skip = (int)((s->n - 1) * (pal ? 73.6 : 61.4)) - LATE_MARGIN;
+    if (ended && late_of(s) > 1) s->skip = (int)((late_of(s) - 1) * (pal ? 73.6 : 61.4)) - LATE_MARGIN;
 }
 static inline int late_due(const aa_late_t *s) { return s->look >= LATE_LOOK; }
 // Every look: the CPU time the thread took over it, the frames decoded in it.

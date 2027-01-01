@@ -111,6 +111,7 @@ void Controls::analog_readings(kestrel_ui::AnalogDetails& d, const gnd::AnalogSt
 // Pro's rows (hud/analog_rows), its channel page here a list.
 void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
     auto& b = model.backend;
+    if (model.menu_open != analog_told_) analog_->set_menu_open(analog_told_ = model.menu_open);
     const gnd::AnalogState s = analog_->state();
     // Made again at every turn of the main loop the rows took 7 % of a core,
     // which the decoder needs. A changed setting, the receiver on or off and

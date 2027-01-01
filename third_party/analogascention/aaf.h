@@ -173,6 +173,7 @@ void aaf_set_noise_reduction(aaf_t *d, int on);      // the classic decoder's no
 const uint8_t *aaf_nr_table(int rest);                // its rule: 0: the step towards the new value for a difference of -128 .. 127 (index + 128, int8); 1: |difference| 0 .. 31 less that step
                                                       // 2 / 3: the same two for a weak signal (3: |difference| 0 .. 47)
 int aaf_nr_strong(const aaf_t *d);                    // inside the line callback: 1 while the row at hand takes the weak signal's table
+int aaf_nr_idle(const aaf_t *d);                      // there too: 1 while the signal has no noise to filter (aaf_set_split only, else 0)
 void aaf_set_nosignal(aaf_t *d, int mode);
 void aaf_set_fade_hold(aaf_t *d, int ms);              // the longest fade (ms) through which the last picture's rows stay; 0 (default): off
 // an LO move (MHz, the levels' way: vt = LO - f) about to land (field_line: where it is aimed, not relied on): the levels
