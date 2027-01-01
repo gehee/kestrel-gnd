@@ -1,8 +1,10 @@
-# AR race gates (prototype)
+# AR gates and games: how they work
+
+For whoever works on them. To set a quad up and fly, see fpvOS's `docs/AR.md`; to make a game, `modkit/`.
 
 AR Gates (Up on the live picture) draws race gates into the picture, anchored to the world by the
-flight controller's GPS, and times laps through them. It is a prototype and OFF
-by default. The core is `ar/` (no HUD in it); the VRX Pro draws it in its OpenGL
+flight controller's GPS, and times laps through them. It is off by
+default. The core is `ar/` (no HUD in it); the VRX Pro draws it in its OpenGL
 HUD (`hud/osd_ar.cpp`, `hud/ar_vision.cpp`).
 
 ## Turning it on: Up, and Up again
@@ -14,8 +16,9 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
    VISION ONLY); READY, or in amber what is missing (NO FLIGHT CONTROLLER DATA; LEAVE STILL 2 S, THEN ARM).
    What the buttons do is on a second line for its first 8 s. Its outline is the colour of the blades'
    rails: slate disarmed, and arming draws the accent in from its ends as it does along them.
-2. **Up again** raises the **panel**: ten cards, five in a row - AR Gates, Sky Runner, Pop-up Gates, Coin Run,
-   Freestyle Playground, Air Race, Bando, Snake, Floating Island, None - over two rows of settings. The arrows move, OK chooses a game (that turns the
+2. **Up again** raises the **panel**: ten cards - Disabled (no game; nothing but its card says so), AR Gates, Pop-up Gates, Coin Run,
+   Freestyle Playground, Air Race, Bando, Snake, Worlds, Lockdown, then the pilot's mods - over a row of settings: Home Point, Ceiling, Mini-Map, Signal Map, and
+   All Settings. Without a GPS that row is Room Size, Sounds, Gyro and All Settings. The arrows move, OK chooses a game (that turns the
    last one off), or steps a setting to its next value. Greyed: no use as things are; a game that
    needs a GPS is greyed on a quad without one, says NEEDS GPS and cannot be chosen.
 3. **Down** past the last row, **Back**, or OK on the game that is on: back to the strip. **Down or
@@ -28,13 +31,27 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
   COURSE, NO FLIGHT CONTROLLER DATA, UPDATE THE AIR UNIT). READY says nothing of where you fly.
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
-- **Where you fly, and how:** Room Size, AR Courses, Play Area, Delete Area, Ceiling Height, Race Level (Air Race's), Gyro, Art Style. **Extras,
-  with any game or none:** Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point, Mini-map, Ceiling.
+- **AR's own options, whatever the game** (All Settings, and the row under the cards): Room Size, Play Area, Delete Area,
+  Ceiling Height, Sounds, Gyro; Mods, Signal Map, Home Point, Mini-map, Ceiling. A game reads the
+  play area, the room and the height limit and cannot change them.
+- **Each game's own options** are on a page of its own. OK on a game turns it on, as before; its card then says
+  OK: OPTIONS, and OK again opens the page out of the card: a row for each option, Up and Down to move, Left and
+  Right to change, kept at once, BACK TO DEFAULTS at the end, Back to the games. A game with no options has no
+  page. AR Gates: Course, Course Number, AR Courses, Ghost Quad, Ghost Lines, Pace Rabbit. Air Race: Race Level, Gate Distance. Lockdown: Fire. Worlds: World, and then the world's own: Art Style for the island, Canyon for the canyon.
+  The page is drawn from the game's mod (`"settings"` in its `mod.json`), the same for a game that came with the
+  goggles and for one the pilot put on; what is chosen is kept for each game by itself, in a file of its own on the recordings partition (`fpvos/mod-settings/<mod id>.conf`, beside the mods in `fpvos/mods`; an update of fpvOS does not touch either), and in the goggles' settings file for while there is no such partition (`mod_<mod id>_<option id>`,
+  and for the options that were settings before, under the key they had). Not while armed: arming closes the panel.
+- **The pilot's mods** (fpvOS ModKit, `modkit/README.md`): a mod that is an AR game is a card after the others, in
+  more rows that scroll. Mods lists every mod on the goggles by kind, to take one off; one of a kind this fpvOS does
+  not use yet (a theme) is listed there with the reason and is not a card. They are kept in `fpvos/mods` on the SD
+  card; the ones an older fpvOS kept in `ar-mods` are moved there by the goggles.
 - **In the air** the strip goes 4 s after the arming, and is back for 8 s when something new is wrong
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
 - **Armed, the arrows are the game's:** Down restarts the race or the game, Up drops a gate while a
   course is recorded. **While a play area is made** Up and Down are its corners', armed or not, so
-  **OK** raises the panel instead, on Play Area, to finish or cancel it.
+  **OK** raises the panel instead, in All Settings on Play Area, to finish or cancel it.
+- **On the main screen, live or idle.** With no picture the strip and the panel come up over the idle screen in the same way, so a game can be
+  chosen before the quad is powered; not in the gallery. AR's settings are on the Companion's AR page too.
 - Up and Down do nothing of this in ANALOG, and nothing at all on receivers without AR.
 - While it is on and the quad disarmed, the air unit asks the flight controller as often as for a game, to know all this.
 
@@ -65,13 +82,13 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
 ### Flight controller
 
 - **Betaflight**, linked to the air unit over MSP, its accelerometer on.
-- **A GPS**, 4 fixes a second or more. (Pop-up Gates and Sky Runner do without one, and without a
+- **A GPS**, 4 fixes a second or more. (Pop-up Gates does without one, and without a
   barometer: see "Without a GPS" below.) A 10 Hz M10 is best. Put the HUD's
   GPS satellites figure in a spot (HUD layout): red under 8 or with no fix (not
   enough to take off), amber under 14 (enough to fly, not for the gates), plain
   from 14.
-- **A barometer**, for height. The GPS's altitude is only recorded: it drifted
-  23 m over a flight on an older receiver.
+- **A barometer**, for height. The GPS's altitude is used only with
+  `ar_baro` off: it drifted 23 m over a flight on an older receiver.
 - **A compass is optional.** Without one, north comes from the course flown, from
   how the quad leans against its velocity's change, and from the direction of
   travel seen in the picture; until then the gates are not drawn (NO HEADING YET:
@@ -90,7 +107,7 @@ Four things differ from quad to quad and are learned from flying it (`ar/calib`)
 |---|---|---|
 | What Betaflight's accelerometer reads at 1 g | sitting still | a second or two |
 | How the camera sits on the quad: tilt, and a few degrees of yaw and roll | the camera's gyro against Betaflight's; without a camera gyro, the picture's turns against it | some turns |
-| How wide the lens sees | the air unit's model: 127 degrees on the Ascent Lite and Lite+ (`known_lens`). On any other, the width at which the world swims least in the picture as it turns | at once; learned, half a minute of turning |
+| How wide the lens sees | the air unit's camera (`known_lens`): 127 degrees with a CV2004 (Ascent Lite), 134 with an OS02K10 (Ascent Lite+, Nexus X5, or a GT Pro 4W fitted with one). The Lite+'s own has not been measured in flight yet. An air unit that does not say its sensor goes by its model. With any other camera, the width at which the world swims least in the picture as it turns | at once; learned, half a minute of turning |
 | How often the GPS makes a fix | the fixes | a few seconds flying |
 
 The first flight of a quad shows LEARNING THIS QUAD with how far along it is: fly
@@ -99,7 +116,8 @@ it is done; then QUAD LEARNED, and the race is on. What was learned is kept in a
 for each air unit (`ar_quads_dir`, `/etc/kestrel/ar_quads/<its address>.txt`), so the
 next flight starts with it. It goes on being checked: a camera tilted differently
 since is corrected in flight once it is over 2 degrees off, a learned lens over 4 %, and
-smaller differences at landing. Delete the file to have the quad learned from nothing.
+smaller differences at landing. On the ground a lens that is known is left as it is: a quad
+carried back from its landing says it wrong. Only one never known is learned there, by hand. Delete the file to have the quad learned from nothing.
 
 ### A quad's own settings, and the Companion's AR page
 
@@ -136,14 +154,16 @@ fast past something the gate stands beside. The gate slid ahead, the way you fly
 | `ar_area_m` | 120 m | 60 to 300 |
 | `ar_air_race_level` | easy | medium, hard |
 | `ar_race_gap_pct` | 100 % of the level's own | 70 to 160; for the gates put up from then on |
-| `ar_room_m` | 0, not set | 4 to 30 m; -1, outdoors |
+| `ar_room_m` | 0, not set | 4 to 30 m; -1, outdoors. For quads without a GPS |
 | `ar_ceiling_m` | 0, by country | 30 to 150 m |
 | `ar_glow_alpha` | 50 % | 20 to 100 |
-| `ar_walls_pct` | 100 % of what Bando's and Floating Island's walls cover | 50 to 140, never over 95 % of the picture |
+| `ar_walls_pct` | 100 % of what Bando's, Floating Island's and Sky Canyon's walls cover | 50 to 140, never over 95 % of the picture |
+| `ar_canyon_no` | 0, another at each flight | 1 to 999: the canyon's number in Worlds, the same one at every take-off |
+| `ar_sounds` | medium | off, low, high ("Sounds" below) |
 | `ar_gyro` | auto | camera, Betaflight |
-| `ar_style` | neon | low poly ("The art style" below) |
 | `ar_together`, `ar_vision` | on | off |
 | `ar_ground_hz` | 30 | off, 15, 20 |
+| `ar_baro` | on | off: heights from the GPS alone, to see what the barometer is good for; from the next arming |
 | `ar_ground_plane`, `ar_record` | on | off, from the goggles' next start |
 
 To add one: a line in `hud/ar_settings.cpp`'s `kItems`. The page draws what the goggles describe, so the Companion needs
@@ -196,11 +216,20 @@ One button on the radio. What it does goes by what is on, the first of these tha
 |---|---|---|
 | A play area being made | a corner where the quad is | the area is done |
 | AR Gates, a course being recorded | a gate where the quad is | the course is finished |
-| AR Gates, racing | nothing | nothing |
-| One of the six games | its targets put up anew, somewhere else | nothing |
+| AR Gates, racing a recorded course | nothing | nothing |
+| AR Gates, racing a made course | nothing | its gates are hidden; held again, shown |
+| Lockdown, with its option Fire on USER1 | a shot, as it goes down | fires for as long as it is held |
+| Freestyle Playground | its stations put up anew, somewhere else | after 1 s: the next height |
+| Any other game | its targets put up anew, somewhere else | a mod's things hidden, and shown again |
 | None of them | nothing | nothing |
 
-A press counts when the button is let go, so that a hold is never also a press.
+A press counts when the button is let go, so that a hold is never also a press. As Lockdown's trigger it counts at once,
+and nothing is put up anew with it: with the menu closed, **Down** starts Lockdown again. Making a play area or
+recording a course has the button first, whatever Lockdown's Fire says.
+
+**How late it is.** The button comes through Betaflight, which the air unit asks 14 times a second (10 for a camera without a
+gyro). So the goggles see a press about 0.1 s after it: 0.05 to 0.13 s, worked out from the code and not measured. A tap
+shorter than 0.1 s can be missed, and taps quicker than about 5 a second run together: hold it instead.
 
 1. **On the radio:** put a spring-loaded switch (a Radiomaster's SH, say) on a free
    channel in Mixes.
@@ -223,7 +252,7 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   a gate where the aircraft is; held 2 s, the course is finished, its gates turned
   to face along it. While a course is being raced a press does nothing. Courses are kept by place (`ar_courses_dir`), each with its
   best lap; the page lists the courses near you.
-- **A course from the computer:** the fpvOS Companion's Course Builder sends one over USB, and opens or deletes
+- **A course from the computer:** the fpvOS Companion's Map Editor sends one over USB, and opens or deletes
   the ones here (`hud/ar_courses_page.hpp`). Every line is checked, and one that is wrong refuses all of it.
   Nothing is changed while the aircraft is armed or a course is being recorded. A best lap stays with a course
   for as long as its gates are the same; one that comes with a sent file is not taken. The Companion's own
@@ -245,6 +274,43 @@ Hold each press a moment (about 0.2 s) so it is not missed.
   one picture: the log's `[seconds]`, `.frames.csv` and the DVR's `clock` pairs are on that clock too. Places in it are in metres from the first fix. Recordings
   made before this version also hold the GPS answers as they came (their `S` lines, command 106),
   **with the latitude and longitude of the flight**: do not pass those on.
+
+### Courses the goggles make
+
+AR Gates > **Course**: RECORDED (the pilot's own, as above; the default), or EASY, MEDIUM or HARD: a course of gates the
+mod makes (`mods2/ar-gates/maker.luau`, `elements.luau`) and races (`levels.luau`). **Course Number**, 1 to 50, is
+another course. Not flown yet: only made-up quads have been round them.
+
+| | Gates | What is in it | Tightest turn it asks for |
+|---|---|---|---|
+| EASY | 8 m across | wide turns of 60 to 100 degrees, steps of 3.5 m up and down, straights | 15 m radius |
+| MEDIUM | 7 m | slalom of four gates, hairpin, 10 m climb, 10 m dive, turns | 11 m |
+| HARD | 6 m | **power loop** (through a gate, up and over it, through the one on top, and the first again), **split-S** (a high gate, half a roll, half a loop down to the gate 16 m below), **dive gate** (over the top and straight down through a level gate), and two of: ladder of three gates, tight slalom, tight hairpin | 9 m between figures; 7 to 9 m in them |
+
+- **The figures are those of real race tracks,** the courses are not: no layout is copied. A gate is larger than a real
+  one (1.5 to 2 m), as the GPS is some metres off, and all is spaced to match.
+- **What is asked next:** the line runs along the way as it is meant to be flown, loops too, 95 m ahead. Under the title:
+  GATE 4/12, how far, and the figure the gate is part of, with the one after it: TURN, THEN SPLIT-S.
+- **A gate counts from its front only,** within 1.5 m of its rim. A missed one: the line comes round to before it.
+- **Where it stands.** On open ground a number is the same course for everybody, ahead of the first take-off, in the
+  way the quad looked then: 150 m wide, from 12 to 100 m out. In a play area it is made for that area, clear of its edge.
+  It is under the ceiling, not over the pilot, and its lowest gates are 8 m up (14 m for the figures that end low).
+- In a small play area some of a level's figures find no room and are left out (at 100 x 60 m mostly the slalom and the dive gate).
+- **Too small an area** gives a smaller course, and then NO ROOM FOR HARD 3. 100 x 60 m is enough for every level,
+  70 x 50 m only for some HARD numbers.
+- **It comes up** right after the first take-off on open ground (those 150 are ready made, `open.luau`; a change of the
+  maker or its elements needs `ar_gates_levels_test bake > mods2/ar-gates/open.luau`), in a play area or under a low
+  ceiling when it is made, some seconds later. It is kept with the field (30 courses, the newest): the same
+  one stands there the next flight, and after the goggles were off. So does its best lap, with the way it went, for
+  Ghost Quad and Pace Rabbit.
+- **Distance from the take-off** is kept to: under 115 m the course is made smaller, and with too little of it there is
+  NO ROOM FOR HARD 3.
+- **Take off from where you did the first time.** From less than 9 m beside its way (right under it), or so far from the
+  first spot that some of it is past that distance (15 m or more behind), another copy is put up
+  ahead of the new spot, with no best yet; from the old spot the old one is back.
+- The pilot's recorded course stays selected, and is back with RECORDED. While a made one is out nothing is counted on
+  it, and USER1 records nothing.
+- **It cannot see trees, wires or people.** A play area is how to say where it may go.
 
 ## Which gyro turns the view
 
@@ -326,16 +392,16 @@ needs all that they need (above), and is off by default. It has not been flown y
 - **Nearer than 4 m** it is not drawn, so it is not in the way at take-off.
 - `ar_replay --home` draws it from a recording and lists where it was.
 
-## Games: Pop-up Gates, Sky Runner, Coin Run, Freestyle Playground, Bando, Air Race, Snake, Floating Island
+## Games: Pop-up Gates, Coin Run, Freestyle Playground, Bando, Air Race, Snake, Lockdown, Worlds (Floating Island, Sky Canyon)
 
-Eight games that need no course. They need all that the gates need (above), work with AR
-Gates off, and are off by default. **None has been flown yet.**
+The games that need no course. They need all that the gates need (above), work with AR
+Gates off, and are off by default. **They are new: some have had few flights or none, and say so below.**
 
 **The goggles cannot see trees, wires, buildings or people.** They put targets where the
 quad's position says there is air, not where they have seen that it is clear. Fly them over
 an open field you know, with a spotter, and leave a target you do not like the look of.
 
-- **One at a time.** AR Gates and the eight games each want the quad somewhere else, so turning
+- **One at a time.** AR Gates and the games each want the quad somewhere else, so turning
   one on turns the others off. The extras go with all of them, and with nothing else on.
 - **Where targets go:** inside the play area if there is one here (see "Play Area" below).
   Otherwise within 120 m of the take-off (`ar_area_m`). Either way no edge lower than 3 m or
@@ -354,36 +420,97 @@ an open field you know, with a spotter, and leave a target you do not like the l
 | | |
 |---|---|
 | **Pop-up Gates** | One gate at a time, 40 to 80 m ahead, with an arrow to it when it is out of the picture and a bar for the time left. Through it, the next comes. A gate is worth as many points as there are in a row, 5 at most; the time gets shorter with the streak. |
-| **Sky Runner** | Six rings ahead along a line that curves gently and turns back before the area's edge. Three missed and the run is over; the next starts by itself after 8 s. |
 | **Coin Run** | 20 coins in any order against the clock, taken within 3 m; the nearest five are bright. The first time at a place, fly round: they are left where the quad flies, up to 4 m higher. Down twice within 4 s sets new ones. |
-| **Freestyle Playground** | Three stations up at once, 28 m or more apart, flown in any order for one score: a dive tower, a trick box and a loop gate. See below. |
+| **Freestyle Playground** | Three stations up at once, 28 m or more apart, flown in any order for one score: a dive tower, a trick box and a loop gate. Its levels MEDIUM and HARD add structures to fly through. See below. |
 | **Bando** | A building of light to fly into: windows, blown-out bays, holes in its floors and roof, one gap lit at a time. See below. |
 | **Air Race** | Twelve gates, each to be flown through as it shows: level, banked 45 or 90 degrees, backward or upside down. The nearer to it, the more points. See below. |
 | **Snake** | Three pellets in the air, taken within 3 m. The way you flew stays behind you as a snake's body, 15 m longer with each pellet. Fly into it and the run is over; over or under it is fair. The score is the pellets of one run. See below. |
 | **Floating Island** | An island of stone hanging in the air, up to 76 m across, with two to four tunnels through it, one entrance lit at a time. In there and out at the other end scores. See below. |
+| **Lockdown** | Security machines come up around the quad in waves. Turn to face one and the gun fires by itself. Made for a room, without a GPS; with a GPS all of it is nine times as large and as far away. See below. |
+| **Sky Canyon** | Floating land all about the take-off, with a river out of the sky winding through it between high walls, under arches and through caves and tunnels. A run down it against the clock, or just fly. See below. |
+
+### Worlds
+
+**Floating Island** and **Sky Canyon** are one card, Worlds, and its option **World** says which is flown: ISLAND, CANYON,
+or SURPRISE ME, one of the two each time the quad arms. The page shows only the options of the world chosen. Each keeps its own rules and its
+own bests, as when it was a game of its own. Kept as `ar_sky_rock` (Worlds is on) and `mod_worlds_world` (0 to 2). A settings file with
+`ar_canyon` on is read as Worlds with that world.
 
 ### Freestyle Playground
 
-- **The dive tower:** three flat rings at 20, 14 and 8 m, 30 m or more from the take-off, dived from
-  the top. Points for speed and for the middle of the rings. The floor is marked at 3 m, and PULL OUT
-  comes before it. A lower ceiling makes the tower lower; too low, and there is none.
-- **The trick box:** a cube 12 m wide with its middle at 16 m, and in it a quad of light that flies
+- **Height**, on its page: how high the tower's top ring is, 30, 40, 50 or 60 m; 50 if you never chose. All of it goes
+  up by the same: tower, floor, box and gate. The higher, the more air under a mistake.
+
+  | Height | Tower's rings | Its floor | Box, from and to | Gate's lower edge |
+  |---|---|---|---|---|
+  | 30 m | 30, 24, 18, 12 m | 7 m | 14 to 26 m | 10 m |
+  | 40 m | 40, 34, 28, 22 m | 17 m | 24 to 36 m | 20 m |
+  | **50 m** | 50, 44, 38, 32 m | 27 m | 34 to 46 m | 30 m |
+  | 60 m | 60, 54, 48, 42 m | 37 m | 44 to 56 m | 40 m |
+
+  - Why 50: with the throttle off from 3 m over the top ring, a quad is at about 20 m/s in the last one, and needs some
+    24 m to be level again (half a second to start, then 1.5 g). From 22 m that ends in the ground, from 32 m 8 m over it.
+    Worked out, not flown.
+  - **In flight, hold USER1 for 1 s:** the next height, and after 60 m 30 again. The stations stay where they are and stand higher or
+    lower at once; the score goes on, a dive or a loop begun does not. It is kept for the next flights, until Height is
+    changed on the page, which goes on showing what was chosen there. A shorter press puts all of it somewhere else, as in every game. Held for 5 s
+    (in the other games 2 s) the goggles hide the game's things.
+  - **Under a lower ceiling** all of it goes up only as far as there is room for: the top ring stays 5 m under the limit. USER1 passes
+    over heights that would be the same.
+  - Points are the same at every height, and there is one best for all of them (each level has its own). A dive has to end over the floor, wherever that is.
+  - Another height chosen on the ground is there at the next take-off. While you are under the floor of a raised one, the
+    HUD says CLIMB TO 50 M: near it, it may all be over the picture.
+- **The dive tower:** four flat rings 6 m apart, 30 m or more from the take-off, dived from
+  the top. Points for speed and for the middle of the rings. The floor is marked 5 m under the last, and PULL OUT
+  comes before it. Under a limit of less than 31 m it has three rings, under 25 m they stand closer; too low, and there is none.
+- **The trick box:** a cube 12 m wide, and in it a quad of light that flies
   the move it asks for, named over it. Any trick read with the quad in the box (or out of it by 2 m)
   scores the Trick Score's points for it; the one asked for scores twice, and then another is asked
   for: easy ones first, never the same twice running. Under a low ceiling the box is smaller, down to
   8 m; with its foot under 8 m it asks for no split-S, power loop or matty flip. In Angle mode it asks
   for yaw spins alone. The tricks are read whatever HUD > Trick Score is set to, and the HUD's own
   score is not changed by the box.
-- **The loop gate:** a ring 6 m wide at 9 m, with the loop drawn over it. Through it, back over its
+- **The loop gate:** a ring 6 m wide, with the loop drawn over it. Through it, back over its
   top (no more than 12 m to a side) and through it again the same way, within 6 s: 300 points less 40
   a second, all of them through the middle both times, half at the edge, 60 at least. Either way
   through. Straight into another loop counts again. It needs 10 m over it under the ceiling, or it
   is not put up.
-- **One score:** a station scored within 12 s of another one counts double, the next three times.
+- **One score:** a station scored within 12 s of another one counts double, the next three times, at HARD up to five times.
   The flight's total and its dives, tricks and loops are said after landing; the best flight is on
   the card until the game or the goggles are turned off.
-- The mini-map marks all three. The arrow to the tower shows only during a dive.
-- The trick box and the loop gate have not been flown: only tested with made-up flights.
+- The mini-map marks every station. The arrow to the tower shows only during a dive.
+- **Level** (its own page): EASY as it comes, MEDIUM or HARD, each with its own best. Nothing has to be earned: all three are there from the start.
+
+  | Level | Stations | The box asks for | Past an opening's edge | Chain |
+  | --- | --- | --- | --- | --- |
+  | EASY | the three above | easy moves | | x3 |
+  | MEDIUM | and a chimney and a crane | harder ones too | 1.5 m still counts | x3 |
+  | HARD | and a block, a bridge and a corkscrew | any | 0.8 m still counts | x5 |
+
+- **The structures** each have lines to fly: openings in their order, each the way it is asked, in so many seconds. All the points
+  through the middles, half at the edges. The next opening is lit, and the HUD says what comes next.
+
+  | Structure | Line | Points | Within |
+  | --- | --- | --- | --- |
+  | Chimney | CHIMNEY DIVE: in at the top, down it, out at a window | 400 | 8 s |
+  | | UP THE CHIMNEY: in at a window, up and out at the top | 500 | 8 s |
+  | Crane | CRANE LOOP: through the frame on its hook, back over the arm, through the frame again | 350 | 8 s |
+  | | ROUND THE MAST: through the frame, back on the other side of the mast, through the frame again | 250 | 8 s |
+  | Block | SHAFT DROP: down the shaft through three floors, out at any side of the lowest storey | 450 | 8 s |
+  | | CUT THROUGH: in at the front and out at the back of the middle storey, or the other way | 200 | 4 s |
+  | Bridge | BOTH WINDOWS: through one window of the pylon and back through the other | 350 | 8 s |
+  | | ROUND THE DECK: under it, back over it, under it again, on either side of the pylon | 300 | 7 s |
+  | Corkscrew | down through eight hoops round a mast, from the top | 600 | 25 s |
+
+  - They are as high as the dive tower and go up with HEIGHT and USER1; their legs, shaft or mast go down to the ground whatever the height.
+  - They are not walls: flying through one costs nothing, only a line not flown through its openings is none. Within 16 m they turn
+    see-through, down to 28 %, so that what is really there can be seen.
+  - They stand 30 m and more from the take-off, clear of each other, and with their openings across the line from it. What there is no
+    room for is left out, and the HUD says so at first: NO ROOM HERE FOR. Under a limit of less than 31 m there is none of them.
+  - From 55 m on each is drawn from a lighter shape without pictures. All of HARD in one picture: 28,600 of the 30,000
+    triangles there may be, at the most, in 64 made-up flights. How long the VRX Pro takes for that has not been measured.
+- The trick box, the loop gate and the structures have not been flown: only tested with made-up flights.
+- No height over 20 m, no tower of four rings and no USER1 for the height has been flown.
 
 ### Bando
 
@@ -460,8 +587,7 @@ racing line. Each also shows:
 | backward | 400 | - | - | 1 | 20° | 60° |
 | the most of a race | | 1600 | 2050 | 2500 | | |
 
-- **Three levels:** AR panel > Race Level (`ar_air_race_level`: 0 EASY, as it comes, 1 MEDIUM, 2 HARD), which is
-  of use only with Air Race on. Twelve gates in each, and a best for each until the game or the goggles are turned
+- **Three levels:** AR panel > Air Race > Race Level (`ar_air_race_level`: 0 EASY, as it comes, 1 MEDIUM, 2 HARD). Twelve gates in each, and a best for each until the game or the goggles are turned
   off. Another level starts another race. `ar_replay --game airrace --level hard` plays one.
 
 - **In between they fall evenly,** in steps of 5. Held to the wrong side is nothing.
@@ -574,11 +700,59 @@ of its own, ragged underneath. Another shape each time. **Not flown yet.**
 - Tested with made-up flights: 60 fields, every tunnel flown both ways without touching. How long the VRX Pro
   takes to draw it has not been measured; it covers the whole picture from inside, as Bando does.
 
+### Sky Canyon
+
+Floating land all about you: a river falls out of the sky, winds between high walls, now a pool, now a narrow
+corridor, and goes over an edge. Arches and caves span it, and tunnels cut from one bend to another. **Not flown yet.**
+
+- **A run:** in through the falling water starts the clock, out over the edge stops it. 200 points, 300 more
+  if no rock was touched. A tunnel may cut a bend off. Out of the gorge for 5 s, and the run is over.
+- **The narrows** are 7 to 8 m from wall to wall and wind all the way. Flown from end to end without touching:
+  50 points, then 100, up to 250 for the fifth on end. A touch starts that over.
+- **To find:** an arch 100 points, a cave 150, a tunnel 250 the first time in a flight, 25 after that. A light hangs
+  in each until it is found. Rock passed close by outside the narrows: 10 or 20.
+- **Or no aim at all:** nothing asks you to do any of it.
+- **Into the rock:** INTO THE ROCK, an amber flash there, 3 s on a run's clock. Up to 1 m into it does not count:
+  the GPS is not exact. All that looks solid is, and nothing else but the trees and houses, which do not count.
+- **It has a number,** 1 to 999, said as it comes up. Another at each flight; OK on **CANYON** in the panel keeps the one
+  you flew last. In a play area the same number is the same canyon if you take off within some steps of the same
+  place; without one it is laid round the take-off. **Down** starts over in the same one, USER1 brings another.
+- **Where:** all of it inside the play area, 2 m from its edge, or within 120 m of the take-off; its lowest rock 6 m over
+  the ground (3 m over the least the field asks for); 10 to 20 m clear all round the take-off, by its size, and open to
+  the sky. Four sizes: the river is 300 m long where there is room, 40 m in the smallest. The corridors are as wide in all of
+  them. It needs 19 m from its lowest rock to the top: a ceiling of about 30 m.
+- **It covers much of the picture,** in the corridors nearly all of it. Rock covers less the nearer it is; **Solid walls** on
+  the Companion's AR page makes all of it more or less so. It cannot see trees, wires or people: fly it over a field with none.
+- It is as far off its true place as the GPS is, 2 to 4 m in the flights measured. That moves all of it together, and the
+  walls are off by as much as that changes on the way.
+- Not indoors, and not without a GPS.
+- Tested with made-up fields and flights: 140 canyons in 14 shapes of field, all of each inside its field and its river
+  clear; 24 rivers flown from end to end without touching. How long the VRX Pro takes to draw it has not been measured.
+
+## How a world comes up
+
+Floating Island, Sky Canyon and Bando come up as one wave (`ar/wave`): a soft front that goes slowly over them, from the left of the picture to
+the right, away from you and up. Ahead of it there is nothing; at it edges light up and faces rise and fill in; behind it the world stands as it is.
+It takes 7 s from the first edge to the last, whatever the size, and is fixed to the world: turning the quad does not move it. The rings and gates
+of the other games come up as they did; Lockdown's machines have a small sweep of light of their own, and are to be shot at as soon as before.
+
+- **It waits for you.** A small diamond, or an arrow to it, says where the world will be. The wave starts when 60 % of the world has been
+  in the picture for 0.4 s, and its nearest side is nearer than nine tenths of its own radius (30 m at the least, 60 m at the most).
+  Less than 45 % of it, or a third farther away again, and it waits anew.
+- **It comes up all the same:** after 1 s where the quad is in it or within 6 m of it, and after 20 s if you never turn to it.
+- **Never all at once in front of the quad:** within 8 m of it things fill in over 2.5 s more, less so out to 25 m.
+- **What is not all there is not hit, passed or counted,** and a quad that is inside a building or rock as that comes up has not hit it.
+- Once up it stays. A new flight, Down, USER1 and a new number bring the wave again; a turned-off and turned-on Art Style does not.
+- Tested with made-up fields and flights (`ar_wave_test`): when it starts, and that nothing is hit, passed or counted before it is there.
+- The same in both art styles, in recordings and in a game flown over a recorded flight.
+
 ## The art style
 
-AR panel > Art Style, and the Companion's AR page (`ar_style`: 0 NEON, as it comes, 1 LOW POLY). It changes what the
-AR's things are made of and nothing else: where they are, what is solid, what is open and what counts are the same,
-from the same numbers. Taken at once, in flight too. **Not flown yet.**
+Art Style on Worlds' own page: LOW POLY, as it comes, or NEON. It is for its island; Sky Canyon looks the same in both. The other games
+that come with fpvOS are always neon and have no such option: a LOW POLY kept for one by an earlier build is not read. The engine reads the option
+`art_style` from a game's `mod.json`, so another author's game can have it too, for itself alone. It
+changes what the AR's things are made of and nothing else: where they are, what is solid, what is open and what counts are the same,
+from the same numbers. Not changed while armed, as no game's options are. **Not flown yet.**
 
 - **Neon:** panes and lines of light on dark walls.
 - **Low poly** (`ar/lowpoly`): flat facets, shaded a little from corner to corner, lit by one low warm sun and a cool sky, paler far off.
@@ -589,9 +763,9 @@ from the same numbers. Taken at once, in flight too. **Not flown yet.**
   - **What stands on the island is not hit,** in either look: the game knows the rock alone. So it is kept off every
     entrance and the way out of it, nothing tall is within 14 m of the shaft, nothing is over the ceiling set, and it fades from 6 m
     and is gone at 2 m.
-  - **Gates and rings** (AR Gates, Pop-up Gates, Sky Runner, Air Race, the playground's tower and gate) are twelve-sided and
+  - The rest is for another author's game with that option, made of the same kinds of things. **Gates and rings** (as in AR Gates, Pop-up Gates, Air Race, the playground's tower and gate) are twelve-sided and
     solid, the opening clear. Its flat sides touch the circle that counts; its corners are 4 % farther out.
-  - **Bando** is a building: brick below, plaster over it, posts, beams, and stone round its openings. The lit gap's
+  - **Bando's building:** brick below, plaster over it, posts, beams, and stone round its openings. The lit gap's
     surround is in the accent.
   - **Coins** are thick and turning, **Snake's** pellets cut stones, its body in two greens. Amber is still the warning.
   - The racing line, Air Race's figure, the trick box, the loop, the tower's floor, the ghosts and the maps are the same in both.
@@ -599,7 +773,7 @@ from the same numbers. Taken at once, in flight too. **Not flown yet.**
 
 ## Without a GPS
 
-On a quad whose Betaflight has no GPS or no barometer, **Pop-up Gates and Sky Runner** find their
+On a quad whose Betaflight has no GPS or no barometer, **Pop-up Gates** finds its
 place from the picture and Betaflight's gyro and accelerometer (`ar/vio`). It comes on by itself;
 there is nothing to set. **It has not been flown.**
 
@@ -620,7 +794,7 @@ there is nothing to set. **It has not been flown.**
   Distances were right to 3 %. These are the DVR's pictures, compressed again and smaller than what
   the goggles have.
 - **So only what is put up ahead and soon flown through is offered.** AR Gates, Coin Run, Freestyle Playground,
-  Air Race, Snake, Floating Island, Play Area, Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point and the Mini-map need the GPS; so does
+  Air Race, Snake, Floating Island, Sky Canyon, Play Area, Ghost Quad, Pace Rabbit, Ghost Lines, Signal Map, Home Point and the Mini-map need the GPS; so does
   the **Ceiling**, which says so on the screen: a height some metres off is no use for it.
 - **The targets keep away from the ground and near home:** no edge lower than 5 m (3 with a GPS) and
   within 80 m of the take-off (120). The height can still be metres off after a minute, more over
@@ -629,7 +803,7 @@ there is nothing to set. **It has not been flown.**
   speed is known again. Longer than 20 s, and it asks you to land. It also gives up, or is far off,
   where there is little to follow: in the dark, in fog, close over water or snow.
 - `ar_no_gps`: 0 never, 1 unless it has a GPS and a barometer (the default), 2 always, to try it on a quad with a GPS.
-- **This is with Room Size on OUTDOORS.** Otherwise it is taken to be in a room: see In a room, below.
+- **This is with Room Size on OUTDOORS,** which a quad with a GPS but no barometer is on by itself. Otherwise it is taken to be in a room: see In a room, below.
 - What it needs of the quad is less: the accelerometer's 1 g (a second standing) and the lens
   (known for the Ascent Lite and Lite+, else learned in the first flight). How the camera sits, and
   how late the pictures are, it finds as it flies.
@@ -639,17 +813,18 @@ there is nothing to set. **It has not been flown.**
 
 ## In a room
 
-Pop-up Gates and Sky Runner for a whoop in a room, with no GPS. There is nothing to turn on: **a quad goes by
+Lockdown and Pop-up Gates for a whoop in a room, with no GPS. There is nothing to turn on: **a quad goes by
 the picture unless Betaflight has a GPS and a barometer**, and by the picture it is taken to be in a room (`ar_room_m`; OUTDOORS for the
-larger games of above). On four recorded indoor flights what is put up had moved by
+larger games of above). Lockdown is below. On four recorded indoor flights what is put up had moved by
 0.4 m after 5 s, 0.7 m after 10 s and 1 m after 20 s (median); its height alone by 0.1 m after 10 s, 0.4 to 0.5 m in the worst tenth.
 
 **The goggles cannot see walls, furniture or people.** A gate can stand in any of them, room size
 set or not. Fly the room you see and leave a gate that is not in the clear; nobody in the room but behind
 the take-off.
 
-1. **AR panel**, and Pop-up Gates or Sky Runner. **Room Size**, if you like: the side of a
-   square of clear floor (`ar_room_m`).
+1. **AR panel**, and Lockdown or Pop-up Gates. **Room Size**, if you like: the side of a
+   square of clear floor (`ar_room_m`). OK opens a page with every size on it and the square drawn to scale: Left and
+   Right move, OK takes one, Back leaves it as it was.
 2. Put the quad down in the middle of one side of that square, its nose to the other side, you behind
    it. Leave it still for 2 seconds, then arm.
 3. The first flight of a quad whose lens is not known (all but the Ascent Lite and Lite+) learns it: fly about and
@@ -658,17 +833,17 @@ the take-off.
 - **It remembers the room:** corners of what it saw, on the ceiling and the walls too, and where they were. Back in view, five or
   more of them that agree put it back where it was. In made-up rooms its height was then off by 0.12 m for 0.18, and at the worst tenth
   0.30 for 0.59. It helps from the moment a part of the room is seen again: look round now and then.
-- **A quad with a GPS** goes by that. To play with one in a room, set the Room Size: it goes by the picture for as long as
-  the GPS has no fix there (3 s of one, on the ground, and it is the GPS's; never changed in the air).
+- **A quad with a GPS** goes by that, and Room Size is on OUTDOORS for it by itself, whatever was set for a quad without. To play
+  with one in a room, choose the size with it linked: it goes by the picture for as long as
+  the GPS has no fix there (3 s of one, on the ground, and it is the GPS's; never changed in the air). That size is not kept: with a
+  fix, or the goggles turned off, it is OUTDOORS again (`ar::RoomSize`).
 - **Gates** are 1 m wide, their middle 1 to 1.7 m up, but no more than 0.4 m above or below the quad: its
   own height is one that is free, whatever the height is off by. The game begins 0.4 m off the ground.
 - **Pop-up Gates:** 3 to 5 m ahead of where the camera looks, nearer (1.5 m) or to any side if the room
-  has no place there. **Sky Runner:** two rings, not six, the first 2.5 to 3 m ahead, the other 2 to 2.5 m after
-  it: all of a longer line would be through a wall, or up for long enough to have moved.
+  has no place there.
 - **With a room size** the middle of a gate is 1 m or more inside it. The place wanders, and the room with it; when
   the quad seems to be outside, it is the room that is moved. Flown out of the door, it comes along.
-  **NOT SET:** ahead, wall or no wall, and 2 m or more from the take-off. One you cannot reach goes when its time is up
-  (in Sky Runner that is a miss).
+  **NOT SET:** ahead, wall or no wall, and 2 m or more from the take-off. One you cannot reach goes when its time is up.
 - Everything else about flying without a GPS holds: see above.
 - **The tracker has settings of its own for it** (`VioConfig::indoors`), taken up when the quad next stands
   still: no wind, pictures kept farther apart, each corner trusted less. With the outdoor ones it took one metre for two when
@@ -689,6 +864,67 @@ the take-off.
 - What was not measured: a real room, a whoop's own shaking and drag (0.1 to 0.8 of drag, and twice the
   noise, were tried: 0.35 m), and what it costs on the VRX Pro. It looks at 15 pictures a second, half of what is looked
   at with a GPS.
+
+### Lockdown
+
+- **Stand in the air and turn.** Only the heading aims: nose up or down is flying forward or back, so the gun finds
+  the height by itself, and it fires by itself after 0.12 s on a machine. The middle of a machine counts double.
+- **Three machines:** the scout (6 hits, 100 points, 8 off your health), the warden (24, 300, 14) and, last of every fifth wave, the
+  overseer (60, 1000, 20). A wave has 2 more than its number, 12 at most, and 2 to 4 of them are up at a time.
+- **A machine that takes aim** has a red ring closing round it for 3 s (1.8 in late waves). Any hit puts it off, and one takes aim after the
+  other. There is nothing to dodge. Arrows at the edge point to those out of the picture.
+- **20 shots,** then 1.5 s to load; it also loads when nothing is in the sight for 0.9 s. 100 health, 15 back after a wave. At 0 the run is
+  over, and the next starts by itself after 8 s. For every three downed without being hit, each counts once more, five times at most.
+- **Where they are:** in a room 2.4 to 4.2 m from the quad (heavy ones 3.2 and more; all nearer where there is no room for that), 0.3 to 1.4 m over
+  the quad and 0.6 m or more inside a room whose size is set. With a GPS nine times that, 14 m or more from the take-off, in the play area.
+- **Flying at one gains nothing:** nearer than 1.3 m it goes and comes up elsewhere, as it was; the same past 6.5 m.
+- **Drift matters little:** a hit goes by the direction from where the quad is held to be to where the machine is drawn, and the two move together.
+- **In a room they keep to the quad's height,** not to one over the floor, following it over 6 s, so that they stand still while it bobs: without a barometer that height
+  is off by up to half a metre after 10 s, and they would sink through the floor or leave the picture.
+
+**Fire**, on Lockdown's own page (OK on its card when it is on) and in its group on the Companion's AR page, says who fires (kept as `mod_lockdown_fire`; what a build before fpvOS ModKit kept as `ar_game_lockdown_fire` is still read):
+
+- **AUTO,** as it comes: the gun fires by itself, as above.
+- **USER1:** you fire, with the button on Betaflight's USER1 (above; the same one the courses use). A press is a shot at once, and held it goes on, 7 a
+  second, until the 20 are gone. No waiting for 0.12 s on the machine, but a shot at nothing is spent like any other. Turning, the middle counting double and
+  loading are as with AUTO. With no USER1 in Betaflight's modes the goggles say so in amber, on that page and before take-off;
+  it does not go back to AUTO by itself. Not flown yet.
+
+**Auto Aim**, beside it on the same page (kept as `mod_lockdown_aim`), is OFF as it comes. With it ON the gun turns by itself, 150 degrees a second, to a machine
+in the picture (50 degrees or less from where the camera looks): first to one that takes aim, else to the nearest to where it points, and it stays on that until it is
+down, also while the quad turns. What is left to the pilot is to fly and keep them in the picture. With none there the gun turns back to where the nose points. It
+goes with either way of firing. No hit counts double with it, so a machine takes up to twice the shots. Not flown yet.
+
+## Sounds
+
+Every game is heard as well as seen. **AR panel > Sounds** (`ar_sounds`): OFF, LOW, MEDIUM (as it comes), HIGH; choosing one plays it.
+
+| Sound | When |
+|---|---|
+| go, count | the run, race or first lap begins; three, two, one before the next one (Air Race) |
+| pass, point, bonus | through a gate, ring or gap; a coin, pellet, station, tunnel or find; more than that: a chain, a dive, full points, five in a row |
+| lap, done | a lap of a course; a run or race to its end, all the coins |
+| best | the best so far is beaten, at the moment it is: once a run, in place of the sound it would have been. The first result ever is no best |
+| miss | a gate missed, too late, flown for no points; a dive gone wrong |
+| crash | through a wall in Bando, into the rock of Floating Island or Sky Canyon |
+| over | Snake's tail hit, three rings missed, overrun in Lockdown, a canyon run given up |
+| shot, hit, down, aimed, wave, hurt | Lockdown: the gun, its hits, a machine downed, one taking aim at you, a wave, a hit taken |
+
+- **What they come out of:** the screen, over HDMI: its speakers, or headphones on it or on an audio adapter. The goggles' own box has no
+  speaker and no headphone jack, and its beeper is for the alarms alone. Heard from the AR panel on a VRX Pro; not in a flight yet. A screen that says it takes no
+  sound is named so on the Sounds tile, and the games are silent there.
+- **Each game has its own.** They are part of the game's mod: `mods/<game>/sounds.json`, recipes of tones and noise that the program makes
+  the sounds from (`synth/`), no recordings. A mod can bring `.wav` files too (`modkit/MOD.md`, "Sounds"). `armod/default-sounds.json`
+  is the set for a mod that brings none. A game's sounds are made on a thread of their own when it is chosen.
+- **A quiet bed** (wind, a hum) goes round while most of the games are flown.
+- **Warnings come first.** For a battery alarm, recording, pairing and the calibration tones the games go quiet within 0.02 s, for as long
+  as the beeps last, and come back after.
+- **Nothing waits for them.** The game leaves a line in a list, and a thread of its own mixes (`sound/`): 24 sounds at once, written to the
+  screen 8 ms ahead. What the screen itself adds is not known. The picture is not touched.
+- **One owner of the sound device,** `sound/output`: the air unit's microphone, played live, goes through it too.
+- `modkit-check <mod> --sounds out` writes a mod's sounds as `.wav` files.
+
+One list for all games: `ar/cue.hpp`. A C++ game says `cue(Cue::kPass)`, a mod's script `sound.play("pass")`.
 
 ## Play Area
 
@@ -719,10 +955,10 @@ raises the panel on Play Area, and OK there finishes. Down does so with a button
   from the edge, by their widest part. The heights are as without an area; its corners' heights
   do not count.
 - **Too small** for a game, and it says so, with nothing put up outside instead. Freestyle Playground
-  needs a place 16 m wide, 30 m or more from the take-off; Sky Runner 24 m of width, and shows
-  as few as three rings where six do not fit; Air Race over 26 m of width, and 15 m or more from the take-off;
+  needs a place 16 m wide, 30 m or more from the take-off; Air Race over 26 m of width, and 15 m or more from the take-off;
   Snake two places for a pellet more than 15 m apart. Its body is not fenced: it is where you flew.
   Floating Island needs a place 40 m wide, 30 m or more from the take-off, for the smallest, and 86 m for the biggest.
+  Sky Canyon has room in 70 x 60 or 80 x 50 m with the take-off at the area's edge, and in 80 x 80 m with it in the middle.
 - **Coins** are spread over the area at once, with no first round to fly.
 - **Over 30 m outside it**, new targets wait: OUT OF THE PLAY AREA: FLY BACK.
 - **One for each field**, used again when the quad takes off in it or within 100 m of it. OK
@@ -740,18 +976,20 @@ raises the panel on Play Area, and OK there finishes. Down does so with a button
   of the ring that otherwise shows it.
 - **Pace Rabbit:** another, flying the best lap 1, 2, 3, 5 or 10 % faster.
 
-Both need a course selected and a lap flown on it since the goggles were turned on: the way
-flown is not kept, only its time. They work with AR Gates off too, the laps still counted.
+Both are options of AR Gates (its page in the AR panel), and fly with AR Gates on. Both need a
+course selected and a lap flown on it since the goggles were turned on: the way flown is not kept,
+only its time. (Before the games had pages they were extras of the panel, and flew with AR Gates
+off too.)
 Both fade from 5 m and are gone at 2.5 m, so as not to hide what is ahead. Not flown yet.
 
 ## Ghost Lines
 
-AR panel > Ghost Lines draws the way the last flight went, or the last three (the older the
+AR Gates > Ghost Lines draws the way the last flight went, or the last three (the older the
 fainter), as lines in the air where they were flown. Brighter spots run along them the way the
-quad went. No course is needed, and they go with any game. Not flown yet.
+quad went. They fly with AR Gates alone, like the Ghost Quad and the Pace Rabbit, but need no course. Not flown yet.
 
 - **A flight is from arming to disarming,** 30 m of it at least. The one in the air is not drawn:
-  it is a ghost once landed. Flights are kept with the option off too, as long as AR is on.
+  it is a ghost once landed. Flights are kept with the option off and in the other games too, as long as AR is on.
 - **Over a change of battery** they stay; turning the goggles off forgets them. They are in memory
   only: no file holds where you flew.
 - **They are as true as the GPS was:** it differs by some metres from one flight to the next, and
@@ -802,7 +1040,6 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | + Mini-map | 94 us | 15186 (24318) |
 | + all four and Home Point | 118 us | 18719 (28416) |
 | Pop-up Gates alone | 13 us | 1847 (5190) |
-| Sky Runner alone | 33 us | 5177 (13218) |
 | Coin Run alone | 5 us | 874 (1962) |
 | Freestyle Playground alone | 39 us | 4400 (13674) |
 | Air Race alone, on another flight, where Freestyle Playground took 35 us and 5353 (15882) | 32 us | 4992 (16512) |
@@ -812,6 +1049,9 @@ the vertices say how much there is to draw. In brackets, the most in one picture
 | Bando alone, on that flight, on the ground and dark | 21.2 us | 1216 (7110) |
 | Floating Island in eight made-up flights through its tunnels (90 s each; its own drawing only) | 82 us | 2256 (8145) |
 | Bando in the same eight, for its lit gaps (its own drawing only) | 98 us | 8156 (15084) |
+| Lockdown in eight made-up flights in a 6 m room (90 s each; its own drawing only) | 75 us | 4628 (15528) |
+| Lockdown in the same eight, on a field | 60 us | 3571 (15426) |
+| Sky Canyon in eight made-up flights down its river and back over it (90 s each; its own drawing only), where Floating Island took 68 us and 2255 (8052) | 100 us | 5545 (20679) |
 | All off | 0.1 us | 0 |
 
 The two art styles against each other, natively on the Mac: eight made-up flights of 90 s each, its own drawing only.
@@ -820,7 +1060,6 @@ The two art styles against each other, natively on the Mac: eight made-up flight
 |---|---|---|
 | Floating Island | 69 us, 2255 (8052) | 119 us, 3036 (12252) |
 | Bando | 88 us, 8232 (15090) | 77 us, 2946 (5922) |
-| Sky Runner | 60 us, 12988 (13788) | 17 us, 1429 (1920) |
 | Air Race | 54 us, 10603 (16212) | 14 us, 2171 (3792) |
 | Freestyle Playground | 49 us, 4591 (23304) | 21 us, 1458 (6216) |
 
@@ -839,6 +1078,17 @@ CPU's work on one picture: no memory is asked for while drawing.
 
 Ghost Lines came later and are not in the table: at most 600 points a picture, some 14000 vertices, by day.
 On a real second flight they had about a thousand. Not timed on the VRX Pro.
+
+**On the VRX Pro itself** (2026-12-29: a test program run beside the app, nothing installed; the processor at 1992 MHz, the GPU a Mali-G52 at up to 800 MHz, a 1920 x 1080 picture
+drawn off screen, made-up flights; ms a picture, the mean and what 95 of 100 are under). At 100 pictures a second there are 10 ms for all there is to do.
+
+| | processor | while the wave goes over it | GPU |
+|---|---|---|---|
+| Sky Canyon | 2.5, 4.0 | 2.3, 5.3 | 2.3, 3.3 |
+| Floating Island | 0.7, 0.8 | 1.4, 2.0 | not measured |
+| Bando | 1.5, 1.7 | 1.5, 2.8 | 3.2, 4.1 |
+
+The larger of the two art styles each time. An empty picture is 0.5 ms of the GPU's. Once a world is up the wave costs nothing.
 
 No game, nor the ceiling, map or Home Point, allocates memory while drawing. No thread was
 added; the coins are read and written on the file thread the courses use.
@@ -885,10 +1135,8 @@ Freestyle Playground's trick box and loop gate came later and are not in the tab
 - **The GPS lost in flight:** the tracker goes on without for 10 s, 2 to 2.5 m off over that
   stretch on two recorded flights (the worst tenth 3 to 4); after that nothing is drawn until there is a fix again.
 - `ar_together` false is the way before: the filter's pose, corrected by **the ground followed in the
-  picture** (`ar/ground`). Its way, and the marker reader, are from
+  picture** (`ar/ground`). That code is from
   [fr0gOS](https://github.com/fr0gzero/fr0gOS)'s Live AR (MIT).
-- **A printed marker**, if there is one: see below. Looked for four times a second at twice the
-  size, and in every picture for a second after one is seen.
 - **What the pictures cost** (VRX Pro, the way before, a flight of 2026-12-24, before this was cut): the direction
   of travel 87 % of one processor core and the ground 79 % of another, most of the second
   copying the picture out of the decoder's memory (28 ms each). `ar vision:` and `ar ground:`
@@ -900,25 +1148,6 @@ Freestyle Playground's trick box and loop gate came later and are not in the tab
   wander with the GPS.
 - **The VRX Pro's screen** drops HUD pixels of zero alpha over the video (the
   screen DVR keeps them): glows carry some (`ar_glow_alpha`, 50%).
-
-## A marker by the course (optional)
-
-A printed marker sets the gates right where it stands, and takes out some of what the
-GPS is off by from one day to the next.
-
-1. Print [ar-marker.svg](ar-marker.svg) at 100 % on A0: the black square is 670 mm
-   across. Another size will do, with `ar_marker_mm` set to it; smaller is read from
-   less far. Matt paper, flat on a board, the white edge kept. (Any AprilTag 36h11,
-   number 0 to 99, is read; two by the same course need two numbers.)
-2. Stand it by a gate where the camera sees it flying in: nearer than about 12 m for a
-   second. It may lean or lie flat, but must not move.
-3. Record the course as always (AR Courses > RECORD NEW COURSE) and fly past it:
-   MARKER 0 SET says its place is known. It is kept with the course.
-
-On later laps and days, seen again, it corrects the gates about it. That lasts some
-seconds, not the lap: in the two flights measured the pose was off by a metre
-another way 2 to 4 s later. So stand one where it matters most, or several round the
-course.
 
 ## What it was tested with
 
@@ -956,10 +1185,7 @@ course.
 
   Sideways it is as far off as the GPS, about 0.8 to 1 m. How much each sensor counts was chosen on
   these same two flights; other choices near by gave 29 to 41 and 33 to 45 px for the far gates.
-- The marker, its corners put into the same two flights by calculation, not printed:
-  the same day, flight 1 no better, flight 2 from 37 to 31 px; with the GPS moved by
-  1.8 m as on another day, flight 1 no better (68 to 67 px), flight 2 from 63 to 43.
-- **Not flown since.** The one tracker, following the ground, the marker, learning, the messages above and the timing of the answers by
+- **Not flown since.** The one tracker, following the ground, learning, the messages above and the timing of the answers by
   the air unit have been replayed and tested on made-up flights, not flown.
 - Not tried: another quad, another GPS or lens, other Betaflight versions, the Lite+
   and the P1 Air, other goggles.
