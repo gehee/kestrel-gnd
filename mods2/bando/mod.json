@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "bando",
+  "name": "BANDO",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps"
+  ],
+  "play_area": "optional",
+  "card": {
+    "help": "A building of light to fly into. Through the lit gap scores, more the sooner after the last; down the shaft from the roof scores most. Through a wall ends the chain. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: A BUILDING TO FLY THROUGH COMES UP AHEAD",
+  "best": {
+    "unit": "POINTS"
+  }
+}
