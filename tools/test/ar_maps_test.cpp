@@ -336,6 +336,47 @@ static void apart() {
     CHECK(!p.stopped() && up > 100 && off == 0);
 }
 
+// What the pilot had chosen is there before the script has been read: it is told of it once, before its start, whether
+// the quad takes off before that or after. (Lockdown fired by itself, and USER1 began it again, until its page was opened.)
+static void chosen_early() {
+    for (const bool off_early : { false, true }) {
+        auto pkg = package(R"(
+            local n = 0
+            for i = 1, 5e6 do n += i end
+            local mode, fire = {}, 0
+            function mode.settings_changed() fire = settings.fire button.claim(fire == 1) print("told " .. fire) end
+            function mode.start() print("start " .. fire) end
+            return mode)", "2.0");
+        armod::Manifest::Setting s;
+        s.id = "fire";
+        s.name = "Fire";
+        s.kind = armod::Manifest::Setting::kChoice;
+        s.choices = { "AUTO", "USER1" };
+        pkg->m.settings.push_back(s);
+        ProgramRun run = waits();
+        run.wait_load = false;
+        run.box.answer_ms = 4;
+        ScriptGame g(pkg, VmLimits(), run);
+        g.keep_log(true);
+        g.set_option(0.1, "fire", 1);
+        const bool early = g.loading();
+        const auto at = [&](const char* what) { for (size_t i = 0; i < g.log().size(); i++) if (has(g.log()[i], what)) return (int)i; return -1; };
+        const auto count = [&](const char* what) { return std::count_if(g.log().begin(), g.log().end(), [&](const std::string& l) { return has(l, what); }); };
+        GameText said;
+        Pilot q;
+        const Field f = field();
+        for (int i = 0; i < 3000 && !g.stopped() && at("print start") < 0; i++) {
+            if (off_early || g.takes_trigger()) { q.to({ 0, 0, -10 }, 6, true); g.step(q.t, q.pose(), f); }
+            else static_cast<const Game&>(g).text(0.3 + i * 0.01, true, &said);
+            g.set_option(0.3 + i * 0.01, "fire", 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        std::printf("  chosen while it was read (%s), off before that (%s): told at line %d, start at %d\n", early ? "yes" : "no", off_early ? "yes" : "no", at("print told 1"), at("print start 1"));
+        CHECK(early && !g.stopped() && g.takes_trigger() && count("print told") == 1 && at("print told 1") >= 0 && at("print start 1") > at("print told 1"));
+        if (g.stopped()) std::printf("  %s\n", g.vm().why_text().c_str());
+    }
+}
+
 // The session: where the map's take-off is from this flight's is its to know, by the GPS.
 static void session() {
     auto src = std::make_shared<ScriptSource>();
@@ -433,6 +474,7 @@ int main() {
     page(root);
     script("2.0");
     apart();
+    chosen_early();
     session();
     games();
     fs::remove_all(root);

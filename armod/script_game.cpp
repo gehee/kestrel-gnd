@@ -816,6 +816,7 @@ struct ScriptGame::Impl {
     std::map<std::string, bool> listens;    // its events
     std::map<int, int> voice;               // the number it gave a sound: a reference to ours
     std::vector<std::string> changed_late;  // the maps that changed while it was still being read
+    bool options_late = false;              // and one of its settings did, or whether the pilot has a button
     double owed_dt = 0;                     // the pictures it was not told of, being behind
     double held_since = -1;
     static constexpr double kLoadS = 20, kHoldS = 5;
@@ -948,6 +949,12 @@ struct ScriptGame::Impl {
         idle_t = t;
         idle();
     }
+    // Before whatever else it is told once it has been read: its start goes by them.
+    void tell_options() {
+        if (loading || !options_late) return;
+        options_late = false;
+        event(kSettingsChanged, 0);
+    }
     void idle() {
         if (scene && !g.vm_.stopped() && !scene->failed().empty()) {   // (found out beside it, once it was read)
             g.vm_.stop(Vm::kError, scene->failed());
@@ -955,6 +962,10 @@ struct ScriptGame::Impl {
             return;
         }
         if (g.vm_.stopped()) return;
+        if (!loading && options_late) {   // (what the pilot had chosen was there before it was read)
+            try { frame(); tell_options(); } catch (const std::exception&) { fell(); }
+            return;
+        }
         if (!loading && !changed_late.empty() && !g.flying_ && !started_late) {   // (its map was chosen before it was read)
             std::vector<std::string> ids;
             ids.swap(changed_late);
@@ -1027,6 +1038,7 @@ struct ScriptGame::Impl {
                 if (update) d->untold = true;               // (read by the end of this picture: its start is the next one's, and its show comes after that)
                 if (!std::strcmp(name, "start")) d->started_late = true;
                 if (!std::strcmp(name, "land")) d->started_late = false;
+                if (!std::strcmp(name, "settings_changed")) d->options_late = true;
                 if (!std::strcmp(name, "content_changed")) {
                     const std::string id = luaL_checkstring(L, 2);
                     if (std::find(d->changed_late.begin(), d->changed_late.end(), id) == d->changed_late.end()) d->changed_late.push_back(id);
@@ -1819,6 +1831,7 @@ void ScriptGame::begin(double t) try {
     d.frame();
     d.show_best();                         // (what was kept from other flights)
     d.log("start");
+    d.tell_options();
     if (!d.loading) d.changed_late.clear();
     d.event(Impl::kStart, 0);
     vm_.note_frame();
@@ -1919,6 +1932,7 @@ void ScriptGame::fly(const Step& s, const Field& f) try {
     d.pace_ += (std::hypot(s.v.x, s.v.y) - d.pace_) * std::min(1.0, (s.t - s.t0) / 3);
     if (d.course_t != s.t) d.frame();
     d.facts(s, f);
+    d.tell_options();
     if (d.started_late && !d.loading) {   // (it was still being read as the quad took off)
         d.started_late = false;
         d.changed_late.clear();   // (its start reads them)
