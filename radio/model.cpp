@@ -90,6 +90,7 @@ Ticket GroundRadioPart::set_channel_auto(bool hop) {
 void GroundRadioPart::search_channels() { m_.post(cmd::RfControl{RF_HOP, 1, -1}); }
 void GroundRadioPart::scan_screen(bool open) { m_.post(cmd::ScanScreen{open}); }
 void GroundRadioPart::bind() { m_.post(cmd::Bind{}); }
+void GroundRadioPart::unbind() { m_.post(cmd::Unbind{}); }
 void GroundRadioPart::region_changed() { m_.post(cmd::RegionChanged{}); }
 
 CommandMsg Model::post(Command c) {

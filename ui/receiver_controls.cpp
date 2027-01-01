@@ -38,6 +38,7 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
         h.temperature_valid = details.vtx_temperature_valid; h.temperature_c = details.vtx_temperature_c;
     }
     const std::array<uint32_t,5> versions{camera_.version(),encoder_.version(),air_.version(),unit_.version(),ground_.version()};
+    if (unbind_until_ && (!linked || now >= unbind_until_)) { unbind_until_ = 0; initialized_ = false; }
     if (initialized_ && versions == versions_ && linked == connected_ && state.service.connected == service_connected_) return;
     service_connected_ = state.service.connected;
     initialized_ = true; versions_ = versions; connected_ = linked;
@@ -192,6 +193,9 @@ void ReceiverControls::update(BackendState& state, uint64_t now) {
     if(g.bind_state==gnd::BIND_RUNNING) bind.reason="Binding: "+std::to_string(g.bind_secs_left)+" seconds remaining.";
     else if(g.bind_state==gnd::BIND_FAILED) bind.reason="No air unit found. Press OK to retry.";
     else if(g.bind_state==gnd::BIND_OK) bind.reason="Binding succeeded.";
+    auto& unbind=controls_["unbind"]; unbind.known=true; unbind.enabled=linked; unbind.action=true;
+    unbind.text=unbind_until_?"ENTER AGAIN":"ENTER: UNBIND";
+    unbind.reason=linked?"":"Connect an air unit.";
     state.controls=controls_;
     state.air_info.clear();
     if(linked && u.info.version) {
@@ -227,6 +231,11 @@ std::string ReceiverControls::apply(const std::string& id,int value,uint64_t now
     if(!at->second.action && std::none_of(at->second.choices.begin(),at->second.choices.end(),[&](const auto& x){return x.value==value;}))
         throw std::invalid_argument("Unsupported control value");
     if(id=="bind") {ground_.bind();return "Binding requested";}
+    if(id=="unbind") {
+        // Asked twice: undoing it takes the air unit's own bind button.
+        if(!unbind_until_) {unbind_until_=now+5000000;return "Press OK again within 5 seconds to unbind.";}
+        unbind_until_=0;ground_.unbind();return "Unbinding the air unit";
+    }
     if(id=="Strips") encoder_.set_strips(value);
     else if(id=="Max Exposure") encoder_.set_max_exposure(value);
     else if(id=="Anti-Flicker") encoder_.set_antiflicker(value);

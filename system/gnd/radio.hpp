@@ -137,6 +137,7 @@ public:
     virtual void search_channels() = 0;
     virtual void scan_screen(bool open) = 0;          // the scan polled fast while it is open
     virtual void bind() = 0;                          // the pairing window
+    virtual void unbind() = 0;                        // the air unit linked now is forgotten: it links again only once bound again
     virtual void region_changed() = 0;                // AUTO's channels: the country, licence or time zone
     // What it sends as it comes, every item, each waking the watcher: the
     // channel scan, and the video received each second (Mbit/s).

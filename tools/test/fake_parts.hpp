@@ -128,6 +128,7 @@ struct FakeRadio : Fake<gnd::Radio> {
     void search_channels() override {}
     void scan_screen(bool) override {}
     void bind() override {}
+    void unbind() override {}
     void region_changed() override {}
     bool take_scan(gnd::ScanSample& sc) override { return take(scans, sc); }
     bool take_rate(float& mbps) override { return take(rates, mbps); }

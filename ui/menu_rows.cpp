@@ -463,6 +463,9 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
             "Applied at once, no restart."));
     rows.push_back(external("standby", "Auto Standby",
         "ON: the air unit drops to low power while disarmed. OFF keeps it at full power. Kept for this air unit."));
+    rows.push_back(external("unbind", "Unbind",
+        "This VRX forgets the air unit and the picture stops. To use it again, bind it again. Enter, then Enter "
+        "again within 5 s."));
     return rows;
 }
 

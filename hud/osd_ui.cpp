@@ -93,7 +93,7 @@ std::string OSD::ui_apply(const std::string& id, int value) {
         return said;
     }
     if (ui_own_apply(id, value)) return "";
-    if (id == "bind" && bind_refused()) throw std::runtime_error(kestrel_ui::kBindRefusal);
+    if ((id == "bind" || id == "unbind") && bind_refused()) throw std::runtime_error(kestrel_ui::kBindRefusal);
     if (!ui_rc_) throw std::runtime_error("Receiver controls are not connected");
     const std::string said = ui_rc_->apply(id, value, now);
     // Rotate: the camera takes the angle but the picture follows only once

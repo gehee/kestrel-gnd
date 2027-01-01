@@ -63,6 +63,27 @@ int main() {
         FILE* f=fopen(path.c_str(),"w"); check(f); fputs(bad,f); fclose(f);
         check(!radio::load_native_peer(path));
     }
+    // Unbound from the menu: off every list, those read again at a start
+    // (stock's, the units with settings) too, until bound again.
+    {
+        const std::string path2=std::string(dir)+"/unbind.conf";
+        const radio::Peer a{0x11,0x22,0x33,0x44}, b{0x55,0x66,0x77,0x88};
+        const auto gone=radio::setting::air_unbound(radio::peer_key(a));
+        {
+            Settings s; s.load(path2);
+            s.set(radio::setting::air_auto_standby(radio::peer_key(a)),0);
+            s.set(radio::setting::air_auto_standby(radio::peer_key(b)),0);
+            check((radio::without_unbound({a,b},s)==radio::Peers{a,b}));
+            s.set(gone,1); s.flush();
+        }
+        Settings s; s.load(path2);
+        check((radio::without_unbound({a,b},s)==radio::Peers{b}));
+        check((radio::without_unbound(radio::peers_in_settings(s.all_text()),s)==radio::Peers{b}));
+        check(radio::without_unbound(radio::stock_peer_order({a},0x11223344u,0),s).empty());
+        s.remove(gone);
+        check((radio::without_unbound({a,b},s)==radio::Peers{a,b}));
+        check(s.get(radio::setting::air_auto_standby(radio::peer_key(a)))==0);   // its settings stayed
+    }
     const std::string conf=std::string(dir)+"/receiver.conf";
     const Setting<int> mode{"screen_height",1080};
     {

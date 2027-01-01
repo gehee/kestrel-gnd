@@ -33,5 +33,6 @@ private:
     std::array<uint32_t,5> versions_{};
     bool initialized_ = false, connected_ = false, service_connected_ = false;
     std::map<std::string, ReceiverControl> controls_;
+    uint64_t unbind_until_ = 0;   // RADIO > Unbind pressed once: done if pressed again by then
 };
 }

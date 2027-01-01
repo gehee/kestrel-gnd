@@ -942,8 +942,8 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if(format_card.formatting() && (id=="record" || id.compare(0,5,"play:")==0 || id.compare(0,7,"delete:")==0))
                 throw std::runtime_error("Wait for the format to finish");
             // RADIO > Bind opens no pairing window while the quad is armed
-            // (ui/bind_guard.hpp).
-            if(id=="bind" && bind_refused()) throw std::runtime_error(kestrel_ui::kBindRefusal);
+            // (ui/bind_guard.hpp), and Unbind ends no link then.
+            if((id=="bind" || id=="unbind") && bind_refused()) throw std::runtime_error(kestrel_ui::kBindRefusal);
             // Nor while it is the computer's.
             if(usb_storage.active() && (id=="record" || id=="format_card" || id.compare(0,5,"play:")==0 || id.compare(0,7,"delete:")==0))
                 throw std::runtime_error(dvr::usb_storage::kRefusal);

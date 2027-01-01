@@ -59,7 +59,7 @@ void Ar8030Link::load_stock_peers(unsigned first, int index) {
     radio::Peers stock;
     for (int i = 0; i < n; i++)
         stock.push_back({macs[i].addr[0], macs[i].addr[1], macs[i].addr[2], macs[i].addr[3]});
-    peers_ = radio::stock_peer_order(stock, first, index);
+    peers_ = radio::without_unbound(radio::stock_peer_order(stock, first, index), settings_);
     peer_idx_ = 0;
 }
 
@@ -363,6 +363,8 @@ void Ar8030Link::bind_step() {
 // rewritten whole. Unknown keys are not preserved; the stock file has only
 // these three, and inventing others would be worse than dropping them.
 bool Ar8030Link::save_paired_mac(const uint8_t mac[4]) {
+    // Bound again: no longer one that was unbound.
+    settings_.remove(radio::setting::air_unbound(radio::peer_key({mac[0], mac[1], mac[2], mac[3]})));
     if (native_sdio_) {
         remember_peer(mac);
         return session_peer_ || radio::save_native_peers(pairing_file_, peers_);
@@ -460,6 +462,58 @@ bool Ar8030Link::save_paired_mac(const uint8_t mac[4]) {
 }
 
 
+
+// Only this end forgets: the ground associates with the air units it is told
+// of, so an air unit it no longer names cannot link, whatever it remembers -
+// a stock one too, which has no command for it. Its settings stay, for when
+// it is bound again.
+void Ar8030Link::unbind() {
+    bb_dev_handle_t *dev = (bb_dev_handle_t *)bb_dev;
+    if (!dev || session_peer_ || bind_busy() || link_state_.load() != 2) {
+        printf("ar8030: unbind - no air unit linked that is on the list, nothing done\n");
+        return;
+    }
+    // The unit that is linked, from the radio itself: what is kept of the last
+    // one may be another's.
+    bb_get_status_in_t in;
+    memset(&in, 0, sizeof(in));
+    in.user_bmp = 0x03FF;
+    bb_get_status_out_t st;
+    memset(&st, 0, sizeof(st));
+    if (ar_ioctl(dev, BB_GET_STATUS, &in, &st) != 0 || st.link_status[0].state != 2) {
+        printf("ar8030: unbind - the radio did not say which air unit is linked, nothing done\n");
+        return;
+    }
+    const uint8_t *m = st.link_status[0].peer_mac.addr;
+    const radio::Peer gone{m[0], m[1], m[2], m[3]};
+    const auto at = std::find(peers_.begin(), peers_.end(), gone);
+    if (at == peers_.end()) {
+        printf("ar8030: unbind - the linked air unit is not on the list, nothing done\n");
+        return;
+    }
+    peers_.erase(at);
+    peer_idx_ = 0;
+    settings_.set(radio::setting::air_unbound(radio::peer_key(gone)), 1);
+    last_peer_ = 0;
+    settings_.set(radio::setting::ar8030_last_peer, 0);
+    if (native_sdio_) {
+        if (peers_.empty()) unlink(pairing_file_.c_str());
+        else if (!radio::save_native_peers(pairing_file_, peers_))
+            printf("ar8030: unbind - the pairing list could not be written; the settings hold it\n");
+    }
+    drop_unit_power();
+    // The next unit named, or none (zero, as a receiver never paired), and the
+    // list without this one: the radio ends a link whose peer is in neither.
+    // In that order: the named unit is admitted whatever the list holds.
+    bb_set_ap_mac_t ap;
+    memset(&ap, 0, sizeof(ap));
+    if (peer()) memcpy(ap.mac.addr, peer()->data(), BB_MAC_LEN);
+    const int named = ar_ioctl(dev, BB_SET_AP_MAC, &ap, NULL);
+    ap_named_ms_ = now_ms();
+    push_candidates("unbind", true);
+    printf("ar8030: unbound %02X:%02X:%02X:%02X, %zu still paired: BB_SET_AP_MAC -> %d, BB_SET_CANDIDATES -> %d\n",
+           gone[0], gone[1], gone[2], gone[3], peers_.size(), named, cand_rc_);
+}
 
 // ---- which air unit: the key of its own settings ---------------------------
 //
@@ -567,6 +621,8 @@ void Ar8030Link::identify_peer() {
     bool paired = false;
     for (const auto& q : peers_) paired = paired || memcmp(q.data(), p, BB_MAC_LEN) == 0;
     for (int i = 0; i < n && !paired; i++) paired = memcmp(macs[i].addr, p, BB_MAC_LEN) == 0;
+    // The link an unbind has yet to end names nothing any more.
+    if (settings_.get(radio::setting::air_unbound(radio::peer_key({p[0], p[1], p[2], p[3]})))) paired = false;
     if (!paired) {
         printf("ar8030: linked peer is not a paired unit - settings key kept\n");
         return;

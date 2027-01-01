@@ -25,6 +25,7 @@ struct Radio : gnd::Radio {
     void search_channels() override {changed=0;}
     void scan_screen(bool v) override {fast=v;}
     void bind() override {}
+    void unbind() override {}
     bool take_scan(gnd::ScanSample& s) override {if(!have)return false;s=sample;have=false;return true;}
     bool take_rate(float&) override {return false;}
     uint64_t dropped() const override {return 0;}

@@ -39,6 +39,8 @@ struct Ground : Fake<gnd::Radio,gnd::RadioState> {
     void search_channels() override {request(0);}
     void scan_screen(bool) override {}
     void bind() override {request(0);}
+    void unbind() override {++unbinds;}
+    int unbinds=0;
     bool take_scan(gnd::ScanSample&) override {return false;}
     bool take_rate(float&) override {return false;}
     uint64_t dropped() const override {return 0;}
@@ -266,6 +268,16 @@ int main() {
         bool bad_bw=false;
         try {controls.apply("max_bw",80,now);} catch(const std::invalid_argument&) {bad_bw=true;}
         check(bad_bw,"Reject unsupported bandwidth");
+        // Unbind: done on the second press, within 5 s of the first.
+        check(has_row("unbind") && radio_rows.back().id=="unbind" && radio_rows.back().action,"Unbind is RADIO's last row");
+        controls.apply("unbind",0,now); controls.update(state,now);
+        check(ground.unbinds==0 && state.controls.at("unbind").text=="ENTER AGAIN","One press only asks");
+        controls.update(state,now+5000000);
+        check(state.controls.at("unbind").text=="ENTER: UNBIND","The question goes after 5 s");
+        controls.apply("unbind",0,now+5000000);
+        check(ground.unbinds==0,"A late second press asks again");
+        controls.apply("unbind",0,now+5100000); controls.update(state,now);
+        check(ground.unbinds==1 && state.controls.at("unbind").text=="ENTER: UNBIND","The second press unbinds, once");
         // Link Profile: the radio config's profile index, sent live.
         check(has_row("link_profile") && state.controls.at("link_profile").choices.size()==3 &&
               state.controls.at("link_profile").value==1,"Native radio menu offers the three link profiles, BALANCED by default");

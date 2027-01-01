@@ -235,6 +235,14 @@ std::vector<Scene> make() {
         v.push_back(s);
     }
     {
+        // Unbind, the tab's last row, pressed once: it asks for the second press.
+        Scene s = linked("row_radio_unbind_again", "Menu: AIR UNIT > RADIO > Unbind, pressed once");
+        s.menu_tab = 1; s.menu_row = 9;
+        s.keys = {Key::Enter};
+        s.settle_ms = 1200;
+        v.push_back(s);
+    }
+    {
         Scene s = linked("gt_pro_2w5", "Armed, a GT Pro 4W on 2.5 W");
         s.arm = 1; s.timer_s = 75;
         s.gt_pro_mw = 2000;
@@ -786,7 +794,7 @@ std::vector<Scene> make() {
 #endif
     // Each tab's rows, the cursor walked down them (the help text follows it).
     static const struct { int tab; const char* tname; int rows; } walk[] = {
-        {0, "video", 5}, {1, "radio", 8}, {7, "serial", 6}, {6, "info", 6},
+        {0, "video", 5}, {1, "radio", 10}, {7, "serial", 6}, {6, "info", 6},
         {2, "hud", 14}, {3, "display", 10}, {4, "dvr", 8}, {8, "alerts", 14}, {5, "system", 12},
     };
     static std::deque<std::pair<std::string, std::string>> labels;   // names and titles live here (a deque: they never move)

@@ -70,7 +70,7 @@ std::vector<MenuRow> video_rows(const VideoCaps& caps);
 
 // RADIO: [Receiver]; unlinked Bind, VRX Radio Firmware; linked
 // Channel, TX Power Mode, TX Power, [Max MCS], [Max Bandwidth], VRX Radio
-// Firmware, [Link Profile], Auto Standby. All external.
+// Firmware, [Link Profile], Auto Standby, Unbind. All external.
 std::vector<MenuRow> radio_rows(const RadioCaps& caps);
 
 // DVR: Source, [Recording], Record on Arm, [Audio Record], [Gallery], Folder,

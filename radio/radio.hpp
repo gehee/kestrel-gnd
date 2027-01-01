@@ -166,6 +166,7 @@ struct Steady { int on; };
 struct ChannelHop { int hop; };
 struct VideoMode { int index; };
 struct Bind {};
+struct Unbind {};                     // forget the air unit linked now
 struct RegionChanged {};
 struct ScanScreen { bool open; };     // the channel-scan screen: scan fast while open
 }  // namespace cmd
@@ -173,7 +174,7 @@ using Command = std::variant<cmd::AirLogs, cmd::CameraSetting, cmd::RfControl,
                              cmd::MaxBitrate, cmd::MaxBandwidth, cmd::Firmware, cmd::FrameMode,
                              cmd::MaxMcs, cmd::Steady, cmd::ChannelHop, cmd::VideoMode, cmd::Bind,
                              cmd::RegionChanged, cmd::ScanScreen, cmd::MaxExposure, cmd::Strips,
-                             cmd::LinkProfile, cmd::AntiFlicker>;
+                             cmd::LinkProfile, cmd::AntiFlicker, cmd::Unbind>;
 
 // A command as the radio's queue holds it: numbered in the order it was
 // asked (from 1; 0 is no command).

@@ -1650,9 +1650,9 @@ void Ar8030Link::hs_pause(int ms) {
 // waited for its turn (with three paired, 4 s in every 24). The answer
 // (cand_rc_) decides whether try_next_peer() takes turns: only while the
 // radio refuses the list (Open8030: -11 until it is ready).
-void Ar8030Link::push_candidates(const char *why) {
+void Ar8030Link::push_candidates(const char *why, bool none_too) {
     bb_dev_handle_t *dev = (bb_dev_handle_t *)bb_dev;
-    if (!dev || peers_.empty()) return;
+    if (!dev || (peers_.empty() && !none_too)) return;
     static_assert(sizeof(bb_conf_candidates_t) == 402, "BB_SET_CANDIDATES takes 402 bytes");
     bb_conf_candidates_t cand;
     memset(&cand, 0, sizeof(cand));

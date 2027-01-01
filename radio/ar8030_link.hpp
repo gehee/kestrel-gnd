@@ -409,6 +409,9 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         // pairing survives a reboot. Returns false if it could not be written;
         // the bind itself still holds for this session.
         bool save_paired_mac(const uint8_t mac[4]);
+        // RADIO > Unbind: the air unit linked now off the list, and the link
+        // to it ended. On the radio thread, as the bind.
+        void unbind();
         uint64_t bind_started_ms_   = 0;
         uint64_t bind_next_poll_ms_ = 0;
         uint64_t bind_done_ms_      = 0;
@@ -794,7 +797,7 @@ class Ar8030Link : public radio::Link, private radio::VideoOut::Source {
         uint8_t hs_idr_n_ = 0;
         std::vector<uint8_t> hs_buf_;
         // Open8030: every paired unit as a candidate, admitted whichever answers.
-        void push_candidates(const char *why);
+        void push_candidates(const char *why, bool none_too = false);   // none_too: an empty list sent as well (unbind)
         int cand_rc_ = 1;                // the last BB_SET_CANDIDATES's answer (1: not sent)
         void apply_video_mode();    // --ar8030-mode -> SET_CHN_RES
         void probe_video_modes();   // ask the camera which modes it accepts

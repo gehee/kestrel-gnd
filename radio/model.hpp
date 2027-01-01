@@ -102,6 +102,7 @@ public:
     void search_channels() override;
     void scan_screen(bool open) override;
     void bind() override;
+    void unbind() override;
     void region_changed() override;
     bool take_scan(gnd::ScanSample& s) override { return scans_.pop(s); }
     bool take_rate(float& mbps) override { return rates_.pop(mbps); }

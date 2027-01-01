@@ -81,6 +81,11 @@ inline MadeSetting<int> air_prj(const std::string& air) { return {air + "_prj", 
 // The strips it can encode a picture in (its info's strips=N/M, M), for the
 // ask at the start of the next handshake.
 inline MadeSetting<int> air_strips(const std::string& air) { return {air + "_strips", 0}; }
+// Unbound (RADIO > Unbind): not looked for and not admitted, whatever list
+// still names it, until it is bound again. Kept here and not only taken off
+// the list: the VRX Pro's is joined with stock's at every boot, and a native
+// receiver's with the units that have settings (radio/native_pairing.hpp).
+inline MadeSetting<int> air_unbound(const std::string& air) { return {air + "_unbound", 0}; }
 // The distance's zero for an air unit (by its radio MAC, no colons), as
 // "<power-up id>:<raw>".
 

@@ -283,10 +283,10 @@ int main() {
               "Receiver says HD or ANALOG, no more");
         radio.analog = false; radio.linked = true; radio.max_mcs = radio.link_profile = radio.open8030 = true;
         check(names(radio_rows(radio)) == "Channel, Channel Hop, TX Power Mode, TX Power, Max MCS, Max Bandwidth, VRX Radio Firmware, "
-                                          "Radio Priority, Auto Standby", "RADIO linked on Open8030");
+                                          "Radio Priority, Auto Standby, Unbind", "RADIO linked on Open8030");
         check(find(radio_rows(radio), "max_bw")->help.find("no restart") != std::string::npos, "Max Bandwidth's help on Open8030");
         radio.max_mcs = radio.link_profile = radio.open8030 = false; radio.channel = false;
-        check(names(radio_rows(radio)) == "TX Power Mode, TX Power, Max Bandwidth, VRX Radio Firmware, Auto Standby",
+        check(names(radio_rows(radio)) == "TX Power Mode, TX Power, Max Bandwidth, VRX Radio Firmware, Auto Standby, Unbind",
               "RADIO linked on stock firmware, no channel choice");
         // DVR: the VRX Pro's four rows; the AR9311s add Recording and Gallery
         // and format the whole card.

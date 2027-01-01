@@ -23,6 +23,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "radio/settings.hpp"
+
 namespace radio {
 using Peer = std::array<uint8_t, 4>;
 using Peers = std::vector<Peer>;
@@ -63,6 +65,18 @@ inline Peers with_first(const Peers& list, const Peer& p) {
     for (const auto& q : list)
         if (q != p && out.size() < kMaxPeers) out.push_back(q);
     return out;
+}
+// The key an air unit's own settings are under (radio/settings.hpp).
+inline std::string peer_key(const Peer& p) {
+    char key[16];
+    snprintf(key, sizeof(key), "sky_%02X%02X%02X%02X", p[0], p[1], p[2], p[3]);
+    return key;
+}
+// The list without the units unbound from the menu (setting::air_unbound).
+inline Peers without_unbound(Peers list, Settings& settings) {
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Peer& p) {
+        return settings.get(setting::air_unbound(peer_key(p))) != 0; }), list.end());
+    return list;
 }
 inline Peers load_native_peers(const std::string& path) {
     Peers out;

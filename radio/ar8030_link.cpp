@@ -37,11 +37,11 @@ Ar8030Link::Ar8030Link(radio::Model& model, const Ar8030Config& cfg,
         peers_ = {*cfg.peer};
         session_peer_ = true;
     } else if (native_sdio_) {
-        peers_ = radio::load_native_peers(pairing_file_);
+        peers_ = radio::without_unbound(radio::load_native_peers(pairing_file_), settings_);
         // Units paired before the file kept more than one: their settings
         // are still here (sky_<MAC>_*), after the ones the file names.
         const size_t had = peers_.size();
-        for (const auto& p : radio::peers_in_settings(settings_.all_text()))
+        for (const auto& p : radio::without_unbound(radio::peers_in_settings(settings_.all_text()), settings_))
             if (std::find(peers_.begin(), peers_.end(), p) == peers_.end() && peers_.size() < radio::kMaxPeers)
                 peers_.push_back(p);
         if (peers_.size() != had) radio::save_native_peers(pairing_file_, peers_);
@@ -68,7 +68,7 @@ Ar8030Link::~Ar8030Link() { disconnect_bb(); }
 // loads with restarts it here.
 void Ar8030Link::apply(const radio::Command& c) {
     using namespace radio;
-    static_assert(std::variant_size_v<Command> == 18, "a new command: carry it out here (and save it in Model::save if it is a setting)");
+    static_assert(std::variant_size_v<Command> == 19, "a new command: carry it out here (and save it in Model::save if it is a setting)");
     if (const auto* a = std::get_if<cmd::AirLogs>(&c)) {
         air_logs = a->on;
         request_setting(CAM_AIR_LOGS, a->on);
@@ -159,6 +159,8 @@ void Ar8030Link::apply(const radio::Command& c) {
         request_mode_index(a->index);
     } else if (std::holds_alternative<cmd::Bind>(c)) {
         request_bind();
+    } else if (std::holds_alternative<cmd::Unbind>(c)) {
+        unbind();
     } else if (std::holds_alternative<cmd::RegionChanged>(c)) {
         region_changed();
     } else if (const auto* a = std::get_if<cmd::ScanScreen>(&c)) {
