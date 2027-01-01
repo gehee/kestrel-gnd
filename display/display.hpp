@@ -160,7 +160,8 @@ public:
     // capture time, us) that the newest landed flip put on screen together; false before one.
     // A HUD frame drawn for one picture goes up with a later one - the next flip carries it -
     // so what it draws against the world (the AR gates) is drawn for that later picture's time.
-    virtual bool hud_with_picture(uint64_t* osd_gen, uint64_t* air_cap_us) { (void)osd_gen; (void)air_cap_us; return false; }
+    // vblank_us: when that flip landed (CLOCK_MONOTONIC us); 0: on no vblank.
+    virtual bool hud_with_picture(uint64_t* osd_gen, uint64_t* air_cap_us, uint64_t* vblank_us) { (void)osd_gen; (void)air_cap_us; (void)vblank_us; return false; }
     // The number the newest set_osd_fb took (0 before one): the frame being drawn takes the next.
     virtual uint64_t last_osd_gen() { return 0; }
 

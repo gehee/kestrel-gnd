@@ -30,8 +30,9 @@ public:
 
     // How the camera turns from one air-clock time to a later one (the camera then from the
     // camera after): the samples as far as they have come, and from the newest on at the mean
-    // rate of its last 4 ms, for 40 ms at most. For what is drawn for a picture that is not here
-    // yet: the samples come sooner than the pictures. newest_us (or null): the newest sample's time.
+    // rate of its last 4 ms, dying away over 5 ms (a shake turns back), for 40 ms at most. For
+    // what is drawn for a picture that is not here yet: the samples come sooner than the
+    // pictures. newest_us (or null): the newest sample's time.
     bool turn_ahead(int64_t from_us, int64_t to_us, Quat* turn, int64_t* newest_us) const;
 
     // How many long holes (over 0.1 s) the samples had up to t_us: the orientation above does not

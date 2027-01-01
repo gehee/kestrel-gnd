@@ -201,12 +201,16 @@ Pose Session::vio_pose(double t) const {
     // in the tracker: the two gyros do not sit quite alike, and over all the time since the
     // tracker's picture the camera's had it 8 px off in a turn of 90 deg/s.)
     Quat d;
-    const double had = imu_.empty() ? -1e18 : imu_.back().t - vio_.late;   // on the pictures' clock
     Quat on;
     double from = t;
     const bool more = ahead_turn(t, &on, &from);
+    double had = imu_.empty() ? -1e18 : imu_.back().t - vio_.late;   // on the pictures' clock
+    // Often it is past the picture shown (they come sooner than it is put up: at 60 Hz, more often
+    // than not): then from that picture on. Back from the sample to the picture the camera's turn is
+    // not known here, only the rate between two pictures held.
+    if (more) had = std::min(had, from);
     if (cfg_.cam_turn && !stand_in_ && had < t && had > vio_.t - vio_.late && pf_.turned(had, from, &d)) {
-        const VioState c = vio_carry(vio_, imu_, imu_.back().t);
+        const VioState c = vio_carry(vio_, imu_, had + vio_.late);
         if (more) d = motion::qmul(d, on);
         if (c.ok) p.q = motion::qnorm(motion::qmul(motion::qmul(c.q, c.cam), d));
     }
@@ -1503,6 +1507,7 @@ void smooth_headings(std::vector<GateNed>* gates) {
 void HudLead::drawn(uint64_t gen, double t) {
     gen_[gen % 16] = gen;
     t_[gen % 16] = t;
+    at_vb_[gen % 16] = flips_ ? flip_[(flips_ - 1) % kFlips].v : -1;
 }
 
 void HudLead::lit(uint64_t gen, double t) {
@@ -1520,6 +1525,45 @@ void HudLead::lit(uint64_t gen, double t) {
     std::copy(got_, got_ + n_, s);
     std::nth_element(s, s + n_ / 2, s + n_);
     lead_ = s[n_ / 2];
+}
+
+void HudLead::lit(uint64_t gen, double t, double vblank) {
+    if (!flips_ || vblank > flip_[(flips_ - 1) % kFlips].v + 1e-4) {
+        flip_[flips_++ % kFlips] = { vblank, t };
+        if (gen && gen != lit_new_ && gen_[gen % 16] == gen && at_vb_[gen % 16] >= 0) {
+            lit_new_ = gen;
+            after_[after_n_++ % 16] = vblank - at_vb_[gen % 16];
+        }
+    }
+    lit(gen, t);
+}
+
+double HudLead::lead(double t) const {
+    if (flips_ < 24 || after_n_ < 8) return lead_;
+    const int n = (int)std::min<uint64_t>(flips_, kFlips);
+    auto at = [&](int back) -> const Flip& { return flip_[(flips_ - 1 - back) % kFlips]; };
+    // The screen's period (the median gap) and the pictures' (the least step between two).
+    double gap[kFlips], pic = 1e9, young = 1e9;
+    int m = 0;
+    for (int i = 0; i + 1 < n; i++) {
+        gap[m++] = at(i).v - at(i + 1).v;
+        const double d = at(i).t - at(i + 1).t;
+        if (d > 2e-3) pic = std::min(pic, d);
+    }
+    std::nth_element(gap, gap + m / 2, gap + m);
+    const double flip = gap[m / 2];
+    if (pic > 0.05 || flip > 0.05 || flip < 2e-3) return lead_;
+    // How old the freshest picture was going up: none goes up younger, and one a whole period
+    // older would have been replaced by the next.
+    for (int i = 0; i < n; i++) young = std::min(young, at(i).v - at(i).t);
+    double a[16];
+    const int an = std::min(after_n_, 16);
+    std::copy(after_, after_ + an, a);
+    std::nth_element(a, a + an / 2, a + an);
+    const double when = at(0).v + std::max(1.0, std::round(a[an / 2] / flip)) * flip;
+    const double steps = std::floor((when - young - at(0).t) / pic + 0.05);   // (a hair of slack for jitter)
+    const double d = at(0).t + std::max(0.0, steps) * pic - t;
+    return d < 0 || d > kMaxS ? lead_ : d;
 }
 
 bool PictureClock::take(double t, double wall, double* use) {

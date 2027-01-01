@@ -1185,6 +1185,79 @@ static void hud_lead() {
     CHECK(std::fabs(h.lead() - 0.020) < 1e-9);
 }
 
+// With the vblanks: 100 pictures a second on a 60 Hz screen, each HUD frame up two flips after
+// the one it was drawn on. The lead goes 30, 40, 30 ms: each frame's own, where the median has
+// a third of them 10 ms wrong. Also with every seventh flip not seen.
+static void hud_lead_each() {
+    for (int skip : { 0, 7 }) {
+        HudLead h;
+        const double flip = 1 / 60.0, old = 0.012;   // a picture is 12 ms old at the soonest
+        auto shown = [&](int k) { return std::floor((k * flip - old) / 0.01 + 1e-6) * 0.01; };
+        int wrong = 0, median_wrong = 0;
+        for (int k = 10; k < 400; k++) {
+            if (!skip || k % skip) h.lit((uint64_t)(k - 2), shown(k), k * flip);
+            h.drawn((uint64_t)k, shown(k));
+            const double want = shown(k + 2) - shown(k);
+            if (k < 100) continue;
+            wrong += std::fabs(h.lead(shown(k)) - want) > 1e-6;
+            median_wrong += std::fabs(h.lead() - want) > 1e-6;
+        }
+        CHECK(median_wrong > 80);
+        CHECK(skip ? wrong < 50 : wrong == 0);
+        std::printf("lead of each frame: %d of 300 wrong, the median %d (flips missed: %s)\n", wrong, median_wrong, skip ? "1 in 7" : "none");
+    }
+}
+
+// Placed by the tracker, and the flight controller's newest sample past the picture shown: the turn
+// from that picture on is the camera's, not the camera's with a guess of it taken off first.
+static void tracked_ahead() {
+    Session s;
+    SessionConfig c;
+    c.pose.tilt_deg = 0;
+    s.configure(c);
+    s.set_together(0, true);
+    s.gps(0.01, 45.0, 7.0, 2, 14, 0, 0, 1);
+    s.set_armed(0.02, true);
+    // Swinging about the upright at 8 Hz, 3 degrees: to the camera (its y down) and to the airframe.
+    auto yaw = [](double t) { return 0.05 * std::sin(2 * kPi * 8 * t); };
+    auto cam = [&](double t) { return axis_angle(0, 1, 0, yaw(t)); };
+    int past = 0;
+    double worst = 0;
+    double fc = 0.02;
+    for (int i = 3; i < 180; i++) {
+        const double t = i / 60.0, to = t + 0.015;          // the picture shown, and the one drawn for
+        s.gyro(t, cam(t));
+        for (; fc < t + 0.012; fc += 0.01) {                // the flight controller's have come further
+            const double w = (yaw(fc - FcGyro::kLateS + 5e-4) - yaw(fc - FcGyro::kLateS - 5e-4)) / 1e-3 / kDeg;
+            uint8_t p[18] = {};
+            auto put = [&](int k, double x) { const int16_t v = (int16_t)std::lround(x); p[k] = (uint8_t)v; p[k + 1] = (uint8_t)(v >> 8); };
+            put(4, 2048);
+            put(10, -w * FcGyro::kPerDps);
+            s.fc_answer(fc, 102, p, 18);
+        }
+        s.gps_ned(t, {}, 2, 14, 0, 0, 1);
+        VioState x;
+        x.t = t - 0.03;                                     // it answers a little later
+        x.q = axis_angle(0, 0, 1, yaw(x.t));
+        x.cam = camera_mount(0);
+        x.p = { 0, 0, -5 };
+        x.placed = x.ok = true;
+        x.sd_v = 0.1;
+        s.vio(x, 1);
+        s.ahead(t, to, motion::qmul(motion::qconj(cam(t)), cam(to)));
+        s.frame(to, nullptr);
+        if (i < 60) continue;
+        past += fc - 0.01 - FcGyro::kLateS > t;
+        const Quat want = motion::qmul(axis_angle(0, 0, 1, yaw(to)), camera_mount(0));
+        double r[3];
+        motion::qlog(motion::qmul(motion::qconj(want), s.pose(to).q), r);
+        worst = std::max(worst, std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) / kDeg);
+    }
+    std::printf("drawn by the tracker 15 ms past the picture, swinging 3 deg at 8 Hz: %.2f deg off at most (%d of 120 with a sample past the picture)\n", worst, past);
+    CHECK(past > 30);
+    CHECK(worst < 0.15);
+}
+
 // Drawn for a picture later than the one shown: turned by what the camera's samples say it has
 // turned since, not by the rate between the last two pictures.
 static void drawn_ahead() {
@@ -1955,6 +2028,8 @@ int main() {
     gyro_choice();
     other_gyro();
     hud_lead();
+    hud_lead_each();
+    tracked_ahead();
     drawn_ahead();
     two_clocks();
     picture_clock();
