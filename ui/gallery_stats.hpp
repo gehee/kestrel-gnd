@@ -95,6 +95,7 @@ struct StatsView {
     float slice_p50[kLatSlices] = {0, 0, 0, 0};
     float slice_p99[kLatSlices] = {0, 0, 0, 0};   // and its p99
     SliceStages sl_p50[kLatSlices];           // each slice's stages, medians (nslices of them)
+    bool  rf_estimated = false;               // RF, and so the total, is a lower bound: the two radios share no clock (the DJI goggles)
     float exp_p50 = 0, read_p50 = 0;          // StatsFrame's exp_ms, read_ms: medians of those known (0: none)
     float fps_now = 0;                        // pictures shown a second over the last two seconds, whatever the window
     float fps_dec_now = 0;                    // and decoded: those shown and those never shown (overtaken)

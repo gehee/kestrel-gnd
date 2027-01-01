@@ -20,6 +20,9 @@ struct HudCaps {
     std::vector<HudStyleChoice> styles;
     bool betaflight_assets = true;   // the Betaflight OSD's glyphs are installed
     bool receiver_battery = false;   // ALERTS > GROUND UNIT > Battery, its pack and Voltage Offset: its own supply warning
+    // That pack is known as a share of its charge (the DJI goggles'), not a
+    // voltage: no type, cells or offset to set.
+    bool receiver_charge = false;
     int supply_mv = 0;               // its supply reading now (0: none), for Voltage Offset's choices
     bool link_edge_warning = false;  // ALERTS > Link (the setting is read either way)
     bool fps_counter = false;
@@ -29,6 +32,7 @@ struct HudCaps {
     // the rest needs the flight controller's telemetry or the HD radio.
     bool analog = false;
 #ifdef KESTREL_AR
+    bool ar_row = false;             // HUD > AR Games: it can be turned off as a whole (the DJI Goggles 3)
     bool ar_gates = false;           // AR: Up on the live picture (the VRX Pro's own, ui/ar_launcher.hpp)
 #endif
 };
@@ -46,6 +50,10 @@ struct DisplayCaps {
 struct SystemCaps {
     bool web_region = false;   // the region can also be set from a phone, on the VRX's web page
     bool analog_diag = false;  // ANALOG RECEIVER > Diagnostic Capture (while the analog receiver is on)
+    // Exit to DJI, first: this receiver is a mod beside the goggles' own
+    // system, which it hands the screen back to.
+    bool exit = false;
+    bool wifi = true;          // a WiFi row
 };
 
 // What the VIDEO tab lists besides Video Mode, Image and the camera's
@@ -65,6 +73,7 @@ struct RadioCaps {
     bool link_profile = false;   // Open8030: which of its radio configs it runs
     bool open8030 = false;       // the radio's firmware is Open8030 (Max Bandwidth's help)
     bool firmware_switch = false;  // VRX Radio Firmware can be switched here
+    bool fcc_power = false;      // FCC Power: this receiver's own radio loads its region's limits
 };
 // What a receiver's DVR tab offers.
 struct DvrCaps {
@@ -72,6 +81,7 @@ struct DvrCaps {
     bool record = false;         // a Recording row (the REC button does the same)
     bool gallery = false;        // a Gallery row, where the gallery is opened from the menu
     bool whole_card = false;     // Format erases the whole SD card, not the recordings partition
+    bool own_card = true;        // USB Storage and Format: the card is this receiver's to give away or erase
     bool on_loss = false;        // When Signal Lost: a screen recording paused while no picture comes
     bool audio_record = false;   // an Audio Record row: this receiver records the air unit's microphone
     bool wind_filter = false;    // a Wind Filter row: this receiver records or plays that sound

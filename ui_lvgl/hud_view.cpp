@@ -1,3 +1,4 @@
+#include "asset_file.hpp"
 #include "hud_view.hpp"
 #include "canopy_wedge.hpp"
 #include "ui/hud_theme.hpp"
@@ -16,7 +17,9 @@ lv_color_t color(const float* rgb) { return lv_color_make(uint8_t(rgb[0] * 255),
 lv_opa_t opacity(float v) { return lv_opa_t(std::clamp(v * 255, 0.0f, 255.0f)); }
 }
 void HudView::Asset::load(const std::string& path, int width, int height) {
-    std::ifstream in(path, std::ios::binary); uint8_t header[28]{};
+    const auto file = open_asset(path); uint8_t header[28]{};
+    if (!file) throw std::runtime_error("Missing/mismatched HUD asset: " + path);
+    std::istream& in = *file;
     if (!in.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIA", 4) ||
         le32(header + 4) != uint32_t(width) || le32(header + 8) != uint32_t(height))
         throw std::runtime_error("Missing/mismatched HUD asset: " + path);
@@ -29,8 +32,8 @@ void HudView::Asset::load(const std::string& path, int width, int height) {
     describe(int(w), int(h));
 }
 bool HudView::Asset::fits(const std::string& path, int width, int height) {
-    std::ifstream in(path, std::ios::binary); uint8_t header[12]{};
-    if (!in.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIA", 4)) return true;   // load() says why
+    const auto in = open_asset(path); uint8_t header[12]{};
+    if (!in || !in->read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIA", 4)) return true;   // load() says why
     return le32(header + 4) == uint32_t(width) && le32(header + 8) == uint32_t(height);
 }
 void HudView::Asset::bake(int width, int height, bool left, float s, const hud_place::Edges& place) {

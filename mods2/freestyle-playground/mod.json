@@ -8,7 +8,7 @@
   "licence": "MIT",
   "engine": "luau",
   "api": "2.0",
-  "devices": ["soc:rk3568"],
+  "devices": ["soc:rk3568", "soc:zv902"],
   "plays": ["gps"],
   "play_area": "optional",
   "uses": ["tricks", "button"],

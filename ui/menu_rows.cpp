@@ -133,6 +133,12 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     rows.push_back(choice("dynamic", "Dynamic HUD", at("dynamic"), {"OFF", "SMALL", "MEDIUM", "EXTREME"},
         "Move the panels horizontally and vertically with the aircraft's camera IMU or flight-controller "
         "attitude, while keeping them level."));
+#ifdef KESTREL_AR
+    if (caps.ar_row)
+        rows.push_back(external("goggles_ar", "AR Games",
+            "Gates and games drawn into the live picture. ON: UP on the live picture opens them, BACK puts them away. "
+            "They need a GPS and a barometer on the quad. New on these goggles: OFF, nothing of it runs."));
+#endif
     rows.push_back(external("trick_mode", "Trick Score",
         "Flips, rolls, spins and loops, read from the camera's IMU or the flight controller's, scored over the "
         "picture: tricks within 2.5 s of each other make a combo. AUTO scores only while armed; ON scores "
@@ -261,22 +267,27 @@ std::vector<MenuRow> alerts_rows(const UiPreferences& p, const HudCaps& caps, bo
         heading("GROUND UNIT");
         rows.push_back(choice("alert_receiver_battery", "Battery", at("alert_receiver_battery"),
             way_names(receiver_ways(beeper)),
-            "When this receiver's own pack runs low (amber) and critical (red), as judged from Battery Type and "
-            "Battery Cells below. BEEP sounds the alarm; SCREEN colours its supply on the HUD."));
-        rows.push_back(choice("battery", "Battery Type", at("battery"), {"LIPO", "LI-ION"},
-            "This ground unit's own pack, for its low-battery warning: LiPo amber at 3.5 V a cell, red at 3.3 V; "
-            "Li-ion amber at 3.3 V, red at 3.1 V."));
-        rows.push_back(choice("battery_cells", "Battery Cells", at("battery_cells"), {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
-            "Cells in this ground unit's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool "
-            "(a flat 4S reads as a healthy 3S): set it for Li-ion."));
-        std::string help = "Offset added to the receiver's supply voltage reading to match a multimeter.";
-        if (caps.supply_mv > 0) {
-            char h[80];
-            std::snprintf(h, sizeof(h), "Supply calibration offset (raw %.2fV -> %.2fV).", caps.supply_mv / 1000.0f,
-                          std::max(0, caps.supply_mv + p.voltage_offset_mv) / 1000.0f);
-            help = h;
+            caps.receiver_charge
+                ? "When the goggles' own pack runs low (amber, 20%) and critical (red, 10%). BEEP sounds the alarm; "
+                  "SCREEN colours its charge on the HUD."
+                : "When this receiver's own pack runs low (amber) and critical (red), as judged from Battery Type and "
+                  "Battery Cells below. BEEP sounds the alarm; SCREEN colours its supply on the HUD."));
+        if (!caps.receiver_charge) {
+            rows.push_back(choice("battery", "Battery Type", at("battery"), {"LIPO", "LI-ION"},
+                "This ground unit's own pack, for its low-battery warning: LiPo amber at 3.5 V a cell, red at 3.3 V; "
+                "Li-ion amber at 3.3 V, red at 3.1 V."));
+            rows.push_back(choice("battery_cells", "Battery Cells", at("battery_cells"), {"AUTO", "1S", "2S", "3S", "4S", "5S", "6S"},
+                "Cells in this ground unit's pack. AUTO guesses from the voltage, which a low Li-ion pack can fool "
+                "(a flat 4S reads as a healthy 3S): set it for Li-ion."));
+            std::string help = "Offset added to the receiver's supply voltage reading to match a multimeter.";
+            if (caps.supply_mv > 0) {
+                char h[80];
+                std::snprintf(h, sizeof(h), "Supply calibration offset (raw %.2fV -> %.2fV).", caps.supply_mv / 1000.0f,
+                              std::max(0, caps.supply_mv + p.voltage_offset_mv) / 1000.0f);
+                help = h;
+            }
+            rows.push_back(choice("voltage_offset", "Voltage Offset", at("voltage_offset"), offsets(caps.supply_mv), help));
         }
-        rows.push_back(choice("voltage_offset", "Voltage Offset", at("voltage_offset"), offsets(caps.supply_mv), help));
     }
     heading("OTHER");
     if (caps.link_edge_warning)
@@ -340,7 +351,10 @@ std::vector<MenuRow> system_rows(int zone, const SystemCaps& caps, const UiPrefe
     std::vector<MenuRow> rows;
     auto heading = [&](const char* name) { MenuRow h; h.id = h.name = name; h.heading = true; rows.push_back(h); };
     auto at = [&](const char* id) { return hud_choice(p, id, hud); };
-    rows.push_back(external("wifi", "WiFi", "The VRX's own WiFi access point, or a network to join, for the phone view."));
+    if (caps.exit)
+        rows.push_back(external("exit", "Exit to DJI",
+            "Ends fpvOS and gives the screen, the buttons and the radio back to the goggles' own system."));
+    if (caps.wifi) rows.push_back(external("wifi", "WiFi", "The VRX's own WiFi access point, or a network to join, for the phone view."));
     rows.push_back(choice("stick_menu", "RC Stick control", at("stick_menu"), off_on(),
         "Your radio's sticks work this menu while disarmed. Turn on Betaflight's STICK COMMANDS DISABLE mode, then hold "
         "both sticks in their outer bottom corners for 1 s to open or close it; right stick moves, yaw right is OK, yaw "
@@ -421,6 +435,9 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
         ? "This VRX's own radio firmware: STOCK, or OPEN8030 (open source) when it is installed. The air unit's is "
           "not changed. Enter applies it: the radio restarts, the picture is back in ~10 s."
         : "This VRX's own radio firmware. The air unit's is not changed.");
+    const MenuRow fcc = external("fcc_power", "FCC Power",
+        "This receiver's own radio at the USA's higher power limit. Only where your country allows it. The radio "
+        "restarts when the menu closes: the picture is back in a few seconds.");
     if (!caps.linked) {
         // Binding is how an air unit becomes associated in the first place;
         // a firmware that does not link is the time to switch.
@@ -428,6 +445,7 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
             "Pairs this VRX with an air unit. Put the air unit in its pairing mode first: hold its bind button "
             "until the LED turns red."));
         rows.push_back(firmware);
+        if (caps.fcc_power) rows.push_back(fcc);
         return rows;
     }
     if (caps.channel)
@@ -461,6 +479,7 @@ std::vector<MenuRow> radio_rows(const RadioCaps& caps) {
             "BITRATE follows the signal and lets resends repair what is lost: the most picture, more of them "
             "late. BALANCED, the default: as BITRATE, at most MCS 8 at 40 MHz. The range is the same for all three. "
             "Applied at once, no restart."));
+    if (caps.fcc_power) rows.push_back(fcc);
     rows.push_back(external("standby", "Auto Standby",
         "ON: the air unit drops to low power while disarmed. OFF keeps it at full power. Kept for this air unit."));
     return rows;
@@ -490,17 +509,19 @@ std::vector<MenuRow> dvr_rows(const DvrCaps& caps, const UiPreferences& p) {
         rows.push_back(external("gallery", "Gallery", "Browse and play recordings."));
     rows.push_back(external("folder", "Folder", "Where recordings are written."));
     rows.push_back(external("space", "Space Left", "Room remaining on the recordings partition."));
-    rows.push_back(external("usb_storage", "USB Storage", caps.whole_card
-        ? "The SD card as a USB drive on your computer: copy or delete recordings there. Nothing records "
-          "while it is on. Eject it on the computer, then turn it off. Off again after a restart."
-        : "The recordings partition as a USB drive on your computer: copy or delete recordings there. Nothing "
-          "records while it is on. Eject it on the computer, then turn it off. Off again after a restart."));
-    rows.push_back(caps.whole_card
-        ? external("format_card", "Format SD Card", "Erases the whole SD card and makes it one exFAT partition for recordings. Settings and pairing "
-                                                        "are kept. Enter, then Enter again within 5 s.")
-        : external("format_card", "Format DVR",
-              "Erases the recordings partition and formats it again (exFAT). The system, settings and pairing on "
-              "the card are not touched. Enter, then Enter again within 5 s. The VRX restarts when it is done."));
+    if (caps.own_card) {
+        rows.push_back(external("usb_storage", "USB Storage", caps.whole_card
+            ? "The SD card as a USB drive on your computer: copy or delete recordings there. Nothing records "
+              "while it is on. Eject it on the computer, then turn it off. Off again after a restart."
+            : "The recordings partition as a USB drive on your computer: copy or delete recordings there. Nothing "
+              "records while it is on. Eject it on the computer, then turn it off. Off again after a restart."));
+        rows.push_back(caps.whole_card
+            ? external("format_card", "Format SD Card", "Erases the whole SD card and makes it one exFAT partition for recordings. Settings and pairing "
+                                                            "are kept. Enter, then Enter again within 5 s.")
+            : external("format_card", "Format DVR",
+                  "Erases the recordings partition and formats it again (exFAT). The system, settings and pairing on "
+                  "the card are not touched. Enter, then Enter again within 5 s. The VRX restarts when it is done."));
+    }
     if (caps.on_loss)
         rows.push_back(external("dvr_on_loss", "When Signal Lost",
             "ANALOG: KEEP records the snow or the idle screen too; PAUSE stops taking it in until the picture is "

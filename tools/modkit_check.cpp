@@ -8,7 +8,9 @@
 // said to be so, and is not passed.
 //
 //   modkit-check <folder or zip> [--fly seconds] [--field open|area|room] [--seed n] [--place n] [--angle-mode] [--pilot targets|hover|wander|away]
-//               [--set id=value]... [--map file.json] [--pictures dir] [--every seconds] [--device id] [--quiet]
+//               [--set id=value]... [--map file.json] [--pictures dir] [--every seconds] [--device id] [--quiet] [--meshes file]
+//
+// --meshes keeps some of the pictures as the triangles a receiver without a graphics chip draws (tools/bench/soft_mesh).
 //
 // The mod's options ("settings" in mod.json) are listed with what each can be. --set flies it with another value than
 // the default, given to the script as the goggles give it (settings.<id> is new, then mode.settings_changed()).
@@ -17,6 +19,7 @@
 // the mod is of a kind it cannot check.
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +28,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <sys/stat.h>
 #include <vector>
@@ -286,7 +290,7 @@ int main(int argc, char** argv) {
 #ifdef __APPLE__
     if (argc == 2 && std::strcmp(argv[1], armod::kModHostWord) == 0) return modhost::run();
 #endif
-    std::string path, where = "open", how = "targets", pictures, sounds, device, map_file, saved_file;
+    std::string path, where = "open", how = "targets", pictures, sounds, device, map_file, saved_file, meshes;
     std::vector<std::pair<std::string, std::string>> sets;   // --set id=value, as written
     double fly_s = 60, every = 5;
     uint32_t seed = 1;
@@ -307,6 +311,7 @@ int main(int argc, char** argv) {
         else if (a == "--pictures" && (v = next())) pictures = v;
         else if (a == "--sounds" && (v = next())) sounds = v;
         else if (a == "--every" && (v = next())) every = std::atof(v);
+        else if (a == "--meshes" && (v = next())) meshes = v;
         else if (a == "--device" && (v = next())) device = v;
         else if (a == "--map" && (v = next())) map_file = v;
         else if (a == "--saved" && (v = next())) saved_file = v;
@@ -652,6 +657,10 @@ int main(int argc, char** argv) {
     double most_cover = 0;
     Mesh2D measured;
     Vec3 roam{ 40, 0, -up };
+    double mesh_ms = 0;
+    int mesh_pictures = 0;
+    std::set<uint32_t> images;
+    std::FILE* meshed = meshes.empty() ? nullptr : std::fopen(meshes.c_str(), "wb");
     bool stopped = false;
     while (q.t < fly_s && !stopped) {
         game.trigger(game.takes_trigger() && std::fmod(q.t, 4) < 1);   // (a mod that has the pilot's button: held for a second, now and then)
@@ -684,10 +693,55 @@ int main(int argc, char** argv) {
             left_out += w.left_out() > 0;
             covers += cover > 0.5 || middle > 0.5;
         }
+        if (meshed && std::fmod(q.t, 5) < 0.2) {   // twenty pictures in a row, now and then: what a goggles without a graphics chip has to draw, for tools/bench/soft_mesh
+            Mesh2D mesh;
+            const Lens small = Lens::fisheye_hfov(960, 540, 150);
+            armod::ModScene::flat_triangles = 8000;
+            const auto before = std::chrono::steady_clock::now();
+            std::vector<scene3d::SoftTri> models;
+            Pen pen(small, q.pose(), 0.5f, &mesh);
+            pen.set_soft(&models);
+            SceneState lean = st;
+            lean.lean = true;
+            static_cast<const Game&>(game).draw(q.t, pen, lean);
+            mesh_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+            mesh_pictures++;
+            armod::ModScene::flat_triangles = armod::ModScene::kMostTriangles;
+            // A picture: -1, its number and size and its pixels, the first time; then how many vertices, those of the
+            // mesh, how many of the models' triangles, and those.
+            const auto figure = [&](int32_t v) { std::fwrite(&v, 4, 1, meshed); };
+            if (mesh_pictures == 1) std::fwrite("SOFT", 1, 4, meshed);
+            for (const auto& o : models) {
+                if (!o.image || !images.insert(o.image->id).second) continue;
+                const scene3d::Texture& x = o.image->texture;
+                figure(-1); figure((int32_t)o.image->id); figure(x.w); figure(x.h);
+                std::fwrite(x.rgba.data(), 1, x.rgba.size(), meshed);
+            }
+            const int32_t n = mesh.vertices();
+            figure(n);
+            for (int i = 0; i < n; i++) {
+                const float* m_ = &mesh.v[(size_t)i * 6];
+                uint8_t c[4];
+                for (int j = 0; j < 4; j++) c[j] = (uint8_t)std::lround(255 * std::clamp(m_[2 + j], 0.0f, 1.0f));
+                std::fwrite(m_, 4, 2, meshed);
+                std::fwrite(c, 1, 4, meshed);
+            }
+            figure((int32_t)models.size());
+            for (const auto& o : models) {
+                std::fwrite(o.x, 4, 12, meshed);           // (x, y, u, v, three each)
+                std::fwrite(&o.colour, 4, 1, meshed);
+                figure(o.image ? (int32_t)o.image->id : 0);
+                figure(o.whole);
+            }
+        }
         report();
         look();
         if (q.t >= next_shot) { shot(); next_shot += every; }
         stopped = game.stopped();
+    }
+    if (meshed) {
+        std::fclose(meshed);
+        std::printf("meshes      %d pictures, %.3f ms each to work out on this computer\n", mesh_pictures, mesh_ms / std::max(1, mesh_pictures));
     }
     if (!stopped) {
         static_cast<Game&>(game).landed(q.t);

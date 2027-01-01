@@ -387,3 +387,7 @@ also run rendering and HUD worker/recovery tests.
 Native Ascent AR9311 build instructions and current hardware-validation limits are in [docs/ascent.md](docs/ascent.md).
 
 P1 goggles native UI bring-up is documented in [docs/p1-goggle.md](docs/p1-goggle.md).
+
+The DJI Goggles 3 (experimental) run this UI as a library inside a TinkerGlass mod: `KESTREL_HAL=goggles3`,
+`cmake/goggles.cmake`, with the C interface `app/goggles.h`. Radio, decoder and buttons are the
+[mod](https://github.com/gehee/fpvOS_tinkerglass_mod)'s; how to build and help is in its CONTRIBUTING.md.

@@ -1,4 +1,5 @@
 #include "idle_scene.hpp"
+#include "asset_file.hpp"
 #include "src/draw/lv_draw_private.h"
 #include "ui/hud_theme.hpp"
 #include <algorithm>
@@ -52,8 +53,9 @@ IdleScene::IdleScene(const std::string& assets, int w, int h)
     : path_(assets + "/idle-scenes.kui"), width_(w), height_(h),
       text_(assets + "/canopy-font.kuf", w, h, 512 * 1024) { load_title(assets + "/idle-title.kui"); }
 void IdleScene::load_title(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return;   // Older or minimal assets: the wordmark stays put.
+    const auto opened = open_asset(path);
+    if (!opened) return;   // Older or minimal assets: the wordmark stays put.
+    std::istream& file = *opened;
     uint8_t header[44]{};
     auto word = [&](int offset) { return int(uint32_t(header[offset]) | uint32_t(header[offset + 1]) << 8 |
         uint32_t(header[offset + 2]) << 16 | uint32_t(header[offset + 3]) << 24); };
@@ -131,6 +133,55 @@ void IdleScene::drop_image() {
     lv_image_cache_drop(&image_); lv_image_header_cache_drop(&image_);
     pixels_.clear(); image_ = {};
 }
+// The artwork is in pixels_, as baked: shown from now on.
+void IdleScene::use_pixels(const std::string& theme, int baked_w, int baked_h, const Model& model) {
+    if (baked_w != width_ || baked_h != height_) pixels_ = shrink(pixels_, baked_w, baked_h, width_, height_);
+    image_.header.magic = LV_IMAGE_HEADER_MAGIC;
+    image_.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    image_.header.w = width_; image_.header.h = height_; image_.header.stride = width_ * 4;
+    image_.data_size = pixels_.size(); image_.data = pixels_.data();
+    loaded_theme_ = theme;
+    // The artwork has the word centred again; set_title_dx moves it.
+    title_dx_ = 0;
+    if (!title_.layers[0].empty()) colour_title(hud_theme_at(model.theme));
+}
+// Version 3 (tools/goggles_assets.py): each theme as its name, the length of
+// its zlib stream (u32) and that. It inflates to the picture's blue, green and
+// red planes, each pixel less the mean of the one to its left and the one
+// above (0 outside the picture): a fifth of version 1's size, at one read and
+// one pass over the picture a theme. Every pixel is opaque.
+bool IdleScene::load_packed(std::istream& file, const std::string& theme, uint32_t themes, int w, int h, const Model& model) {
+    for (uint32_t i = 0; i < themes; ++i) {
+        char name[32]{};
+        uint8_t n[4]{};
+        if (!file.read(name, sizeof(name)) || !std::memchr(name, 0, sizeof(name)) ||
+            !file.read(reinterpret_cast<char*>(n), sizeof(n)))
+            throw std::runtime_error("Invalid static idle theme: " + path_);
+        const uint32_t length = uint32_t(n[0]) | uint32_t(n[1]) << 8 | uint32_t(n[2]) << 16 | uint32_t(n[3]) << 24;
+        if (!length || length > kAssetMost) throw std::runtime_error("Invalid static idle artwork length: " + path_);
+        if (theme != name) { file.seekg(length, std::ios::cur); continue; }
+        std::vector<uint8_t> packed(length), planes(size_t(w) * h * 3);
+        if (!file.read(reinterpret_cast<char*>(packed.data()), std::streamsize(length)) ||
+            !inflate_exactly(packed.data(), packed.size(), planes.data(), planes.size()))
+            throw std::runtime_error("Cannot read static idle artwork: " + path_);
+        pixels_.assign(size_t(w) * h * 4, 255);
+        for (int c = 0; c < 3; ++c) {
+            const uint8_t* in = planes.data() + size_t(w) * h * c;
+            for (int y = 0; y < h; ++y) {
+                uint8_t* row = pixels_.data() + size_t(w) * y * 4 + c;
+                const uint8_t* above = y ? row - size_t(w) * 4 : nullptr;
+                int left = 0;
+                for (int x = 0; x < w; ++x) {
+                    left = uint8_t(*in++ + ((left + (above ? above[x * 4] : 0)) >> 1));
+                    row[x * 4] = uint8_t(left);
+                }
+            }
+        }
+        use_pixels(theme, w, h, model);
+        return true;
+    }
+    throw std::runtime_error("Static idle theme missing; rebuild assets: " + theme);
+}
 bool IdleScene::prepare(const Model& model, uint64_t now) {
     text_.begin_frame();
     if (!paints(model, now)) return false;
@@ -145,13 +196,14 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
     auto word = [&](int offset) { return uint32_t(header[offset]) | uint32_t(header[offset + 1]) << 8 |
         uint32_t(header[offset + 2]) << 16 | uint32_t(header[offset + 3]) << 24; };
     if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || std::memcmp(header, "KUIB", 4) ||
-        (word(4) != 1 && word(4) != 2) || word(8) < unsigned(width_) || word(12) < unsigned(height_) ||
+        (word(4) != 1 && word(4) != 2 && word(4) != 3) || word(8) < unsigned(width_) || word(12) < unsigned(height_) ||
         word(8) > 4096 || word(12) > 2160 || width_ < 1 || height_ < 1 || !word(16) || word(16) > 64)
         throw std::runtime_error("Invalid static idle artwork: " + path_);
     // Baked at the screen's size; a smaller view (Picture Size) takes it
     // shrunk, once per theme.
     const int baked_w = int(word(8)), baked_h = int(word(12));
     const uint64_t bytes = uint64_t(baked_w) * baked_h * 4;
+    if (word(4) == 3) return load_packed(file, theme, word(16), baked_w, baked_h, model);
     const uint64_t length = 20 + word(16) * (32 + bytes);
     file.seekg(0, std::ios::end);
     if (file.tellg() != std::streamoff(length)) throw std::runtime_error("Invalid static idle artwork length: " + path_);
@@ -175,15 +227,7 @@ bool IdleScene::prepare(const Model& model, uint64_t now) {
                     off += n;
                 }
             }
-            if (baked_w != width_ || baked_h != height_) pixels_ = shrink(pixels_, baked_w, baked_h, width_, height_);
-            image_.header.magic = LV_IMAGE_HEADER_MAGIC;
-            image_.header.cf = LV_COLOR_FORMAT_ARGB8888;
-            image_.header.w = width_; image_.header.h = height_; image_.header.stride = width_ * 4;
-            image_.data_size = pixels_.size(); image_.data = pixels_.data();
-            loaded_theme_ = theme;
-            // The artwork has the word centred again; set_title_dx moves it.
-            title_dx_ = 0;
-            if (!title_.layers[0].empty()) colour_title(hud_theme_at(model.theme));
+            use_pixels(theme, baked_w, baked_h, model);
             return true;
         }
         file.seekg(bytes, std::ios::cur);

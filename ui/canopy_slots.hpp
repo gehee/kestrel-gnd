@@ -166,6 +166,7 @@ struct Readings {
     bool have_vrx_temp = false; float vrx_temp_c = 0;
     std::string vrx_pwr;
     float vrx_volts = 0; int supply_alert = 0;
+    int vrx_charge = -1;                     // ... or its pack's charge, percent (-1 none)
     // The air unit's row (ui/right_panel_text.hpp vtx_line) and the video row (rate_line).
     std::string vtx_head, vtx_temp; int vtx_temp_alert = 0;
     std::string rate_line;

@@ -5,6 +5,7 @@
 #include "ar/ceiling.hpp"
 #include "ar/session.hpp"
 #include "ar/status.hpp"
+#include "hud/ar_panel.hpp"
 #include "hud/ar_covers.hpp"
 #include "hud/ar_view.hpp"
 #include "hud/osd_detail.hpp"
@@ -14,205 +15,7 @@
 #include "ui/canopy.hpp"
 #include "ui/hud_theme.hpp"
 
-namespace {
 using kestrel_ui::ArLauncher;
-using State = ArLauncher::State;
-constexpr int kGameOf[ArLauncher::kCards] = { 0, 1, 3, 4, 5, 6, 7, kWorlds, 9, -1 };   // a card's game, as ar_play numbers them
-
-struct Pill { std::string text; State state; };
-Pill pill_of(ar::Need n, int sats) {
-    switch (n) {
-    case ar::Need::kAirUnit:    return { "UPDATE THE AIR UNIT", State::Missing };
-    case ar::Need::kBetaflight: return { "NEEDS BETAFLIGHT", State::Missing };
-    case ar::Need::kFc:         return { "NO FLIGHT CONTROLLER DATA", State::Missing };
-    case ar::Need::kAcc:        return { "NEEDS AN ACCELEROMETER", State::Missing };
-    case ar::Need::kGps:        return { "NEEDS GPS", State::Missing };
-    case ar::Need::kBaro:       return { "NEEDS A BAROMETER", State::Missing };
-    case ar::Need::kGpsSlow:    return { "GPS UNDER 5 HZ", State::Missing };
-    case ar::Need::kSats:       return { "WAITING FOR GPS: " + std::to_string(sats), State::Soon };
-    case ar::Need::kStill:      return { "LEAVE STILL 2 S, THEN ARM", State::Soon };
-    case ar::Need::kLost:       return { "LOST TRACK: LAND, ARM AGAIN", State::Missing };
-    default:                    return { "READY", State::Ready };
-    }
-}
-
-struct Step { int value; std::string label; };
-// A tile that OK steps on through these, round again after the last.
-void steps(ArLauncher::Tile* t, int now, const std::vector<Step>& all) {
-    t->value = std::to_string(now);   // (set by hand in the file)
-    t->next = all[0].value;
-    for (size_t i = 0; i < all.size(); i++)
-        if (all[i].value == now) {
-            t->value = all[i].label;
-            t->next = all[(i + 1) % all.size()].value;
-        }
-    t->on = now != 0;
-}
-void on_off(ArLauncher::Tile* t, bool on) { steps(t, on ? 1 : 0, { { 0, "OFF" }, { 1, "ON" } }); t->on = on; }
-}  // namespace
-
-// Room Size: all of them to choose from at once (ArCursor::Pick). A size of the Companion's in between is one more.
-static void room_picks(ArLauncher::Tile* t, int now, bool gps) {
-    t->picks = { { -1, "OUTDOORS", "Outside. What the games put up is larger and farther away. A quad with a GPS is set to this by itself." } };
-    if (!gps) t->picks.push_back({ 0, "NOT SET", "In a room, its size not known. What the games put up is close ahead of you, walls or not." });
-    std::vector<int> sizes = { 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30 };
-    if (now > 0 && std::find(sizes.begin(), sizes.end(), now) == sizes.end()) sizes.insert(std::upper_bound(sizes.begin(), sizes.end(), now), now);
-    for (const int m : sizes)
-        t->picks.push_back({ m, std::to_string(m) + " M", "The clear floor, a square. Take off in the middle of one side, the nose to the other: what the games put up stays inside." });
-    t->now = now;
-    t->value = "NOT SET";
-    for (const auto& p : t->picks) if (p.value == now) t->value = p.name;
-    t->on = now != 0;
-}
-
-int ar_card_game(int card) { return kGameOf[card]; }
-
-void ar_choice_tile(ArLauncher::Tile* t, const ArChoice& c) {
-    const std::string& id = t->id;
-    if (id == "ar_room_m") {
-        room_picks(t, c.room_m, c.gps);
-    } else if (id == "ar_ceiling_m") {
-        const int cc = zones::selected_country();
-        const zones::HeightLimit* limit = cc >= 0 ? zones::height_limit(cc) : nullptr;
-        const std::string by_country = cc < 0 ? "NO COUNTRY SET" : limit && limit->metres > 0 ? "BY COUNTRY: " + std::to_string(limit->metres) + " M" : "COUNTRY NOT KNOWN";
-        steps(t, c.ceiling_m, { { 0, by_country }, { 30, "30 M" }, { 40, "40 M" }, { 50, "50 M" }, { 60, "60 M" }, { 80, "80 M" },
-                                { 90, "90 M" }, { 100, "100 M" }, { 120, "120 M" }, { 150, "150 M" } });
-        t->on = false;
-        t->off = !c.ceiling;
-    } else if (id == "ar_signal") on_off(t, c.signal);
-    else if (id == "ar_home") on_off(t, c.home);
-    else if (id == "ar_map") on_off(t, c.map);
-    else if (id == "ar_ceiling") {
-        on_off(t, c.ceiling);
-        const int cc = zones::selected_country();
-        const zones::HeightLimit* limit = cc >= 0 ? zones::height_limit(cc) : nullptr;
-        if (!c.ceiling_m && !(limit && limit->metres > 0)) t->note = "NO HEIGHT KNOWN";
-    }
-}
-
-// A mod's picture, of its options as they are chosen.
-static void ar_choice_cover(ArLauncher::Card* card, const armod::Mod* m, const ArChoice& c) {
-    const std::string f = m->pkg->cover([&](const armod::Manifest::Setting& s) { return c.option(m->id.c_str(), s.id.c_str()); });
-    card->cover = f.empty() ? "" : m->id + "/" + f;
-}
-
-void ar_choice_cards(ArLauncher* a, const ArChoice& c) {
-    a->cards.resize(ArLauncher::kCards);
-    if (!c.mods) return;
-    for (int i = 0; i < ArLauncher::kCards; i++)
-        if (const armod::Mod* m = kGameOf[i] < 0 ? nullptr : c.mods->slot(kGameOf[i]); m && m->pkg) {
-            auto& card = a->cards[size_t(i)];
-            card.by = m->pkg->m.author;
-            card.version = m->pkg->m.version;
-            ar_choice_cover(&card, m, c);
-        }
-    for (const armod::Mod* m : c.mods->installed()) {
-        if (m->pkg && !m->game()) continue;   // (a mod of another kind is no game: the list of them has it)
-        if ((int)a->cards.size() >= ArLauncher::kMostCards) break;
-        ArLauncher::Card card;
-        card.id = "mod:" + m->id;
-        card.name = m->name;
-        card.help = m->pkg && !m->pkg->m.help.empty() ? m->pkg->m.help : "A game put on with the fpvOS Companion. It cannot see trees, wires or people.";
-        card.sign = -1;
-        card.third = true;
-        if (m->pkg) {
-            card.by = m->pkg->m.author;
-            card.version = m->pkg->m.version;
-            ar_choice_cover(&card, m, c);
-        }
-        if (!m->ok()) {   // (still listed, with why, so that nobody wonders where it went)
-            card.pill = m->problem;
-            card.state = State::Missing;
-            card.off = card.dead = true;
-        }
-        if (c.game == armod::Library::kModSlot && m->id == c.mod) a->chosen = (int)a->cards.size();
-        a->cards.push_back(std::move(card));
-    }
-}
-
-void ar_choice_world(ArLauncher* a, const ArChoice& c) {
-    for (int i = 0; i < ArLauncher::kCards; i++) {
-        if (kGameOf[i] != kWorlds) continue;
-        auto& card = a->cards[size_t(i)];
-        const armod::Mod* m = c.mods ? c.mods->slot(kWorlds) : nullptr;
-        const armod::Manifest::Setting* o = m && m->pkg ? m->pkg->m.setting("world") : nullptr;
-        const int w = c.option("worlds", "world");
-        const std::string says = o ? o->says(w) : std::string();
-        card.name = std::string(m ? m->name : "WORLDS") + (says.empty() ? "" : w == kWorldSurprise ? ": SURPRISE" : ": " + says);
-        card.sign = w == 1 ? ArLauncher::kSignCanyon : w == kWorldSurprise ? ArLauncher::kSignSurprise : ArLauncher::kSignIsland;
-    }
-}
-
-void ar_choice_options(ArLauncher* a, const ArChoice& c) {
-    a->options.clear();
-    const armod::Mod* m = c.mod_on();
-    if (!m || !m->pkg || !m->ok()) return;
-    using Kind = armod::Manifest::Setting;
-    const auto now = [&](const Kind& s) { return c.option(m->id.c_str(), s.id.c_str()); };
-    for (const Kind& s : m->pkg->m.settings) {
-        if (!m->pkg->m.shown(s, now)) continue;
-        ArLauncher::Option o;
-        o.id = s.id;
-        o.name = s.name;
-        o.help = s.help;
-        if (s.kind == Kind::kPage) {
-            // A page of the goggles' own: the ones there are.
-            o.open = true;
-            o.ok = 1;
-            if (m->pkg->m.page(s)) o.set = "ar_courses";
-            o.off = o.set.empty();
-        } else {
-            o.set = "opt." + s.id;
-            o.now = c.option(m->id.c_str(), s.id.c_str());
-            o.value = s.says(o.now);
-            o.less = s.stepped(o.now, -1, false);
-            o.more = s.stepped(o.now, 1, false);
-            o.ok = s.stepped(o.now, 1, true);
-            o.changed = o.now != s.def;
-        }
-        a->options.push_back(std::move(o));
-    }
-    // The pilot's maps for it, a row for each kind it takes: the ones that can be played, round, and none.
-    if (m->pkg->m.engine != "program")
-        for (const armod::ContentMap& map : m->pkg->m.content) {
-            const ArMaps::Kind* k = ArMaps::of(c.maps.get(), m->id, map.id);
-            const int n = k ? (int)k->maps.size() : 0;
-            const auto next = [&](int from, int dir, bool round) {
-                for (int i = 1; i <= n + 1; i++) {
-                    int to = from + dir * i;
-                    if (!round && (to < 0 || to > n)) return from;
-                    to = (to % (n + 1) + n + 1) % (n + 1);
-                    if (!to || k->maps[(size_t)to - 1].map) return to;
-                }
-                return from;
-            };
-            ArLauncher::Option o;
-            o.id = "map:" + map.id;
-            o.name = map.name;
-            o.help = n ? "The map it is played on. Made in the Companion's Map Editor." : "None yet: make one in the Companion's Map Editor.";
-            o.set = "map." + map.id;
-            o.now = k ? k->at() : 0;
-            const ArMaps::One* on = o.now ? &k->maps[(size_t)o.now - 1] : nullptr;
-            o.value = !on ? "NONE" : upper(on->name);
-            if (on && on->map && on->map->placed && !c.gps) o.note = "NEEDS GPS";
-            o.less = next(o.now, -1, false);
-            o.more = next(o.now, 1, false);
-            o.ok = next(o.now, 1, true);
-            o.off = !n;
-            a->options.push_back(std::move(o));
-        }
-    if (m->slot < 0 || !m->included.empty()) {   // not the goggles' own, or an update of one: it can be taken off, in the list of them
-        ArLauncher::Option o;
-        o.id = "remove";
-        o.name = m->included.empty() ? "REMOVE THIS MOD" : "REMOVE THE UPDATE";
-        o.help = m->included.empty() ? "Takes it off the goggles: OK opens the list of the mods put on, the cursor on this one. Asked twice."
-                                     : "The game as it came with fpvOS (" + m->included + ") is back then: OK opens the list of what was put on, the cursor on this one. Asked twice.";
-        o.set = "ar_mods";
-        o.open = true;
-        o.ok = 1;
-        a->options.push_back(std::move(o));
-    }
-}
 
 bool OSD::ar_main() const {
     return test_launcher_ || !gallery_.active();
@@ -221,237 +24,44 @@ bool OSD::ar_main() const {
 // Under osd_mutex, five times a second while AR is on, and at each key.
 void OSD::ar_launcher_fill(ArLauncher* out) {
     if (test_launcher_) { *out = *test_launcher_; return; }
-    ArLauncher a = kestrel_ui::ar_launcher_base();
-    const std::shared_ptr<const armod::Library> mods = ar_mods();
-    const int which = ar_gates_ ? 0 : ar_game_ ? ar_game_ : -1;
-    const ArChoice chosen = ar_choice();
-    for (int i = 0; i < ArLauncher::kCards; i++) if (kGameOf[i] == which) a.chosen = i;
-    ar_choice_cards(&a, chosen);   // (the pilot's own, after them)
-    // Each card is a mod that came with the goggles: its name and what it says of itself are the mod's.
-    for (int i = 0; i < ArLauncher::kCards; i++)
-        if (const armod::Mod* m = mods->slot(kGameOf[i])) {
-            a.cards[size_t(i)].name = m->name;
-            if (!m->pkg->m.help.empty()) a.cards[size_t(i)].help = m->pkg->m.help;
-        }
-    ar_choice_world(&a, chosen);
-    a.on = ar_power_;
-    a.armed = arm_seen_ == 1;
-    a.making = ar_power_ && ar_area_ == 2;
-
-    const uint64_t now = get_time_us();
-    const bool linked = osd_vars.radio_link.state == gnd::kLinkUp;
-    if (!linked) arl_link_us_ = 0;
-    else if (!arl_link_us_) arl_link_us_ = now;
-    const ArNow s = ar_now(osd_vars.radio_link.peer_mac);
-
+    ArPanelFacts f;
+    f.mods = ar_mods();
+    f.chosen = ar_choice();
+    f.by_picture = [this](int game) { return ar_by_picture(game); };
+    f.now = get_time_us();
+    f.power = ar_power_;
+    f.armed = arm_seen_ == 1;
+    f.analog = analog_on();
+    f.linked = osd_vars.radio_link.state == gnd::kLinkUp;
+    if (!f.linked) arl_link_us_ = 0;
+    else if (!arl_link_us_) arl_link_us_ = f.now;
+    f.link_us = arl_link_us_;
+    f.open_us = arl_open_us_;
+    f.session = ar_now(osd_vars.radio_link.peer_mac);
+    f.area = ar_area_;
     // What is known of the quad, as draw_ar has it (hud/osd_ar.cpp).
     uint64_t us[MspOsd::kTelemGroups];
-    const MspTelemState m = msp_osd.polled(us);
-    const air::UnitState& u = air_unit_;
-    const std::string model = u.info.get("model");
-    ar::Facts k;
-    k.unit_takes_ar = u.takes_ar;
-    k.unit_known = u.takes_ar || ((u.info.kestrel || u.stock) && linked && now - arl_link_us_ > 5000000);   // (it says so a moment after the link)
-    ar_fc_facts(m, us, now, &k);
-    k.gps_period_s = s.quad.gps ? s.quad.gps_period_s : 0;
-    const int no_gps = settings_.get(hud::setting::ar_no_gps);
-    const int fov = settings_.get(hud::setting::ar_fov_deg);
-    const bool lens = s.quad.lens || (fov >= 60 && fov <= 200) || ar::known_lens(model, u.info.get("sensor")) > 0;
-    // Just opened, or just linked: the flight controller is only now being asked.
-    const bool asking = now - std::max(arl_open_us_, arl_link_us_) < 4000000;
-    const uint64_t modes_us = us[__builtin_ctz((unsigned)MspTelem::G_MODES)];
-    const bool modes = linked && m.have_modes && modes_us && now - modes_us < 2000000;
-    // Lockdown fired with USER1, and no such button: it can be chosen, and nothing would be shot.
-    const bool no_button = modes && (!m.have_user || m.user1_switch == 0) && chosen.option("lockdown", "fire");
-    int trouble = 0;   // what is wrong with what is on (ArStrip)
-    bool by_picture = false;
-    const bool made_course = chosen.option("ar-gates", "course") > 0;   // (AR Gates makes its own: none of the pilot's is needed)
-    ar::Need need = ar::need_of(k);   // (of the game that is on, below)
-
-    for (int i = 0; i < ArLauncher::kCards; i++) {
-        auto& c = a.cards[size_t(i)];
-        const int game = kGameOf[i];
-        if (game < 0) continue;
-        if (game == which) c.best = s.best;
-        Pill p;
-        if (analog_on()) p = { "NOT ON ANALOG", State::Missing };
-        else if (!linked) p = { "NO QUAD LINKED", State::Missing };
-        else {
-            ar::Facts f = k;
-            const bool plays = ar_by_picture(game) && ar_area_ != 2;
-            f.by_picture = plays && ar::PlaceBy::picture(f, no_gps, plays, ar_room_.now() > 0, ar_gps_fixed_);
-            f.word = f.by_picture && game == which ? ar_word_.load() : 0;
-            const ar::Need n = ar::need_of(f);
-            if (game == which) { need = n; by_picture = f.by_picture; }
-            c.off = n == ar::Need::kGps || n == ar::Need::kBaro;   // (not on this quad)
-            p = n == ar::Need::kFc && asking ? Pill{ "CHECKING", State::Soon } : pill_of(n, m.sats);
-            const bool learned = s.quad.acc_1g > 0 && lens && (f.by_picture || (s.quad.mount && s.quad.gps));
-            if (n == ar::Need::kNone && game == 0 && s.recording) p = { "RECORDING A COURSE", State::Soon };
-            else if (n == ar::Need::kNone && game == 0 && s.course.empty() && !made_course) p = { "NEEDS A COURSE", State::Missing };
-            else if (n == ar::Need::kNone && no_button && mods->slot(game) && mods->slot(game)->id == "lockdown") p = { "SET UP USER1 TO FIRE", State::Missing };
-            else if (n == ar::Need::kNone && !learned) p = { "LEARNS THE QUAD FIRST", State::Soon };
-        }
-        if (const armod::Mod* m = mods->slot(game); !m || !m->ok()) {   // (a build without it, or its files are not right)
-            p = { m ? m->problem : "NOT IN THIS BUILD", State::Missing };
-            c.off = true;
-        }
-        c.pill = p.text;
-        c.state = p.state;
-        if (game == which) {
-            a.need = p.text == "LEARNS THE QUAD FIRST" ? "LEARNS THE QUAD: FLY AND TURN FOR A MINUTE" : p.text;
-            a.need_state = p.state;
-        }
+    f.msp = msp_osd.polled(us);
+    f.msp_us = us;
+    f.unit = &air_unit_;
+    f.sei_us = ar_sei_us_;
+    f.answers_hz = ar_answers_hz_;
+    f.baro = settings_.get(hud::setting::ar_baro);
+    f.no_gps = settings_.get(hud::setting::ar_no_gps);
+    f.fov = settings_.get(hud::setting::ar_fov_deg);
+    f.gps_fixed = ar_gps_fixed_;
+    f.word = ar_word_.load();
+    f.gyro = ar_gyro_;
+    f.sounds = ar_sounds_.load();
+    if (f.sounds > 0) {
+        sound::GameSound::instance().warm();
+        f.sound_note = sound::GameSound::instance().trouble();   // (with a screen that takes none, the games are silent)
     }
-    // The pilot's own: what the quad lacks for each, as for the others.
-    for (size_t i = ArLauncher::kCards; i < a.cards.size(); i++) {
-        auto& c = a.cards[i];
-        if (c.off) continue;   // (it cannot be played here: why is on it)
-        const armod::Mod* mod = mods->find(c.id.substr(4));
-        const bool on = which == armod::Library::kModSlot && (int)i == a.chosen;
-        Pill p;
-        if (analog_on()) p = { "NOT ON ANALOG", State::Missing };
-        else if (!linked) p = { "NO QUAD LINKED", State::Missing };
-        else {
-            ar::Facts f = k;
-            const bool plays = mod && mod->source && mod->source->by_picture && ar_area_ != 2;
-            f.by_picture = plays && ar::PlaceBy::picture(f, no_gps, plays, ar_room_.now() > 0, ar_gps_fixed_);
-            f.word = f.by_picture && on ? ar_word_.load() : 0;
-            const ar::Need n = ar::need_of(f);
-            if (on) { need = n; by_picture = f.by_picture; }
-            c.off = n == ar::Need::kGps || n == ar::Need::kBaro;   // (not on this quad)
-            p = n == ar::Need::kFc && asking ? Pill{ "CHECKING", State::Soon } : pill_of(n, m.sats);
-            const bool learned = s.quad.acc_1g > 0 && lens && (f.by_picture || (s.quad.mount && s.quad.gps));
-            if (n == ar::Need::kNone && !learned) p = { "LEARNS THE QUAD FIRST", State::Soon };
-        }
-        c.pill = p.text;
-        c.state = p.state;
-        if (on) {
-            c.best = s.best;
-            a.need = p.text == "LEARNS THE QUAD FIRST" ? "LEARNS THE QUAD: FLY AND TURN FOR A MINUTE" : p.text;
-            a.need_state = p.state;
-        }
-    }
-    // The strip: for the game that is on, or for the extras alone (they go by the GPS).
-    const bool gps_extras = ar_signal_ || ar_home_ || ar_map_ || ar_ceiling_;
-    const ar::Need lacks = which >= 0 || gps_extras ? need : ar::Need::kNone;
-    if (which < 0 && gps_extras) {
-        const Pill p = !linked ? Pill{ "NO QUAD LINKED", State::Missing } : need == ar::Need::kFc && asking ? Pill{ "CHECKING", State::Soon } : pill_of(need, m.sats);
-        a.need = p.text;
-        a.need_state = p.state;
-    }
-    if (linked && !asking) trouble = (int)lacks;
-    if (!linked || !k.have_sensors) a.place.clear();
-    else if (by_picture) a.place = "VISION ONLY";
-    else if (ar::no_gps(k)) a.place = which < 0 || ar_by_picture(which) ? "VISION ONLY" : "NO GPS";
-    else a.place = "GPS " + std::to_string(m.sats) + (m.sats == 1 ? " SAT" : " SATS");
-    if (a.making) { a.need = "MAKING A PLAY AREA"; a.need_state = State::Soon; }
-    a.strip = ar_strip_.update(now, ar_power_ && !analog_on(), linked, a.armed, trouble);
-    a.hints = a.making || ar_strip_.hints(now);   // (making one, the buttons are what it is about)
-    const bool no_fc = k.variant[0] == 0 && !k.fc_alive;
-    a.quad = analog_on() ? "ANALOG RECEIVER" : !linked ? "NO QUAD LINKED"
-           : (model.empty() ? std::string("QUAD LINKED") : upper(model)) +
-             (no_fc ? "" : !k.have_sensors ? "" : ar::no_gps(k) ? "   \xE2\x80\xA2   NO GPS" : "   \xE2\x80\xA2   " + std::to_string(m.sats) + " SATELLITES");
-
-    if (!analog_on()) {   // Quad Check
-        ar::QuadFacts q;
-        q.f = k;
-        q.f.sensors = m.sensors;   // (the barometer as it is, whatever is made of it)
-        q.linked = linked;
-        q.asking = asking;
-        q.answers_hz = ar_answers_hz_;
-        q.gps_measured = s.quad.gps;
-        q.have_modes = modes;
-        q.user1 = m.have_user;
-        q.user1_on = m.user1;
-        q.user1_switch = m.user1_switch;
-        for (auto& i : ar::quad_check(q))
-            a.checks.push_back({ i.name, i.value, i.help, i.command, i.state == ar::QuadItem::kOk ? State::Ready : i.state == ar::QuadItem::kFix ? State::Missing : State::Soon });
-    }
-
-    const int area = ar_area_;
-    const bool asked = ar_area_ask_us_ && now - ar_area_ask_us_ < 4000000;
-    const bool gps_gone = linked && !analog_on() && ar::no_gps(k);
-    for (auto& t : a.tiles) {
-        ar_choice_tile(&t, chosen);
-        if (t.id == "ar_area") {
-            // None here is said only once it has been looked up, which takes a fix, and something of AR on.
-            t.unset = !area && linked && s.area_known;
-            t.value = area == 2 ? "OK: FINISH IT" : area ? "SET" : !linked || t.unset ? "" : !m.fix ? "WAITING FOR GPS" : which >= 0 || gps_extras ? "CHECKING" : "";
-            if (t.unset) t.note = "NOT SET";
-            t.on = area != 0;
-            if (gps_gone && !area) t.note = "NEEDS GPS";
-        } else if (t.id == "ar_area_delete") {
-            t.value = area == 2 ? "OK: CANCEL IT" : !area ? "NONE HERE" : asked ? "" : "OK TWICE";
-            if (asked && area && area != 2) t.note = "OK AGAIN: GONE";
-            t.off = area == 0;
-        } else if (t.id == "ar_check") {
-            const int fix = a.to_fix();
-            const bool waits = std::any_of(a.checks.begin(), a.checks.end(), [](const ArLauncher::Check& c) { return c.state == State::Soon; });
-            t.off = a.checks.empty();
-            t.on = !fix && !waits && !t.off;
-            t.value = t.off ? "NOT ON ANALOG" : !linked ? "NOT LINKED" : fix ? "" : gps_gone ? "NO GPS" : !waits ? "READY" : a.checks.size() > 2 ? "READY SO FAR" : "CHECKING";   // (two: the flight controller not heard yet)
-            if (fix) t.note = std::to_string(fix) + " TO FIX";
-        } else if (t.id == "ar_room_m") {
-            if (chosen.gps && chosen.room_m > 0 && ar_gps_fixed_) t.note = "FLIES BY GPS";   // (it has a fix here)
-        } else if (t.id == "ar_sounds") {
-            steps(&t, ar_sounds_.load(), { { 0, "OFF" }, { 1, "LOW" }, { 2, "MEDIUM" }, { 3, "HIGH" } });
-            if (ar_sounds_ > 0) sound::GameSound::instance().warm();
-            if (t.on) t.note = sound::GameSound::instance().trouble();   // (with a screen that takes none, the games are silent)
-        } else if (t.id == "ar_gyro") {
-            steps(&t, ar_gyro_, { { 0, "AUTO" }, { 1, "CAMERA" }, { 2, "BETAFLIGHT" } });
-            const int by = linked && !analog_on() ? s.turns_by : 0;   // (while AR draws)
-            if (ar_gyro_ == 0 && by) t.value = by == 2 ? "AUTO: BETAFLIGHT" : "AUTO: CAMERA";
-            else if (ar_gyro_ == 1 && by == 2) t.note = "HAS NONE";
-            else if (ar_gyro_ == 2 && by == 1) t.note = "NOT SENT";
-        } else if (t.id == "ar_baro") {
-            on_off(&t, settings_.get(hud::setting::ar_baro));
-            if (t.on && linked && !analog_on() && k.have_sensors && !(m.sensors & 2)) t.note = "HAS NONE";
-        } else if ((t.id == "ar_signal" || t.id == "ar_home") && gps_gone) t.note = "NEEDS GPS";
-    }
-    // The page of the game that is on: its mod's options as they are chosen, and of the built-in games'
-    // own what only this knows - the course, what the ghost still lacks, the canyon flown last.
-    ar_choice_options(&a, chosen);
-    const auto offered = [&](const std::string& id) { const auto f = s.offers.find(id); return f == s.offers.end() ? 0 : f->second; };
-    // (a mod's number: OK takes what its script offers for it, hud.offer)
-    if (const armod::Mod* mod = chosen.mod_on(); mod && mod->pkg)
-        for (auto& o : a.options)
-            if (const armod::Manifest::Setting* set = mod->pkg->m.setting(o.id); set && s.offers.count(o.id) && !o.changed && offered(o.id) != o.now) {
-                o.ok = offered(o.id);
-                o.value = "OK: " + set->says(o.ok);
-            }
-    if (chosen.courses())
-        for (auto& o : a.options) {
-            if (o.id == "courses") {
-                o.value = s.recording ? "RECORDING" : s.course.empty() ? "NONE CHOSEN" : upper(s.course);
-                if (gps_gone) { o.note = "NEEDS GPS"; o.off = true; }
-            } else if ((o.id == "ghost" || o.id == "rabbit")) {
-                if (gps_gone) { o.note = "NEEDS GPS"; o.off = o.now == 0; }
-                else if (made_course && chosen.gates) continue;   // (its best laps are the game's to know)
-                else if (s.course.empty()) o.note = "NEEDS A COURSE";
-                else if (!s.lap) o.note = "FLY A LAP FIRST";
-            } else if (o.id == "lines") {   // (no course needed: the ways flown)
-                if (gps_gone) { o.note = "NEEDS GPS"; o.off = o.now == 0; }
-                else if (!s.flown) o.note = "FLY FIRST";
-            }
-        }
-    if (const armod::Mod* mod = chosen.mod_on(); mod && mod->slot >= 0)
-        for (auto& o : a.options) {
-            if (mod->id == "lockdown" && o.id == "fire") {
-                if (o.now && no_button) o.note = m.have_user ? "ON NO SWITCH" : "NOT IN BETAFLIGHT";
-            } else if (mod->id == "worlds" && o.id == "canyon") {
-                // Another each flight, or one kept: OK keeps the one flown in last, and OK again lets it go.
-                const int flown = offered(o.id);
-                o.value = o.now ? "KEEP NO. " + std::to_string(o.now) : flown ? "OK: KEEP NO. " + std::to_string(flown) : "NEW EACH FLIGHT";
-                o.ok = o.now ? 0 : flown;
-            }
-        }
-    // Of no use on a quad without a GPS; one that is on can still be turned off.
-    if (gps_gone)
-        for (auto& t : a.tiles)
-            for (const char* id : { "ar_area", "ar_signal", "ar_home", "ar_map", "ar_ceiling" })
-                if (t.id == id) { t.note = "NEEDS GPS"; t.off = !t.on; }
-    if (arl_said_us_ && now - arl_said_us_ < 6000000) a.said = arl_said_;
-    *out = std::move(a);
+    f.area_ask_us = ar_area_ask_us_;
+    f.said = arl_said_;
+    f.said_us = arl_said_us_;
+    f.strip = &ar_strip_;
+    *out = ar_panel_fill(f);
     // (a mod taken off, the game stopped with its page open: the cursor where there is something)
     if (out == &ui_.backend.ar) kestrel_ui::ar_cursor_fit(*out, &ui_.launcher_at);
 }

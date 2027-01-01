@@ -122,6 +122,8 @@ struct Scene {
     static constexpr int kLabels = 24;
     Mesh2D mesh;
     Stage stage;                 // under the mesh: what the chip draws from models of its own (none unless it is on)
+    bool by_processor = false;   // the processor draws it (render/soft_mesh): models go to soft, under the mesh, and less is lit
+    std::vector<scene3d::SoftTri> soft;
     bool world = false;          // something in it hangs in the world, and moves with every picture
     std::vector<Plate> plates;
     RaceText race;
@@ -132,10 +134,11 @@ struct Scene {
     CeilingText ceiling;
     MapText map;
     // Is there? In the mesh, or among what the chip draws: a ModKit 2 game has all of it there.
-    bool in_world() const { return !mesh.v.empty() || (stage.on && stage.any()); }
+    bool in_world() const { return !mesh.v.empty() || !soft.empty() || (stage.on && stage.any()); }
     void clear() {
         mesh.clear();
         stage.reset();
+        soft.clear();
         plates.clear();
         race = RaceText();
         home = HomeText();
@@ -154,6 +157,7 @@ struct SceneState {
     Palette pal;
     Look look = Look::kNeon;
     bool low_poly() const { return look == Look::kLowPoly; }
+    bool lean = false;               // the processor draws it (render/soft_mesh): less of the picture is lit
     bool day = true;                 // the dark rim under the light
     bool line = true;                // the racing line
     bool ghost = true;

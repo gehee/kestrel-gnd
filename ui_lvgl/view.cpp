@@ -190,6 +190,12 @@ View::View(const Controller& controller, int w, int h, const std::string& assets
     lv_obj_set_size(gallery_,w,h);lv_obj_remove_flag(gallery_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(gallery_,draw_event,LV_EVENT_DRAW_MAIN,this);
     lv_obj_add_flag(gallery_,LV_OBJ_FLAG_HIDDEN);
+#ifdef KESTREL_AR
+    page_object_=lv_obj_create(screen_);lv_obj_remove_style_all(page_object_);
+    lv_obj_set_size(page_object_,w,h);lv_obj_remove_flag(page_object_,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(page_object_,draw_event,LV_EVENT_DRAW_MAIN,this);
+    lv_obj_add_flag(page_object_,LV_OBJ_FLAG_HIDDEN);
+#endif
     // SYSTEM > Debug's figures: above everything, in the top left corner the blade never reaches.
     fps_object_=lv_obj_create(screen_);lv_obj_remove_style_all(fps_object_);
     lv_obj_remove_flag(fps_object_,LV_OBJ_FLAG_SCROLLABLE);
@@ -293,7 +299,11 @@ void View::draw_clock(lv_layer_t* layer) {
     const float x=(width_-text_.canvas_advance(clock_text_,size))/2;
     text_.canvas(layer,clock_text_,x,36.0f*u,size,false,hud_theme_at(model_.theme).text,.9f);
 }
-View::~View() { drop_scaled(true); for(auto& [name,p]:thumbnails_) set_picture(p,nullptr); set_picture(live_picture_,nullptr); set_picture(stats_tile_live_,nullptr); lv_obj_delete(capture_screen_);lv_obj_clean(screen_); drop_menu_snapshot(); }
+View::~View() {
+#ifdef KESTREL_AR
+    drop_covers();
+#endif
+    drop_scaled(true); for(auto& [name,p]:thumbnails_) set_picture(p,nullptr); set_picture(live_picture_,nullptr); set_picture(stats_tile_live_,nullptr); lv_obj_delete(capture_screen_);lv_obj_clean(screen_); drop_menu_snapshot(); }
 void View::draw_edge(lv_layer_t* layer, int side) {
     if (!edge_opacity_) return;
     lv_draw_image_dsc_t d; lv_draw_image_dsc_init(&d);
@@ -477,6 +487,9 @@ void View::draw_event(lv_event_t* e) {
         if (self->overlay_drawing_ == 1) self->bf_.draw(layer);
         else if (self->overlay_drawing_ == 2) self->draw_clock(layer);
     }
+#ifdef KESTREL_AR
+    else if (target == self->page_object_) self->draw_page(layer);
+#endif
     else if (target == self->prompt_object_) self->draw_prompt(layer);
     else if(target==self->replay_obj_) self->draw_replay_overlay(layer);
     else if(target==self->bf_object_) self->bf_.draw(layer);
@@ -738,17 +751,25 @@ void View::draw_status(lv_layer_t* layer) {
         text_.canvas(layer, s, x, y, size, false, shadow, 0.60f * soft, ts, ts);
         text_.canvas(layer, s, x, y, size, false, rgb, 1.0f);
     };
-    const BindText bind = bind_text(model_.bind_state, model_.bind_secs_left, model_.bind_peer);
+    // Its sides, with the shadow and what a glyph reaches past its advance.
+    auto spans = [&](float wide) {
+        const int half = int(wide / 2 + px * 0.3f) + 2 * ts + 2;
+        status_x1_ = width_ / 2 - half; status_x2_ = width_ / 2 + half;
+    };
+    BindText bind = bind_text(model_.bind_state, model_.bind_secs_left, model_.bind_peer, model_.bind_cancel);
+    if (bind.head.empty()) bind.head = model_.link_note;
     if (bind.head.empty()) {
         const IdleReady r = idle_ready(model_.backend.analog.mode);
         const std::string lead = std::string(r.lead) + " ";
-        const float lw = text_.canvas_advance(lead, px), x = (width_ - lw - text_.canvas_advance(r.word, px)) / 2 + title_dx_;
+        const float lw = text_.canvas_advance(lead, px), ww = text_.canvas_advance(r.word, px), x = (width_ - lw - ww) / 2 + title_dx_;
+        spans(lw + ww);
         shadowed(lead, x, baseline, px, theme.text, 1);
         shadowed(r.word, x + lw, baseline, px, r.ready ? theme.accent : theme.quiet, 1);
         return;
     }
     shadowed(bind.head, (width_ - text_.canvas_advance(bind.head, px)) / 2 + title_dx_, baseline, px, theme.accent, 1);
     const float cpx = px * 0.52f, cby = baseline + px * 0.62f;
+    spans(std::max(text_.canvas_advance(bind.head, px), text_.canvas_advance(bind.sub, cpx)));
     shadowed(bind.sub, (width_ - text_.canvas_advance(bind.sub, cpx)) / 2 + title_dx_, cby, cpx, theme.quiet, 0.9f);
 }
 void View::set_picture(Picture& p,std::shared_ptr<const media::Thumbnail> image,bool opaque) {
@@ -763,12 +784,13 @@ void View::set_picture(Picture& p,std::shared_ptr<const media::Thumbnail> image,
 // Bilinear, from the picture's pixel centres, once per picture and size: two
 // channels a multiply (0x00ff00ff lanes), each source row's horizontal pass
 // done once and kept while the rows below still blend from it.
-static std::shared_ptr<const media::Thumbnail> scale_picture(const media::Thumbnail& in,int w,int h) {
+std::shared_ptr<const media::Thumbnail> View::scale_picture(const media::Thumbnail& in,int w,int h,float cx,float cy,float cw,float ch) {
     auto out=std::make_shared<media::Thumbnail>();out->width=w;out->height=h;out->argb.resize(size_t(w)*h);
     const int iw=in.width,ih=in.height;
+    if(cw<=0) {cx=cy=0;cw=float(iw);ch=float(ih);}
     std::vector<int> x0(w);std::vector<uint32_t> fx(w);
     for(int x=0;x<w;++x) {
-        const float sx=std::clamp((x+0.5f)*iw/w-0.5f,0.0f,float(iw-1));
+        const float sx=std::clamp(cx+(x+0.5f)*cw/w-0.5f,0.0f,float(iw-1));
         x0[x]=std::min(int(sx),iw-2<0?0:iw-2);fx[x]=uint32_t(std::lround((sx-x0[x])*256));
         if(iw==1)fx[x]=0;
     }
@@ -788,7 +810,7 @@ static std::shared_ptr<const media::Thumbnail> scale_picture(const media::Thumbn
         return o;
     };
     for(int y=0;y<h;++y) {
-        const float sy=std::clamp((y+0.5f)*ih/h-0.5f,0.0f,float(ih-1));
+        const float sy=std::clamp(cy+(y+0.5f)*ch/h-0.5f,0.0f,float(ih-1));
         const int y0=std::min(int(sy),ih>1?ih-2:0);const uint32_t fy=ih>1?uint32_t(std::lround((sy-y0)*256)):0;
         const uint32_t* a=row(y0);const uint32_t* b=row(ih>1?y0+1:y0);
         uint32_t* o=&out->argb[size_t(y)*w];
@@ -960,7 +982,7 @@ void View::draw_strip(lv_layer_t* layer) {
         text(l1,W*0.5f,0.82f*H,fit(l1,40*uw,W-2*m),1,theme.text,words_a);
         text(l2,W*0.5f,0.82f*H+40*uw,fit(l2,28*uw,W-2*m),1,theme.quiet,words_a);
         if(model_.backend.recordings.empty())
-            text("NO RECORDINGS YET",W*0.5f,0.82f*H+76*uw,24*uw,1,theme.quiet,words_a);
+            text(model_.no_recordings,W*0.5f,0.82f*H+76*uw,24*uw,1,theme.quiet,words_a);
         const float cy=0.42f*H;
         if(sel>0)text("<",0.025f*W,cy+14*uw,52*uw,0,theme.text,words_a);
         if(sel<model_.gallery_tiles()-1)text(">",0.975f*W,cy+14*uw,52*uw,2,theme.text,words_a);
@@ -1419,8 +1441,8 @@ void View::update(uint64_t now) {
     // On its way back into it too; the blade is there as that ends.
     const auto& card = prompt_shown_.fusion;
     const bool returning = card.on && card.pose.returning;
-    if (card.on && card.pose.from_menu && (returning || !model_.menu_open)) { menu_progress_ = 0; wake_ = 0; }
-    else if (card_returning_ && model_.menu_open && model_.stage != MenuStage::Pick) { menu_progress_ = 0.99f; wake_ = 1; }
+    if (card.on && card.pose.from_menu && (returning || !menu_up())) { menu_progress_ = 0; wake_ = 0; }
+    else if (card_returning_ && menu_up() && model_.stage != MenuStage::Pick) { menu_progress_ = 0.99f; wake_ = 1; }
     card_returning_ = returning;
     if(clock!=clock_text_ || old_theme_!=model_.theme) {
         clock_text_=clock; lv_obj_invalidate(clock_);
@@ -1433,26 +1455,31 @@ void View::update(uint64_t now) {
     // The canopy awake and a side being picked, as on the VRX Pro: the picked
     // blade lifts a little and the other sinks. A stall is not a leap.
     const float step = std::min(dt, 1.0f / 30.0f);
-    const bool picking = model_.menu_open && model_.stage == MenuStage::Pick && !model_.channel_open && !model_.library_open;
+    const bool picking = menu_up() && model_.stage == MenuStage::Pick && !model_.channel_open && !model_.library_open;
     const float old_wake = wake_;
     const auto old_lift_px = lift_px_;
-    wake_ = canopy::ease_to(wake_, model_.menu_open ? 1.0f : 0.0f, canopy::kWakeTau, step);
+    wake_ = canopy::ease_to(wake_, menu_up() ? 1.0f : 0.0f, canopy::kWakeTau, step);
+    if (std::fabs((menu_up() ? 1.0f : 0.0f) - wake_) < 0.015f) wake_ = menu_up() ? 1.0f : 0.0f;   // as good as there
     for (int side = 0; side < 2; ++side) {
-        lift_[side] = canopy::ease_to(lift_[side], canopy::pick_lift_target(picking, model_.side == side), canopy::kLiftTau, step);
+        const float lift_target = canopy::pick_lift_target(picking, model_.side == side);
+        lift_[side] = canopy::ease_to(lift_[side], lift_target, canopy::kLiftTau, step);
         // A lift of 1 is kLiftHalfHeights of the half height, up the screen,
         // at the screen plane. The VRX Pro lifts the wing in the world, so
         // its panel, nearer than that plane, moves more: the wing here moves
         // as one layer, by what the VRX Pro's moves at the middle of the
         // blade's text (the wedge's middle stop, on its mid-line).
         const float gain = canopy::project_gain(width_, height_, side == 0, canopy::kWedgeX[1], canopy::kWedgeTop[3], ui_scale_);
-        lift_px_[side] = -int(std::lround(lift_[side] * gain * canopy::kLiftHalfHeights * height_ * 0.5f));
+        const float px_per_lift = gain * canopy::kLiftHalfHeights * height_ * 0.5f;
+        // The ease's last pixel took a quarter of a second, the wings painted anew for it.
+        if (std::fabs(lift_target - lift_[side]) * px_per_lift < 1.0f) lift_[side] = lift_target;
+        lift_px_[side] = -int(std::lround(lift_[side] * px_per_lift));
     }
     const bool pick_moving = wake_ != old_wake || lift_px_ != old_lift_px ||
-                             wake_ != (model_.menu_open ? 1.0f : 0.0f) ||
+                             wake_ != (menu_up() ? 1.0f : 0.0f) ||
                              lift_[0] != canopy::pick_lift_target(picking, model_.side == 0) ||
                              lift_[1] != canopy::pick_lift_target(picking, model_.side == 1);
     const float pixels_per_world=height_/(2*std::tan(.785f/2)*3.2f);
-    const bool motion=model_.hud_visible() && model_.dynamic && !model_.menu_open;
+    const bool motion=model_.hud_visible() && model_.dynamic && !menu_up();
     const float dx=replay?model_.backend.playback_dx:model_.backend.hud_dx;
     const float dy=replay?model_.backend.playback_dy:model_.backend.hud_dy;
     // The native software HUD moves without resampling its cached images.
@@ -1491,7 +1518,7 @@ void View::update(uint64_t now) {
         edge_opacity_ = edge_opacity;
         for (auto* object : edge_objects_) lv_obj_invalidate(object);
     }
-    const bool unfolded = model_.menu_open && model_.stage != MenuStage::Pick;
+    const bool unfolded = menu_up() && model_.stage != MenuStage::Pick;
     // Do not rebuild on telemetry changes during motion. A bounded snapshot
     // is refreshed in the picker or when the fully opened content changes.
     // Keep the outgoing blade intact during closure, even though the model has
@@ -1502,8 +1529,8 @@ void View::update(uint64_t now) {
     // costs a frame nobody sees move. An Enter before that unfolds the blade
     // drawn live, and the snapshot comes once it is open; the last menu's
     // preview goes as the menu opens, so the unfold never shows it.
-    if (model_.menu_open && !old_menu_) menu_preview_.reset();
-    if (!model_.channel_open && model_.menu_open &&
+    if (menu_up() && !old_menu_) menu_preview_.reset();
+    if (!model_.channel_open && menu_up() &&
         ((menu_progress_ == 0 && !pick_moving) || (unfolded && menu_progress_ == 1))) prepare_menu_snapshot();
     const float target = unfolded ? 1 : 0;
     const auto old_reveal = menu_reveal(menu_progress_);
@@ -1523,10 +1550,19 @@ void View::update(uint64_t now) {
     if (title_moving) {
         lv_area_t dirty;
         if (idle_.set_title_dx(title_dx, &dirty)) lv_obj_invalidate_area(idle_object_, &dirty);
+        // The word where it was and where it goes, not its whole band across the screen.
+        lv_area_t band; lv_obj_get_coords(status_, &band);
+        if (status_x2_ < status_x1_) lv_obj_invalidate(status_);
+        else {
+            const lv_area_t moved{status_x1_ + std::min(title_dx, title_dx_), band.y1, status_x2_ + std::max(title_dx, title_dx_), band.y2};
+            lv_obj_invalidate_area(status_, &moved);
+        }
         title_dx_ = title_dx;
-        lv_obj_invalidate(status_);
     }
     animating_ = moving || pick_moving || title_moving || model_.visual.animating || edge_fade_ != edge_target || (edge_fade_ > 0 && edge_level_ > 0);
+#ifdef KESTREL_AR
+    update_page(dt);
+#endif
     menu_progress_ = next;
     if (unfolded) active_menu_side_ = model_.side;
     const bool right_side = active_menu_side_ != 0;
@@ -1536,7 +1572,7 @@ void View::update(uint64_t now) {
     hidden(menu_, next <= 0 || model_.channel_open || model_.library_open || model_.stats_open);
     // The picker fades back in as the blade folds into the canopy.
     hidden(picker_, model_.channel_open || model_.library_open || model_.stats_open || menu_progress_ == 1 ||
-                    (!model_.menu_open && menu_progress_ == 0 && wake_ == 0));
+                    (!menu_up() && menu_progress_ == 0 && wake_ == 0));
     hidden(channel_,!model_.channel_open);
     if(model_.channel_open && (old_channel_!=model_.channel_open || channel_revision_!=model_.backend.channels.revision ||
                               menu_version_!=model_.menu_version || old_theme_!=model_.theme)) lv_obj_invalidate(channel_);
@@ -1546,12 +1582,13 @@ void View::update(uint64_t now) {
     // link). Repaint it when it appears, the bind state or its countdown
     // changes, or the theme changes.
     const bool show_status = (idle_.paints(model_, now_) && !model_.backend.vrx.link_valid(now_)) ||
-                             model_.bind_state != gnd::BIND_IDLE;
+                             model_.bind_state != gnd::BIND_IDLE || *model_.link_note;
     hidden(status_, !show_status);
     if (show_status && (!old_status_ready_ || model_.bind_state != old_bind_state_ || model_.backend.analog.mode != old_analog_mode_ ||
-                        model_.bind_secs_left != old_bind_secs_ || old_theme_ != model_.theme))
+                        model_.bind_secs_left != old_bind_secs_ || old_link_note_ != model_.link_note || old_theme_ != model_.theme))
         lv_obj_invalidate(status_);
-    old_status_ready_ = show_status; old_analog_mode_ = model_.backend.analog.mode; old_bind_state_ = model_.bind_state; old_bind_secs_ = model_.bind_secs_left;
+    old_status_ready_ = show_status; old_analog_mode_ = model_.backend.analog.mode; old_bind_state_ = model_.bind_state;
+    old_bind_secs_ = model_.bind_secs_left; old_link_note_ = model_.link_note;
     const auto& t = model_.backend.vrx;
     const auto& flight = model_.backend.flight;
     const bool flight_fresh = flight.stamp_us && now >= flight.stamp_us && now - flight.stamp_us < 2000000;
@@ -1567,11 +1604,11 @@ void View::update(uint64_t now) {
         t.frequency_mhz != presented_.frequency_mhz || t.frequency_raw != presented_.frequency_raw || t.distance_raw != presented_.distance_raw ||
         t.quality_raw != presented_.quality_raw || t.voltage_mv != presented_.voltage_mv ||
         t.cpu_temperature_x100 != presented_.cpu_temperature_x100 || t.rf_temperature_raw != presented_.rf_temperature_raw;
-    const bool menu = old_menu_ != model_.menu_open || old_tab_ != model_.tab || old_selected_ != model_.selected || model_.menu_version != menu_version_;
+    const bool menu = old_menu_ != menu_up() || old_tab_ != model_.tab || old_selected_ != model_.selected || model_.menu_version != menu_version_;
     const bool counters = t.status_frames != presented_.status_frames || t.unknown_frames != presented_.unknown_frames ||
                           t.bad_frames != presented_.bad_frames || model_.rejected_inputs != rejected_inputs_;
     if (appearance || (!moving && menu && !menu_damage_applied_) || (moving && next == 0) ||
-        (!moving && !menu_snapshot_ && (data || (model_.menu_open && (model_.tab == 2 || model_.tab == 4 || model_.tab == 6) && counters))))
+        (!moving && !menu_snapshot_ && (data || (menu_up() && (model_.tab == 2 || model_.tab == 4 || model_.tab == 6) && counters))))
         lv_obj_invalidate(menu_);
     else if (moving) {
         // The content translates and fades with the blade, so the whole union
@@ -1579,8 +1616,8 @@ void View::update(uint64_t now) {
         lv_obj_invalidate_area(menu_, &old_reveal);
         const auto reveal = menu_reveal(next); lv_obj_invalidate_area(menu_, &reveal);
     }
-    if (appearance || menu) lv_obj_invalidate(picker_);
-    else if (wake_ != old_wake || lift_px_ != old_lift_px) {
+    if (appearance) lv_obj_invalidate(picker_);
+    else if (old_side_ != model_.side || std::lround(wake_ * 255) != std::lround(old_wake * 255) || lift_px_ != old_lift_px) {   // (the ease's end changes no pixel)
         // The names fading in with the wake, or moving with their blade: where
         // each side's were painted, and the same moved by its blade's step. Not
         // the whole band: across the screen it is half a million pixels.
@@ -1598,7 +1635,7 @@ void View::update(uint64_t now) {
         if (picker_text_[0].x1 > picker_text_[0].x2 || picker_text_[1].x1 > picker_text_[1].x2) lv_obj_invalidate(picker_);
         else for (const auto& area : picker_text_) lv_obj_invalidate_area(picker_, &area);
     }
-    if (appearance || (menu && next == 0)) {
+    if (appearance) {
         for (auto* object : hud_objects_) lv_obj_invalidate(object);
     } else {
         // Only the pixels the renderer changed, within each region it changed.
@@ -1627,13 +1664,13 @@ void View::update(uint64_t now) {
     const auto reveal = model_.reveal.state();
     const bool zooming = idle_.zooming(model_, now);
     if (zooming) animating_ = true;
-    if (idle_reloaded || idle_appearance || status_visible != old_status_ || (valid && old_menu_ != model_.menu_open) ||
+    if (idle_reloaded || idle_appearance || status_visible != old_status_ || (valid && old_menu_ != menu_up()) ||
         zooming || reveal != old_reveal_) lv_obj_invalidate(idle_object_);
     old_status_ = status_visible; old_reveal_ = reveal;
     warm_menu_text(unfolded && !moving && !menu && !model_.channel_open && !model_.library_open && !model_.stats_open);
     presented_ = t; initialized_ = true;
     old_fresh_ = fresh; old_valid_ = valid; old_theme_ = model_.theme;
-    old_menu_ = model_.menu_open; old_tab_ = model_.tab; old_selected_ = model_.selected;
+    old_menu_ = menu_up(); old_side_ = model_.side; old_tab_ = model_.tab; old_selected_ = model_.selected;
     menu_version_ = model_.menu_version;
     old_hud_visible_ = hud_visible;
     rejected_inputs_ = model_.rejected_inputs;

@@ -1,5 +1,6 @@
 #include "betaflight.hpp"
 #include "argb_blend.h"
+#include "asset_file.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -8,8 +9,9 @@
 #include <stdexcept>
 namespace kestrel_ui {
 BetaflightAtlas::BetaflightAtlas(const std::string& path) {
-    std::ifstream in(path,std::ios::binary);
-    if(!in)return;
+    const auto file=open_asset(path);
+    if(!file)return;
+    std::istream& in=*file;
     uint8_t header[16]{};
     auto word=[](const uint8_t* p){return unsigned(p[0])|unsigned(p[1])<<8|unsigned(p[2])<<16|unsigned(p[3])<<24;};
     if(!in.read(reinterpret_cast<char*>(header),16) || std::memcmp(header,"KBF2",4) || word(header+12)!=512 ||

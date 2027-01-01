@@ -87,10 +87,13 @@ public:
     // supply_mv: the calibrated supply, 0 with no fresh reading. beeps: which
     // of the two ALERTS sounds (kBeepReceiverBattery, kBeepCraftBattery); each
     // is still judged, and logged, with its sound off. The tone to play now:
-    // 0 none, 1 low, 2 critical.
-    int update(uint64_t now_us, int supply_mv, int cells, bool li_ion, const BfTelem& flight, int beeps = kBeepAll) {
-        const int vrx = supply_.update(supply_alert(supply_mv, cells, li_ion), now_us);
-        if (vrx > 0) std::printf("battery: VRX low %.2f V level %d\n", supply_mv / 1000.0f, vrx);
+    // 0 none, 1 low, 2 critical. charge_pct: a pack that says its charge
+    // instead (the DJI goggles'), -1 none.
+    int update(uint64_t now_us, int supply_mv, int cells, bool li_ion, const BfTelem& flight, int beeps = kBeepAll,
+               int charge_pct = -1) {
+        const int vrx = supply_.update(charge_pct >= 0 ? charge_alert(charge_pct) : supply_alert(supply_mv, cells, li_ion), now_us);
+        if (vrx > 0 && charge_pct >= 0) std::printf("battery: VRX low %d%% level %d\n", charge_pct, vrx);
+        else if (vrx > 0) std::printf("battery: VRX low %.2f V level %d\n", supply_mv / 1000.0f, vrx);
         const bool fresh = flight.stamp_us && (now_us <= flight.stamp_us || now_us - flight.stamp_us < 2000000);
         int level = -1;
         float volts = 0.0f;

@@ -45,6 +45,7 @@
 #include "hud/ar_game_options.hpp"
 #include "hud/ar_settings.hpp"
 #include "hud/ar_covers.hpp"
+#include "hud/ar_panel.hpp"
 #include "hud/wifi_page.hpp"
 #include "msp/msp_osd.hpp"
 #include "hud/bg_video.hpp"
@@ -962,17 +963,9 @@ class OSD : public display::VideoListener {
         ar::AnswerRate ar_answers_;              // and how often its gyro comes so (the drawing thread's)
         std::atomic<double> ar_answers_hz_{-1};
         void ar_answer(const base::FcAnswer& q, uint64_t now);
-        struct ArNow {                           // the session, as the launcher tells of it
-            bool recording = false, lap = false, flown = false, area_known = false;
-            int turns_by = 0;                    // 1 the camera's gyro, 2 the flight controller's, 0 neither yet
-            std::map<std::string, int> offers;   // what the game offers for its options (Game::offers): the canyon flown in, to be kept
-            std::string course, best;
-            ar::Learned quad;
-        };
         ArNow ar_now(const char* mac);
         std::string arl_quad_id_;                // whose file arl_quad_ was read from
         ar::Learned arl_quad_;
-        void ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, ar::Facts* k) const;
         void ar_launcher_fill(kestrel_ui::ArLauncher* out);
         ArChoice ar_choice() const;              // what is chosen for the live picture
         void ar_strip_tick(uint64_t now);

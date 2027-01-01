@@ -49,6 +49,7 @@ struct Telemetry {
     uint64_t stamp_us = 0;
     bool connected = false;
     int mcs = -1, quality_raw = unavailable, frequency_raw = unavailable, distance_raw = unavailable;
+    int charge_pct = -1;   // its own pack, where that says a share of its charge (-1: it does not)
     int voltage_mv = 0, cpu_temperature_x100 = unavailable, rf_temperature_raw = unavailable;
     // The receiver's own readings (its SoC temperature) are read here, not
     // carried by the link: fresh on their own stamp, link or not.

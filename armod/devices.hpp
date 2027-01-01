@@ -24,12 +24,15 @@ inline constexpr Device kDevices[] = {
     { "p1-goggles", "ar9311", "P1 goggles", false },
     { "p1-nano-vrx", "ar9311", "P1 Nano VRX", false },
     { "pc", "pc", "The kit's preview on a computer", true },
+    { "dji-goggles-3", "zv902", "DJI Goggles 3", true },
 };
 
 // The one this program was built for.
 inline const Device& this_device() {
 #if KESTREL_BOARD_VRXPRO
     return kDevices[0];
+#elif KESTREL_BOARD_GOGGLES3
+    return kDevices[6];
 #else
     return kDevices[5];
 #endif

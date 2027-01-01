@@ -39,6 +39,7 @@ const float kDark[3] = { 0.06f, 0.07f, 0.10f };
 constexpr float kx0 = 42, kx1 = 418, kchY = 84, kchH = 128, kbase = kchY + kchH;   // latency chart
 constexpr float klb = 300, klh = 46;                                              // link lane
 constexpr float krow = klb + 6, krh = 11, krp = 13;                               // link settings rows
+constexpr float pipx = 464, pipy = 10, pipw = 208, piph = 117;   // the live picture's slot
 constexpr float khx = 464, khy = 166, khw = 208, khh = 46;                        // histogram (under the screen's two lines)
 
 lv_color_t colour(const float* rgb) { return lv_color_make(uint8_t(rgb[0] * 255), uint8_t(rgb[1] * 255), uint8_t(rgb[2] * 255)); }
@@ -105,6 +106,11 @@ void View::update_stats(uint64_t now) {
     stats_theme_ = model_.theme;
 }
 
+gallery::Rect View::stats_picture(int w, int h) {
+    const float m = float(w) / 680.0f;
+    return { (pipx + pipw * 0.5f) * m, (float(h) - 383.0f * m) * 0.5f + (pipy + piph * 0.5f) * m, pipw * m, piph * m };
+}
+
 void View::draw_stats(lv_layer_t* layer) {
     draw_stats_page(layer, stats_view_.get(), stats_figures_.get(), 0, 0, float(width_), float(height_), nullptr);
 }
@@ -139,7 +145,6 @@ void View::draw_stats_page(lv_layer_t* layer, const StatsView* view, const Stats
     };
 
     // The page, with the live picture's slot cut out of it.
-    const float pipx = 464, pipy = 10, pipw = 208, piph = 117;
     fill(layer, bx, by, X(pipx) - bx, bh, panel, 1);
     fill(layer, X(pipx), by, pipw * m, Yd(pipy) - by, panel, 1);
     fill(layer, X(pipx), Yd(pipy + piph), pipw * m, by + bh - Yd(pipy + piph), panel, 1);
@@ -570,7 +575,7 @@ void View::draw_stats_page(lv_layer_t* layer, const StatsView* view, const Stats
                     const float rd = std::min(q[c].enc_read, q[c].enc);
                     const float v[6] = { q[c].exp, rd, q[c].enc - rd, q[c].rf, q[c].dec, q[c].disp };
                     // -- for what the air unit does not say
-                    text(r <= 2 && v[r] <= 0.0f ? std::string("--") : fmt("%.1f", v[r]), X(cx[c]), Yd(y), tf, 2, ink);
+                    text(r <= 2 && v[r] <= 0.0f ? std::string("--") : fmt(r == 3 && sh->rf_estimated ? "~%.1f" : "%.1f", v[r]), X(cx[c]), Yd(y), tf, 2, ink);
                 }
             }
             box(464, 353, bx1 - 464, 0.5f, quiet, 0.6f);
@@ -578,7 +583,7 @@ void View::draw_stats_page(lv_layer_t* layer, const StatsView* view, const Stats
             for (int r = 0; r < 2; r++) {
                 const float y = 360 + r * 7.0f;
                 text(kTot[r], X(472), Yd(y), tf, 0, ink);
-                for (int c = 0; c < nq; c++) text(fmt("%.1f", r ? p99[c] : p50[c]), X(cx[c]), Yd(y), tf, 2, ink);
+                for (int c = 0; c < nq; c++) text(fmt(sh->rf_estimated ? "~%.1f" : "%.1f", r ? p99[c] : p50[c]), X(cx[c]), Yd(y), tf, 2, ink);
             }
         };
         const int ns = sh->nslices >= 2 ? std::min(sh->nslices, kLatSlices) : 0;

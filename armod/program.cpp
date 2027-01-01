@@ -158,6 +158,10 @@ bool Process::start(const std::string& elf, Box box, const BoxLimits& lim, std::
     const sched_param plain = {};
     // Not on the processor of the thread that starts it, where that one has a processor of its own: the HUD's is
     // busy with the HUD, which waits for this one's answers, while the others have time.
+    // The folder its empty disk is put over, in names of its own: nothing of the goggles' changes. (Android has no /tmp.)
+    const char* disk = "/tmp";
+    for (const char* d : { "/tmp", "/mnt", "/data/local/tmp" })
+        if (access(d, X_OK) == 0) { disk = d; break; }
 #ifdef __linux__
     cpu_set_t cpus;
     bool elsewhere = sched_getaffinity(0, sizeof cpus, &cpus) == 0 && CPU_COUNT(&cpus) == 1;
@@ -202,8 +206,8 @@ bool Process::start(const std::string& elf, Box box, const BoxLimits& lim, std::
             if (names) {
                 // An empty folder for a disk.
                 if (mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) < 0) fail_child("disk");
-                if (mount("none", "/tmp", "tmpfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=4k,nr_inodes=2,mode=555") < 0) fail_child("disk");
-                if (chroot("/tmp") < 0 || chdir("/") < 0) fail_child("disk");
+                if (mount("none", disk, "tmpfs", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, "size=4k,nr_inodes=2,mode=555") < 0) fail_child("disk");
+                if (chroot(disk) < 0 || chdir("/") < 0) fail_child("disk");
             }
             if (root) {
                 // Nobody. (The calls themselves, not the C library's: this is one thread of a copy of many.)

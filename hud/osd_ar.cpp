@@ -47,7 +47,9 @@
 #include "base/time_util.h"
 #include "dvr/dvr_library.hpp"
 #include "dvr/writer.hpp"
-#include "hud/ar_files.hpp"
+#include "hud/ar_follow.hpp"
+#include "hud/ar_panel.hpp"
+#include "hud/ar_words.hpp"
 #include "hud/ar_view.hpp"
 #include "hud/ar_vision.hpp"
 #include "ui/hud_theme.hpp"
@@ -62,12 +64,11 @@
 #include "hud/ar_replay.hpp"
 #endif
 
-struct ArState {
+struct ArState : ArFollow {
 #ifdef KESTREL_AR_REPLAY
     std::unique_ptr<hud::ArReplay> replay;
     bool replay_asked = false;
 #endif
-    ar::Session s;
     uint32_t trick_seq = motion::Tricks::kFromNow;   // the tricks already given to it
     ar::Scene scene;
     uint64_t fed[MspOsd::kTelemGroups] = {};   // the MSP stamps already fed
@@ -83,14 +84,6 @@ struct ArState {
     int64_t ahead_left_us = 0;       // and how far short of the time drawn for the samples were, summed
     int lens_w = 0, lens_h = 0;
     double share = 0;                // of the sensor's width in the picture
-    // The quad: whose file (the air unit's address), and where they are.
-    std::string quads_dir, quad_id, model;
-    bool lens_set = false;           // the lens as set (this quad's own, or ar_fov_deg)
-    int fov = 0;                     // ar_fov_deg (0: not set)
-    ar::QuadOwn own;                 // what is set for this quad alone (the Companion's AR page)
-    ar::Learned kept;                // its file as it was read: the lens learned, while its own is used instead
-    bool quad_again = false;         // its files were changed from outside: to be read again, on the ground
-    double lens_known = 0;           // or as the air unit's camera has it (0: learned)
     // The flight controller's gyro, for a camera without one, or chosen.
     ar::CameraFromFc stand;
     ar::Learned stand_mount;         // as given to it
@@ -133,23 +126,6 @@ struct ArState {
     std::vector<MspOsd::FcImuAnswer> fcq;
     std::vector<base::FcAnswer> seiq;
     std::vector<motion::ImuStream::Raw> rawq;
-    // The signal map: a file's, on its way from the files' thread; the link last heard.
-    struct Loaded { std::atomic<bool> done{false}; bool found = false; ar::SignalMap::Kept map; };
-    std::shared_ptr<Loaded> loading;
-    std::string signal_dir;
-    uint64_t link_us = 0;
-    bool link_gone = false;
-    // The coins of Coin Run, likewise.
-    struct LoadedCoins { std::atomic<bool> done{false}; bool found = false; ar::CoinRun::Kept coins; };
-    std::shared_ptr<LoadedCoins> loading_coins;
-    std::string coins_dir;
-    struct LoadedPlace { std::atomic<bool> done{false}; ar::Places::Place place; };
-    std::shared_ptr<LoadedPlace> loading_place;
-    std::shared_ptr<std::atomic<bool>> saving = std::make_shared<std::atomic<bool>>(false);
-    // The play area, likewise.
-    struct LoadedArea { std::atomic<bool> done{false}; bool found = false; ar::AreaFiles::Kept area; };
-    std::shared_ptr<LoadedArea> loading_area;
-    std::string areas_dir;
     // The other extras, as they were set last.
     ar::Extras extras;
     uint32_t zone_gen = 0;
@@ -158,7 +134,6 @@ struct ArState {
     // The newest picture, and since when: none for a while, and the mini-map says where it was.
     uint64_t pic_cap = 0, pic_us = 0;
     float map_x = 0, map_y = 0, map_size = 0;   // on the screen, from the top left
-    ArFiles files;
     FILE* rec = nullptr;             // this session's recording (ar_record)
     uint64_t rec_flush_us = 0;
     void rec_stop() {
@@ -224,6 +199,7 @@ void ensure(std::shared_ptr<ArState>& ar, Settings& settings) {
     ar->signal_dir = settings.get(hud::setting::ar_signal_dir);
     ar->coins_dir = settings.get(hud::setting::ar_coins_dir);
     ar->areas_dir = settings.get(hud::setting::ar_areas_dir);
+    ar->places_file = hud::setting::kPlacesFile;
     ar->no_gps = settings.get(hud::setting::ar_no_gps);
     {
         ar::VioConfig v;
@@ -265,245 +241,13 @@ void keep_course(ArState& a, Settings& settings) {
     if (a.s.take_course_change(&id)) settings.set(hud::setting::ar_course_id, id);
 }
 
-// The air unit's address as a file's name ("" for none, or all zeros).
-std::string quad_file(const char* mac) {
-    std::string s;
-    bool any = false;
-    for (const char* p = mac; *p; p++) {
-        if (!std::isxdigit((unsigned char)*p)) continue;
-        s += (char)std::toupper((unsigned char)*p);
-        any |= *p != '0';
-    }
-    return any ? s : std::string();
-}
-
-// The quad linked now: what its file says of it, the lens of its air unit's camera where that is
-// known, and the file again when more is learned.
-void follow_quad(ArState& a, const char* mac, const std::string& model, const std::string& sensor, double t) {
-    const std::string id = quad_file(mac);
-    // The model comes a moment after the link, and could still be the last unit's then: another
-    // quad's lens is not left in what is known of this one.
-    const double lens = model.empty() ? a.lens_known : ar::known_lens(model, sensor);
-    const bool other = !id.empty() && id != a.quad_id;
-    // Its files changed from outside: read again as if it had just come, but not in the air.
-    const bool again = !other && a.quad_again && !a.quad_id.empty() && a.s.armed() != 1;
-    if (other || again) {
-        a.quad_again = false;
-        a.files.wait();   // (its file could be on its way)
-        const bool had = a.own.lens_deg > 0;
-        a.own = ar::load_own(a.quads_dir + "/" + (other ? id : a.quad_id) + ".own");
-        if (a.own.lens_deg > 0) a.s.fix_lens(t, a.own.lens_deg);
-        else if (had) a.s.fix_lens(t, a.fov);
-        a.lens_set = a.own.lens_deg > 0 || a.fov > 0;
-        a.s.set_gps_delay(t, a.own.gps_delay_s());
-        a.s.set_fc_delay(t, a.own.fc_delay_s());
-        a.s.give(t, a.own.given());
-        if (a.own.set()) printf("ar: set for this quad: %s\n", a.own.text().c_str());
-    }
-    if (!again && !a.lens_set && !a.quad_id.empty() && !other && lens != a.lens_known && lens > 0) {
-        a.s.fix_lens(t, a.lens_known = lens);
-        printf("ar: the lens of the %s%s%s: %.0f degrees\n", model.c_str(), sensor.empty() ? "" : ", camera ", sensor.c_str(), lens);
-    } else if (other || again || (!a.lens_set && lens != a.lens_known && !a.quad_id.empty())) {
-        if (other) { a.quad_id = id; a.model.clear(); }
-        if (!a.lens_set) a.s.fix_lens(t, a.lens_known = 0);
-        a.files.wait();   // (its file could be on its way)
-        ar::Learned l;
-        const bool known = ar::load_quad(a.quads_dir + "/" + a.quad_id + ".txt", &l);
-        a.kept = l;
-        a.s.set_quad(t, l);
-        if (!again) {
-            a.s.clear_signal();   // (another quad's antennas and power: its own map)
-            a.loading.reset();
-        }
-        printf("ar: quad %s: %s\n", a.quad_id.c_str(), known ? l.text().c_str() : "not flown with the gates before, to be learned");
-    }
-    // Whose files these are, for the Companion to name them (a wrong one just after the link is put right the same way).
-    if (!model.empty() && !a.quad_id.empty() && model != a.model) {
-        a.model = model;
-        if (model != a.own.model) {
-            a.own.model = model;
-            a.files.run([dir = a.quads_dir, path = a.quads_dir + "/" + a.quad_id + ".own", model] {
-                mkdir(dir.c_str(), 0755);
-                ar::change_own(path, [&](ar::QuadOwn& o) { o.model = model; });
-            });
-        }
-    }
-    ar::Learned l;
-    if (a.quad_id.empty() || a.quad_again || !a.s.take_quad(&l)) return;
-    if (a.own.lens_deg > 0) {   // (set, not learned: the file keeps what was)
-        l.lens = a.kept.lens;
-        l.hfov_deg = a.kept.hfov_deg;
-    }
-    printf("ar: quad %s learned: %s\n", a.quad_id.c_str(), l.text().c_str());
-    a.files.run([dir = a.quads_dir, path = a.quads_dir + "/" + a.quad_id + ".txt", l] {
-        mkdir(dir.c_str(), 0755);
-        if (!ar::save_quad(path, l)) printf("ar: %s not written\n", path.c_str());
-    });
-}
-
-// The signal map: the link as it is now and the HUD's warning of it (link_warning_, the last frame's), and the map from and to its file.
-void follow_signal(ArState& a, const gnd::LinkStats& link, int air_live_dbm, int warn, double t, bool stale, uint64_t now) {
-    if (link.state == 2) {
-        a.link_us = now;
-        a.link_gone = false;
-        if (!stale && link.rx_mcs_val >= 0 && link.snr > 0)
-            a.s.signal(t, gnd::link_left_db(link.snr, link.fec_error, link.bw_step, link.air_pwr_mw, air_live_dbm), warn);
-        else if (stale && warn == 2)
-            a.s.signal_lost(t);   // (the picture froze: red where the quad was last seen)
-    } else if (!a.link_gone && a.link_us && now - a.link_us > 600000) {   // (a status missed is not a loss)
-        a.link_gone = true;
-        a.s.signal_lost(t);
-    }
-    if (a.quad_id.empty()) return;
-    double lat = 0, lon = 0;
-    if (!a.loading && a.s.want_signal(&lat, &lon)) {
-        a.loading = std::make_shared<ArState::Loaded>();
-        a.files.run([to = a.loading, dir = a.signal_dir, id = a.quad_id, lat, lon] {
-            to->found = ar::SignalFiles(dir).load(id, lat, lon, &to->map);
-            to->done.store(true, std::memory_order_release);
-        });
-    }
-    if (a.loading && a.loading->done.load(std::memory_order_acquire)) {
-        if (a.loading->found) {
-            a.s.give_signal(a.loading->map);
-            printf("ar: the signal map of here: %d cells\n", (int)a.loading->map.cells.size());
-        }
-        a.loading.reset();
-    }
-    ar::SignalMap::Kept k;
-    if (a.s.take_signal(&k))
-        a.files.run([dir = a.signal_dir, id = a.quad_id, k = std::move(k)] {
-            if (!ar::SignalFiles(dir).save(id, k, (int64_t)std::time(nullptr))) printf("ar: signal map not written to %s\n", dir.c_str());
-        });
-}
-
-// What a mod keeps, to its file. (Also when nothing is drawn: a result of the last two seconds waits for its turn, and
-// the quad may be unplugged by then.)
-void keep_saves(ArState& a) {
-    if (armod::Saves::instance().waiting() && !a.saving->exchange(true))
-        a.files.run([on = a.saving] { armod::Saves::instance().write(); on->store(false); });
-}
-
-// The same; and the field's number, for a mod that is told where it is only so.
-void follow_mod(ArState& a) {
-    keep_saves(a);
-    double lat = 0, lon = 0;
-    if (!a.loading_place && a.s.want_place(&lat, &lon)) {
-        a.loading_place = std::make_shared<ArState::LoadedPlace>();
-        a.files.run([to = a.loading_place, lat, lon] {
-            to->place = ar::Places(hud::setting::kPlacesFile).here(lat, lon);
-            to->done.store(true, std::memory_order_release);
-        });
-    }
-    if (a.loading_place && a.loading_place->done.load(std::memory_order_acquire)) {
-        a.s.give_place(a.loading_place->place.id, a.loading_place->place.lat, a.loading_place->place.lon);
-        a.loading_place.reset();
-    }
-}
-
-// Coin Run's coins, from and to the file of this place.
-void follow_coins(ArState& a) {
-    if (!a.s.games().game() || a.s.games().id() != ar::GameId::kCoins) { a.loading_coins.reset(); return; }
-    double lat = 0, lon = 0;
-    if (!a.loading_coins && a.s.want_coins(&lat, &lon)) {
-        a.loading_coins = std::make_shared<ArState::LoadedCoins>();
-        a.files.run([to = a.loading_coins, dir = a.coins_dir, lat, lon] {
-            to->found = ar::CoinFiles(dir).load(lat, lon, &to->coins);
-            to->done.store(true, std::memory_order_release);
-        });
-    }
-    if (a.loading_coins && a.loading_coins->done.load(std::memory_order_acquire)) {
-        a.s.give_coins(a.loading_coins->found ? &a.loading_coins->coins : nullptr);
-        a.loading_coins.reset();
-    }
-    ar::CoinRun::Kept k;
-    if (a.s.take_coins(&k))
-        a.files.run([dir = a.coins_dir, k = std::move(k)] {
-            if (!ar::CoinFiles(dir).save(k, (int64_t)std::time(nullptr))) printf("ar: coins not written to %s\n", dir.c_str());
-        });
-}
-
-// The play area as it is now, into the file of this field, or that file gone.
-void keep_area(ArState& a) {
-    ar::AreaFiles::Kept k, was;
-    if (!a.s.take_area(&k, &was)) return;
-    a.files.run([dir = a.areas_dir, k, was] {
-        const ar::AreaFiles files(dir);
-        if (!k.a.ok()) files.remove(was);
-        else if (!files.save(k, was.a.ok() ? &was : nullptr, (int64_t)std::time(nullptr))) printf("ar: play area not written to %s\n", dir.c_str());
-    });
-}
-
-void follow_area(ArState& a) {
-    double lat = 0, lon = 0;
-    if (!a.loading_area && a.s.want_area(&lat, &lon)) {
-        a.loading_area = std::make_shared<ArState::LoadedArea>();
-        a.files.run([to = a.loading_area, dir = a.areas_dir, lat, lon] {
-            to->found = ar::AreaFiles(dir).load(lat, lon, &to->area);
-            to->done.store(true, std::memory_order_release);
-        });
-    }
-    if (a.loading_area && a.loading_area->done.load(std::memory_order_acquire)) {
-        a.s.give_area(a.loading_area->found ? &a.loading_area->area : nullptr);
-        if (a.loading_area->found) printf("ar: the play area of here: %d corners\n", a.loading_area->area.a.n);
-        a.loading_area.reset();
-    }
-    keep_area(a);
-}
-
-ar::Rgb rgb(const float c[3]) { return { c[0], c[1], c[2] }; }
-
 int bit(unsigned g) {
     int i = 0;
     while (g > 1) { g >>= 1; i++; }
     return i;
 }
 
-
-
-// What is missing, or waited for, by the name of what is on.
-const char* name_on(bool area, bool gates, const char* game, bool signal, bool home) {
-    return area ? "PLAY AREA" : game && *game ? game : gates ? "AR GATES" : signal ? "SIGNAL MAP" : home ? "HOME POINT" : "AR";
-}
-
-// For the menu: 0 there is none, 1 there is one here, 2 one is being made, 3 just made and shown.
-int area_state(const ArState& a) {
-    return a.s.area_maker().on() ? 2 : a.s.area_showing() ? 3 : a.s.area().ok() ? 1 : 0;
-}
-
 }  // namespace
-
-// The ceiling: the pilot's, or the country's where one is known - or why there is none.
-ar::Ceiling ar_ceiling_of(int set_m) {
-    ar::Ceiling c;
-    const int cc = zones::selected_country();
-    const zones::HeightLimit* l = cc >= 0 ? zones::height_limit(cc) : nullptr;
-    const std::string name = cc >= 0 ? upper(zones::country(cc).name) : std::string();
-    if (set_m > 0) {
-        c.metres = set_m;
-        std::snprintf(c.from, sizeof(c.from), "SET BY YOU");
-    } else if (cc < 0) std::snprintf(c.from, sizeof(c.from), "NO COUNTRY SET");
-    else if (!l) std::snprintf(c.from, sizeof(c.from), "NO LIMIT KNOWN FOR %s", name.c_str());
-    else if (l->metres > 0) {
-        c.metres = l->metres;
-        std::snprintf(c.from, sizeof(c.from), "%s", name.c_str());
-    } else std::snprintf(c.from, sizeof(c.from), "%s: %s", name.c_str(), l->why);
-    return c;
-}
-
-void ar_dress(ar::Session& s, float add_alpha, float cover, int style) {
-    const HudTheme& th = hud_theme_current();
-    ar::Palette pal;
-    pal.next = rgb(th.accent);
-    pal.after = rgb(th.data);
-    pal.other = rgb(th.quiet);
-    pal.ground = rgb(th.ground);
-    pal.text = rgb(th.text);
-    s.set_look(pal, true, true, true);
-    s.set_add_alpha(add_alpha);
-    s.set_cover(cover);
-    s.set_style((ar::Look)style);
-}
 
 bool OSD::ar_command(const char* cmd) {
     bool ok;
@@ -530,21 +274,8 @@ void OSD::ar_answer(const base::FcAnswer& q, uint64_t now) {
     ar_answers_hz_ = ar_answers_.hz();
 }
 
-// What the flight controller says of itself, for ar::need_of.
-void OSD::ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, ar::Facts* k) const {
-    const uint64_t sei = ar_sei_us_;
-    std::memcpy(k->variant, m.variant, sizeof(k->variant));
-    k->fc_alive = sei && now - sei < 3000000;
-    for (int i = 0; i < MspOsd::kTelemGroups; i++) k->fc_alive |= us[i] && now - us[i] < 3000000;
-    k->have_sensors = m.have_sensors;
-    k->sensors = m.sensors | (settings_.get(hud::setting::ar_baro) ? 0 : 2);   // (not used: not missed)
-    k->have_gps = m.have_gps;
-    k->fix = m.fix != 0;
-    k->sats = m.sats;
-}
-
 // Under osd_mutex. The quad linked: from the session where it follows it, else from its file.
-OSD::ArNow OSD::ar_now(const char* mac) {
+ArNow OSD::ar_now(const char* mac) {
     ArNow n;
     const std::string id = quad_file(mac);
     std::lock_guard<std::mutex> l(ar_mu_);
@@ -819,6 +550,7 @@ void OSD::draw_ar(Frame& f) {
         if (!a.replay || !start || !period || cap + period < start) return;
         const HudTheme& th = hud_theme_current();
         ar::SceneState st;
+        const auto rgb = [](const float c[3]) { return ar::Rgb{ c[0], c[1], c[2] }; };
         st.pal.next = rgb(th.accent);
         st.pal.after = rgb(th.data);
         st.pal.other = rgb(th.quiet);
@@ -1035,7 +767,7 @@ void OSD::draw_ar(Frame& f) {
         else if (!a.no_ar_us) a.no_ar_us = now;
         k.unit_known = u.takes_ar || (a.no_ar_us && now - a.no_ar_us > 5000000);
         k.unit_takes_ar = u.takes_ar;
-        ar_fc_facts(m, us, now, &k);
+        ar_fc_facts(m, us, now, ar_sei_us_, settings_.get(hud::setting::ar_baro), &k);
         if (a.s.quad().gps) k.gps_period_s = a.s.quad().gps_period_s;
         // The picture unless the quad has a GPS (ar::PlaceBy), whatever is on: a game turned on later finds it going.
         const bool can = ar_by_picture(ar_game_) && ar_area_ != 2;
@@ -1263,238 +995,23 @@ void OSD::paint_ar_scene(Frame& f, const ArView& a) {
     }
 #endif
 
-    // The next two gates' numbers, on plates of the theme's ground.
-    for (const ar::Plate& p : a.scene.plates) {
-        const float x = (float)px + p.x * sx, y = top + p.y * sy, s = p.size * sy;
-        const float c[3] = { p.colour.r, p.colour.g, p.colour.b };
-        px_fill(x - s * 0.5f, y - s * 0.5f, s, s, th.ground, 0.78f * p.alpha);
-        px_text(std::to_string(p.number).c_str(), x, y + s * 0.3f, s * 0.8f, 1, c, p.alpha);
-    }
-
-    if (a.patches) {
-        const float s = a.lens_h * 0.11f, y0 = a.lens_h * 0.6f, gap = s * 0.5f;
-        const float x0 = a.lens_w * 0.5f - 2 * s - 1.5f * gap;
-        for (int k = 0; k < 4; k++) {
-            const std::string n = std::to_string(k + 1);
-            px_text(n.c_str(), (float)px + (x0 + k * (s + gap) + s / 2) * sx, top + (y0 + s * 1.45f) * sy, 40.0f * sy, 1, th.text, 1.0f);
+    // The words over it (hud/ar_words.hpp).
+    struct Painter {
+        OSD& o;
+        void world(bool) {}
+        void fill(float x, float y, float w, float h, const float* c, float a) { o.px_fill(x, y, w, h, c, a); }
+        void frame(float x, float y, float w, float h, float t, const float* c, float a) { o.px_frame(x, y, w, h, t, c, a); }
+        void text(const char* s, float x, float y, float size, int align, const float* c, float a) { o.px_text(s, x, y, size, align, c, a); }
+        void text_fx(const char* s, float x, float y, float size, int align, const float* c, float a, const float* glow = nullptr, float k = 0) {
+            if (glow) o.px_text_fx(s, x, y, size, align, c, a, glow, k); else o.px_text_fx(s, x, y, size, align, c, a);
         }
-    }
-
-    // The race, top centre under the strip: the lap and its time with how it goes against
-    // the best (green ahead, amber behind - fixed colours, as the canopy's warnings), then
-    // the course, the best, the next gate and how far.
-    const ar::RaceText& r = a.scene.race;
-    const float u = (float)ph / 1080.0f * f.s;
-    const float cx = (float)px + pw * 0.5f;
-    // Something missing, or the quad being learned: said with a course out, and without one on
-    // the ground where the strip does not say it already (AR Gates left on is no reason to have it in every flight's picture).
-    struct Panel { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } panels[5];   // where they are drawn, for home's text
-    const bool missing = !r.need.empty(), learning = !missing && r.learning >= 0;
-    const ar::GameText& game = a.scene.game;
-    static const float kAhead[3] = { 0.35f, 1.0f, 0.45f }, kBehind[3] = { 1.0f, 0.72f, 0.15f }, kOver[3] = { 1.0f, 0.35f, 0.28f };
-    if (game.show && !missing && !learning) {   // a game: its figure, the rest under it, the time left
-        const char* sub = r.no_heading ? "NO HEADING YET: FLY FORWARD A FEW SECONDS" : game.sub;
-        const bool warn = game.warn || r.no_heading;
-        const float y0 = top + 120.0f * u, w = std::max(300.0f * u, std::max(px_text_w(game.title, 46.0f * u), px_text_w(sub, 18.0f * u)) + 64.0f * u);
-        panels[0] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + 86.0f * u };
-        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, a.plate);
-        px_text(game.title, cx, y0 + 48.0f * u, 46.0f * u, 1, warn && !r.no_heading ? kBehind : th.text, 1.0f);
-        px_text(sub, cx, y0 + 74.0f * u, 18.0f * u, 1, warn ? kBehind : th.quiet, 0.95f);
-        if (game.bar >= 0) {
-            px_fill(cx - w * 0.5f, y0 + 82.0f * u, w, 4.0f * u, th.quiet, 0.35f);
-            px_fill(cx - w * 0.5f, y0 + 82.0f * u, w * std::min(1.0f, game.bar), 4.0f * u, game.bar < 0.25f ? kBehind : th.accent, 1.0f);
-        }
-    } else if ((r.show || game.show || ((missing || learning) && !armed && !a.said)) && !r.summary.show) {
-        char lap[48], sub[128], delta[16] = "";
-        if (r.recording) {
-            std::snprintf(lap, sizeof(lap), "RECORDING");
-            std::snprintf(sub, sizeof(sub), "%d %s    HOLD TO FINISH", r.gates, r.gates == 1 ? "GATE" : "GATES");
-            if (missing) std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
-        } else if (missing) {
-            std::snprintf(lap, sizeof(lap), "NO %s", name_on(a.making, gates_on, a.game_name.c_str(), a.signal, a.home));
-            std::snprintf(sub, sizeof(sub), "%s", r.need.c_str());
-        } else if (learning) {
-            std::snprintf(lap, sizeof(lap), "LEARNING THIS QUAD  %d%%", r.learning);
-            if (gates_on && !a.making) std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: GATES AND LAPS START BY THEMSELVES");
-            else if (a.room_m >= 0 && a.by_picture) std::snprintf(sub, sizeof(sub), "FLY AND LOOK LEFT AND RIGHT: %s STARTS BY ITSELF", name_on(false, false, a.game_name.c_str(), a.signal, a.home));
-            else std::snprintf(sub, sizeof(sub), "FLY AND TURN FOR A MINUTE: %s STARTS BY ITSELF", name_on(a.making, false, a.game_name.c_str(), a.signal, a.home));
-        } else {
-            if (r.in_lap) std::snprintf(lap, sizeof(lap), "LAP %d   %s", r.lap, ar::format_time(r.lap_s).c_str());
-            else std::snprintf(lap, sizeof(lap), "GATE 1 TO START");
-            if (r.in_lap && r.has_delta)   // U+2212 minus
-                std::snprintf(delta, sizeof(delta), "%s%.2f", r.delta_s < 0 ? "\xE2\x88\x92" : "+", std::fabs(r.delta_s));
-            const std::string name = r.course.empty() ? std::string() : upper(r.course) + "    ";
-            if (r.dist_m < 0) std::snprintf(sub, sizeof(sub), "%sNO GPS", name.c_str());
-            else if (r.no_heading) std::snprintf(sub, sizeof(sub), "%sNO HEADING YET: FLY FORWARD A FEW SECONDS", name.c_str());
-            else std::snprintf(sub, sizeof(sub), "%sBEST %s    GATE %d/%d  %.0f M", name.c_str(),
-                               r.best_s > 0 ? ar::format_time(r.best_s).c_str() : "--.--", r.gate, r.gates, r.dist_m);
-        }
-        const float y0 = top + 120.0f * u;
-        const float wl = px_text_w(lap, 46.0f * u), wd = delta[0] ? px_text_w(delta, 30.0f * u) + 18.0f * u : 0.0f;
-        const float w = std::max(wl + wd, px_text_w(sub, 18.0f * u)) + 64.0f * u;
-        panels[0] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + 86.0f * u };
-        px_fill(cx - w * 0.5f, y0, w, 86.0f * u, th.ground, a.plate);
-        px_text(lap, cx - wd * 0.5f, y0 + 48.0f * u, 46.0f * u, 1, th.text, 1.0f);
-        if (delta[0])
-            px_text(delta, cx - wd * 0.5f + wl * 0.5f + 18.0f * u, y0 + 46.0f * u, 30.0f * u, 0,
-                    r.delta_s < 0 ? kAhead : kBehind, 1.0f);
-        const bool warn = missing || (!r.recording && !learning && (r.dist_m < 0 || r.no_heading));
-        px_text(sub, cx, y0 + 76.0f * u, 18.0f * u, 1, warn ? kBehind : th.quiet, 0.95f);
-    }
-    // The lap counter, top right: the lap being flown (or how many are done), a block for
-    // each lap of this flight - the best in the accent, as the HUD's meters - and the last.
-    if (r.show && !r.recording && !r.summary.show && (r.in_lap || !r.laps.empty())) {
-        const float w = 250.0f * u, h = 86.0f * u;
-        const float x1 = (float)px + pw - 48.0f * u, x0 = x1 - w, y0 = top + 120.0f * u;
-        panels[1] = { x0, y0, x1, y0 + h };
-        px_fill(x0, y0, w, h, th.ground, 0.62f);
-        px_fill(x0 + 14.0f * u, y0, w - 28.0f * u, 3.0f * u, th.accent, 0.9f);
-        char b[32];
-        px_text("LAP", x0 + 22.0f * u, y0 + 30.0f * u, 18.0f * u, 0, th.quiet, 0.95f);
-        std::snprintf(b, sizeof(b), "%d", r.in_lap ? r.lap : (int)r.laps.size());
-        px_text(b, x0 + 22.0f * u, y0 + 76.0f * u, 50.0f * u, 0, th.text, 1.0f);
-        const int n = (int)r.laps.size();
-        if (n) {
-            std::snprintf(b, sizeof(b), "%d DONE", n);
-            px_text(b, x1 - 22.0f * u, y0 + 30.0f * u, 18.0f * u, 2, th.quiet, 0.95f);
-            const int best = (int)(std::min_element(r.laps.begin(), r.laps.end()) - r.laps.begin());
-            const int shown = std::min(n, 10);
-            const float bw = 12.0f * u, gap = 4.0f * u;
-            for (int k = 0; k < shown; k++) {
-                const int i = n - shown + k;
-                const float bx = x1 - 22.0f * u - (shown - k) * (bw + gap) + gap;
-                px_fill(bx, y0 + 42.0f * u, bw, 12.0f * u, i == best ? th.accent : th.quiet, i == best ? 1.0f : 0.7f);
-            }
-            std::snprintf(b, sizeof(b), "LAST %s", ar::format_time(r.laps.back()).c_str());
-            px_text(b, x1 - 22.0f * u, y0 + 76.0f * u, 18.0f * u, 2, th.text, 0.95f);
-        }
-    }
-
-    // Landed: the flight's race on a card - under the tricks' card when that one is up, at
-    // the top while Betaflight's STATS page is - the best lap (NEW BEST if it beat the
-    // course's before this flight), the laps, the average, the last, the time in all, and a
-    // bar for each lap, as long as it took (the best in the accent).
-    if (r.summary.show) {
-        const ar::RaceText::Summary& m = r.summary;
-        const float sn = (float)m.since;
-        auto ramp = [](float x) { return x < 0 ? 0.0f : x > 1 ? 1.0f : x; };
-        const float al = ramp(sn / 0.25f) * ramp(((float)ar::Session::kSummaryS - sn) / 0.6f);
-        const float cw = 1180.0f * u, ch = 196.0f * u;
-        const float x0 = cx - cw / 2;
-        const bool stats = msp_osd.stats_page();
-        const motion::TrickView tv = motion::Tricks::get().view((int64_t)get_time_ms());
-        const bool tcard = motion::Tricks::get().mode() != motion::Tricks::kOff && tv.on && tv.summary;
-        const float tricks_y = stats ? top + 34.0f * u : top + ph * 0.30f - 75.0f * u;
-        const float y0 = tcard ? tricks_y + 150.0f * u + 18.0f * u : stats ? top + 34.0f * u : top + ph * 0.30f - ch / 2;
-        panels[2] = { x0, y0, x0 + cw, y0 + ch };
-        px_fill(x0, y0, cw, ch, th.ground, 0.82f * al);
-        px_frame(x0, y0, cw, ch, std::max(1.0f, 3.0f * u), th.accent, 0.55f * al);
-        px_fill(x0 + 20.0f * u, y0, cw - 40.0f * u, 4.0f * u, th.accent, al);
-        char b[96];
-        std::snprintf(b, sizeof(b), "RACE%s%s", m.course.empty() ? "" : "  \xC2\xB7  ", upper(m.course).c_str());
-        px_text(b, x0 + 40.0f * u, y0 + 52.0f * u, 22.0f * u, 0, th.quiet, al);
-        px_text("BEST LAP", x0 + 40.0f * u, y0 + 84.0f * u, 18.0f * u, 0, th.quiet, al);
-        px_text_fx(ar::format_time(m.best).c_str(), x0 + 40.0f * u, y0 + 160.0f * u, 74.0f * u, 0, th.text, al,
-                   th.accent, m.new_best ? ramp((sn - 0.8f) / 0.3f) : 0.0f);
-        if (m.new_best && m.before > 0 && sn > 0.8f) {
-            const float ba = al * ramp((sn - 0.8f) / 0.2f);
-            px_fill(x0 + 330.0f * u, y0 + 104.0f * u, 168.0f * u, 46.0f * u, th.accent, ba);
-            static const float kInk[3] = { 0.02f, 0.05f, 0.08f };
-            px_text("NEW BEST", x0 + 414.0f * u, y0 + 136.0f * u, 24.0f * u, 1, kInk, ba);
-        } else if (m.before > 0) {
-            std::snprintf(b, sizeof(b), "BEST BEFORE %s", ar::format_time(m.before).c_str());
-            px_text(b, x0 + 330.0f * u, y0 + 136.0f * u, 20.0f * u, 0, th.quiet, al * ramp((sn - 0.8f) / 0.2f));
-        }
-        // The figures, one after the other.
-        const float fx = x0 + 560.0f * u;
-        const char* label[4] = { "LAPS", "AVERAGE", "LAST", "TOTAL" };
-        std::string val[4] = { std::to_string(m.laps.size()), ar::format_time(m.avg), ar::format_time(m.last),
-                               ar::format_time(m.total) };
-        for (int k = 0; k < 4; k++) {
-            const float fa = al * ramp((sn - 0.35f - 0.18f * k) / 0.3f);
-            px_text(label[k], fx + 150.0f * u * k, y0 + 52.0f * u, 19.0f * u, 0, th.quiet, fa);
-            px_text_fx(val[k].c_str(), fx + 150.0f * u * k, y0 + 96.0f * u, 32.0f * u, 0, th.text, fa);
-        }
-        // The laps as bars, from the bottom up, as long as each took against the slowest.
-        const int n = (int)m.laps.size(), shown = std::min(n, 24);
-        if (shown > 0) {
-            double hi = 0, lo = 1e9;
-            for (double l : m.laps) { hi = std::max(hi, l); lo = std::min(lo, l); }
-            const int best = (int)(std::min_element(m.laps.begin(), m.laps.end()) - m.laps.begin());
-            const float area = cw - (fx - x0) - 40.0f * u, gap = 6.0f * u;
-            const float bw = std::min(34.0f * u, area / shown - gap), base = y0 + ch - 22.0f * u, full = 60.0f * u;
-            for (int k = 0; k < shown; k++) {
-                const int i = n - shown + k;
-                const float rise = ramp((sn - 1.0f - 0.05f * k) / 0.25f);
-                const double f0 = hi > lo ? 0.35 + 0.65 * (m.laps[i] - lo * 0.9) / (hi - lo * 0.9) : 1.0;
-                const float bh = (float)std::min(1.0, f0) * full * rise;
-                px_fill(fx + k * (bw + gap), base - bh, bw, bh, i == best ? th.accent : th.data, (i == best ? 1.0f : 0.75f) * al);
-            }
-        }
-        // (moving: the wake at the end, after ar_mu_ is let go, keeps it drawn)
-    }
-
-    // Its heading being put right: whatever is on turns with it. Under the panels, over the ceiling.
-    float under = panels[0].x1 > 0 ? panels[0].y1 : top + 120.0f * u;
-    const bool waiting = r.waiting && !missing && !learning && !(panels[0].x1 > 0);   // (the panel says it itself)
-    if ((r.turning || waiting) && !r.summary.show) {
-        const char* say = waiting ? "NO HEADING YET: FLY FORWARD A FEW SECONDS" : "INACCURATE HEADING: FLY A BIT TO SETTLE IT";
-        const float size = 26.0f * u, w = px_text_w(say, size) + 48.0f * u, h = 46.0f * u, y0 = under + (panels[0].x1 > 0 ? 8.0f * u : 0.0f);
-        panels[4] = { cx - w * 0.5f, y0, cx + w * 0.5f, y0 + h };
-        px_fill(cx - w * 0.5f, y0, w, h, th.ground, 0.72f);
-        px_text(say, cx, y0 + 32.0f * u, size, 1, kBehind, 1.0f);
-        under = y0 + h;
-    }
-
-    // The ceiling's figure, under the panels.
-    if (a.scene.ceiling.text[0] && !r.summary.show) {
-        const ar::CeilingText& c = a.scene.ceiling;
-        const float size = (c.level == 2 ? 32.0f : 24.0f) * u, w = px_text_w(c.text, size);
-        const float y = under + size + 14.0f * u;
-        panels[3] = { cx - w * 0.5f, y - size, cx + w * 0.5f, y + 8.0f * u };
-        px_text_fx(c.text, cx, y, size, 1, c.level == 2 ? kOver : c.level ? kBehind : th.text, 1.0f);
-    }
-
-    // The mini-map's words: north, how far its edge is, and once the video is gone where the
-    // quad was last seen.
-    if (a.scene.map.show) {
-        const ar::MapText& t = a.scene.map;
-        const float x0 = (float)px + a.map_x, y0 = top + a.map_y, s = a.map_size;
-        px_text_fx("N", x0 + s * 0.5f, y0 + 22.0f * u, 18.0f * u, 1, th.text, 0.95f);
-        px_text_fx(t.range, x0 + s - 8.0f * u, y0 + s - 9.0f * u, 16.0f * u, 2, th.text, 0.95f);
-        if (t.line[0]) px_text_fx(t.line, x0, y0 + s + 34.0f * u, 26.0f * u, 0, kBehind, 1.0f);
-    }
-
-    // The ghost's and the rabbit's names, with the gap.
-    for (int i = 0; i < a.scene.labels; i++) {
-        const ar::Label& t = a.scene.label[i];
-        const float c[3] = { t.colour.r, t.colour.g, t.colour.b };
-        px_text_fx(t.text, (float)px + t.x * sx, top + t.y * sy, t.size * u, 1, c, t.alpha);
-    }
-
-    // Home's distance, over its post or by its arrow; under the race's panels where it would
-    // run into one.
-    if (a.scene.home.show) {
-        const ar::HomeText& h = a.scene.home;
-        const float k = (float)ph / 1080.0f, x = (float)px + h.x * sx;
-        float y = top + h.y * sy;
-        char b[32];
-        std::snprintf(b, sizeof(b), h.none_in_fc ? "NO RESCUE HOME  %.0f M" : "HOME %.0f M", h.dist_m);
-        const float w = px_text_w(b, 24.0f * k) + 20.0f * k, half = 18.0f * k, gap = 8.0f * k;
-        for (const Panel& p : panels)
-            if (p.x1 > p.x0 && x + w * 0.5f + gap > p.x0 && x - w * 0.5f - gap < p.x1 && y + half + gap > p.y0 && y - half - gap < p.y1)
-                y = p.y1 + half + gap;
-        px_fill(x - w * 0.5f, y - half, w, 2 * half, th.ground, 0.7f);
-        const float amber[3] = { ar::kWarn.r, ar::kWarn.g, ar::kWarn.b };
-        px_text(b, x, y + 9.0f * k, 24.0f * k, 1, h.none_in_fc ? amber : th.text, 1.0f);
-    }
-
-    // A lap's time, or what a switch or the menu just did: with or without a course.
-    if (r.flash.empty() && game.show && game.flash[0])
-        px_text_fx(game.flash, cx, top + ph * 0.34f, 54.0f * u, 1, game.good ? th.accent : th.text, 1.0f);
-    if (!r.flash.empty())
-        px_text(upper(r.flash).c_str(), cx, top + ph * 0.34f, (r.flash.size() > 18 ? 40.0f : 60.0f) * u, 1,
-                r.flash_best ? th.accent : th.text, 1.0f);
+        float text_w(const char* s, float size) { return o.px_text_w(s, size); }
+    } painter{ *this };
+    ar_words::Summary card;
+    card.stats = msp_osd.stats_page();
+    const motion::TrickView tv = motion::Tricks::get().view((int64_t)get_time_ms());
+    card.tricks = motion::Tricks::get().mode() != motion::Tricks::kOff && tv.on && tv.summary;
+    ar_words::paint(painter, a, th, (float)px, top, f.s, card);
     px_flush();
     canvas_->set_transform(f.mvp_hud_c);   // as draw_shade left it, for what draws next
     canvas_->set_fade(1.0f);
