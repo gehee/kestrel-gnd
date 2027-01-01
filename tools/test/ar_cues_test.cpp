@@ -1,6 +1,6 @@
 // The pilot's button as Lockdown's trigger, by the session as the goggles drive it; and what the games are heard to
-// do (ar/cue): each thing that happens once, in the C++ games and in AR Gates. (The games that are scripts: armod_same_test
-// and armod_test count their sounds in every flight.) Made-up presses and flights.
+// do (ar/cue): each thing that happens once, in the C++ games and in AR Gates. (The games that are scripts: armod_scene_test
+// and armod_test.) Made-up presses and flights.
 //
 //   ar_cues_test [sounds | trigger | rate | gates | bando | rock | canyon | script]
 #include <cstdlib>
@@ -8,7 +8,7 @@
 
 #include "ar/bando.hpp"
 #include "ar/user_button.hpp"
-#include "tools/test/armod_same.hpp"
+#include "tools/test/armod_helpers.hpp"
 
 namespace {
 
@@ -47,6 +47,8 @@ struct Rig {
             auto src = std::make_shared<ScriptSource>();
             src->pkg = builtin("lockdown");
             src->key = "lockdown";
+            src->run.wait_load = true;      // (a test waits for the script: no picture is owed here)
+            src->run.box.answer_ms = 2000;
             x.mod = src;
         }
         s.set_extras(x);
@@ -381,7 +383,7 @@ void script() {
     auto game = [](const std::string& lua, Games* gs) {
         auto p = std::make_shared<Package>();
         std::string why;
-        const std::string json = R"({"format":1,"kind":"ar-game","id":"noise","name":"NOISE","version":"1.0.0","author":"T","licence":"MIT","engine":"luau","api":"0.1",)"
+        const std::string json = R"({"format":1,"kind":"ar-game","id":"noise","name":"NOISE","version":"1.0.0","author":"T","licence":"MIT","engine":"luau","api":"2.0",)"
                                  R"("devices":["soc:rk3568"],"plays":["gps"],"card":{"help":"Made up."},"uses":["sound","button"],"ready":"GO","how":["GO"]})";
         char d[] = "/tmp/ar_cues_XXXXXX";
         const std::string dir = mkdtemp(d);
@@ -396,6 +398,8 @@ void script() {
         auto src = std::make_shared<ScriptSource>();
         src->pkg = p;
         src->key = "noise";
+        src->run.wait_load = true;      // (a test waits for the script: no picture is owed here)
+        src->run.box.answer_ms = 2000;
         gs->set(GameId::kMod, 1, src);
         return static_cast<ScriptGame*>(gs->game());
     };

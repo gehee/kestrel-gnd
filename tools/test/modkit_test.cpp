@@ -75,7 +75,7 @@ static std::string shared(const std::string& kind, const std::string& id, const 
     return "{\"format\":1," + (kind.empty() ? std::string() : "\"kind\":\"" + kind + "\",") + "\"id\":\"" + id + "\",\"name\":\"" +
            (kind == "theme" ? "NIGHT GLASS" : "HOVER TEST") + "\",\"version\":\"" + version + "\",\"author\":\"Nobody\",\"licence\":\"MIT\",\"devices\":[" + devices + "]" + more + "}";
 }
-static const char* kGame = ",\"engine\":\"luau\",\"api\":\"0.1\",\"plays\":[\"gps\"]";
+static const char* kGame = ",\"engine\":\"luau\",\"api\":\"2.0\",\"plays\":[\"gps\"]";
 static const char* kScript = "local mode = {}\nfunction mode.show() hud.title('HOVER') end\nreturn mode\n";
 static std::string game(const std::string& kind, const std::string& id, const std::string& version = "1.0.0") { return shared(kind, id, kGame, version); }
 
@@ -503,16 +503,17 @@ static void gone() {
         CHECK(l.put_on(id)->slot < 0 && l.put_on(id)->included.empty() && l.source(armod::Library::kModSlot, id) && !l.slot(2));
     }
     // One of the old way ("api": "1.0"), on the goggles: listed with why not, and not played.
-    armod::Library::old_ways = false;
+    std::string older = game("ar-game", id, "2.0.0");
+    older.replace(older.find("\"api\":\"2.0\""), 11, "\"api\":\"1.0\"");
+    write(file, zip_of({ { "mod.json", older }, { "main.luau", kScript } }));
+    armod::write_from(file, std::string());
     read();
     CHECK(l.put_on(id) && l.put_on(id)->problem == "MADE FOR AN OLDER fpvOS" && !l.source(armod::Library::kModSlot, id));
-    armod::Library::old_ways = true;
     fs::remove_all(root);
     std::printf("gone: %s\n", fails ? "FAILED" : "ok");
 }
 
 int main(int argc, char** argv) {
-    armod::Library::old_ways = true;                 // (mods as an older fpvOS had them: they are still in here, and still tested)
     const std::string only = argc > 1 ? argv[1] : "";
     if (only == "--text") { page(true); return fails ? 1 : 0; }
     if (only.empty() || only == "kinds") kinds();

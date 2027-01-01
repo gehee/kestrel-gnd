@@ -1,11 +1,11 @@
 #pragma once
-// The mods there are on these goggles (fpvOS ModKit): the ones that came with them (mods/, built
+// The mods there are on these goggles (fpvOS ModKit): the ones that came with them (mods2/, built
 // into the program) and the ones the pilot put on (a folder of folders and zips, of every kind
 // together: mod.json says which, armod/mod_kinds.hpp). Each is read and checked once; one that
 // cannot be used - a kind this fpvOS does not know among them - is still listed, with the reason,
 // so that nobody wonders where it went.
 //
-// A game's engine is "luau" (its rules are its script, armod/script_game) or "program" (armod/program.hpp).
+// A game's rules are its script ("engine": "luau", armod/script_game), run in a process of its own.
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -60,9 +60,6 @@ public:
     // How many of the folders' mods scan() has read from the card.
     int read() const { return read_; }
     void clear() { mods_.clear(); }
-    // Mods written the way the goggles' first games are ("api": "1.0": the script inside the goggles' program, with the
-    // goggles' own things) and those with a program of their own: not for the pilot's mods. The tests of that way ask for it.
-    static inline bool old_ways = false;
     const std::vector<Mod>& mods() const { return mods_; }
     const Mod* find(const std::string& id) const;
     // The built-in one that has a place of its own in AR's panel: 0 AR Gates, then as ar::GameId
@@ -81,13 +78,11 @@ public:
     // The game of that id that came with the goggles, or the update in its place; null: none did.
     const Mod* came(const std::string& id) const;
     // One mod from the files it is made of (the kit's checker, the tests).
-    // programs: the built programs these goggles run (read_programs); null: not asked (the checker).
-    static Mod make(std::shared_ptr<Package> pkg, bool builtin, const VmLimits& lim, const std::map<std::string, std::string>* programs = nullptr);
-    // A mod with a program of its own ("engine": "program") is run only when the Companion put that very
-    // zip on these goggles: it is the Companion that looks at where the program was built. What it put on
-    // is kept in a file of the goggles' own, not on the card: a line each, the mod's id and its zip's
-    // SHA-256. An update of a game that came with the goggles is in it too: a zip on the card that has such
-    // a game's id is nobody's word for being ours. Read before scan().
+    static Mod make(std::shared_ptr<Package> pkg, bool builtin, const VmLimits& lim);
+    // An update of a game that came with the goggles is played only when the Companion put that very zip on
+    // these goggles: a zip on the card that has such a game's id is nobody's word for being ours. What the
+    // Companion put on is kept in a file of the goggles' own, not on the card: a line each, the mod's id and
+    // its zip's SHA-256. Read before scan().
     void read_programs(const std::string& file);
 
 private:

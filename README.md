@@ -347,7 +347,7 @@ compiler and pass it as `-DAR8030_LIB=/path/to/libar8030_client.so`.
 ## Third-party code
 
 kestrel-gnd is GPLv3 ([LICENSE](LICENSE)), but for what a mod is made from: `modkit/templates/`,
-`modkit/examples/` and `modkit/sdk/` are MIT, each with its `LICENSE`. It carries two pieces under their
+`modkit/examples/` are MIT, each with its `LICENSE`. It carries two pieces under their
 own licences, unchanged:
 
 - `third_party/qrcodegen.c`, `third_party/qrcodegen.h`: the QR Code generator library by

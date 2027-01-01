@@ -248,8 +248,6 @@ flowchart TD
 - The API's number is `kApiText` in `armod/package.hpp`. A mod for 2.0 runs on 2.3; one that asks for
   more than the goggles have is listed as `NEEDS A NEWER fpvOS`.
 - **Names cannot change after the first tag.** Read `AGENTS.md` once more before it.
-- `armod_record_test` holds each game to a record of how it played. When it fails, an author's mod
-  would play differently too: fix the change, do not renew the record.
 - Tag the kit only after the fpvOS release that has the same API. An author would otherwise release
   mods that no goggles can run.
 - Never move or delete a kit tag: authors pin it, and a build record counts only when its

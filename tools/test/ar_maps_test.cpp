@@ -17,7 +17,7 @@
 #include "armod/script_game.hpp"
 #include "hud/ar_maps_page.hpp"
 #include "hud/ar_view.hpp"
-#include "tools/test/armod_same.hpp"
+#include "tools/test/armod_helpers.hpp"
 #include "ui/model.hpp"
 
 namespace fs = std::filesystem;
@@ -34,7 +34,7 @@ static const char* const kContent = R"([
            {"id":"ring","shape":"gate","most":4,"size":[4,10]},{"id":"patrol","shape":"path"},{"id":"safe","shape":"zone","size":[5,60]}]},
  {"id":"tunes","kind":"sounds"},{"id":"empty","kind":"map","items":[{"id":"x1","shape":"cube"}]},{"id":"arenas","kind":"map","items":[{"id":"aa","shape":"point"}]}])";
 
-static std::string manifest(const char* content, const char* id = "test-maps", const char* api = "1.1") {
+static std::string manifest(const char* content, const char* id = "test-maps", const char* api = "2.0") {
     return std::string(R"({"format":1,"kind":"ar-game","id":")") + id + R"(","name":"TEST MAPS","version":"1.0.0","engine":"luau","api":")" + api + R"(","uses":["content"],"devices":["soc:rk3568"],"plays":["gps","indoor"],"content":)" + content + "}";
 }
 // (made up: a field in the sea)
@@ -195,7 +195,7 @@ static void page(const std::string& root) {
     CHECK(rows == 1 && ar_asks("map.arenas") && !ar_asks("bg_video") && !ar_asks("maps"));
 }
 
-static std::shared_ptr<Package> package(const std::string& main, const char* api = "1.1") {
+static std::shared_ptr<Package> package(const std::string& main, const char* api = "2.0") {
     auto p = std::make_shared<Package>();
     std::string why;
     std::vector<ZipFile> files(2);
@@ -233,7 +233,7 @@ static void script(const char* api) {
     CHECK(read_map(map_text(kStart, kThings), "test-maps", pkg->m.content[0], map.get(), &why));
     ScriptGame g(pkg, VmLimits(), waits());
     g.keep_log(true);
-    CHECK(!g.stopped() && g.own_process() == (api[0] == '2'));
+    CHECK(!g.stopped());
     ar::GameMap m{ "arenas", map, true, map->lat, map->lon };
     const auto last = [&](const char* what) { return std::any_of(g.log().begin(), g.log().end(), [&](const std::string& l) { return has(l, what); }); };
     g.set_map(1, m, ar::MapPlace::kNotYet, {}, false);
@@ -387,13 +387,15 @@ static void games() {
         auto map = std::make_shared<MapFile>();
         std::string why;
         if (!read_map(text, id, pkg->m.content[0], map.get(), &why)) { std::printf("  %s: %s\n", id, why.c_str()); fails++; return; }
-        ScriptGame g(pkg);
+        ScriptGame g(pkg, VmLimits(), waits());
         g.keep_log(true);
         g.set_map(0, { pkg->m.content[0].id, map }, MapPlace::kHere, {}, true);
         Field f = field(radius);
         Pilot q;
         std::set<int> seen;
         int off = 0, up = 0;
+        double far = 0;
+        const double sway = std::strcmp(id, "popup-gates") ? 1.0 : 0.1;   // (a machine hovers about its post; a gate stands)
         for (int i = 0; i < 12000; i++) {
             Vec3 t[16];
             const int n = g.targets(t, 16);
@@ -403,14 +405,16 @@ static void games() {
             g.step(q.t, q.pose(), f);
             for (int k = 0; k < n; k++) {
                 int near = -1;
-                for (size_t j = 0; j < at.size(); j++) if (std::hypot(at[j].x - t[k].x, at[j].y - t[k].y) < 0.1) near = (int)j;
+                double least = 1e9;
+                for (size_t j = 0; j < at.size(); j++) { const double d = std::hypot(at[j].x - t[k].x, at[j].y - t[k].y); least = std::min(least, d); if (d < sway) near = (int)j; }
+                far = std::max(far, least);
                 up++;
                 if (near < 0) off++; else seen.insert(near);
             }
         }
         CHECK(!g.stopped());
         if (g.stopped()) std::printf("  %s: %s\n", id, g.vm().why_text().c_str());
-        std::printf("  %s: %d of %zu places used, %d of %d elsewhere\n", id, (int)seen.size(), at.size(), off, up);
+        std::printf("  %s: %d of %zu places used, %d of %d elsewhere, %.1f m at the most\n", id, (int)seen.size(), at.size(), off, up, far);
         CHECK(up > 1000 && off == 0 && seen.size() >= 3);
     };
     // (east, north in the file; north, east here. The last gate is out of the field: it is passed over)
@@ -423,12 +427,10 @@ static void games() {
 }
 
 int main() {
-    armod::Library::old_ways = true;                 // (mods as an older fpvOS had them: they are still in here, and still tested)
     char tmp[] = "/tmp/ar_maps_XXXXXX";
     const std::string root = mkdtemp(tmp);
     reading();
     page(root);
-    script("1.1");
     script("2.0");
     apart();
     session();

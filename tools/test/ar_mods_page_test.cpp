@@ -60,13 +60,12 @@ static std::string base64(const std::string& in) {
 }
 
 static std::string manifest(const std::string& id, const std::string& version = "1.0.0", const std::string& devices = "\"soc:pc\"") {
-    return "{\"format\":1,\"kind\":\"mode\",\"id\":\"" + id + "\",\"name\":\"HOVER TEST\",\"version\":\"" + version + "\",\"author\":\"Nobody\",\"engine\":\"luau\",\"api\":\"0.1\",\"devices\":[" +
+    return "{\"format\":1,\"kind\":\"mode\",\"id\":\"" + id + "\",\"name\":\"HOVER TEST\",\"version\":\"" + version + "\",\"author\":\"Nobody\",\"engine\":\"luau\",\"api\":\"2.0\",\"devices\":[" +
            devices + "],\"plays\":[\"gps\"]}";
 }
 static const char* kScript = "local mode = {}\nfunction mode.show() hud.title('HOVER') end\nreturn mode\n";
 
 int main() {
-    armod::Library::old_ways = true;                 // (mods as an older fpvOS had them: they are still in here, and still tested)
     char tmp[] = "/tmp/ar_mods_XXXXXX";
     const std::string root = mkdtemp(tmp), dir = root + "/mods", rc = root + "/rc", card = root + "/card/fpvos/mods";
     bool card_in = false;

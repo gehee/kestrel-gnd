@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
             if (step > 1) CHECK(refused(k.c_str(), std::to_string(lo + 1).c_str()));
         }
     }
-    CHECK(items == 23);   // (13 of AR's own, 10 of the games')
+    CHECK(items == 27);   // (13 of AR's own, 14 of the games')
     CHECK(m["about.quads"].find("No quad has been flown") == 0);
     CHECK(m["game.air-race.race_level"] == "0" && m["game.air-race.race_gap"] == "100" && m["ar_walls_pct"] == "100" && !m.count("ar_style") && m["game.worlds.art_style"] == "1" && !m.count("game.popup-gates.art_style") && !m.count("group.game.popup-gates") && !m.count("game.lockdown.art_style"));
     CHECK(m["ar_sounds"] == "2" && !m.count("ar_sounds_out") && m["part.sound"] == "AR engine" && m["game.lockdown.fire"] == "0" && m["game.lockdown.aim"] == "0" && taken("game.lockdown.aim", "1") && taken("game.lockdown.aim", "default") && taken("game.lockdown.fire", "1") && taken("game.lockdown.fire", "default") && refused("game.lockdown.fire", "2") && refused("ar_sounds", "4"));

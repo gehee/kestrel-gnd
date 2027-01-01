@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { addRelease, builtFor, byName, checkEntry, checkIndex, compareVersions, coverProblem, crc32, entryOf, goesIn, jpegSize, LIMITS, old, PackError, packFiles, packFolder, readManifest, readZip, sha256, zipOf } from '../pack.mjs';
+import { addRelease, byName, checkEntry, checkIndex, compareVersions, coverProblem, crc32, entryOf, goesIn, jpegSize, LIMITS, PackError, packFiles, packFolder, readManifest, readZip, sha256, zipOf } from '../pack.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), PACK = path.join(here, '..', 'pack.mjs'), KIT = path.join(here, '..', '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'modkit-pack-test-'));
@@ -34,8 +34,6 @@ function write(dir, files) {
   }
   return dir;
 }
-// (the two older ways, which the packer still knows and no author can use)
-const olderWays = (fn) => { old.ways = true; try { return fn(); } finally { old.ways = false; } };
 const refuses = (fn, words) => assert.throws(fn, (e) => {
   assert.ok(e instanceof PackError, `not a PackError: ${e.stack}`);
   assert.match(e.message, words);
@@ -104,7 +102,7 @@ test('readZip takes the packer\'s zip and nothing laid out another way', () => {
 
 // ---- what goes in
 test('what goes in and what is left out', () => {
-  for (const n of ['mod.json', 'main.luau', 'rules.luau', 'README.md', 'LICENSE', 'LICENSE.md', 'LICENSE-MIT', 'assets/a.mesh', 'assets/deep/er/b.txt', 'bin/rk3568/main',
+  for (const n of ['mod.json', 'main.luau', 'rules.luau', 'README.md', 'LICENSE', 'LICENSE.md', 'LICENSE-MIT', 'assets/a.mesh', 'assets/deep/er/b.txt',
     'assets/pic.png', 'assets/photo.JPG', 'assets/a.jpeg', 'assets/cover.jpg', 'assets/dragon.glb', 'cover.jpg', 'cover-world-1.jpg', 'cover.luau', 'sounds.json', 'sounds/hit.wav'])
     assert.equal(goesIn(n), true, n);
   for (const n of ['.gitignore', '.github/workflows/release.yml', 'assets/.hidden', 'shots/a.luau', 'screenshots/x', 'docs/guide.md', 'test/t.luau', 'tests/t.luau',
@@ -150,13 +148,6 @@ test('the kit\'s own example and template pack', () => {
   }
 });
 
-test('a program mod: its built files go in, and the chips it is built for are found', () => {
-  const p = olderWays(() => packFiles(program({}, { 'bin/rk3568/extra.dat': B('d'), 'bin/ar9311/main': B('\x7fELF other'), 'src/main.cpp': B('int main(){}'), 'build/pc/main': B('pc') })));
-  assert.deepEqual(p.names, ['mod.json', 'bin/ar9311/main', 'bin/rk3568/extra.dat', 'bin/rk3568/main']);
-  assert.deepEqual(p.socs, ['ar9311', 'rk3568']);
-  assert.deepEqual(builtFor(['bin/rk3568/main', 'bin/rk3568/lib/main', 'bin/main', 'assets/rk3568/main']), ['rk3568']);
-});
-
 test('a theme packs with no script and no engine', () => {
   const p = packFiles(theme());
   assert.equal(p.manifest.kind, 'theme');
@@ -190,12 +181,10 @@ test('mod.json: each thing that is wrong is refused in plain words', () => {
 test('an AR game: its engine, and what each engine needs', () => {
   for (const engine of [undefined, 'native', 'lua', 5]) refuses(() => packFiles(script({ engine })), /an AR game's "engine" must be "luau": its rules are in main\.luau/);
   refuses(() => packFiles({ 'mod.json': B(JSON.stringify(manifest())), 'rules.luau': B('x') }), /There is no main\.luau beside mod\.json/);
-  refuses(() => olderWays(() => packFiles({ 'mod.json': B(JSON.stringify(manifest({ engine: 'program' }))), 'main.luau': B('x') })), /no built program in it: .* bin\/<chip>\/main/);
-  refuses(() => olderWays(() => packFiles({ 'mod.json': B(JSON.stringify(manifest({ engine: 'program' }))), 'bin/rk3568/lib/main': B('x'), 'bin/main': B('x') })), /no built program in it/);
-  refuses(() => olderWays(() => packFiles(program({}, { 'bin/pc/main': B('pc') }))), /bin\/pc\/ is in it: a build for your own computer is never released/);
+  refuses(() => packFiles(script({}, { 'bin/rk3568/main': B('x') })), /A mod runs no program of its own: this one has built files in it/);
 });
 
-test('the two older ways are not taken from an author: a program of its own, and API 1.x', () => {
+test('the two older ways are not taken: a program of its own, and API 1.x', () => {
   refuses(() => packFiles(program()), /"engine" is "program": ModKit does not take a mod with a program of its own\. Write its rules in main\.luau, with "engine": "luau"/);
   for (const [api, was] of [['1.0', '"1.0"'], ['0.1', '"0.1"'], ['1.9', '"1.9"'], [undefined, 'missing']]) refuses(() => packFiles(script({ api })), new RegExp(`"api" must be "2\\.0" \\(it is ${was.replace('.', '\\.')}\\): a mod made for an older ModKit is not taken any more`));
   refuses(() => packFiles(script({ api: '3.0' })), /"api" is "3\.0" and this ModKit is 2\.0: release it with a newer ModKit/);
@@ -207,7 +196,7 @@ test('a theme: no script, no engine, no programs', () => {
   refuses(() => packFiles(theme({ engine: 'luau' })), /a theme runs no code, so it has no "engine"/);
   refuses(() => packFiles(theme({ engine: '' })), /a theme runs no code, so it has no "engine"/);
   refuses(() => packFiles(theme({}, { 'main.luau': B('x') })), /A theme runs no code: this one has a script in it \(main\.luau\)/);
-  refuses(() => packFiles(theme({}, { 'bin/rk3568/main': B('x') })), /A theme runs no code: this one has programs in it/);
+  refuses(() => packFiles(theme({}, { 'bin/rk3568/main': B('x') })), /A mod runs no program of its own/);
 });
 
 test('the limits: how many files, how big each, how big together, how big the zip', () => {
@@ -221,8 +210,6 @@ test('the limits: how many files, how big each, how big together, how big the zi
   // a model or a picture may be the whole 32 MB; the zip then says so, as it holds the rest too
   assert.ok(packFiles(script({}, { 'assets/city.glb': Buffer.alloc(LIMITS.model - 4096) })));
   refuses(() => packFiles(script({}, { 'assets/city.glb': Buffer.alloc(LIMITS.model + 1) })), /assets\/city\.glb is 32\.0 MB: .* 32\.0 MB at the most/);
-  assert.ok(olderWays(() => packFiles(program({}, { 'bin/rk3568/main': Buffer.alloc(LIMITS.binFile) }))));
-  refuses(() => olderWays(() => packFiles(program({}, { 'bin/rk3568/main': Buffer.alloc(LIMITS.binFile + 1) }))), /bin\/rk3568\/main is 4\.0 MB: a file under bin\/ is 4\.0 MB at the most/);
 
   refuses(() => packFiles(script({}, { 'main.luau': Buffer.alloc(LIMITS.script + 1, 0x20) })), /main\.luau is 257 KB: a script is 256 KB at the most/);
   const scripts = {};
@@ -256,15 +243,12 @@ test('names: only the letters the goggles take, and no links', () => {
 });
 
 // ---- the release's entry
-test('the entry of a script mod and of a program mod', () => {
+test('the entry of a script mod and of a theme', () => {
   const s = entryOf(packFiles(script({ devices: ['soc:rk3568', 'caddx-ascent-vrx-pro'] })), { tag: 'v1.2.0', commit: COMMIT, date: '2026-12-30' });
   assert.deepEqual(Object.keys(s), ['version', 'tag', 'commit', 'zip', 'sha256', 'size', 'api', 'engine', 'devices', 'socs', 'date']);
   const packed = packFiles(script({ devices: ['soc:rk3568', 'caddx-ascent-vrx-pro'] }));
   assert.deepEqual(s, { version: '1.2.0', tag: 'v1.2.0', commit: COMMIT, zip: 'v1.2.0/fpvos-mod.zip', sha256: packed.sha256, size: packed.size, api: '2.0', engine: 'luau',
     devices: ['soc:rk3568', 'caddx-ascent-vrx-pro'], socs: ['rk3568'], date: '2026-12-30' });
-  // (a program mod's chips are the ones it is built for, whatever "devices" names)
-  const p = entryOf(olderWays(() => packFiles(program({ devices: ['soc:rk3568', 'soc:ar9311'] }))), { tag: 'v1.2.0', commit: COMMIT, date: '2026-12-30' });
-  assert.deepEqual([p.engine, p.socs, p.devices], ['program', ['rk3568'], ['soc:rk3568', 'soc:ar9311']]);
   const t = entryOf(packFiles(theme()), { tag: 'v1.2.0', commit: COMMIT, date: '2026-12-30' });
   assert.deepEqual([t.engine, t.api, t.socs], ['', '', ['rk3568']]);
   assert.match(entryOf(packFiles(script()), { tag: 'v1.2.0', commit: COMMIT }).date, /^\d{4}-\d{2}-\d{2}$/);
@@ -285,7 +269,6 @@ test('an entry or an index read from somewhere is checked key by key', () => {
   for (const [k, v] of Object.entries(bad)) refuses(() => checkEntry({ ...good, [k]: v }, 'ar-game'), new RegExp(`"${k}"`));
   refuses(() => checkEntry({ ...good, zip: '../../v1.2.0/fpvos-mod.zip' }, 'ar-game'), /"zip" must be "v1\.2\.0\/fpvos-mod\.zip"/);
   refuses(() => checkEntry({ ...good, engine: 'luau' }, 'theme'), /"engine" must be "" for a theme/);
-  refuses(() => checkEntry({ ...good, engine: 'program', socs: [] }, 'ar-game'), /a program mod's "socs" must name at least one chip/);
   refuses(() => checkEntry(null, 'ar-game'), /a release is not a/);
 
   const index = { format: 1, id: 'ring-rush', kind: 'ar-game', name: 'RING RUSH', releases: [good] };

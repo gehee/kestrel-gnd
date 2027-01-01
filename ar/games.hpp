@@ -57,7 +57,7 @@ struct Keeps {
 struct Step { double t, t0; Vec3 a, b, v; double height; Pose pose; };
 
 // A world to fly in (ar/bando's building, ar/sky_rock's island, ar/canyon's gorge) is apart from the rules of the
-// game played in it: those are the game's - one of this folder's, or a mod's script (armod/kind_world). This is what
+// game played in it: those are the game's - one of this folder's, or a mod's script. This is what
 // a world needs of the game it stands in.
 struct WorldHost {
     virtual ~WorldHost() = default;

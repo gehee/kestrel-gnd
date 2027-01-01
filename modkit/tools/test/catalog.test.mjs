@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { addRelease, entryOf, old, packFiles, sha256, zipOf } from '../pack.mjs';
+import { addRelease, entryOf, packFiles, sha256, zipOf } from '../pack.mjs';
 import { AskError, FLIGHTS, firstSentence, fromFolder, makeCatalog, plainJpeg, readList, readOld, waitingPage, words } from '../catalog.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), CATALOG = path.join(here, '..', 'catalog.mjs');
@@ -23,7 +23,6 @@ const manifest = (change = {}) => ({ format: 1, kind: 'ar-game', id: 'ring-rush'
   devices: ['soc:rk3568'], card: { help: 'Rings come up ahead. Fly through them. It cannot see trees.' }, ...change });
 const script = (change, rules = 'return {}\n') => ({ 'mod.json': B(JSON.stringify(manifest(change))), 'main.luau': B(rules) });
 // (a mod of the older way, which no author can release any more)
-const program = (change) => ({ 'mod.json': B(JSON.stringify(manifest({ id: 'sky-lines', name: 'SKY LINES', engine: 'program', ...change }))), 'bin/rk3568/main': B('\x7fELF made-up') });
 
 // A made-up GitHub and ModKit repository in a folder of its own, with a checker and an attestation
 // verifier that are small scripts: the checker fails a zip with the words CHECKER-FAILS in it, the
@@ -41,7 +40,7 @@ zip="$1"; shift
 echo "check $*" >> ${q(calls)}
 if LC_ALL=C grep -a -q CHECKER-FAILS "$zip"; then printf 'main.luau   loads\\nRESULT      STOPPED at 1.00 s: a made-up fault\\n'; exit 1; fi
 if LC_ALL=C grep -a -q CHECKER-LIES "$zip"; then echo 'RESULT      FLEW, BUT 1 THINGS TO PUT RIGHT (above)'; exit 0; fi
-if LC_ALL=C grep -a -q CHECKER-DOES-NOT-FLY "$zip" || LC_ALL=C grep -a -q '"engine":"program"' "$zip"; then echo 'RESULT      OK (not flown)'; exit 0; fi
+if LC_ALL=C grep -a -q CHECKER-DOES-NOT-FLY "$zip" ; then echo 'RESULT      OK (not flown)'; exit 0; fi
 printf 'mod.json    ok\\nRESULT      OK\\n'
 `);
   w.verifier = path.join(dir, 'fake-attest.mjs');
@@ -65,11 +64,9 @@ if (!fs.existsSync(${JSON.stringify(attested)} + '/' + key)) { console.error('ma
   // A release on a repository's dist branch, as the release workflow leaves it; attest: whether our workflow attested it.
   // (kit: the commit of the workflow that signed)
   w.release = (repo, files, { attest = true, date = '2026-12-29', kit = KITS[0] } = {}) => {
-    old.ways = 'bin/rk3568/main' in files;
     const packed = packFiles(files), tag = `v${packed.manifest.version}`, entry = entryOf(packed, { tag, commit: commitOf(packed.manifest.version), date });
     fs.mkdirSync(w.dist(repo), { recursive: true });
     addRelease(w.dist(repo), entry, packed.zip);
-    old.ways = false;
     (sums[repo] ??= {})[entry.version] ??= entry.sha256;
     write();
     if (attest) fs.writeFileSync(path.join(attested, [repo, `${KIT}/.github/workflows/mod-release.yml`, kit, `refs/tags/${tag}`, entry.commit, entry.sha256].join(' ').replace(/\//g, '_')), '');
@@ -188,15 +185,12 @@ test('a release the checker does not pass is left out', async () => {
   assert.deepEqual(versions(again.catalog, repo), ['1.0.0']);
 });
 
-test('a mod without an attestation is listed as not attested; a program of its own is not taken, attested or not', async () => {
+test('a mod without an attestation is listed as not attested', async () => {
   const w = world();
-  w.setList([{ repo: 'pilot-two/sky-lines', level: 'listed' }, { repo: 'pilot-one/ring-rush', level: 'listed' }]);
-  w.release('pilot-two/sky-lines', program());
+  w.setList([{ repo: 'pilot-one/ring-rush', level: 'listed' }]);
   const plain = w.release('pilot-one/ring-rush', script(), { attest: false });
   const r = await w.run();
   assert.deepEqual(r.catalog.mods.map((m) => [m.repo, m.releases]), [['pilot-one/ring-rush', [{ ...plain, checked: true, attested: false }]]]);
-  assert.match(r.lines[0], /^pilot-two\/sky-lines {2}1\.0\.0 {2}LEFT OUT: .*ModKit does not take a mod with a program of its own/);
-  assert.equal(r.lines[1], 'pilot-two/sky-lines  NOT LISTED: it has no approved version to give');
 });
 
 test('an attestation counts only from a tagged release of the kit: an older release yes, a fork\'s commit no', async () => {
@@ -349,7 +343,6 @@ test('an index.json that does not say what its zip says is left out', async () =
   const good = JSON.parse(fs.readFileSync(index, 'utf8'));
   const tries = [
     [{ ...good, releases: [{ ...good.releases[0], devices: ['soc:rk3568', 'soc:ar9311'] }] }, /LEFT OUT: index\.json says "devices" is \["soc:rk3568","soc:ar9311"\] and its zip gives \["soc:rk3568"\]/],
-    [{ ...good, releases: [{ ...good.releases[0], engine: 'program', socs: ['rk3568'] }] }, /LEFT OUT: index\.json says "engine" is "program" and its zip gives "luau"/],
     [{ ...good, releases: [{ ...good.releases[0], api: '2.1' }] }, /LEFT OUT: index\.json says "api" is "2\.1" and its zip gives "2\.0"/],
     [{ ...good, id: 'other-mod' }, /LEFT OUT: index\.json is of "other-mod" \(ar-game\) and the zip's mod\.json says "ring-rush" \(ar-game\)/],
     [{ ...good, kind: 'theme', releases: [{ ...good.releases[0], engine: '' }] }, /LEFT OUT: index\.json is of "ring-rush" \(theme\) and the zip's mod\.json says "ring-rush" \(ar-game\)/],

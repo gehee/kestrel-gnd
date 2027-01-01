@@ -1,7 +1,6 @@
 #pragma once
-// A mod whose rules are a program (its own built code, "engine": "program"), run as a process of
-// its own in a box. A mod is somebody else's code running while a quad is in the air, and this
-// one is not a script the goggles can count the steps of: so it is kept out of everything.
+// The box a mod's script runs in: a process of its own (modhost/). A mod is somebody else's code
+// running while a quad is in the air: so it is kept out of everything.
 //
 // The walls, each put up before a byte of the program runs:
 //  - It is never a file: its bytes go from the mod's zip to memory and are started from there.
@@ -13,7 +12,7 @@
 //  - Its turn at the processor comes after the goggles' own work (nice 10).
 //  - Time: it is asked, and waited for only so long (ScriptGame); one that does not answer is ended.
 //
-// What it says and is told goes over one socket, a line each (modkit/sdk/fpvos_mod.h has the
+// What it says and is told goes over one socket, a line each (modhost/host.cpp is the
 // other end). Nothing it sends is trusted: armod/script_game reads it as it reads a script's calls.
 //
 // kAll is what goggles do: a wall that cannot be put up is a program that is not run. On a

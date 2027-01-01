@@ -3,7 +3,7 @@
 
     python3 tools/mods2/make_air-race.py mods2/air-race/assets
 
-Nothing but Python's own library. The figures are those of the goggles' own drawing of this game (armod/kind_race.cpp,
+Nothing but Python's own library. The figures are those of the goggles' own drawing of this game (ar/air_race.cpp,
 ar/scene.cpp). A line there is brightest in its middle and gone at its edges; here too, by the cover of its corners.
 A model's axes: glTF's, +Y up, and its front is +Z: what is drawn flat is seen as it is written here from there, x to
 the right. The quads and their arrows are 1 from the middle to a propeller's end; the script gives the size.

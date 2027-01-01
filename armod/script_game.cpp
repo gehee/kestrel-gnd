@@ -16,7 +16,8 @@
 #include "ar/course.hpp"
 #include "ar/scene.hpp"
 #include "armod/devices.hpp"
-#include "armod/kinds.hpp"
+#include "ar/draw.hpp"
+#include "ar/field.hpp"
 #include "armod/recipe.hpp"
 #include "armod/scene.hpp"
 #include "lua.h"
@@ -32,10 +33,17 @@ using ar::Pen;
 using ar::Rgb;
 using ar::Room;
 using ar::Vec3;
+using Step = ScriptGame::Step;
+
+inline Vec3 along(double heading) { return { std::cos(heading), std::sin(heading), 0 }; }
+// A ring standing up, facing a heading.
+inline Hoop standing(const Vec3& c, double heading, double r) { return { c, { -std::sin(heading), std::cos(heading), 0 }, { 0, 0, -1 }, r }; }
+inline Vec3 normal(const Hoop& h) { return { h.y.y * h.x.z - h.y.z * h.x.y, h.y.z * h.x.x - h.y.x * h.x.z, h.y.x * h.x.y - h.y.y * h.x.x }; }
+inline double way(const Vec3& a, const Vec3& b) { return std::atan2(b.y - a.y, b.x - a.x); }
 
 namespace {
 
-constexpr int kThingTag = 1, kVoiceTag = 2;
+constexpr int kVoiceTag = 2;
 
 // What a script holds of a sound it plays (sound.play): how it is to be heard, changed as it plays.
 struct Voice { uint32_t id; float volume, pan, pitch; bool loop, stopped; };
@@ -45,8 +53,7 @@ void push_place(lua_State* L, const Vec3& ned) { lua_pushvector(L, (float)ned.y,
 void push_way(lua_State* L, const Vec3& ned) { push_place(L, ned); }
 Vec3 to_ned(const float* v) { return { v[1], v[0], -(double)v[2] }; }
 
-enum Role { kNext, kAfter, kQuiet, kText, kWarn, kRoles };
-const char* const kRoleNames[] = { "next", "after", "quiet", "text", "warn" };
+enum Role { kNext, kAfter, kQuiet, kText, kWarn };
 Rgb colour(int role, const ar::SceneState& st) {
     switch (role) {
     case kAfter: return st.pal.after;
@@ -70,31 +77,12 @@ struct Place {
     bool faced = false;                 // kAt: facing given (else towards the quad)
 };
 
+// What a place is looked for (scene.place): its size, what was asked, and where it can stand.
 struct Thing {
-    bool used = false, up = false;
-    uint32_t gen = 0;
     Place place;
-    double asked = 0, try_at = 0;
     Hoop hoop;
     double radius = 3;
-    double since = 0, until = 1e18, dist = 0;
-    bool target = true, sense = true, one_way = false, pop = true, rim = true;
-    int role = kNext;
-    float pane = 0.55f, light = 1;
-    double warn_s = 3;                  // this long before it runs out, in amber
-    std::shared_ptr<Kind> more;         // not a ring: a kind that places, watches and draws itself (armod/kinds.hpp)
-};
-
-struct Burst {
-    Hoop h;
-    double t;
-    int role;
-    float pane;
-};
-
-struct Ref {
-    int slot;
-    uint32_t gen;
+    double dist = 0;
 };
 
 std::string fmt(const char* f, ...) {
@@ -110,29 +98,21 @@ std::string fmt(const char* f, ...) {
 
 static thread_local Waits g_waits;
 
-struct ScriptGame::Impl : KindHost {
-    enum Handler { kStart, kUpdate, kPlaced, kPass, kMiss, kExpire, kShow, kLand, kRestart, kAgain, kTrick, kFieldChanged, kSettingsChanged, kGate, kLap, kLapStart, kContentChanged, kGround, kHandlers };
+struct ScriptGame::Impl {
+    enum Handler { kStart, kUpdate, kPlaced, kPass, kMiss, kExpire, kShow, kLand, kRestart, kAgain, kTrick, kFieldChanged, kSettingsChanged, kGate, kLap, kLapStart, kContentChanged, kGround, kHit, kHandlers };
     static constexpr const char* kHandlerNames[kHandlers] = { "start", "update", "placed", "pass", "miss", "expire", "show", "land", "restart", "again", "trick", "field_changed",
-                                                              "settings_changed", "gate", "lap", "lap_start", "content_changed", "ground" };
-    // For a name that is no event: the one it is most like, if any is, or else all of them.
+                                                              "settings_changed", "gate", "lap", "lap_start", "content_changed", "ground", "hit" };
     // What a script with a process of its own is told of.
     static const std::vector<std::string>& own_events() {
         static const std::vector<std::string> all = [] {
             std::vector<std::string> v;
             for (const char* h : kHandlerNames) if (std::strcmp(h, "miss") && std::strcmp(h, "expire")) v.push_back(h);
-            v.push_back("hit");
             return v;
         }();
         return all;
     }
-    static std::string events_like(const std::string& name, const char* more = nullptr, bool own = false) {
-        std::vector<std::string> all;
-        if (more) all.push_back(more);
-        if (own) all = own_events();
-        else {
-            for (const char* h : kHandlerNames) all.push_back(h);
-            for (const std::string& h : kind_events()) if (std::find(all.begin(), all.end(), h) == all.end()) all.push_back(h);
-        }
+    static std::string events_like(const std::string& name) {
+        const std::vector<std::string>& all = own_events();
         size_t least = 3;                 // (letters to change, add or take away: more is another word)
         std::string like, list;
         for (const std::string& h : all) {
@@ -155,17 +135,12 @@ struct ScriptGame::Impl : KindHost {
     ScriptGame& g;
     lua_State* L = nullptr;
     int handler[kHandlers] = {};
-    std::map<std::string, int> more_handler;   // the kinds' own events ("hit", "take"): the mod's function for each, 0: it has none
-    int things_ref = 0, drone_ref = 0, button_ref = 0, field_ref = 0, time_ref = 0, settings_ref = 0, best_ref = 0, course_ref = 0, content_ref = 0;
+    int drone_ref = 0, button_ref = 0, field_ref = 0, time_ref = 0, settings_ref = 0, best_ref = 0, course_ref = 0, content_ref = 0;
     ar::CourseMates mates;              // course.ghost, course.rabbit, course.lines
     bool own_course = false;            // course.own
     double course_t = -1e9;             // the picture its course was told for: the picture's limits are counted from there
     bool loaded = false;
 
-    Thing things[kMostThings];
-    std::vector<int> order;             // the slots in use, oldest first
-    std::vector<Burst> bursts;
-    mutable bool too_much = false;      // over kMostDrawn: what was put up last is not drawn (draw)
     bool told_too_much = false;
     Vec3 last_at;                       // where the last thing placed was
 
@@ -186,16 +161,9 @@ struct ScriptGame::Impl : KindHost {
     double streaks = 1;                 // the streaks after a pass: how fast (0: none)
     // Kept from one flight to the next, as the built-in games keep them.
     double pace_ = 8;                   // the ground speed, eased over 3 s
-    Vec3 kept_[kKept];
-    std::map<std::string, std::shared_ptr<void>> keeps_;
-    bool down = false;                  // begin() runs because of Down,
-    ar::Wave wave_was;                  // and how the world was coming up until then
-    uint32_t moves_ = 0;                // the field was another so often
     std::string best_words;             // best.words: in place of the figure
     std::map<std::string, int> offers_; // hud.offer: an option, and the value its line on the page offers
-    int bar_slot = -1;                  // the thing whose time the bar shows,
-    uint32_t bar_gen = 0;
-    float bar = -1;                     // or a figure
+    float bar = -1;                     // hud.bar: a figure, under 0: none
     bool have_best = false;             // of the best that is shown (best_key),
     double best = 0;
     std::map<std::string, double> bests;   // and all of them, by name ("": the one there is without a name)
@@ -237,57 +205,6 @@ struct ScriptGame::Impl : KindHost {
         log(std::string(name) + is);
     }
 
-    // ---- for the kinds of thing (KindHost)
-
-    ar::Rng& rng() override { return g.rng_; }
-    bool indoor() const override { return g.indoor_; }
-    void no_room(bool none) override { g.no_room_ = none; }
-    void aside(bool on) override { g.vm_.aside(on); }
-    bool none() const override { return g.no_room_; }
-    double& look_t() override { return g.look_t_; }
-    bool spot(const Field& f, const Vec3& from, double ahead, double near_m, double far_m, double spread, Vec3* at, double* facing) override {
-        return g.spot(f, from, ahead, near_m, far_m, spread, at, facing);
-    }
-    double worth(const Step& s, const Field& f, const Vec3& c, double near_m, double far_m, const Vec3& last) override { return g.worth(s, f, c, near_m, far_m, last); }
-    double margin() const override { return g.margin(); }
-    double thin() const override { return g.thin(); }
-    double heading_of(const Step& s) const override { return way_of(s); }
-    void passed(double t) override { g.pass_t_ = t; }
-    double pace() const override { return pace_; }
-    Vec3& kept(int what) override { return kept_[what]; }
-    std::shared_ptr<void>& keep(const std::string& key) override { return keeps_[key]; }
-    bool flying() const override { return g.flying_; }
-    bool firing() const override { return g.firing(); }
-    std::shared_ptr<Kind> other(int slot) const override { return slot >= 0 && slot < kMostThings && things[slot].used ? things[slot].more : nullptr; }
-    void raise(const char* name, int slot, int more) override {
-        int h = -1, ref = 0;
-        for (int i = 0; i < kHandlers; i++)
-            if (!std::strcmp(kHandlerNames[i], name)) h = i;
-        if (h < 0) {
-            const auto it = more_handler.find(name);
-            if (it != more_handler.end()) ref = it->second;
-        }
-        if ((h < 0 && !ref) || g.vm_.stopped() || !things[slot].used) { lua_pop(L, more); return; }
-        if (g.logging_) g.counts_[name]++;
-        push_thing(slot);
-        lua_insert(L, -more - 1);
-        if (h >= 0) event((Handler)h, more + 1);
-        else call(ref, more + 1);
-    }
-    void note(const std::string& line) override { log(line); }
-    void charge(int steps) override { g.vm_.charge(steps); }
-    double now() const override { return now_; }
-    const Step* step() const override { return step_; }
-    const Field* field() const override { return field_; }
-    ar::Wave& wave() override { return g.wave_; }
-    const ar::Wave* stood() const override { return down ? &wave_was : nullptr; }
-    uint32_t moves() const override { return moves_; }
-    const Kind* world_there() const override {
-        for (int o : order) if (things[o].more && things[o].more->world()) return things[o].more.get();
-        return nullptr;
-    }
-    lua_State* stack() const override { return L; }
-
     // ---- the script's side
 
     [[noreturn]] static void bad(lua_State* L, const std::string& s) { luaL_error(L, "%s", s.c_str()); }
@@ -324,58 +241,8 @@ struct ScriptGame::Impl : KindHost {
         lua_pop(L, 1);
         return v;
     }
-    static int opt_role(lua_State* L, int idx, const char* key, int def, const char* what) {
-        lua_getfield(L, idx, key);
-        if (lua_isnil(L, -1)) { lua_pop(L, 1); return def; }
-        const char* s = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
-        int r = -1;
-        for (int i = 0; i < kRoles; i++)
-            if (!std::strcmp(s, kRoleNames[i])) r = i;
-        lua_pop(L, 1);
-        if (r < 0) bad(L, std::string(what) + ": \"" + key + "\" must be one of \"next\", \"after\", \"quiet\", \"text\", \"warn\"");
-        return r;
-    }
 
-    Thing* thing_of(lua_State* L, int idx, int* slot = nullptr) {
-        Ref* r = (Ref*)lua_touserdatatagged(L, idx, kThingTag);
-        if (!r) bad(L, "a thing was expected here (what world.add gave)");
-        if (slot) *slot = r->slot;
-        Thing& t = things[r->slot];
-        return t.used && t.gen == r->gen ? &t : nullptr;   // null: it is gone
-    }
-    void push_thing(int slot) {
-        lua_getref(L, things_ref);
-        lua_rawgeti(L, -1, slot + 1);
-        lua_remove(L, -2);
-    }
-    void release(int slot) {
-        Thing& t = things[slot];
-        if (!t.used) return;
-        t.used = t.up = false;
-        if (t.more && t.more->world()) g.wave_.none();
-        t.more.reset();
-        t.gen++;
-        for (size_t i = 0; i < order.size(); i++)
-            if (order[i] == slot) { order.erase(order.begin() + (long)i); break; }
-        if (L && !g.vm_.stopped()) {   // (stopped: its state is not worked on again - see fell())
-            lua_getref(L, things_ref);
-            lua_pushnil(L);
-            lua_rawseti(L, -2, slot + 1);
-            lua_pop(L, 1);
-        }
-    }
-    void clear() {
-        // (each is taken off the list here, whatever release() finds: a slot it has freed already stays on
-        // the list as far as it goes, and this would never end)
-        while (!order.empty()) {
-            const int slot = order.back();
-            order.pop_back();
-            release(slot);
-        }
-        bar_slot = -1;
-    }
-
-    // "place" among the options at idx, for what ("world.add").
+    // "place" among the options at idx, for what ("scene.place").
     static void read_place(lua_State* L, int idx, const char* what, Place* to) {
         const std::string w = what;
         lua_getfield(L, idx, "place");
@@ -409,154 +276,6 @@ struct ScriptGame::Impl : KindHost {
             // (0/0 or 1/0 for a heading is no heading: it would go to the drawing as it is)
             if (!std::isfinite(to->facing)) bad(L, w + ": place: \"facing\" must be a number of degrees");
         } else bad(L, w + ": place needs \"ahead\" (two distances) or \"at\" (a vector)");
-    }
-
-    static int l_add(lua_State* L) {
-        Impl* d = of(L);
-        Vm::of(L)->charge(20);
-        const char* kind = luaL_checkstring(L, 1);
-        const bool ring = !std::strcmp(kind, "ring");
-        const KindEntry* made = nullptr;
-        for (const KindEntry& e : kinds())
-            if (!std::strcmp(kind, e.name)) made = &e;
-        if (!ring && !made) {
-            std::string all = "ring";
-            for (const KindEntry& e : kinds()) all += std::string(", ") + e.name;
-            bad(L, std::string("world.add: there is no kind of thing \"") + kind + "\". The kinds: " + all);
-        }
-        if (lua_isnoneornil(L, 2) && made) { lua_settop(L, 1); lua_newtable(L); }
-        luaL_checktype(L, 2, LUA_TTABLE);
-        if (ring) check_keys(L, 2, "world.add", { "place", "radius", "color", "life", "after", "target", "sense", "one_way", "pop", "pane", "light", "warn" });
-        // Its place among the things: looked for again once its options are read. Reading them can run the
-        // script's own code (a table of options that answers with a function), and that can add a thing too:
-        // the two would have had one place, and that place twice on the list.
-        const auto free_slot = [&] {
-            int slot = -1;
-            for (int i = 0; i < kMostThings && slot < 0; i++)
-                if (!d->things[i].used) slot = i;
-            if (slot < 0) bad(L, fmt("world.add: there are %d things already, and that is the most there can be", kMostThings));
-            return slot;
-        };
-        free_slot();
-        Thing t;
-        t.used = true;
-        if (!ring) {   // a kind that looks after itself: nothing here places it
-            t.more = made->make(*d, L, 2);
-            const int slot = free_slot();
-            t.gen = d->things[slot].gen;
-            t.up = true;
-            t.sense = t.target = false;
-            d->things[slot] = t;
-            d->order.push_back(slot);
-            d->hand(L, slot, t.gen);
-            d->log(fmt("world.add %s #%d", kind, slot + 1));
-            return 1;
-        }
-        t.radius = opt_num(L, 2, "radius", 3, 0.3, 12, "world.add");
-        t.role = opt_role(L, 2, "color", kNext, "world.add");
-        t.target = opt_bool(L, 2, "target", true, "world.add");
-        t.sense = opt_bool(L, 2, "sense", true, "world.add");
-        t.one_way = opt_bool(L, 2, "one_way", false, "world.add");
-        t.pop = opt_bool(L, 2, "pop", true, "world.add");
-        t.pane = (float)opt_num(L, 2, "pane", 0.55, 0, 1, "world.add");
-        t.light = (float)opt_num(L, 2, "light", 1, 0.1, 1, "world.add");
-        t.warn_s = opt_num(L, 2, "warn", 3, 0, 60, "world.add");
-        const double life = opt_num(L, 2, "life", 0, 0, 3600, "world.add");
-        t.until = life > 0 ? -life : 1e18;   // (under 0: so long from when it is placed)
-        t.asked = t.try_at = d->now_ + opt_num(L, 2, "after", 0, 0, 600, "world.add");
-        read_place(L, 2, "world.add", &t.place);
-        lua_settop(L, 2);
-        const int slot = free_slot();
-        t.gen = d->things[slot].gen;
-        d->things[slot] = t;
-        d->order.push_back(slot);
-        d->hand(L, slot, t.gen);
-        d->log(fmt("world.add ring #%d", slot + 1));
-        return 1;
-    }
-    // What the script holds of a thing: left on the stack.
-    void hand(lua_State* L, int slot, uint32_t gen) {
-        Ref* r = (Ref*)lua_newuserdatatagged(L, sizeof(Ref), kThingTag);
-        r->slot = slot;
-        r->gen = gen;
-        luaL_getmetatable(L, "armod.thing");
-        lua_setmetatable(L, -2);
-        lua_getref(L, things_ref);
-        lua_pushvalue(L, -2);
-        lua_rawseti(L, -2, slot + 1);
-        lua_pop(L, 1);
-    }
-
-    static int l_remove(lua_State* L) {
-        Impl* d = of(L);
-        int slot = 0;
-        if (d->thing_of(L, 1, &slot)) d->release(slot);
-        return 0;
-    }
-    static int l_burst(lua_State* L) {
-        Impl* d = of(L);
-        if (Thing* t = d->thing_of(L, 1))
-            if (t->up) d->burst(*t, d->now_);
-        return 0;
-    }
-    static int l_clear(lua_State* L) {
-        of(L)->clear();
-        return 0;
-    }
-    static int l_count(lua_State* L) {
-        int n = 0;
-        for (int s : of(L)->order) n += of(L)->things[s].up;
-        lua_pushinteger(L, n);
-        return 1;
-    }
-
-    static int l_thing_index(lua_State* L) {
-        Impl* d = of(L);
-        const Thing* t = d->thing_of(L, 1);
-        const char* k = luaL_checkstring(L, 2);
-        if (!std::strcmp(k, "remove")) { lua_pushcfunction(L, l_remove, "remove"); return 1; }
-        if (!std::strcmp(k, "burst")) { lua_pushcfunction(L, l_burst, "burst"); return 1; }
-        if (!std::strcmp(k, "up")) { lua_pushboolean(L, t && t->up); return 1; }
-        if (!std::strcmp(k, "gone")) { lua_pushboolean(L, !t); return 1; }
-        if (!t) { lua_pushnil(L); return 1; }
-        if (t->more) {
-            const std::shared_ptr<Kind> more = t->more;
-            if (!std::strcmp(k, "kind")) lua_pushstring(L, more->name());
-            else if (!more->get(*d, L, k)) bad(L, std::string("a ") + more->name() + " has no \"" + k + "\". It has: " + more->keys());
-            return 1;
-        }
-        if (!std::strcmp(k, "dist")) lua_pushnumber(L, t->up ? t->dist : 0);
-        else if (!std::strcmp(k, "pos")) { if (t->up) push_place(L, t->hoop.c); else lua_pushnil(L); }
-        else if (!std::strcmp(k, "left")) lua_pushnumber(L, t->up && t->until < 1e17 ? t->until - d->now_ : 0);
-        else if (!std::strcmp(k, "life")) lua_pushnumber(L, t->up && t->until < 1e17 ? t->until - t->since : 0);
-        else if (!std::strcmp(k, "age")) lua_pushnumber(L, t->up ? d->now_ - t->since : 0);
-        else if (!std::strcmp(k, "radius")) lua_pushnumber(L, t->up ? t->hoop.r : t->radius);
-        else if (!std::strcmp(k, "kind")) lua_pushstring(L, "ring");
-        else bad(L, std::string("a thing has no \"") + k + "\". It has: up, gone, pos, dist, left, life, age, radius, kind, remove(), burst()");
-        return 1;
-    }
-    static int l_thing_newindex(lua_State* L) {
-        Impl* d = of(L);
-        Thing* t = d->thing_of(L, 1);
-        const char* k = luaL_checkstring(L, 2);
-        if (t && t->more) {
-            const std::shared_ptr<Kind> more = t->more;
-            if (!more->set(*d, L, k, 3)) bad(L, std::string("a ") + more->name() + "'s \"" + k + "\" cannot be set");
-            return 0;
-        }
-        if (!std::strcmp(k, "life")) {
-            const double v = luaL_checknumber(L, 3);
-            if (!(v >= 0 && v <= 3600)) bad(L, "thing.life must be from 0 to 3600 seconds");
-            if (t) t->until = v > 0 ? (t->up ? t->since + v : -v) : 1e18;
-        } else if (!std::strcmp(k, "color")) {
-            lua_settop(L, 3);
-            lua_newtable(L);
-            lua_pushvalue(L, 3);
-            lua_setfield(L, -2, "color");
-            const int r = opt_role(L, lua_gettop(L), "color", kNext, "thing.color");
-            if (t) t->role = r;
-        } else bad(L, std::string("a thing's \"") + k + "\" cannot be set. What can: life, color");
-        return 0;
     }
 
     static int l_title(lua_State* L) {
@@ -594,27 +313,10 @@ struct ScriptGame::Impl : KindHost {
         d->ready_warn = *how != 0;
         return 0;
     }
-    // world.streaks(k): the streaks of light after a pass, k times as fast; 0: none.
-    static int l_streaks(lua_State* L) {
-        const double k = luaL_checknumber(L, 1);
-        if (!(k >= 0 && k <= 4)) bad(L, "world.streaks: from 0 (none) to 4");
-        of(L)->streaks = k;
-        return 0;
-    }
+    // hud.bar(0.4): a bar that full; nothing: none.
     static int l_bar(lua_State* L) {
         Impl* d = of(L);
-        d->bar_slot = -1;
-        d->bar = -1;
-        if (lua_isnoneornil(L, 1)) return 0;
-        if (lua_isnumber(L, 1)) {
-            d->bar = (float)std::min(1.0, std::max(0.0, lua_tonumber(L, 1)));
-            return 0;
-        }
-        int slot = 0;
-        if (Thing* t = d->thing_of(L, 1, &slot)) {
-            d->bar_slot = slot;
-            d->bar_gen = t->gen;
-        }
+        d->bar = lua_isnoneornil(L, 1) ? -1 : (float)std::min(1.0, std::max(0.0, luaL_checknumber(L, 1)));
         return 0;
     }
     static int l_flash(lua_State* L) {
@@ -770,7 +472,7 @@ struct ScriptGame::Impl : KindHost {
         Impl* d = of(L);
         const std::string name = luaL_checkstring(L, 1);
         luaL_checktype(L, 2, LUA_TTABLE);
-        if (d->host ? !d->loading : d->loaded) bad(L, "sound.make: sounds are made as the script is read, outside of its functions");
+        if (!d->loading) bad(L, "sound.make: sounds are made as the script is read, outside of its functions");
         if (!sound_name_ok(name)) bad(L, "sound.make: a name is 1 to 24 of a-z 0-9 _ -");
         int left = 2000;
         nlohmann::json j = to_json(L, 2, 0, &left);
@@ -897,7 +599,7 @@ struct ScriptGame::Impl : KindHost {
         d->show_best();
         return 0;
     }
-    void keep_bests() { if (host && g.run_.saves) g.run_.saves->put_best(g.pkg_->m.id, bests); }
+    void keep_bests() { if (g.run_.saves) g.run_.saves->put_best(g.pkg_->m.id, bests); }
     void show_best(bool early = false) {
         const auto it = bests.find(slot(best_key));
         have_best = it != bests.end();
@@ -962,7 +664,7 @@ struct ScriptGame::Impl : KindHost {
         put("best", n.best_s > 0, n.best_s);
         put("delta", n.have_delta, n.delta_s);
         shut();
-        if (host && n.at) tell_gates(*n.at);
+        if (n.at) tell_gates(*n.at);
     }
 
     // ---- for a script of its own process: what is more than one figure, sent when it is another
@@ -1075,45 +777,17 @@ struct ScriptGame::Impl : KindHost {
         return 1;
     }
 
-    // ---- a program in place of a script (armod/program.hpp)
+    // ---- the script, in a process of its own (modhost/), and the lines between the two (armod/program.hpp)
     //
-    // To it, a line each:  H fpvos-mod 1          at its start: it answers  H 1 start update pass ...  (the events it has a function for)
-    //                      F drone.speed=12 ...   what a script reads as drone, field, time ... : the ones that are new
+    // To it, a line each:  F drone.speed=12 ...   what it reads as drone, field, time ... : the ones that are new
     //                      E pass @7,2            an event, with its values
-    //                      V 4                    the answer to a Q, N or G of its
-    // From it:  A 7 ring {place={ahead={40,80}}}  world.add: 7 is the number it gives the thing
-    //           C hud.title "SCORE 3"             a call;  Q rng.int 1,6  one whose answer it waits for
-    //           M 7 lay ...   N 7 lay ...         a thing's own call, without and with an answer
-    //           G 7 dist      S 7 health 0.5      a thing's value read, and set
+    //                      V 4                    the answer to a Q of its
+    // From it:  C hud.title "SCORE 3"             a call;  Q rng.int 1,6  one whose answer it waits for
     //           P text                            print
     //           .                                 it is done with the event
-    // Each of its calls is the script's call of that name, with the same checks: nothing is trusted.
+    // Each of its calls is checked here as if anybody had sent it: nothing is trusted.
 
-    struct Handles : Wire::Things {
-        Impl& d;
-        explicit Handles(Impl& impl) : d(impl) {}
-        void push(lua_State* L, int handle) override {
-            const auto it = d.handle.find(handle);
-            if (it == d.handle.end()) { lua_pushnil(L); return; }
-            const Ref r = it->second;
-            if (d.things[r.slot].used && d.things[r.slot].gen == r.gen) { d.push_thing(r.slot); return; }
-            Ref* o = (Ref*)lua_newuserdatatagged(L, sizeof(Ref), kThingTag);   // (gone: it says so, as a script's does)
-            *o = r;
-            luaL_getmetatable(L, "armod.thing");
-            lua_setmetatable(L, -2);
-        }
-        int handle_of(lua_State* L, int idx) override {
-            const Ref* r = (const Ref*)lua_touserdatatagged(L, idx, kThingTag);
-            if (!r) return 0;
-            const auto it = d.handle_back.find(((uint64_t)r->slot << 32) | r->gen);
-            return it == d.handle_back.end() ? 0 : it->second;
-        }
-    };
     Process proc;
-    bool is_program = false;
-    Handles handles{ *this };
-    std::map<int, Ref> handle;              // the program's number for a thing
-    std::map<uint64_t, int> handle_back;
     int owed = 0;                           // events it has not said it is done with
     double owed_since = 0;
     double looked = 0;                      // when it was last listened to (pump)
@@ -1127,7 +801,7 @@ struct ScriptGame::Impl : KindHost {
     double wait_left_ms = 0;   // of BoxLimits::answer_ms, what this picture has not waited yet (pump)
     int late = 0, answers = 0;
 
-    // ---- a script in a process of its own (modhost/): it speaks as a program does, and some more
+    // ---- and some more:
     //
     // To it:    H fpvos-host 1 <bytes of its files> <bytes in common> <seed>;  E load: read the script
     // From it:  K start update   the events the script has a function for, once it is read
@@ -1135,7 +809,7 @@ struct ScriptGame::Impl : KindHost {
     //           B 3 "pass",{..}  sound.play: 3 is the number it gives the sound;  U 3 volume 0.5;  U 3 stop 0.1
     //           Z part 1 ...     a piece of a model is in the window (armod/scene): answered when it has been taken
     //           X error text     the script's own error: the end of it
-    bool host = false, greeted = false, loading = false, started_late = false;   // (greeted: it has said that it is there)
+    bool greeted = false, loading = false, started_late = false;   // (greeted: it has said that it is there)
     std::unique_ptr<ModScene> scene;
     std::string origin;                     // where the script is
     bool commanding = false;                // one of its calls is being done: what is wrong with it is said with the place
@@ -1193,7 +867,6 @@ struct ScriptGame::Impl : KindHost {
         // (every event goes to it, but for those it says it has no function for)
         *bridge = "local call = program.call\nlocal mode = {}\n";
         std::vector<std::string> names(kHandlerNames, kHandlerNames + kHandlers);
-        for (const std::string& h : kind_events()) names.push_back(h);
         for (const std::string& n : names) *bridge += "function mode." + n + "(...) call(\"" + n + "\", ...) end\n";
         *bridge += "call(\"load\")\nreturn mode\n";
         tell_colours();
@@ -1209,7 +882,7 @@ struct ScriptGame::Impl : KindHost {
         for (std::string n = word(p, end); !n.empty(); n = word(p, end)) {
             bool known = false;
             for (const std::string& h : own_events()) known = known || n == h;
-            if (!known) bad(S, "the table it returns has a function \"" + n.substr(0, 40) + "\", which the goggles never call. " + events_like(n, nullptr, true));
+            if (!known) bad(S, "the table it returns has a function \"" + n.substr(0, 40) + "\", which the goggles never call. " + events_like(n));
             listens[n] = true;
         }
         loading = false;
@@ -1240,7 +913,7 @@ struct ScriptGame::Impl : KindHost {
             lua_getglobal(S, "sound");
             lua_getfield(S, -1, "play");
             lua_remove(S, -2);
-            const int k = Wire::read(S, p, end, &handles, &why);
+            const int k = Wire::read(S, p, end, nullptr, &why);
             if (k < 0) bad(S, "sound.play: " + why);
             lua_call(S, k, 1);
             if (lua_isnil(S, -1)) return;
@@ -1257,11 +930,11 @@ struct ScriptGame::Impl : KindHost {
         if (key == "stop") {
             lua_getfield(S, -1, "stop");
             lua_insert(S, -2);
-            const int k = Wire::read(S, p, end, &handles, &why);
+            const int k = Wire::read(S, p, end, nullptr, &why);
             if (k < 0) bad(S, "sound:stop: " + why);
             lua_call(S, 1 + k, 0);
         } else {
-            if (Wire::read(S, p, end, &handles, &why) != 1) bad(S, "a sound's \"" + key.substr(0, 40) + "\" is set to one number");
+            if (Wire::read(S, p, end, nullptr, &why) != 1) bad(S, "a sound's \"" + key.substr(0, 40) + "\" is set to one number");
             lua_setfield(S, -2, key.c_str());
         }
     }
@@ -1281,7 +954,7 @@ struct ScriptGame::Impl : KindHost {
             stopped();
             return;
         }
-        if (!host || g.vm_.stopped()) return;
+        if (g.vm_.stopped()) return;
         if (!loading && !changed_late.empty() && !g.flying_ && !started_late) {   // (its map was chosen before it was read)
             std::vector<std::string> ids;
             ids.swap(changed_late);
@@ -1303,52 +976,7 @@ struct ScriptGame::Impl : KindHost {
         } catch (const std::exception&) { fell(); }
     }
 
-    bool start_program(std::string* bridge) {
-        Vm& vm = g.vm_;
-        std::string why;
-        const std::string name = std::string("bin/") + this_device().soc + "/main";
-        const std::string* elf = g.run_.elf.empty() ? g.pkg_->program_here() : &g.run_.elf;
-        if (!elf) { vm.stop(Vm::kError, "it has no program for this receiver (" + name + ")"); return false; }
-        if (!proc.start(*elf, g.run_.all_walls ? Process::kAll : Process::kCan, g.run_.box, &why, g.run_.file)) { vm.stop(Vm::kError, why); return false; }
-        std::string ln;
-        wait_left_ms = g.run_.box.answer_ms;   // (for what it is told while it loads)
-        if (!proc.send("H fpvos-mod 1") || proc.line(&ln, g.run_.box.hello_ms) != Process::kLine) {
-            if (proc.running()) proc.stop("its program did not start in time");
-            vm.stop(Vm::kTime, proc.why());
-            return false;
-        }
-        if (ln.compare(0, 1, "!") == 0) { proc.stop(); vm.stop(Vm::kError, "its box could not be made (" + ln.substr(1) + ")"); return false; }
-        if (ln.compare(0, 3, "H 1") != 0 || (ln.size() > 3 && ln[3] != ' ')) {
-            proc.stop();
-            vm.stop(Vm::kError, "its program does not speak as this fpvOS does (it must be built with the kit's fpvos_mod.h)");
-            return false;
-        }
-        *bridge = "local call = program.call\nlocal mode = {}\n";
-        bool has_load = false;
-        size_t at = 3;
-        while (at < ln.size()) {
-            const size_t next = ln.find(' ', at + 1);
-            const std::string ev = ln.substr(at + 1, (next == std::string::npos ? ln.size() : next) - at - 1);
-            at = next == std::string::npos ? ln.size() : next;
-            if (ev.empty()) continue;
-            bool known = ev == "load";
-            for (const char* h : kHandlerNames) known = known || ev == h;
-            for (const std::string& h : kind_events()) known = known || ev == h;
-            if (!known) {
-                proc.stop();
-                vm.stop(Vm::kError, "its program has a function for \"" + ev.substr(0, 40) + "\", which the goggles never call. " + events_like(ev, "load"));
-                return false;
-            }
-            if (ev == "load") has_load = true;
-            else *bridge += "function mode." + ev + "(...) call(\"" + ev + "\", ...) end\n";
-        }
-        if (has_load) *bridge += "call(\"load\")\n";
-        *bridge += "return mode\n";
-        log("program started; its box: " + (proc.walls().empty() ? std::string("none") : proc.walls()));
-        return true;
-    }
-
-    // What a script reads as tables, to the program: the tables that are not as they were sent last.
+    // What a script reads as tables, to its process: the tables that are not as they were sent last.
     void send_facts() {
         const std::pair<const char*, int> tables[] = { { "drone", drone_ref }, { "field", field_ref }, { "time", time_ref }, { "settings", settings_ref },
                                                        { "button", button_ref }, { "best", best_ref }, { "course", course_ref }, { "kestrel", -1 }, { "kestrel.limits", -2 } };
@@ -1393,8 +1021,8 @@ struct ScriptGame::Impl : KindHost {
     static int l_program_call(lua_State* L) {
         Impl* d = of(L);
         const char* name = luaL_checkstring(L, 1);
-        const bool update = d->host && (!std::strcmp(name, "update") || !std::strcmp(name, "ground"));
-        if (d->host && std::strcmp(name, "load") != 0) {
+        const bool update = !std::strcmp(name, "update") || !std::strcmp(name, "ground");
+        if (std::strcmp(name, "load") != 0) {
             if (d->loading) {   // (nothing is told to a script that is still being read; its start comes when it is)
                 if (update) d->untold = true;               // (read by the end of this picture: its start is the next one's, and its show comes after that)
                 if (!std::strcmp(name, "start")) d->started_late = true;
@@ -1425,7 +1053,7 @@ struct ScriptGame::Impl : KindHost {
         const int top = lua_gettop(L);
         for (int i = 2; i <= top; i++) {
             line += i == 2 ? " " : ",";
-            if (!Wire::write(L, i, &d->handles, &line)) line += "nil";
+            if (!Wire::write(L, i, nullptr, &line)) line += "nil";
         }
         d->send_facts();
         if (!d->proc.send(line)) bad(L, d->proc.why());
@@ -1446,7 +1074,7 @@ struct ScriptGame::Impl : KindHost {
         looked = t0;
         // A script that was still at work when the last picture was done may be hung: it is looked at, and has the
         // whole time again as soon as it says something. (Waiting 4 ms for one that hung cost the live video pictures.)
-        double most = host && behind ? std::min(had, kBehind * lim.answer_ms) : had;
+        double most = behind ? std::min(had, kBehind * lim.answer_ms) : had;
         std::string ln;
         while (owed > 0) {
             // (one that talks without end is as late as one that says nothing)
@@ -1461,7 +1089,7 @@ struct ScriptGame::Impl : KindHost {
                 g_waits.ms += Process::now_ms() - t0;
                 g_waits.most_ms = std::max(g_waits.most_ms, Process::now_ms() - t0);
                 if (Process::now_ms() - owed_since > (loading ? kLoadS : lim.late_s) * 1e3 || owed > lim.most_owed) {
-                    proc.stop(host ? "its script took too long: is there a loop that does not end?" : "its program took too long to answer");
+                    proc.stop("its script took too long: is there a loop that does not end?");
                     g.vm_.stop(Vm::kTime, proc.why());
                     bad(L, proc.why());
                 }
@@ -1491,14 +1119,14 @@ struct ScriptGame::Impl : KindHost {
         std::string v = "V ";
         for (int i = from; i <= lua_gettop(L); i++) {
             if (i > from) v += ",";
-            if (!Wire::write(L, i, &handles, &v)) v += "nil";
+            if (!Wire::write(L, i, nullptr, &v)) v += "nil";
         }
         lua_settop(L, from - 1);
         if (!proc.send(v)) bad(L, proc.why());
     }
     void command(lua_State* L, const std::string& ln) {
         g.vm_.charge(1);
-        if (host && !greeted) {
+        if (!greeted) {
             if (ln != "H 1 host") {
                 proc.stop();
                 g.vm_.stop(Vm::kError, "its process did not start: " + ln.substr(0, 60));
@@ -1514,7 +1142,7 @@ struct ScriptGame::Impl : KindHost {
         }
         const char* p = ln.c_str() + 2;
         const char* const end = ln.c_str() + ln.size();
-        if (ln.size() < 2 || ln[1] != ' ') bad(L, "its program sent a line that is not understood: " + ln.substr(0, 40));
+        if (ln.size() < 2 || ln[1] != ' ') bad(L, "its process sent a line that is not understood: " + ln.substr(0, 40));
         std::string why;
         const int top = lua_gettop(L);
         switch (ln[0]) {
@@ -1522,7 +1150,6 @@ struct ScriptGame::Impl : KindHost {
             if (g.vm_.on_print) g.vm_.on_print(ln.substr(2, 200));
             return;
         case 'K': case 'L': case 'B': case 'U': case 'X': case 'Z': case 'J':
-            if (!host) break;
             if (ln[0] == 'J') { log(ln.substr(2, 120)); return; }   // (what the quad did with its things, for the checker's list)
             if (ln[0] == 'K') { origin = "main.luau"; if (loading) read_names(L, ln); }
             else if (ln[0] == 'L') origin = ln.substr(2, 80);
@@ -1553,93 +1180,31 @@ struct ScriptGame::Impl : KindHost {
             }
             lua_settop(L, top);
             return;
-        case 'A': {   // world.add
-            const int h = std::atoi(word(p, end).c_str());
-            const std::string kind = word(p, end);
-            lua_getglobal(L, "world");
-            lua_getfield(L, -1, "add");
-            lua_remove(L, -2);
-            lua_pushlstring(L, kind.data(), kind.size());
-            const int n = Wire::read(L, p, end, &handles, &why);
-            if (n < 0) bad(L, "world.add(\"" + kind + "\"): " + why);
-            lua_call(L, 1 + n, 1);
-            const Ref* r = (const Ref*)lua_touserdatatagged(L, -1, kThingTag);
-            if (r && h > 0) {
-                if (handle.size() > 2048) forget();
-                const auto old = handle.find(h);
-                if (old != handle.end()) handle_back.erase(((uint64_t)old->second.slot << 32) | old->second.gen);
-                handle[h] = *r;
-                handle_back[((uint64_t)r->slot << 32) | r->gen] = h;
-            }
-            lua_settop(L, top);
-            return;
-        }
         case 'C':
         case 'Q': {   // a call of a table's: hud.title
             const std::string name = word(p, end);
             const size_t dot = name.find('.');
             const std::string tbl = name.substr(0, dot), fn = dot == std::string::npos ? "" : name.substr(dot + 1);
             bool ours = false;
-            for (const char* t : { "world", "hud", "rng", "sound", "button", "best", "course", "kestrel", "field" }) ours = ours || tbl == t;
-            ours = ours || (host && name == "scene.place");
+            for (const char* t : { "hud", "rng", "sound", "button", "best", "course", "kestrel", "field" }) ours = ours || tbl == t;
+            ours = ours || name == "scene.place";
             if (ours) {
                 lua_getglobal(L, tbl.c_str());
                 lua_getfield(L, -1, fn.c_str());
                 lua_remove(L, -2);
             }
             if (!ours || !lua_isfunction(L, -1)) bad(L, "there is no " + name.substr(0, 40) + "()");
-            const int n = Wire::read(L, p, end, &handles, &why);
+            const int n = Wire::read(L, p, end, nullptr, &why);
             if (n < 0) bad(L, name + ": " + why);
             lua_call(L, n, ln[0] == 'Q' ? LUA_MULTRET : 0);
             if (ln[0] == 'Q') answer(L, top + 1);
             lua_settop(L, top);
             return;
         }
-        case 'M':
-        case 'N':     // a thing's own call
-        case 'G':     // its value
-        case 'S': {
-            const int h = std::atoi(word(p, end).c_str());
-            const std::string key = word(p, end);
-            handles.push(L, h);
-            if (lua_isnil(L, -1)) {   // (a number it never gave a thing)
-                if (ln[0] == 'N' || ln[0] == 'G') answer(L, top + 1);
-                lua_settop(L, top);
-                return;
-            }
-            if (ln[0] == 'G') {
-                lua_getfield(L, -1, key.c_str());
-                lua_remove(L, -2);
-                answer(L, top + 1);
-            } else if (ln[0] == 'S') {
-                if (Wire::read(L, p, end, &handles, &why) != 1) bad(L, "a thing's \"" + key + "\" is set to one value" + (why.empty() ? "" : ": " + why));
-                lua_setfield(L, -2, key.c_str());
-            } else {
-                lua_getfield(L, -1, key.c_str());
-                if (!lua_isfunction(L, -1)) bad(L, "a thing has no " + key.substr(0, 40) + "()");
-                lua_insert(L, -2);
-                const int n = Wire::read(L, p, end, &handles, &why);
-                if (n < 0) bad(L, key + ": " + why);
-                lua_call(L, 1 + n, ln[0] == 'N' ? LUA_MULTRET : 0);
-                if (ln[0] == 'N') answer(L, top + 1);
-            }
-            lua_settop(L, top);
-            return;
-        }
         default: break;
         }
-        bad(L, "its program sent a line that is not understood: " + ln.substr(0, 40));
+        bad(L, "its process sent a line that is not understood: " + ln.substr(0, 40));
     }
-    // The numbers of things that are gone.
-    void forget() {
-        for (auto it = handle.begin(); it != handle.end();) {
-            const Ref r = it->second;
-            if (things[r.slot].used && things[r.slot].gen == r.gen) { ++it; continue; }
-            handle_back.erase(((uint64_t)r.slot << 32) | r.gen);
-            it = handle.erase(it);
-        }
-    }
-
     // ---- the host's tables
 
     int table(const char* name, const luaL_Reg* fns) {
@@ -1698,7 +1263,7 @@ struct ScriptGame::Impl : KindHost {
         lua_pushnumber(L, std::fmod(std::atan2(fw.y, fw.x) / kDeg + 360, 360)); lua_rawsetfield(L, -2, "heading");
         lua_pushnumber(L, std::fmod(way_of(s) / kDeg + 360, 360)); lua_rawsetfield(L, -2, "course");
         lua_pushboolean(L, flying); lua_rawsetfield(L, -2, "flying");
-        if (host) attitude(s, f, fw);
+        attitude(s, f, fw);
         shut();
         open(field_ref);
         lua_pushboolean(L, f.room.on); lua_rawsetfield(L, -2, "indoor");
@@ -1709,9 +1274,9 @@ struct ScriptGame::Impl : KindHost {
         lua_pushnumber(L, f.top()); lua_rawsetfield(L, -2, "top");
         lua_pushnumber(L, f.radius); lua_rawsetfield(L, -2, "radius");
         push_place(L, f.home); lua_rawsetfield(L, -2, "home");
-        if (host && place_id) { lua_pushinteger(L, place_id); lua_rawsetfield(L, -2, "place"); push_place(L, place_at); lua_rawsetfield(L, -2, "place_at"); }
+        if (place_id) { lua_pushinteger(L, place_id); lua_rawsetfield(L, -2, "place"); push_place(L, place_at); lua_rawsetfield(L, -2, "place_at"); }
         shut();
-        if (host) {
+        {
             last_field = f;
             have_field = true;
             tell_area(f);
@@ -1770,14 +1335,12 @@ struct ScriptGame::Impl : KindHost {
         lua_State* H = vm.host();
         if (!H) { vm.stop(Vm::kMemory, "no memory for it"); return; }
         vm.user = this;
-        static const luaL_Reg world[] = { { "add", l_add }, { "remove", l_remove }, { "clear", l_clear }, { "count", l_count }, { "streaks", l_streaks }, { nullptr, nullptr } };
         static const luaL_Reg hud[] = { { "title", l_title }, { "sub", l_sub }, { "bar", l_bar }, { "flash", l_flash }, { "ready", l_ready }, { "offer", l_offer }, { "streaks", l_hud_streaks }, { nullptr, nullptr } };
         static const luaL_Reg rng[] = { { "unit", l_unit }, { "range", l_range }, { "int", l_int }, { "shuffle", l_shuffle }, { nullptr, nullptr } };
         static const luaL_Reg best[] = { { "submit", l_submit }, { "of", l_best_of }, { "show", l_best_show }, { "clear", l_best_clear }, { "words", l_best_words }, { nullptr, nullptr } };
         static const luaL_Reg sound[] = { { "play", l_play }, { "make", l_make }, { nullptr, nullptr } };
         static const luaL_Reg button[] = { { "claim", l_claim }, { nullptr, nullptr } };
         static const luaL_Reg kestrel[] = { { "has", l_has }, { nullptr, nullptr } };
-        table("world", world);
         table("hud", hud);
         table("rng", rng);
         table("sound", sound);
@@ -1793,19 +1356,15 @@ struct ScriptGame::Impl : KindHost {
         content_ref = table("content", nullptr);   // (content.<id>: nil while there is no map)
         const int k = table("kestrel", kestrel);
         lua_getref(H, k);
-        lua_pushstring(H, g.pkg_->m.own_process() ? kApiText : kApiOldText); lua_setfield(H, -2, "api");
+        lua_pushstring(H, kApiText); lua_setfield(H, -2, "api");
         lua_pushstring(H, this_device().id); lua_setfield(H, -2, "device");
         lua_pushstring(H, this_device().soc); lua_setfield(H, -2, "soc");
         lua_newtable(H);
-        if (g.pkg_->m.own_process()) {   // (no steps: its share of the processor)
+        {   // (no steps: its share of the processor)
             lua_pushinteger(H, 64 << 10); lua_setfield(H, -2, "memory_kb");
             lua_pushinteger(H, wire::kMostItems); lua_setfield(H, -2, "things");
             lua_pushinteger(H, ModScene::kMostTriangles); lua_setfield(H, -2, "triangles");
             lua_pushinteger(H, wire::kMostCopies); lua_setfield(H, -2, "copies");
-        } else {
-            lua_pushinteger(H, vm.limits().frame_steps); lua_setfield(H, -2, "steps");
-            lua_pushinteger(H, (int)(vm.limits().heap >> 10)); lua_setfield(H, -2, "memory_kb");
-            lua_pushinteger(H, kMostThings); lua_setfield(H, -2, "things");
         }
         lua_setreadonly(H, -1, true);
         lua_setfield(H, -2, "limits");
@@ -1819,12 +1378,6 @@ struct ScriptGame::Impl : KindHost {
             lua_setfield(H, -2, s.id.c_str());
         }
         lua_pop(H, 1);
-        luaL_newmetatable(H, "armod.thing");
-        lua_pushcfunction(H, l_thing_index, "thing"); lua_setfield(H, -2, "__index");
-        lua_pushcfunction(H, l_thing_newindex, "thing"); lua_setfield(H, -2, "__newindex");
-        lua_pushstring(H, "thing"); lua_setfield(H, -2, "__type");
-        lua_setreadonly(H, -1, true);
-        lua_pop(H, 1);
         luaL_newmetatable(H, "armod.voice");
         lua_pushcfunction(H, l_voice_index, "sound"); lua_setfield(H, -2, "__index");
         lua_pushcfunction(H, l_voice_newindex, "sound"); lua_setfield(H, -2, "__newindex");
@@ -1834,51 +1387,23 @@ struct ScriptGame::Impl : KindHost {
         lua_newtable(H);
         lua_pushcclosure(H, l_require, "require", 1);
         lua_setglobal(H, "require");
-        lua_newtable(H);
-        things_ref = lua_ref(H, -1);
-        lua_pop(H, 1);
         vm.on_print = [this](const std::string& s) {
             if (!loaded && !g.logging_) { if (early.size() < 50) early.push_back("print " + s); }   // (nobody can have asked for the list yet)
             else log("print " + s);
         };
-        host = g.pkg_->m.own_process();
-        is_program = host || g.pkg_->m.engine == "program";
+        // Its rules run in a process of their own; here a script of the goggles' own stands where they would, and
+        // passes each event on.
+        if (!g.pkg_->m.own_process()) { vm.stop(Vm::kError, "this fpvOS plays mods with \"api\": \"" + std::string(kApiText) + "\""); return; }
         static const luaL_Reg program[] = { { "call", l_program_call }, { nullptr, nullptr } };
-        if (is_program) table("program", program);
+        table("program", program);
         static const luaL_Reg scenes[] = { { "place", l_scene_place }, { nullptr, nullptr } };
-        if (host) table("scene", scenes);
+        table("scene", scenes);
         if (!vm.seal()) return;
         L = vm.L();
         std::string bridge;
-        const std::string* main = g.pkg_->file("main.luau");
-        if (is_program) {
-            if (!(host ? start_host(&bridge) : start_program(&bridge))) return;
-            main = &bridge;
-        }
-        const char* const file = is_program ? "program" : "main.luau";
-        if (!main) { vm.stop(Vm::kError, "no main.luau in the mod"); return; }
+        if (!start_host(&bridge)) return;
         vm.budget(vm.limits().load_steps, vm.limits().load_ms);
-        if (!vm.load(file, *main) || !vm.call(0, 1)) return;
-        if (!lua_istable(L, -1)) {
-            lua_pop(L, 1);
-            vm.stop(Vm::kError, "main.luau: it must end with \"return mode\", the table that has its start, update, pass ... in it");
-            return;
-        }
-        // Every function in it must be one this build calls: a name spelled wrong would never run.
-        lua_pushnil(L);
-        while (lua_next(L, -2)) {
-            const bool fn = lua_isfunction(L, -1);
-            lua_pop(L, 1);
-            if (!fn || lua_type(L, -1) != LUA_TSTRING) continue;
-            const char* name = lua_tostring(L, -1);
-            bool known = false;
-            for (const char* h : kHandlerNames) known = known || !std::strcmp(h, name);
-            for (const std::string& h : kind_events()) known = known || h == name;
-            if (known) continue;
-            vm.stop(Vm::kError, std::string("main.luau: the table it returns has a function \"") + std::string(name).substr(0, 40) + "\", which the goggles never call. " + events_like(name));
-            lua_pop(L, 2);
-            return;
-        }
+        if (!vm.load("program", bridge) || !vm.call(0, 1)) return;
         // Its function for each event. The table is the mod's own, and may answer a look-up with code
         // (__index): looked up as its code is run, in a protected call and within the load's limits.
         lua_pushcfunction(L, l_handlers, "handlers");
@@ -1893,34 +1418,8 @@ struct ScriptGame::Impl : KindHost {
             d->handler[i] = lua_isfunction(L, -1) ? lua_ref(L, -1) : 0;
             lua_pop(L, 1);
         }
-        for (const std::string& h : kind_events()) {
-            lua_getfield(L, 1, h.c_str());
-            d->more_handler[h] = lua_isfunction(L, -1) ? lua_ref(L, -1) : 0;
-            lua_pop(L, 1);
-        }
         return 0;
     }
-    // The functions of a script that only a kind of thing calls, of all the kinds there are.
-    static const std::vector<std::string>& kind_events() {
-        static const std::vector<std::string> all = [] {
-            std::vector<std::string> v;
-            for (const KindEntry& e : kinds()) {
-                std::string w;
-                for (const char* c = e.events;; c++) {
-                    if (*c && *c != ' ' && *c != ',') { w += *c; continue; }
-                    bool have = w.empty();
-                    for (const std::string& o : v) have = have || o == w;
-                    for (const char* h : kHandlerNames) have = have || w == h;
-                    if (!have) v.push_back(w);
-                    w.clear();
-                    if (!*c) break;
-                }
-            }
-            return v;
-        }();
-        return all;
-    }
-
     // An event: the function of that name, if the mod has one. nargs of them are on the stack.
     bool event(Handler h, int nargs) { return call(handler[h], nargs); }
     bool call(int ref, int nargs) {
@@ -1948,9 +1447,7 @@ struct ScriptGame::Impl : KindHost {
         if (commanding && !origin.empty()) g.vm_.said_at(origin);
         commanding = false;
         if (scene) scene->clear();
-        clear();
         quiet(0, 0.3f);
-        bursts.clear();
         proc.stop("the mod was stopped");
         std::fprintf(stderr, "armod: %s stopped: %s\n", g.pkg_->m.id.c_str(), g.vm_.why_text().c_str());
         log("STOPPED: " + g.vm_.why_text());
@@ -1962,19 +1459,10 @@ struct ScriptGame::Impl : KindHost {
         g_waits.pictures++;
     }
 
-    // ---- things
-
-    void burst(const Thing& t, double at) {
-        if (bursts.size() >= 8) bursts.erase(bursts.begin());
-        bursts.push_back({ t.hoop, at, t.role, t.pane });
-    }
-
+    // ---- places
     void raise(Thing& t, const Step& s, const Vec3& at, double facing) {
         t.hoop = standing(at, facing, g.indoor_ ? Room::kRadiusM : t.radius);
         t.dist = ar::norm(at - s.b);
-        t.since = s.t;
-        t.until = t.until < 0 ? s.t - t.until : 1e18;
-        t.up = true;
         last_at = at;
     }
 
@@ -2048,29 +1536,6 @@ struct ScriptGame::Impl : KindHost {
 
 constexpr const char* ScriptGame::Impl::kHandlerNames[];
 
-Kind* kind_arg(lua_State* L, KindHost** host, int* slot) {
-    ScriptGame::Impl* d = ScriptGame::Impl::of(L);
-    *host = d;
-    Thing* t = d->thing_of(L, 1, slot);
-    if (t && !t->more) ScriptGame::Impl::bad(L, "this is not for a ring");
-    return t ? t->more.get() : nullptr;
-}
-void kind_error(lua_State* L, const std::string& what) { ScriptGame::Impl::bad(L, what); }
-double kind_num(lua_State* L, int opts, const char* key, double def, double lo, double hi, const char* what) {
-    return ScriptGame::Impl::opt_num(L, opts, key, def, lo, hi, what);
-}
-void kind_keys(lua_State* L, int opts, const char* what, std::initializer_list<const char*> known) { ScriptGame::Impl::check_keys(L, opts, what, known); }
-bool kind_bool(lua_State* L, int opts, const char* key, bool def, const char* what) { return ScriptGame::Impl::opt_bool(L, opts, key, def, what); }
-int kind_thing(lua_State* L, int opts, const char* key, const char* what) {
-    lua_getfield(L, opts, key);
-    if (lua_isnil(L, -1)) { lua_pop(L, 1); return -1; }
-    if (!lua_touserdatatagged(L, -1, kThingTag)) ScriptGame::Impl::bad(L, std::string(what) + ": \"" + key + "\" must be a thing (what world.add gave)");
-    int slot = -1;
-    const bool there = ScriptGame::Impl::of(L)->thing_of(L, -1, &slot) != nullptr;
-    lua_pop(L, 1);
-    return there ? slot : -1;
-}
-
 namespace {
 // (a game that came with the goggles is ours: it keeps the clock it was flown with - VmLimits::time_at_return)
 VmLimits limits_of(const Package& pkg, VmLimits lim) {
@@ -2082,7 +1547,7 @@ VmLimits limits_of(const Package& pkg, VmLimits lim) {
 ScriptGame::ScriptGame(std::shared_ptr<const Package> pkg, const VmLimits& lim, const ProgramRun& run)
     : pkg_(std::move(pkg)), run_(run), vm_(limits_of(*pkg_, lim)), d_(new Impl(*this)) {
     sounds_ = pkg_->sounds;
-    if (run_.saves && pkg_->m.own_process()) { d_->bests = run_.saves->get(pkg_->m.id).best; d_->show_best(true); }
+    if (run_.saves) { d_->bests = run_.saves->get(pkg_->m.id).best; d_->show_best(true); }
     try {
         d_->load();
     } catch (const std::exception&) {
@@ -2091,13 +1556,11 @@ ScriptGame::ScriptGame(std::shared_ptr<const Package> pkg, const VmLimits& lim, 
     for (const double until = Process::now_ms() + 1e3 * Impl::kLoadS; run_.wait_load && loading() && Process::now_ms() < until;) d_->idle();
     if (vm_.stopped()) d_->stopped();
 }
-bool ScriptGame::program() const { return d_->is_program; }
 std::string ScriptGame::walls() const { return d_->proc.walls(); }
 Waits take_waits() { const Waits w = g_waits; g_waits = Waits(); return w; }
 double ScriptGame::slowest_ms() const { return d_->slowest_ms; }
 double ScriptGame::usual_ms() const { return d_->answers ? d_->all_ms / d_->answers : 0; }
 int ScriptGame::late() const { return d_->late; }
-bool ScriptGame::own_process() const { return d_->host; }
 bool ScriptGame::loading() const { return d_->loading && !vm_.stopped(); }
 const ModScene* ScriptGame::scene() const { return d_->scene.get(); }
 void ScriptGame::hide_things(double t) {
@@ -2107,12 +1570,6 @@ void ScriptGame::hide_things(double t) {
 }
 
 ScriptGame::~ScriptGame() = default;
-
-int ScriptGame::count() const {
-    int n = 0;
-    for (int s : d_->order) n += d_->things[s].up;
-    return n;
-}
 
 void ScriptGame::set_setting(const std::string& id, int value) { set_option(std::nan(""), id.c_str(), value); }
 
@@ -2211,7 +1668,6 @@ void push_map(lua_State* L, const MapFile& m) {
 
 // A script with a process of its own is sent the map, whole, before it is told of it: what it is sent and what happens
 // come to it in one line, one after the other, so it has the places of this take-off as it starts.
-// (A program is not told of maps yet: its bridge has no content.)
 void ScriptGame::set_map(double t, const ar::GameMap& g, ar::MapPlace place, const Vec3& from_home, bool taking_off) try {
     Impl& d = *d_;
     if (!d.loaded || vm_.stopped() || !pkg_->m.map(g.id)) return;
@@ -2223,17 +1679,16 @@ void ScriptGame::set_map(double t, const ar::GameMap& g, ar::MapPlace place, con
     if (here) {
         MapFile m = *file;
         settle(&m, from_home.y, from_home.x, indoor_);
-        // (its places are where drone.pos and scene.add have theirs. For the older way they are from the take-off, which its world.add adds.)
-        if (d.host)
-            for (MapThing& th : m.things) {
-                const auto on = [&](MapPoint* p) { p->x += d.zero.y; p->y += d.zero.x; p->z -= d.zero.z; };
-                on(&th.at);
-                th.top -= d.zero.z;
-                for (MapPoint& p : th.points) on(&p);
-            }
+        // (its places are where drone.pos and scene.add have theirs)
+        for (MapThing& th : m.things) {
+            const auto on = [&](MapPoint* p) { p->x += d.zero.y; p->y += d.zero.x; p->z -= d.zero.z; };
+            on(&th.at);
+            th.top -= d.zero.z;
+            for (MapPoint& p : th.points) on(&p);
+        }
         push_map(d.L, m);
     } else lua_pushnil(d.L);
-    if (d.host) {
+    {
         std::string line = "F content." + g.id + "=";
         Wire::write(d.L, -1, nullptr, &line);
         d.proc.send(line);
@@ -2255,7 +1710,7 @@ void ScriptGame::set_map(double t, const ar::GameMap& g, ar::MapPlace place, con
     d_->fell();
 }
 
-bool ScriptGame::wants_place() const { return d_->host && !vm_.stopped(); }
+bool ScriptGame::wants_place() const { return !vm_.stopped(); }
 
 bool ScriptGame::takes_trigger() const { return d_->claimed && !vm_.stopped(); }
 
@@ -2272,16 +1727,9 @@ void ScriptGame::set_button(double t, bool there) try {
     d_->fell();
 }
 
-ar::Keeps* ScriptGame::keeps() {
-    for (int slot : d_->order)
-        if (d_->things[slot].more)
-            if (ar::Keeps* k = d_->things[slot].more->keeps()) return k;
-    return nullptr;
-}
-
 void ScriptGame::set_place(double t, int id, const Vec3& at) try {
     Impl& d = *d_;
-    if (!d.host || !d.loaded || vm_.stopped() || id <= 0) return;
+    if (!d.loaded || vm_.stopped() || id <= 0) return;
     d.place_id = id;
     d.place_at = at;
     if (t >= 0 && std::isfinite(t)) d.set_now(t);
@@ -2314,22 +1762,10 @@ void ScriptGame::keep_log(bool on, int most) {
     d_->early.clear();
 }
 
-std::vector<std::string> ScriptGame::unplaced(double secs) const {
-    std::vector<std::string> out;
-    for (int slot : d_->order) {
-        const Thing& t = d_->things[slot];
-        if (t.more || t.up || d_->now_ - t.asked < secs) continue;
-        out.push_back(fmt("ring #%d was asked for at %.1f s and never placed", slot + 1, t.asked) + (t.place.kind == Place::kAt ? ": its \"at\" is outside of the field, or there is no room there" : ": no room for it was found"));
-    }
-    return out;
-}
-
 bool ScriptGame::listens(const std::string& event) const {
     for (int i = 0; i < Impl::kHandlers; i++)
-        if (event == Impl::kHandlerNames[i]) return d_->handler[i] != 0 && (!d_->host || d_->listens.count(event));
-    const auto it = d_->more_handler.find(event);
-    if (d_->host && !d_->listens.count(event)) return false;
-    return it != d_->more_handler.end() && it->second != 0;
+        if (event == Impl::kHandlerNames[i]) return d_->handler[i] != 0 && d_->listens.count(event);
+    return false;
 }
 
 void ScriptGame::set_home(const Vec3& at) { d_->zero = at; }
@@ -2337,17 +1773,17 @@ void ScriptGame::set_home(const Vec3& at) { d_->zero = at; }
 void ScriptGame::set_palette(const ar::Palette& p) try {
     Impl& d = *d_;
     const auto same = [](const Rgb& a, const Rgb& b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
-    if (!d.host || !d.loaded || vm_.stopped() || (same(p.next, d.pal.next) && same(p.after, d.pal.after) && same(p.other, d.pal.other) && same(p.text, d.pal.text) && same(p.ground, d.pal.ground))) return;
+    if (!d.loaded || vm_.stopped() || (same(p.next, d.pal.next) && same(p.after, d.pal.after) && same(p.other, d.pal.other) && same(p.text, d.pal.text) && same(p.ground, d.pal.ground))) return;
     d.pal = p;
     d.tell_colours();
 } catch (const std::exception&) {
     d_->fell();
 }
 
-bool ScriptGame::wants_ground() const { return d_->host && !vm_.stopped() && d_->listens.count("ground"); }
+bool ScriptGame::wants_ground() const { return !vm_.stopped() && d_->listens.count("ground"); }
 
 bool ScriptGame::own_course() const { return d_->own_course && draws_course(); }
-bool ScriptGame::draws_course() const { return d_->host && !vm_.stopped() && !d_->loading && on_course(); }
+bool ScriptGame::draws_course() const { return !vm_.stopped() && !d_->loading && on_course(); }
 
 void ScriptGame::ground(const Step& s, const Field& f) try {
     Impl& d = *d_;
@@ -2370,10 +1806,8 @@ void ScriptGame::ground(const Step& s, const Field& f) try {
 
 void ScriptGame::begin(double t) try {
     Impl& d = *d_;
-    d.clear();
     if (d.scene) d.scene->clear();
     d.quiet(0, 0.15f);
-    d.bursts.clear();
     pass_t_ = -1e9;
     d.far = false;
     d.run_t0 = t;
@@ -2383,7 +1817,7 @@ void ScriptGame::begin(double t) try {
     d.set_now(t);
     d.set_field(d.time_ref, "run", 0);
     d.frame();
-    if (d.host) d.show_best();                         // (what was kept from other flights)
+    d.show_best();                         // (what was kept from other flights)
     d.log("start");
     if (!d.loading) d.changed_late.clear();
     d.event(Impl::kStart, 0);
@@ -2403,21 +1837,13 @@ void ScriptGame::end(double t) try {
         vm_.note_frame();
     }
     if (d.scene) d.scene->clear();
-    // (what stays up over a landing stays; the rest goes)
-    const std::vector<int> slots = d.order;
-    for (int slot : slots)
-        if (!(d.things[slot].more && d.things[slot].more->stays())) d.release(slot);
-    d.bar_slot = -1;
 } catch (const std::exception&) {
     d_->fell();
 }
 
 void ScriptGame::restart(double t) try {
     Impl& d = *d_;
-    d.wave_was = wave_;
-    d.down = true;
     Game::restart(t);
-    d.down = false;
     if (!d.loaded || vm_.stopped()) return;
     d.frame();
     d.event(Impl::kRestart, 0);
@@ -2437,12 +1863,9 @@ void ScriptGame::again(double t) try {
 
 void ScriptGame::moved(double t, const Field& f) try {
     Impl& d = *d_;
-    d.moves_++;
     Game::moved(t, f);
     if (!d.loaded || vm_.stopped()) return;
     d.frame();
-    // (Coin Run: the new field is known in field_changed - to the script what does not need the
-    // quad, and to the kinds all of it: KindHost::field())
     d.open(d.field_ref);
     lua_pushboolean(d.L, f.room.on); lua_rawsetfield(d.L, -2, "indoor");
     lua_pushboolean(d.L, f.bounded()); lua_rawsetfield(d.L, -2, "bounded");
@@ -2450,7 +1873,7 @@ void ScriptGame::moved(double t, const Field& f) try {
     lua_pushnumber(d.L, f.top()); lua_rawsetfield(d.L, -2, "top");
     lua_pushnumber(d.L, f.radius); lua_rawsetfield(d.L, -2, "radius");
     d.shut();
-    if (d.host) {
+    {
         d.last_field = f;
         d.have_field = true;
         d.tell_area(f);
@@ -2468,13 +1891,6 @@ void ScriptGame::trick(double t, const motion::Trick& tr) try {
     if (!d.loaded || vm_.stopped() || !flying_) return;
     d.set_now(t);
     d.frame();
-    {
-        const std::vector<int> slots = d.order;
-        for (int slot : slots) {
-            const std::shared_ptr<Kind> more = d.things[slot].used ? d.things[slot].more : nullptr;
-            if (more && !vm_.stopped()) more->trick(d, slot, t, tr);
-        }
-    }
     if (!d.handler[Impl::kTrick] || vm_.stopped()) return;
     lua_State* L = d.L;
     lua_newtable(L);
@@ -2507,74 +1923,25 @@ void ScriptGame::fly(const Step& s, const Field& f) try {
         d.started_late = false;
         d.changed_late.clear();   // (its start reads them)
         d.run_t0 = s.t;
-        if (d.host) d.show_best();                         // (what was kept from other flights)
+        d.show_best();                         // (what was kept from other flights)
         d.log("start");
         d.event(Impl::kStart, 0);
     }
     // The pilot's button is the mod's: held for long all the same, it takes the mod's things away.
-    if (d.host && d.claimed) {
+    if (d.claimed) {
         if (!firing()) d.held_since = -1;
         else if (d.held_since < 0) d.held_since = s.t;
         else if (d.held_since < 1e17 && s.t - d.held_since > Impl::kHoldS) { d.held_since = 1e18; hide_things(s.t); }
     }
-    // Its rules first; then what happened to its things, each told as it is found; then what
-    // waits for a place; and last, what it has to say.
+    // Its rules; then what it has to say.
     lua_pushnumber(L, s.t - s.t0);
     d.event(Impl::kUpdate, 1);
-    // What was flown through, and what ran out.
-    for (size_t i = 0; i < d.order.size() && !vm_.stopped(); i++) {
-        const int slot = d.order[i];
-        Thing& t = d.things[slot];
-        if (!t.up || t.more) continue;
-        t.dist = ar::norm(t.hoop.c - s.b);
-        double at = 0;
-        const Vec3 n = normal(t.hoop);
-        const bool hit = t.sense && (!t.one_way || ar::dot(s.b - s.a, n) > 0) && ar::through(t.hoop.c, n, t.hoop.r + margin(), s.a, s.b, &at);
-        if (!hit && !(s.t > t.until)) continue;
-        if (hit) {
-            pass_t_ = s.t0 + (s.t - s.t0) * at;
-            d.burst(t, pass_t_);
-        }
-        d.log(fmt("%s #%d", hit ? "pass" : "expire", slot + 1));
-        d.push_thing(slot);
-        t.up = false;
-        if (logging_) counts_[hit ? "pass" : "expire"]++;
-        const uint32_t gen = t.gen;   // (the event may take it away and add another, which gets its place: that one stays)
-        d.event(hit ? Impl::kPass : Impl::kExpire, 1);
-        if (d.things[slot].used && d.things[slot].gen == gen && !d.things[slot].up) d.release(slot);
-        i = (size_t)-1;   // (the list is another now: from its start, what is still up)
-    }
-    {   // (the kinds that watch themselves: one event each a picture, at the most)
-        const std::vector<int> slots = d.order;
-        for (int slot : slots) {
-            const std::shared_ptr<Kind> more = d.things[slot].used ? d.things[slot].more : nullptr;
-            if (more && !vm_.stopped()) more->sense(d, slot, s, f);
-        }
-    }
-    // What waits for a place.
-    for (size_t i = 0; i < d.order.size() && !vm_.stopped(); i++) {
-        const int slot = d.order[i];
-        Thing& t = d.things[slot];
-        if (t.up || t.more || d.far || s.t < t.try_at) continue;
-        if (!d.put(t, s, f)) {
-            t.try_at = s.t + (no_room_ ? kLookS : 0.5);
-            continue;
-        }
-        d.log(fmt("placed #%d %.0f m away, %.0f m up", slot + 1, t.dist, -t.hoop.c.z));
-        d.push_thing(slot);
-        d.event(Impl::kPlaced, 1);
-    }
     d.event(Impl::kShow, 0);
     vm_.note_frame();
     if (d.scene && !vm_.stopped()) d.scene->take(s.t);
     if (d.scene && d.scene->left_out() && !d.told_too_much && run_.author) d.tell_left_out();
     d.step_ = nullptr;
     d.field_ = nullptr;
-    if (d.too_much && !d.told_too_much) {
-        d.told_too_much = true;
-        std::fprintf(stderr, "armod: %s: too much to draw in one picture: what it put up last is left out\n", pkg_->m.id.c_str());
-        d.log("TOO MUCH TO DRAW in one picture: what was put up last is left out");
-    }
 } catch (const std::exception&) {
     d_->fell();
 }
@@ -2586,7 +1953,7 @@ void ScriptGame::say(double t, ar::GameText* o) const {
     if (vm_.stopped()) {
         std::snprintf(o->title, sizeof(o->title), "MOD STOPPED");
         // A script's own error in its own words, with its file and line: whoever flies it is often who wrote it.
-        if (d.host && vm_.why() == Vm::kError) std::snprintf(o->sub, sizeof(o->sub), "%s", vm_.why_text().c_str());
+        if (vm_.why() == Vm::kError) std::snprintf(o->sub, sizeof(o->sub), "%s", vm_.why_text().c_str());
         else std::snprintf(o->sub, sizeof(o->sub), "%s: %s", m.name.c_str(), vm_.why_words());
         o->warn = true;
         return;
@@ -2615,20 +1982,16 @@ void ScriptGame::say(double t, ar::GameText* o) const {
         o->warn = d.sub_warn_down;
         return;
     }
-    // The engine's own warning (too far out, no room) has the second line - but not while a ring
+    // The engine's own warning (too far out, no room) has the second line - but not while a target
     // of the mod's is up to fly to, nor over a line the mod calls important.
     bool target = false;
-    for (int s : d.order) target = target || (d.things[s].up && d.things[s].target);
     Vec3 one;
     if (d.scene) target = target || d.scene->targets(&one, 1) > 0;
     if (target || d.sub_important || !say_place(d.far, o)) {
         std::snprintf(o->sub, sizeof(o->sub), "%s", d.sub.c_str());
         o->warn = d.sub_warn;
     }
-    if (d.bar_slot >= 0) {
-        const Thing& b = d.things[d.bar_slot];
-        if (b.used && b.up && b.gen == d.bar_gen && b.until < 1e17) o->bar = (float)std::min(1.0, std::max(0.0, (b.until - t) / (b.until - b.since)));
-    } else if (d.bar >= 0) o->bar = d.bar;
+    if (d.bar >= 0) o->bar = d.bar;
 }
 
 void ScriptGame::draw(double t, const Pen& pen, const ar::SceneState& st) const {
@@ -2642,23 +2005,6 @@ void ScriptGame::draw(double t, const Pen& pen, const ar::SceneState& st) const 
         const int n = d.scene->hidden() ? 0 : d.scene->targets(to, 1, true);
         if (n && !pen.sees(to[0], 40)) pen.arrow(pen.to_camera(to[0]), colour(kNext, st), st.pal.ground, 70, 40);
     }
-    for (const Burst& b : d.bursts) {
-        const double since = t - b.t;
-        if (since >= 0 && since < 0.6) ar::draw_hoop(pen, b.h, colour(b.role, st), 1, b.pane, (float)(1 - since / 0.6), true, t, st, thin());
-    }
-    const int before = pen.mesh()->vertices();
-    for (int slot : d.order) {
-        const Thing& th = d.things[slot];
-        if (!th.up) continue;
-        if (pen.mesh()->vertices() - before > kMostDrawn) break;
-        if (th.more) { th.more->draw(d, t, pen, st); continue; }
-        Hoop h = th.hoop;
-        if (th.pop) h.r *= std::min(1.0, std::max(0.05, (t - th.since) / 0.25));   // popping up
-        const Rgb c = th.until < 1e17 && th.until - t < th.warn_s ? ar::kWarn : colour(th.role, st);
-        ar::draw_hoop(pen, h, c, th.light, th.pane, 0, th.rim, t, st, thin());
-        if (th.target && !pen.sees(th.hoop.c, 40)) pen.arrow(pen.to_camera(th.hoop.c), c, st.pal.ground, 70, 40);
-    }
-    if (pen.mesh()->vertices() - before > kMostDrawn) d.too_much = true;
     if (d.streaks > 0 && !wave_.waiting()) ar::draw_streaks(wave_.pen(pen, t, st), (t - pass_t_) * d.streaks, st);
 }
 
@@ -2666,18 +2012,11 @@ void ScriptGame::labels(double t, const Pen& pen, const ar::SceneState& st, ar::
     const Impl& d = *d_;
     if (vm_.stopped()) return;
     if (d.scene && (flying_ || std::fabs(t - d.ground_t) < 0.5)) d.scene->labels(t, pen, out);
-    for (int slot : d.order)
-        if (d.things[slot].up && d.things[slot].more) d.things[slot].more->labels(d, t, pen, st, out);
 }
 
 int ScriptGame::targets(Vec3* out, int max) const {
     const Impl& d = *d_;
     int n = 0;
-    for (int slot : d.order) {
-        const Thing& t = d.things[slot];
-        if (t.more) n += t.more->targets(out + n, max - n);
-        else if (t.up && t.target && n < max) out[n++] = t.hoop.c;
-    }
     if (d.scene && !d.scene->hidden() && !vm_.stopped()) n += d.scene->targets(out + n, max - n);
     return n;
 }

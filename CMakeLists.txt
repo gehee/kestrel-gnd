@@ -195,21 +195,15 @@ target_include_directories(kg_luau PUBLIC third_party/luau/VM/include third_part
     PRIVATE third_party/luau/VM/src third_party/luau/Ast/include third_party/luau/Bytecode/include
             third_party/luau/Common/include third_party/luau/Compiler/src)
 target_compile_options(kg_luau PRIVATE -O2 -w -fno-math-errno)
-# The mods that come with the goggles, their files built into the program: mods2/, or what KESTREL_MODS says. The tests
-# are of the same games as they were written for the older way too (mods/): those are played there as long as that code is.
-if(KESTREL_TESTS)
-    set(KESTREL_MODS mods CACHE STRING "The folder of the mods that are built in")
-else()
-    set(KESTREL_MODS mods2 CACHE STRING "The folder of the mods that are built in")
-endif()
+# The mods that come with the goggles, their files built into the program: mods2/, or what KESTREL_MODS says.
+set(KESTREL_MODS mods2 CACHE STRING "The folder of the mods that are built in")
 file(GLOB_RECURSE _mod_files CONFIGURE_DEPENDS ${KESTREL_MODS}/*)
 add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/armod_builtin.cpp
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/${KESTREL_MODS} -DOUT=${PROJECT_BINARY_DIR}/armod_builtin.cpp -P ${CMAKE_SOURCE_DIR}/cmake/embed_mods.cmake
     DEPENDS ${_mod_files} cmake/embed_mods.cmake armod/default-sounds.json
     COMMENT "AR mods built in")
 kestrel_module(armod FOLDERS armod DEPS ar synth
-    SOURCES armod/unzip.cpp armod/package.cpp armod/content.cpp armod/recipe.cpp armod/vm.cpp armod/script_game.cpp armod/kinds.cpp armod/kind_snake.cpp armod/kind_coins.cpp
-            armod/kind_playground.cpp armod/kind_race.cpp armod/kind_lockdown.cpp armod/kind_building.cpp armod/kind_island.cpp armod/kind_canyon.cpp armod/library.cpp armod/sha256.cpp armod/program.cpp armod/saves.cpp armod/mod_host.cpp armod/scene.cpp armod/shader.cpp ${PROJECT_BINARY_DIR}/armod_builtin.cpp
+    SOURCES armod/unzip.cpp armod/package.cpp armod/content.cpp armod/recipe.cpp armod/vm.cpp armod/script_game.cpp armod/library.cpp armod/sha256.cpp armod/program.cpp armod/saves.cpp armod/mod_host.cpp armod/scene.cpp armod/shader.cpp ${PROJECT_BINARY_DIR}/armod_builtin.cpp
     LIBS kg_luau)
 # What runs a mod's script ("api": "2.0") in a process and a box of its own (modhost/): one static file, built into
 # this program and started from memory.
@@ -498,26 +492,18 @@ if(KESTREL_TESTS)
     kestrel_test(ar_lockdown_test ar)
     # The button as Lockdown's trigger, and what each game is heard to do.
     kestrel_test(ar_cues_test armod)
-    target_compile_definitions(ar_cues_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    target_compile_definitions(ar_cues_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
     # A mod's sounds, each as a .wav (not a ctest: tools/mod_sounds.cpp).
     add_executable(mod_sounds tools/mod_sounds.cpp)
     target_link_libraries(mod_sounds kg_armod)
     kestrel_test(sound_test sound)       # the mixer: its voices, no clicks, an alarm first, no device
     kestrel_test(mod_sounds_test armod)  # a mod's sounds: what is taken, what is left out, and sound.play
-    target_compile_definitions(mod_sounds_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    target_compile_definitions(mod_sounds_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
     kestrel_test(ar_signal_test ar)
     kestrel_test(ar_home_test ar)
     kestrel_test(ar_games_test ar)
-    kestrel_test(armod_test armod)       # AR mods: the zip rules, the box a script runs in, each converted game against the built-in one
-    target_compile_definitions(armod_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
-    # Each game that was C++ and is now a mod's script, against the built-in one: a part each (armod_same_test snake).
-    kestrel_test(armod_same_test armod SOURCES tools/test/armod_same_snake.cpp tools/test/armod_same_coins.cpp tools/test/armod_same_playground.cpp
-                                               tools/test/armod_same_race.cpp tools/test/armod_same_lockdown.cpp tools/test/armod_same_worlds.cpp tools/test/armod_same_gates.cpp)
-    target_compile_definitions(armod_same_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
-    # Mods written for API 1.0 against the record of how each played when 1.0 was set (tools/test/records).
-    kestrel_test(armod_record_test armod)
-    target_compile_definitions(armod_record_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods" ARMOD_KIT_DIR="${CMAKE_SOURCE_DIR}/modkit"
-                                                         ARMOD_RECORDS_DIR="${CMAKE_SOURCE_DIR}/tools/test/records")
+    kestrel_test(armod_test armod)       # AR mods: the zip rules, the box a script runs in
+    target_compile_definitions(armod_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
     # Mods whose script has a process of its own (modhost/) and brings models: what is read of a .glb, the goggles'
     # own rules for what is drawn (armod/scene), and scripts that do what they must not.
     kestrel_test(modhost_model_test armod SOURCES modhost/model.cpp modhost/touch.cpp modhost/saved.cpp)
@@ -560,56 +546,18 @@ if(KESTREL_TESTS)
     kestrel_test(ar_settings_test hud)   # the Companion's AR page
     kestrel_test(wifi_page_test hud)     # and its Wi-Fi page
     kestrel_test(ar_maps_test hud)           # maps for mods: declared, read, kept, sent by the Companion, and given to a game
-    target_compile_definitions(ar_maps_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    target_compile_definitions(ar_maps_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
     kestrel_test(ar_courses_page_test hud)   # its Map Editor's courses
     kestrel_test(live_sound_test sound)  # DISPLAY > HDMI Sound: the resampler and the player's cushion
     kestrel_test(ar_mods_page_test hud)      # and its mods: put on, taken off
     kestrel_test(modkit_test hud)            # fpvOS ModKit: the kinds of mod, the older folders taken over, the page with kinds and sources
-    # A mod's own program in its box (armod/program): the template game and programs that do what they must not,
-    # each built here as the kit builds a mod's (one static file), and run by the test.
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        set(_armod_progs template)
-        add_executable(armod_prog_template modkit/templates/ar-game-native/src/main.c)
-        foreach(_p IN ITEMS mute:1 garbage:2 hang:3 escape:4 exits:5 flood:6 nocall:7 bigline:8 nokind:9 nothing:10 crash:11 noevent:12 ahead:13)
-            string(REPLACE ":" ";" _p ${_p})
-            list(GET _p 0 _name)
-            list(GET _p 1 _mode)
-            add_executable(armod_prog_${_name} tools/test/fixtures/armod_program_fixture.c)
-            target_compile_definitions(armod_prog_${_name} PRIVATE MODE=${_mode})
-            list(APPEND _armod_progs ${_name})
-        endforeach()
-        foreach(_name IN LISTS _armod_progs)
-            target_include_directories(armod_prog_${_name} PRIVATE modkit/sdk)
-            target_compile_options(armod_prog_${_name} PRIVATE -std=gnu99 -O2 -Wno-unused-result -Wno-unused-function)
-            target_link_options(armod_prog_${_name} PRIVATE -static)
-            set_target_properties(armod_prog_${_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/armod_progs)
-        endforeach()
-        kestrel_test(armod_program_test hud)
-        target_compile_definitions(armod_program_test PRIVATE ARMOD_PROG_DIR="${PROJECT_BINARY_DIR}/armod_progs" ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
-        foreach(_name IN LISTS _armod_progs)
-            add_dependencies(armod_program_test armod_prog_${_name})
-        endforeach()
-    endif()
-    # The mods' folders and the line to a mod's program, given what an honest card and an honest program never
-    # give them (armod_box_test): its programs write their lines themselves, without the kit.
+    # The mods' folders, given what an honest card never gives them.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         kestrel_test(armod_box_test armod)
-        target_compile_definitions(armod_box_test PRIVATE ARMOD_PROG_DIR="${PROJECT_BINARY_DIR}/armod_progs" ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
-        add_dependencies(armod_box_test armod_prog_template)
-        foreach(_p IN ITEMS slowread:1 longhello:2 rawbytes:3)
-            string(REPLACE ":" ";" _p ${_p})
-            list(GET _p 0 _name)
-            list(GET _p 1 _mode)
-            add_executable(armod_prog_${_name} tools/test/fixtures/armod_box_fixture.c)
-            target_compile_definitions(armod_prog_${_name} PRIVATE MODE=${_mode})
-            target_compile_options(armod_prog_${_name} PRIVATE -std=gnu99 -O2)
-            target_link_options(armod_prog_${_name} PRIVATE -static)
-            set_target_properties(armod_prog_${_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/armod_progs)
-            add_dependencies(armod_box_test armod_prog_${_name})
-        endforeach()
+        target_compile_definitions(armod_box_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
     endif()
     kestrel_test(ar_options_test hud)        # each game's own options: kept, carried over from the settings before them, on the Companion's page
-    target_compile_definitions(ar_options_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
+    target_compile_definitions(ar_options_test PRIVATE ARMOD_MODS_DIR="${CMAKE_SOURCE_DIR}/mods2")
     # fpvOS ModKit's checker, for whoever writes a mod: reads it as the goggles do and, an AR game, flies it (modkit/README.md).
     add_executable(modkit-check tools/modkit_check.cpp)
     target_link_libraries(modkit-check kg_armod)
@@ -654,9 +602,6 @@ if(KESTREL_BENCH)
     # A game as a mod's script against the same game built in, a picture's cost (run on the receiver).
     add_executable(armod_bench tools/bench/armod_bench.cpp)
     target_link_libraries(armod_bench kg_armod)
-    # The box a mod's program runs in, tried on the receiver itself (tools/bench/armod_box_trial.cpp).
-    add_executable(armod_box_trial tools/bench/armod_box_trial.cpp)
-    target_link_libraries(armod_box_trial kg_armod)
     add_executable(bus_bench tools/bench/bus_bench.cpp)
     target_link_libraries(bus_bench pthread)
 endif()

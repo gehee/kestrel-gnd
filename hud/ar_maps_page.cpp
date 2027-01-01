@@ -43,7 +43,7 @@ bool ArMapsPage::text(const std::string& which, std::string* out) {
     const auto kept = maps_.all();
     if (!all) return true;
     for (const armod::Mod& m : all->mods()) {
-        if (!m.pkg || !m.ok() || all->find(m.id) != &m || m.pkg->m.engine == "program") continue;
+        if (!m.pkg || !m.ok() || all->find(m.id) != &m) continue;
         if (!m.pkg->m.content.empty()) *out += "mod." + m.id + ": " + plain(m.pkg->m.name, 40) + "\n";
         for (const armod::ContentMap& c : m.pkg->m.content) {
             const std::string is = m.id + "." + c.id;

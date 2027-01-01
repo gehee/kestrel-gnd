@@ -30,7 +30,6 @@ export const LIMITS = {
   zip: 32 << 20,           // the zip
   files: 200,              // how many files
   file: 2 << 20,           // one file
-  binFile: 4 << 20,        // one file under bin/
   model: 32 << 20,         // a model or a picture under assets/
   unpacked: 64 << 20,      // all of them
   manifest: 32 << 10,      // mod.json
@@ -40,10 +39,10 @@ export const LIMITS = {
   releases: 500,           // how many releases an index.json may name
 };
 export const KINDS = ['ar-game', 'theme'];
-export const ENGINES = ['luau', 'program'];
+export const ENGINES = ['luau'];
 // A mod is a script for this ModKit's API. The two older ways - a script for API 1.x, and a program of its own - are
-// not taken from an author any more. (old.ways = true: the tests of what is still in here for the games that were such mods.)
-export const API_NOW = '2.0', old = { ways: false };
+// not played by fpvOS any more.
+export const API_NOW = '2.0';
 export const ZIP_NAME = 'fpvos-mod.zip', ENTRY_NAME = 'fpvos-mod.json', INDEX_NAME = 'index.json';
 
 const NAME = /^[A-Za-z0-9_.\/-]{1,120}$/;
@@ -90,7 +89,7 @@ const isDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && 
 
 // ---- what a mod is made of
 // Whether a file of the mod's folder goes in the zip, by its name inside the folder ("assets/a.mesh").
-// In: mod.json, *.luau beside it, its covers, its sounds (sounds.json, and *.wav under sounds/), assets/**, bin/**, README.md, LICENSE*. Out: every name
+// In: mod.json, *.luau beside it, its covers, its sounds (sounds.json, and *.wav under sounds/), assets/**, README.md, LICENSE*. Out: every name
 // that starts with a dot, the folders of LEFT_FOLDERS, and other pictures, videos and archives.
 // A cover is the mod's picture on the goggles' AR page: cover.jpg beside mod.json, and
 // cover-<option>-<n>.jpg for an option's value. (A file called cover... that is no .jpg is left out;
@@ -128,8 +127,8 @@ export function coverProblem(name, data) {
 }
 // A picture the mod draws (assets.picture), or a model: they may be larger than other files.
 const isPicture = (name) => /^assets\/.*\.(png|jpe?g)$/i.test(name);
-const mostOf = (name) => (name.startsWith('bin/') ? LIMITS.binFile : isPicture(name) || /^assets\/.*\.glb$/i.test(name) ? LIMITS.model : LIMITS.file);
-const under = (name) => (name.startsWith('bin/') ? 'under bin/ ' : isPicture(name) || /\.glb$/i.test(name) ? 'of this kind ' : '');
+const mostOf = (name) => (isPicture(name) || /^assets\/.*\.glb$/i.test(name) ? LIMITS.model : LIMITS.file);
+const under = (name) => (isPicture(name) || /\.glb$/i.test(name) ? 'of this kind ' : '');
 export function goesIn(name) {
   const parts = name.split('/');
   if (parts.some((p) => p === '' || p.startsWith('.'))) return false;
@@ -158,9 +157,9 @@ export function readManifest(text) {
   if (new Set(m.devices).size !== m.devices.length) no('mod.json: "devices" names the same one twice.');
   if (m.api !== undefined && (typeof m.api !== 'string' || !API.test(m.api))) no(`mod.json: "api" must be two numbers in quotes, like "1.0" (${said(m.api)}).`);
   if (m.kind === 'ar-game') {
+    if (m.engine === 'program') no('mod.json: "engine" is "program": ModKit does not take a mod with a program of its own. Write its rules in main.luau, with "engine": "luau".');
     if (!ENGINES.includes(m.engine)) no(`mod.json: an AR game's "engine" must be "luau": its rules are in main.luau (${said(m.engine)}).`);
-    if (!old.ways) {
-      if (m.engine === 'program') no('mod.json: "engine" is "program": ModKit does not take a mod with a program of its own. Write its rules in main.luau, with "engine": "luau".');
+    {
       const api = Number((m.api ?? '0').split('.')[0]), now = Number(API_NOW.split('.')[0]);
       if (api < now) no(`mod.json: "api" must be "${API_NOW}" (${said(m.api)}): a mod made for an older ModKit is not taken any more. ModKit's GUIDE.md shows how one is written now.`);
       if (api > now) no(`mod.json: "api" is "${m.api}" and this ModKit is ${API_NOW}: release it with a newer ModKit (the tag your release.yml names).`);
@@ -173,16 +172,6 @@ export function readManifest(text) {
     chips: m.devices.filter((d) => d.startsWith('soc:')).map((d) => d.slice(4)),
     help: text1(m.card && typeof m.card === 'object' ? m.card.help : '', 600),
   };
-}
-
-// The chips a mod's files have a built program for: bin/<chip>/main.
-export function builtFor(names) {
-  const socs = [];
-  for (const n of names) {
-    const p = n.split('/');
-    if (p.length === 3 && p[0] === 'bin' && p[2] === 'main' && !socs.includes(p[1])) socs.push(p[1]);
-  }
-  return socs.sort(byName);
 }
 
 // ---- the zip
@@ -237,7 +226,7 @@ export function readZip(bytes) {
 // ---- a mod, checked and packed
 // From its files by their names inside the mod, { name: Buffer }, whatever else is among them:
 // { manifest, zip, sha256, size, names: what is in the zip in its order, left: what was left out,
-// socs: the chips a program mod is built for, notes: what is said of a cover that cannot be shown (it is
+// notes: what is said of a cover that cannot be shown (it is
 // among those left out) }. A PackError says what is wrong.
 export function packFiles(all) {
   if (!all['mod.json']) no('There is no mod.json in it: a mod is a folder with mod.json at its top.');
@@ -265,22 +254,17 @@ export function packFiles(all) {
   }
   if (scripts > LIMITS.scripts) no(`Its scripts are ${kb(scripts)} together: ${kb(LIMITS.scripts)} at the most.`);
   if (total > LIMITS.unpacked) no(`Its files are ${kb(total)} together: ${kb(LIMITS.unpacked)} at the most.`);
-  const socs = builtFor(names);
-  if (names.some((n) => n.startsWith('bin/pc/'))) no('bin/pc/ is in it: a build for your own computer is never released. The checker takes it from build/pc/main; delete bin/pc.');
-  for (const soc of socs) if (!SOC.test(soc)) no(`bin/${soc}/main: a chip's folder is named like "rk3568" (a-z 0-9 -).`);
-  if (manifest.kind === 'ar-game' && manifest.engine === 'luau') {
+  if (names.some((n) => n.startsWith('bin/'))) no('A mod runs no program of its own: this one has built files in it (bin/). Take them out.');
+  if (manifest.kind === 'ar-game') {
     if (!names.includes('main.luau')) no('There is no main.luau beside mod.json: with "engine": "luau" that is where the game\'s rules are.');
-  } else if (manifest.kind === 'ar-game') {
-    if (!socs.length) no('There is no built program in it: with "engine": "program" a mod has bin/<chip>/main for at least one chip, like bin/rk3568/main. Build it first (modkit/sdk/build.sh).');
   } else {
     const script = names.find((n) => /\.luau$/i.test(n));
     if (script) no(`A theme runs no code: this one has a script in it (${script}). Take it out.`);
-    if (names.some((n) => n.startsWith('bin/'))) no('A theme runs no code: this one has programs in it (bin/). Take them out.');
   }
   const order = ['mod.json', ...names.filter((n) => n !== 'mod.json')];
   const zip = zipOf(order.map((name) => ({ name, data: all[name] })));
   if (zip.length > LIMITS.zip) no(`The zip is ${kb(zip.length)}: ${kb(LIMITS.zip)} at the most.`);
-  return { manifest, zip, sha256: sha256(zip), size: zip.length, names: order, left, socs, notes };
+  return { manifest, zip, sha256: sha256(zip), size: zip.length, names: order, left, notes };
 }
 
 // Every file of a folder by its name inside it, { name: { size, link } }: not what starts with a
@@ -307,8 +291,8 @@ export function packFolder(dir) {
   if (!stat.isDirectory()) no(`${dir} is not a folder: give the mod's folder, the one with mod.json in it.`);
   const found = listFolder(dir), all = {};
   for (const [name, f] of Object.entries(found)) {
-    // (a link under assets/ or bin/ could be a folder: its own name says whether it would go in)
-    if (f.link) { if (goesIn(name) || name === 'assets' || name === 'bin') no(`${name} is a link: a mod holds files, not links. Put the file itself there.`); continue; }
+    // (a link under assets/ could be a folder: its own name says whether it would go in)
+    if (f.link) { if (goesIn(name) || name === 'assets') no(`${name} is a link: a mod holds files, not links. Put the file itself there.`); continue; }
     if (!goesIn(name)) { all[name] = Buffer.alloc(0); continue; }        // (left out: only its name is wanted)
     if (isCover(name) && f.size > LIMITS.cover) { all[name] = Buffer.alloc(LIMITS.cover + 1); continue; }   // (too large to be shown: said, not read)
     const most = mostOf(name);
@@ -332,7 +316,7 @@ export function entryOf(packed, { tag, commit, date = today() }) {
   if (!isDate(date)) no(`--date must be a day written YYYY-MM-DD, like 2026-12-30 (${said(date)}).`);
   return {
     version: m.version, tag, commit, zip: `${tag}/${ZIP_NAME}`, sha256: packed.sha256, size: packed.size, api: m.api, engine: m.engine,
-    devices: [...m.devices], socs: m.engine === 'program' ? [...packed.socs] : [...m.chips], date,
+    devices: [...m.devices], socs: [...m.chips], date,
   };
 }
 
@@ -348,10 +332,9 @@ export function checkEntry(e, kind) {
   if (typeof e.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.sha256)) no(`${at}: its "sha256" must be 64 hex digits.`);
   if (!Number.isInteger(e.size) || e.size < 22 || e.size > LIMITS.zip) no(`${at}: its "size" must be the zip's bytes, ${kb(LIMITS.zip)} at the most (${said(e.size)}).`);
   if (typeof e.api !== 'string' || (e.api !== '' && !API.test(e.api))) no(`${at}: its "api" must be two numbers, like "1.0", or "" (${said(e.api)}).`);
-  if (kind === 'ar-game' ? !ENGINES.includes(e.engine) : e.engine !== '') no(`${at}: its "engine" must be ${kind === 'ar-game' ? '"luau" or "program"' : '"" for a theme'} (${said(e.engine)}).`);
+  if (kind === 'ar-game' ? !ENGINES.includes(e.engine) : e.engine !== '') no(`${at}: its "engine" must be ${kind === 'ar-game' ? '"luau"' : '"" for a theme'} (${said(e.engine)}).`);
   if (!Array.isArray(e.devices) || !e.devices.length || e.devices.length > 32 || e.devices.some((d) => typeof d !== 'string' || !DEVICE.test(d))) no(`${at}: its "devices" must list receivers or chips, like ["soc:rk3568"].`);
   if (!Array.isArray(e.socs) || e.socs.length > 32 || e.socs.some((s) => typeof s !== 'string' || !SOC.test(s))) no(`${at}: its "socs" must list chips, like ["rk3568"].`);
-  if (e.engine === 'program' && !e.socs.length) no(`${at}: a program mod's "socs" must name at least one chip it is built for.`);
   if (!isDate(e.date)) no(`${at}: its "date" must be a day written YYYY-MM-DD (${said(e.date)}).`);
   return { version: e.version, tag: e.tag, commit: e.commit, zip: e.zip, sha256: e.sha256, size: e.size, api: e.api, engine: e.engine, devices: [...e.devices], socs: [...e.socs], date: e.date };
 }
@@ -483,7 +466,7 @@ export function main(argv, out = (line) => console.log(line)) {
   const to = a.out ?? ZIP_NAME, m = packed.manifest;
   fs.mkdirSync(path.dirname(path.resolve(to)), { recursive: true });
   fs.writeFileSync(to, packed.zip);
-  out(`${to}  ${m.id} ${m.version} (${m.kind}${m.engine ? `, ${m.engine}` : ''}${packed.socs.length ? `: ${packed.socs.join(' ')}` : ''})`);
+  out(`${to}  ${m.id} ${m.version} (${m.kind}${m.engine ? `, ${m.engine}` : ''})`);
   out(`  files    ${packed.names.length}: ${packed.names.join(' ')}`);
   if (packed.left.length) out(`  left out ${packed.left.length}: ${packed.left.slice(0, 40).join(' ')}${packed.left.length > 40 ? ' ...' : ''}`);
   for (const note of packed.notes) out(`  cover    ${note}`);

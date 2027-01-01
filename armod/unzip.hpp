@@ -18,7 +18,6 @@ struct ZipLimits {
     size_t most_zip = 32u << 20;      // the zip itself
     size_t most_files = 400;
     size_t most_file = 2u << 20;      // one file, unpacked
-    size_t most_program = 4u << 20;   // one under bin/ (a mod's built program)
     size_t most_model = 32u << 20;    // a model or a picture under assets/ (.glb, .png, .jpg)
     size_t most_all = 64u << 20;      // all of them, unpacked
     size_t most_ratio = 100;          // unpacked to packed, over the first KB

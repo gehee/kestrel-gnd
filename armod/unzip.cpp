@@ -160,7 +160,6 @@ bool inflate(const uint8_t* in, size_t n, uint8_t* out, size_t out_n, std::strin
 }
 
 size_t ZipLimits::most(const std::string& name) const {
-    if (name.compare(0, 4, "bin/") == 0) return most_program;
     if (name.compare(0, 7, "assets/") == 0 && name.rfind('.') != std::string::npos) {
         std::string end = name.substr(name.rfind('.'));
         for (char& c : end) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);

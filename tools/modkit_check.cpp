@@ -286,8 +286,7 @@ int main(int argc, char** argv) {
 #ifdef __APPLE__
     if (argc == 2 && std::strcmp(argv[1], armod::kModHostWord) == 0) return modhost::run();
 #endif
-    std::string path, where = "open", how = "targets", pictures, sounds, device, program, map_file, saved_file;
-    bool old_ways = false;   // (--old: fpvOS's own first games, written the way mods no longer are)
+    std::string path, where = "open", how = "targets", pictures, sounds, device, map_file, saved_file;
     std::vector<std::pair<std::string, std::string>> sets;   // --set id=value, as written
     double fly_s = 60, every = 5;
     uint32_t seed = 1;
@@ -309,10 +308,8 @@ int main(int argc, char** argv) {
         else if (a == "--sounds" && (v = next())) sounds = v;
         else if (a == "--every" && (v = next())) every = std::atof(v);
         else if (a == "--device" && (v = next())) device = v;
-        else if (a == "--program" && (v = next())) program = v;
         else if (a == "--map" && (v = next())) map_file = v;
         else if (a == "--saved" && (v = next())) saved_file = v;
-        else if (a == "--old") old_ways = true;
         else if (a == "--set" && (v = next())) {
             const char* eq = std::strchr(v, '=');
             if (!eq || eq == v) { std::fprintf(stderr, "--set %s: write --set id=value, like --set ring_size=SMALL\n\n", v); return usage(); }
@@ -333,7 +330,6 @@ int main(int argc, char** argv) {
     auto pkg = std::make_shared<armod::Package>();
     std::string why;
     armod::PackageLimits limits;
-    limits.program_apart = true;   // (a mod's source folder has no built program in it until it is released)
     if (!armod::load_path(path, limits, pkg.get(), &why)) {
         std::printf("NOT A MOD THE GOGGLES CAN READ\n  %s\n", why.c_str());
         return 1;
@@ -386,7 +382,7 @@ int main(int argc, char** argv) {
         if (!d) { std::printf("            there is no receiver \"%s\"\n", device.c_str()); return 2; }
         if (!armod::allowed_on(m.devices, *d)) { std::printf("            NOT FOR THIS RECEIVER: its \"devices\" does not list %s or soc:%s\n", d->id, d->soc); bad++; }
     }
-    if (!old_ways && !m.own_process()) {
+    if (!m.own_process()) {
         std::printf("api         %s: a mod is written for \"api\": \"2.0\" with \"engine\": \"luau\". The older way is not played any more\n", m.engine != "luau" ? "a program of its own" : m.api.c_str());
         std::printf("RESULT      1 THING TO PUT RIGHT (above)\n");
         return 1;
@@ -444,7 +440,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (st.help.empty()) std::printf("note        option \"%s\" has no \"help\": one line, read while its row has the cursor\n", st.id.c_str());
-            if (m.engine != "program" && st.id != "art_style" && !reads_setting(*pkg, st.id))
+            if (st.id != "art_style" && !reads_setting(*pkg, st.id))
                 std::printf("note        no script has %s in it: an option that is not read changes nothing\n",
                             (st.id.find('-') == std::string::npos ? "settings." + st.id : "settings[\"" + st.id + "\"]").c_str());
         }
@@ -472,33 +468,8 @@ int main(int argc, char** argv) {
     auto src = std::make_shared<armod::ScriptSource>();
     src->pkg = pkg;
     src->key = pkg->key();
-    const bool is_program = m.engine == "program";
-    const char* const rules = is_program ? "program  " : "main.luau";
-    if (is_program) {
-        std::string built;
-        for (const auto& f : pkg->files)
-            if (f.first.compare(0, 4, "bin/") == 0) built += std::string(built.empty() ? "" : ", ") + f.first.substr(4, f.first.find('/', 4) - 4);
-        std::printf("program     built for: %s\n", built.empty() ? "no receiver yet (a release builds it)" : built.c_str());
-        if (program.empty()) {
-            // The one built for the goggles is not one this computer runs: everything but the flight.
-            std::printf("            not flown: --program <its build for this computer>\n");
-            std::printf(bad ? "RESULT      %d THINGS TO PUT RIGHT (above)\n" : "RESULT      OK (not flown)\n", bad);
-            return bad ? 1 : 0;
-        }
-        FILE* f = std::fopen(program.c_str(), "rb");
-        char buf[65536];
-        size_t n;
-        while (f && (n = std::fread(buf, 1, sizeof(buf), f)) > 0 && src->run.elf.size() < (16u << 20)) src->run.elf.append(buf, n);
-        if (f) std::fclose(f);
-        if (src->run.elf.empty()) { std::printf("--program   cannot read \"%s\"\n", program.c_str()); return 2; }
-        src->run.file = program;
-        src->run.all_walls = false;
-        src->run.box.answer_ms = 2000;   // (here every answer is waited for, so that the same flight plays the same way; how long each took is said below)
-        src->run.box.late_s = 4;
-    }
-    const bool own = m.own_process();
     armod::Saves saves;
-    if (own) {
+    {
         armod::mod_host_file = this_file();
         src->run.all_walls = false;
         src->run.wait_load = true;
@@ -522,11 +493,10 @@ int main(int argc, char** argv) {
     }
     game.keep_log(true, 4000);
     if (game.stopped()) {
-        std::printf("%s   DOES NOT %s\n  %s\n", rules, is_program ? "START" : "LOAD", game.vm().why_text().c_str());
+        std::printf("main.luau   DOES NOT LOAD\n  %s\n", game.vm().why_text().c_str());
         return 1;
     }
-    if (is_program) std::printf("program     starts, in a box with these walls here: %s (the goggles add: its own names, user nobody)\n", game.walls().empty() ? "none" : game.walls().c_str());
-    else if (own) {
+    {
         std::printf("main.luau   loads, in a process of its own; its box here: %s\n", game.walls().empty() ? "none" : game.walls().c_str());
         const armod::ModScene& w = *game.scene();
         if (!w.models().empty()) std::printf("models      %zu, %.1f MB of %zu with their pictures\n", w.models().size(), (double)w.bytes() / (1 << 20), armod::ModScene::kMostBytes >> 20);
@@ -540,14 +510,13 @@ int main(int argc, char** argv) {
                 std::printf("note        model %u has %d triangles: all that is drawn in one picture is %d, so few of it can be seen at once\n", e.first, o.triangles[0], armod::ModScene::kMostTriangles);
         }
     }
-    if (own && !game.scene()->looks().empty()) {
+    if (!game.scene()->looks().empty()) {
         for (const auto& l : game.scene()->looks()) {
             std::printf("shader      %u: about %.1f of the %.0f ns a place in the picture it may take\n", l.first, l.second.ns, armod::kMostNs);
             if (l.second.ns > 0.7 * armod::kMostNs) std::printf("note        shader %u may be too slow for the goggles, which would then not run the mod: they time it, this is an estimate. Fewer turns of its loops, fewer texture2D\n", l.first);
         }
         std::printf("note        shaders are built and timed on the goggles only: here their text was read, and the pictures show things without them\n");
     }
-    if (!is_program && !own) std::printf("main.luau   loads: %zu KB of the %zu it may use\n", game.vm().peak() >> 10, game.vm().limits().heap >> 10);
     if (game.listens("box_trick") && !m.wants("tricks")) std::printf("note        a trick_box reads no trick: that takes \"uses\": [\"tricks\"] in mod.json\n");
     if (game.listens("trick") && !m.wants("tricks")) std::printf("note        mode.trick is never called: that takes \"uses\": [\"tricks\"] in mod.json\n");
     for (const char* e : { "gate", "lap", "lap_start" })
@@ -573,7 +542,7 @@ int main(int argc, char** argv) {
         for (const armod::ContentMap& c : m.content)
             if (!of && armod::read_map(text, m.id, c, read.get(), &why)) of = &c;
         if (m.content.empty()) why = "the mod takes none (they go under \"content\" in mod.json)";
-        if (!of || is_program) { std::printf("--map       \"%s\": %s\n", map_file.c_str(), is_program ? "a program gets no maps yet" : why.c_str()); return 2; }
+        if (!of) { std::printf("--map       \"%s\": %s\n", map_file.c_str(), why.c_str()); return 2; }
         map = { of->id, read, false, 0, 0 };   // (its take-off is this one)
         game.set_map(0, map, ar::MapPlace::kHere, {}, false);
         std::printf("map         content.%s = \"%s\", %zu things\n", of->id.c_str(), read->name.c_str(), read->things.size());
@@ -613,8 +582,7 @@ int main(int argc, char** argv) {
     size_t logged = 0;
     int shots = 0, pictures_n = 0;
     if (map.map) game.set_map(0, map, ar::MapPlace::kHere, {}, true);
-    double next_shot = 2, worst_t = 0, read_t = -1e9;
-    int worst = 0;
+    double next_shot = 2, read_t = -1e9;
     auto report = [&] {
         const std::vector<std::string>& log = game.log();
         if (!quiet)
@@ -635,7 +603,6 @@ int main(int argc, char** argv) {
             sub = said.sub;
             std::printf("  %8.2f  the pilot reads: %s | %s%s\n", q.t, said.title, said.sub, said.warn ? "  (in amber)" : "");
         }
-        if (game.vm().worst() > worst) { worst = game.vm().worst(); worst_t = q.t; }
     };
     auto shot = [&] {
         if (pictures.empty()) return;
@@ -703,7 +670,7 @@ int main(int argc, char** argv) {
         if (f.room.on) f.room.hold(f.home, q.p);
         if (course) course->step(game, q.t, q.p);
         static_cast<Game&>(game).step(q.t, q.pose(), f);
-        if (own) {
+        {
             const armod::ModScene& w = *game.scene();
             int tri = 0;
             for (const auto& p : w.place(q.t, Pen(lens, q.pose(), 0.5f, &measured))) tri += p.model->triangles[p.level];
@@ -722,8 +689,6 @@ int main(int argc, char** argv) {
         if (q.t >= next_shot) { shot(); next_shot += every; }
         stopped = game.stopped();
     }
-    if (!stopped && how != "away")
-        for (const std::string& s : game.unplaced(5)) std::printf("note        %s\n", s.c_str());
     if (!stopped) {
         static_cast<Game&>(game).landed(q.t);
         report();
@@ -738,7 +703,7 @@ int main(int argc, char** argv) {
         shot();
         stopped = game.stopped();   // (mode.land may be what stops it)
     }
-    if (own) {
+    {
         std::printf("\ncost        at the most %d things and %d triangles in a picture (of %d and %d); %.0f%% of a picture covered\n", most_things, most_tri, armod::wire::kMostItems, armod::ModScene::kMostTriangles, 100 * most_cover);
         if (most_copies) std::printf("            and %d of %d in crowds\n", most_copies, armod::wire::kMostCopies);
         if (plain) std::printf("note        in %d pictures its shaders covered more than there is time for: the farthest things would be drawn without theirs\n", plain);
@@ -749,12 +714,8 @@ int main(int argc, char** argv) {
         if (!saved_file.empty() && !(std::ofstream(saved_file, std::ios::binary | std::ios::trunc) << kept)) std::printf("--saved     cannot write \"%s\"\n", saved_file.c_str());
         if (game.scene()->refused()) std::printf("note        %d times a thing was left out for its figures\n", game.scene()->refused());
     }
-    else std::printf("\ncost        at the most %d steps in a picture (at %.1f s) of the %d a mod may take; memory %zu KB at its most, of %zu\n", worst, worst_t,
-                game.vm().limits().frame_steps, game.vm().peak() >> 10, game.vm().limits().heap >> 10);
-    if (!game.program() && !own) std::printf("time        %.2f ms the slowest picture on this computer, of the %.0f ms a mod may take; the goggles are several times slower\n", game.vm().slowest_ms(), game.vm().limits().frame_ms);
     if (game.vm().making_ms() > 0.05) std::printf("            and %.2f ms the slowest at making its world, which is not counted\n", game.vm().making_ms());
-    if (!own && worst > game.vm().limits().frame_steps / 2) std::printf("note        over half of what a picture allows: on a bad day the goggles would stop it. Do less in update\n");
-    if (game.program() || own) {
+    {
         std::printf("answers     %.3f ms each as a rule on this computer, %.2f the slowest; the goggles wait %.0f ms a picture, and are several times slower\n", game.usual_ms(),
                     game.slowest_ms(), armod::BoxLimits().answer_ms);
         if (game.usual_ms() > armod::BoxLimits().answer_ms / 2) std::printf("note        that is slow: on the goggles its answers would come a picture late, or it would be stopped. Do less in one event\n");

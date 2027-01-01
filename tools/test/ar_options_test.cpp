@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "armod/devices.hpp"
+#include "armod/script_game.hpp"
 #include "armod/library.hpp"
 #include "hud/ar_game_options.hpp"
 #include "hud/ar_settings.hpp"
@@ -47,7 +48,7 @@ static std::map<std::string, std::string> lines(const std::string& text) {
 // A pilot's mod with one option of each kind; `pace` as an older version of it had it, with two
 // more words, and as a newer one has it.
 static std::string mod_json(const std::string& id, const std::string& name, const std::string& settings) {
-    return "{\"format\":1,\"kind\":\"mode\",\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"version\":\"1.0.0\",\"author\":\"Nobody\",\"engine\":\"luau\",\"api\":\"0.1\","
+    return "{\"format\":1,\"kind\":\"mode\",\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"version\":\"1.0.0\",\"author\":\"Nobody\",\"engine\":\"luau\",\"api\":\"2.0\","
            "\"devices\":[\"soc:" + armod::this_device().soc + "\"],\"plays\":[\"gps\"],\"card\":{\"help\":\"Rings in a row, made up for a test.\"}" +
            (settings.empty() ? "" : ",\"settings\":[" + settings + "]") + "}";
 }
@@ -58,7 +59,6 @@ static const char* kRings =
     R"({"id":"rest","name":"REST","kind":"number","from":0,"to":30,"step":10,"default":0,"unit":"S","zero":"NONE","help":"A rest between runs."})";
 
 int main() {
-    armod::Library::old_ways = true;                 // (mods as an older fpvOS had them: they are still in here, and still tested)
     char tmp[] = "/tmp/ar_options_XXXXXX";
     const std::string root = mkdtemp(tmp), conf = root + "/conf", dir = root + "/mods";
     mkdir(dir.c_str(), 0755);
@@ -77,6 +77,13 @@ int main() {
     CHECK(rings && rings->ok() && rings->pkg && rings->pkg->m.settings.size() == 4);
     CHECK(race && race->ok() && worlds && worlds->ok() && gates && gates->ok());
     if (!rings || !rings->ok() || !race || !worlds || !gates) { std::printf("the mods were not made: %s\n", rings ? rings->detail.c_str() : "?"); return 1; }
+    // (a test waits for a script to be read and to answer: no picture is owed here)
+    for (const armod::Mod& m : lib->mods())
+        if (m.source) {
+            auto* src = const_cast<armod::ScriptSource*>(static_cast<const armod::ScriptSource*>(m.source.get()));
+            src->run.wait_load = true;
+            src->run.box.answer_ms = 2000;
+        }
     auto opt = [&](const armod::Mod* m, const char* id) {
         const armod::Manifest::Setting* o = m->pkg->m.setting(id);
         if (!o) { std::printf("FAIL: %s has no option %s\n", m->id.c_str(), id); fails++; static const armod::Manifest::Setting none; return &none; }
@@ -118,7 +125,7 @@ int main() {
         if (!m.pkg->m.settings.empty()) with++;
         for (const auto& o : m.pkg->m.settings) CHECK(!o.help.empty() && o.help.size() <= 120 && o.name.size() <= 20);
     }
-    CHECK(with == 5);   // (Air Race, Worlds, AR Gates and Lockdown, and the test's)
+    CHECK(with == 6);   // (Air Race, Worlds, AR Gates, Lockdown and Freestyle Playground, and the test's)
 
     // 1. Nothing chosen: each as its game came, and nothing in the file.
     {
@@ -524,10 +531,10 @@ int main() {
         {
             const auto g = x.mod->make();
             for (const auto& opt : x.options) g->set_option(0, opt.first.c_str(), opt.second);
-            CHECK(g->on_course() && g->mates().ghost && g->mates().rabbit == 0.05 && g->mates().lines == 3 && !g->speaks(0));
+            CHECK(g->on_course() && !g->speaks(0));   // (its ghost, its lines and its rabbit are the script's own drawing)
         }
         ar_choice_options(&a, c);
-        CHECK(a.options.size() == 4 && a.options[0].open && a.options[0].set == "ar_courses" && a.options[1].value == "ON" && a.options[2].value == "LAST 3" && a.options[3].value == "5 %");
+        CHECK(a.options.size() == 5 && a.options[0].id == "course" && a.options[1].open && a.options[1].set == "ar_courses" && a.options[2].value == "ON" && a.options[3].value == "LAST 3" && a.options[4].value == "5 %");
         CHECK(c.set("ar_air_race", 1));
         c.extras(&x);
         CHECK(!c.courses() && !x.ghost && x.rabbit == 0 && x.lines == 0 && c.option("ar-gates", "ghost") == 1 && c.option("ar-gates", "lines") == 2);
@@ -553,7 +560,7 @@ int main() {
             CHECK(y.game == ar::GameId::kMod && y.mod && mine && y.mod == mine->source);
             ArLauncher p = kestrel_ui::ar_launcher_base();
             ar_choice_options(&p, d);
-            CHECK(p.options.size() == 5 && p.options[0].set == "ar_courses" && p.options[0].open && !p.options[0].off && p.options[1].value == "ON" && p.options[4].id == "remove");
+            CHECK(p.options.size() == 6 && p.options[1].set == "ar_courses" && p.options[1].open && !p.options[1].off && p.options[2].value == "ON" && p.options[5].id == "remove");
         }
         CHECK(!c.set("ar_lines", 1));   // (not a setting of AR's own any more)
         CHECK(c.set("ar_gates", 1));
@@ -564,7 +571,7 @@ int main() {
         {
             const auto g = x.mod->make();
             for (const auto& opt : x.options) g->set_option(0, opt.first.c_str(), opt.second);
-            CHECK(g->on_course() && g->mates().ghost && g->mates().rabbit == 0.05 && g->mates().lines == 3 && !g->speaks(0));
+            CHECK(g->on_course() && !g->speaks(0));   // (its ghost, its lines and its rabbit are the script's own drawing)
         }
     }
 
@@ -615,7 +622,7 @@ int main() {
             CHECK(page.check(k, m[k], why) == Check::Ok && page.check(k, "default", why) == Check::Ok);
             CHECK(page.check(k, "x", why) == Check::Bad && page.check(k, "", why) == Check::Bad && page.check(k, "9999", why) == Check::Bad);
         }
-        CHECK(items == 14);   // (2 of Air Race, 3 of Worlds, 3 of AR Gates, 2 of Lockdown, 4 of the test's)
+        CHECK(items == 18);   // (2 of Air Race, 3 of Worlds, 5 of AR Gates, 2 of Lockdown, 2 of Freestyle Playground, 4 of the test's)
 
         // Taken, kept, and shown; what is not one of its values, or of a game that is not there, refused.
         auto taken = [&](const char* k, const char* v) { return page.check(k, v, why) == Check::Ok && page.take(k, v); };

@@ -64,8 +64,8 @@ bool ArModsPage::text(const std::string& which, std::string* out) {
     *out += std::string("device: ") + dev.id + "\nsoc: " + dev.soc + "\n";
     const bool on_card = card && !card().empty();
     *out += "most: " + std::to_string(on_card ? kMostZip : kMostHere) + "\n";
-    // What an AR game's rules may be here: a script, and where there is AR and a box for it, a program of its own.
-    *out += std::string("engines: luau") + (armod::Library::old_ways && dev.ar && armod::Process::possible() ? " program" : "") + "\n";
+    // What an AR game's rules may be here: a script.
+    *out += "engines: luau\n";
     *out += "updates: own\n";   // (a newer one of a game that came with them goes on in its place)
     *out += std::string("keeps: ") + (on_card ? "card" : "goggles") + "\n";
     const std::shared_ptr<const armod::Library> all = mods ? mods() : nullptr;
@@ -195,36 +195,29 @@ std::string ArModsPage::install() {
     // A kind these goggles do not take (a theme, for now) or do not know: said plainly, and nothing is put on.
     if (const std::string other = armod::kind_refusal(m); !other.empty()) return other;
     if (m.kind == armod::kArGame && !device->ar) return "this is an AR game: this receiver has no AR";
-    if (!armod::runs_here(m, &why)) return "this mod " + std::string(why == "NEEDS A NEWER fpvOS" ? "needs a newer fpvOS than these goggles have" : "was made for an older fpvOS");
+    if (!armod::runs_here(m, &why))
+        return "this mod " + (why == "NEEDS A NEWER fpvOS" ? std::string("needs a newer fpvOS than these goggles have")
+                                                           : "was made for an older fpvOS (its \"api\" is " + m.api + "): it needs a newer version of it");
     if (!armod::allowed_on(m.devices, *device))
         return std::string("this mod is not for this receiver: its \"devices\" does not list ") + device->id + " or soc:" + device->soc;
-    if (m.kind == armod::kArGame && !armod::Library::old_ways && !m.own_process())
-        return m.engine == "program" ? "a mod with a program of its own is not played by this fpvOS" : "this mod was made for an older fpvOS (its \"api\" is " + m.api + "): it needs a newer version of it";
     // A release names its zip: what came must be that one.
     const std::string named = armod::from_sum(from_);
     if (!named.empty() && named != pkg->sum) return "the zip is not the one that release names: nothing was put on";
-    if (m.engine == "program") {
-        if (!armod::Process::possible()) return "this receiver does not run a mod's own program";
-        if (!pkg->program_for(device->soc)) return std::string("this mod has no built program for this receiver (bin/") + device->soc + "/main)";
-        // Whose program it is cannot be seen from the zip: only one that comes as a release, named by the Companion, is put on.
-        if (named.empty()) return "a mod with a program of its own is put on from its release on GitHub, with the Companion's Mods page";
-    }
     const std::shared_ptr<const armod::Library> all = mods ? mods() : nullptr;
     const armod::Mod *own = all ? all->came(m.id) : nullptr, *was = all ? all->put_on(m.id) : nullptr;
     if (own) {   // Only a newer one of that very game, from its own repository's releases.
         if (!armod::from_home(m.id, from_)) return "\"" + m.id + "\" is the id of a game that came with the goggles: a mod needs one of its own";
-        if (m.engine != "luau") return "a game that comes with the goggles has no program of its own";
         const std::string& came = own->included.empty() ? own->pkg->m.version : own->included;
         if (armod::version_order(m.version, came) <= 0) return "these goggles came with " + came + " of it already";
     }
-    const bool vouched = m.engine == "program" || own;
+    const bool vouched = own != nullptr;
     const std::string card_dir = card ? card() : std::string(), home = card_dir.empty() ? dir_ : card_dir;
     if (was && !ours(was->path, card_dir)) return "a mod \"" + m.id + "\" is on the SD card, which cannot be written now";
     {   // Would it be stopped as soon as it is chosen? Then it is not worth putting on.
         armod::ProgramRun run;
         run.wait_load = true;        // (a script of its own process: with its models)
         armod::ScriptGame trial(pkg, armod::VmLimits(), run);
-        if (trial.stopped()) return std::string(m.engine == "program" ? "its program does not start: " : "its script does not load: ") + trial.vm().why_text();
+        if (trial.stopped()) return "its script does not load: " + trial.vm().why_text();
     }
     if (!under(coming_, home)) return "the SD card was put in or taken out meanwhile: send it again";
     // (asked again: the trial above can take a while, and what follows waits for the card)

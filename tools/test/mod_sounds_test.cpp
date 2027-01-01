@@ -8,7 +8,7 @@
 
 #include "armod/library.hpp"
 #include "armod/recipe.hpp"
-#include "tools/test/armod_same.hpp"
+#include "tools/test/armod_helpers.hpp"
 
 using base::SoundCmd;
 
@@ -35,7 +35,7 @@ std::string wav(double secs, int rate = 24000, int channels = 1, double hz = 500
     return wav_of(1, channels, rate, 16, 2 * channels, d);
 }
 
-const char* const kManifest = R"({"format":1,"kind":"ar-game","id":"test-mod","name":"TEST MOD","version":"1.0.0","engine":"luau","api":"0.1","devices":["soc:rk3568"]})";
+const char* const kManifest = R"({"format":1,"kind":"ar-game","id":"test-mod","name":"TEST MOD","version":"1.0.0","engine":"luau","api":"2.0","devices":["soc:rk3568"]})";
 const char* const kPing = R"({"layers":[{"wave":"sine","hz":440,"decay":0.2}]})";
 
 std::shared_ptr<Package> mod_of(const std::string& main, std::vector<ZipFile> more = {}, const PackageLimits& lim = PackageLimits()) {
@@ -191,7 +191,7 @@ void scripts() {
     CHECK(wrong("sound.play(\"pass\", { speed = 2 })", "speed") && wrong("sound.play(\"pass\", { volume = 2 })", "from 0 to 1") && wrong("sound.play(\"pass\").tempo = 2", "tempo"));
     CHECK(wrong(std::string("sound.make(\"x\", ") + "{ layers = { {} } })", "as the script is read"));
     CHECK(wrong("", "sound.make \"x\": layer 1", "sound.make(\"x\", { layers = { { wave = \"trumpet\" } } })") && wrong("", "names in it, not both", "sound.make(\"x\", { 1, a = 2 })"));
-    CHECK(wrong("", "too much", "local t = {} t.t = t sound.make(\"x\", t)") && wrong("", "over 32 sounds", "for i = 1, 40 do sound.make(\"s\" .. i, { layers = { { decay = 0.1 } } }) end"));
+    CHECK(wrong("", "sound.make \"x\"", "local t = {} t.t = t sound.make(\"x\", t)") && wrong("", "over 32 sounds", "for i = 1, 40 do sound.make(\"s\" .. i, { layers = { { decay = 0.1 } } }) end"));
     CHECK(wrong("", "a name is", "sound.make(\"Big Name\", { layers = { { decay = 0.1 } } })"));
     // One that plays a sound at every chance there is: stopped by its steps, or heard for a few; nothing grows.
     Flight mad(mod_of("local mode = {} function mode.update() for i = 1, 300 do sound.play(\"pass\", { pitch = i % 12 }) end end return mode"));

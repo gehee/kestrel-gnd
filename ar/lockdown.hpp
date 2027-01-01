@@ -73,8 +73,7 @@ public:
     void labels(double t, const Pen& pen, const SceneState& st, Scene* out) const override;
 
     // What is drawn, in two parts, each from no more than it needs: the machines with what is left of others and
-    // their shots, and the gun with its sight. So the kinds of thing made of this game (armod/kind_lockdown.cpp)
-    // draw the very same.
+    // their shots, and the gun with its sight. So whatever draws this game draws the very same.
     struct Wreck { Machine m; double t = -1e9; };
     struct Shot { Vec3 from; double t = 0; int harm = 0; };
     struct Squad {

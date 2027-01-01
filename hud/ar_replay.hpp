@@ -132,8 +132,8 @@ public:
             field_.limit = 120;
         }
         if (n / 500 != span_) {
-            if (n_) std::printf("AR REPLAY mod %s, pass %u, %d-%d s: %d drawn, step %.0f us mean %.0f most, draw %.0f us mean %.0f most, %d things up, models %ld triangles in %.1f draws, worked out %ld, answer %.2f ms slowest, late %d\n",
-                                mod_->m.id.c_str(), pass, span_ * 5, span_ * 5 + 5, n_, step_ / n_, most_step_, sum_ / n_, most_, game_->count(), tris_ / n_, (double)calls_ / n_, verts_ / 3 / n_, game_->slowest_ms(), game_->late());
+            if (n_) std::printf("AR REPLAY mod %s, pass %u, %d-%d s: %d drawn, step %.0f us mean %.0f most, draw %.0f us mean %.0f most, models %ld triangles in %.1f draws, worked out %ld, answer %.2f ms slowest, late %d\n",
+                                mod_->m.id.c_str(), pass, span_ * 5, span_ * 5 + 5, n_, step_ / n_, most_step_, sum_ / n_, most_, tris_ / n_, (double)calls_ / n_, verts_ / 3 / n_, game_->slowest_ms(), game_->late());
             span_ = n / 500;
             n_ = 0; sum_ = most_ = step_ = most_step_ = 0; verts_ = tris_ = calls_ = 0;
         }

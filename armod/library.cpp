@@ -23,7 +23,7 @@
 
 namespace armod {
 
-Mod Library::make(std::shared_ptr<Package> pkg, bool builtin, const VmLimits& lim, const std::map<std::string, std::string>* programs) {
+Mod Library::make(std::shared_ptr<Package> pkg, bool builtin, const VmLimits& lim) {
     Mod m;
     pkg->builtin = builtin;
     m.pkg = pkg;
@@ -41,12 +41,6 @@ Mod Library::make(std::shared_ptr<Package> pkg, bool builtin, const VmLimits& li
     } else if (std::any_of(pkg->m.settings.begin(), pkg->m.settings.end(), [&](const Manifest::Setting& s) { return s.kind == Manifest::Setting::kPage && !pkg->m.page(s); })) {
         m.problem = "CANNOT BE READ";
         m.detail = "a setting of \"kind\": \"page\" opens a page of the goggles' own: there is \"courses\", for a mod with \"uses\": [\"courses\"]";
-    } else if (pkg->m.engine == "program" && (builtin || !Process::possible() || !pkg->program_here())) {
-        m.problem = builtin ? "CANNOT BE READ" : "NOT FOR THIS RECEIVER";
-        m.detail = builtin ? "a game that comes with the goggles has no program of its own" : std::string("it has no built program for this receiver (bin/") + this_device().soc + "/main)";
-    } else if (pkg->m.engine == "program" && programs && (pkg->sum.empty() || programs->count(pkg->m.id) == 0 || programs->at(pkg->m.id) != pkg->sum)) {
-        m.problem = "PUT IT ON WITH THE COMPANION";
-        m.detail = "a mod with a program of its own runs only when the Companion put it on these goggles, from its release: copied to the card by hand it is not run";
     } else {
         auto src = std::make_shared<ScriptSource>();
         src->pkg = pkg;
@@ -122,10 +116,7 @@ bool Library::update(Mod* m, Package* pkg) {
     m->included = own->included.empty() ? own->pkg->m.version : own->included;
     const auto known = programs_.find(m->id);
     if (m->ok()) {
-        if (pkg->m.engine != "luau") {
-            m->problem = "CANNOT BE READ";
-            m->detail = "a game that comes with the goggles has no program of its own";
-        } else if (pkg->sum.empty() || known == programs_.end() || known->second != pkg->sum) {
+        if (pkg->sum.empty() || known == programs_.end() || known->second != pkg->sum) {
             m->problem = "PUT IT ON WITH THE COMPANION";
             m->detail = "an update of a game that came with the goggles is played only when the Companion put it on these goggles: the one that came is played";
         } else if (version_order(pkg->m.version, m->included) <= 0) {
@@ -313,13 +304,8 @@ void Library::scan(const std::string& dir, const VmLimits& lim, bool older) {
                 if (older && find(pkg->m.id)) continue;
                 const std::string from = read_from(dir + "/" + n);
                 if (pkg->sum.empty() && (programs_.count(pkg->m.id) || came(pkg->m.id))) pkg->sum = kept_sum(dir + "/" + n);
-                m = make(pkg, false, lim, &programs_);
+                m = make(pkg, false, lim);
                 m.from = from;
-                if (m.ok() && m.game() && !old_ways && !pkg->m.own_process()) {
-                    m.problem = "MADE FOR AN OLDER fpvOS";
-                    m.detail = pkg->m.engine == "program" ? "a mod with a program of its own is not played by this fpvOS" : "its \"api\" is " + pkg->m.api + ": this fpvOS plays mods with \"api\": \"2.0\"";
-                    m.source.reset();
-                }
                 if (m.source && from.empty()) std::const_pointer_cast<ScriptSource>(std::static_pointer_cast<const ScriptSource>(m.source))->run.author = true;
             }
         } catch (const std::exception&) {

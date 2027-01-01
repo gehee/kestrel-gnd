@@ -239,7 +239,7 @@ bool read_manifest(const std::string& text, Manifest* m, std::vector<std::string
         return true;
     }
     r.text(j, "engine", &m->engine, true, 16);
-    if (r.ok && !one_of(m->engine, { "luau", "program" })) return r.bad("\"engine\" \"" + m->engine + "\": write \"luau\" (its rules are main.luau) or \"program\" (its own built code)");
+    if (r.ok && m->engine != "luau") return r.bad("\"engine\" \"" + m->engine + "\": write \"luau\" (its rules are main.luau)" + (m->engine == "program" ? ". A mod with a program of its own is not played by this fpvOS" : ""));
     r.text(j, "api", &m->api, true, 8);
     if (r.ok) {
         int a, b;
@@ -381,13 +381,6 @@ bool read_manifest(const std::string& text, Manifest* m, std::vector<std::string
     return true;
 }
 
-const std::string* Package::program_here() const {
-    if (std::strcmp(this_device().id, "pc")) return program_for(this_device().soc);
-    for (const auto& f : files)
-        if (f.first.compare(0, 4, "bin/") == 0) return &f.second;
-    return nullptr;
-}
-
 std::string kind_refusal(const Manifest& m) {
     const ModKind* k = mod_kind(m.kind);
     if (k && k->here) return std::string();
@@ -416,8 +409,8 @@ bool runs_here(const Manifest& m, std::string* why) {
     if (!k->here) return fail(why, k->later);
     int a = 0, b = 0;
     std::sscanf(m.api.c_str(), "%d.%d", &a, &b);
-    if (a > kApiMajor || (a == kApiMajor && b > kApiMinor) || (a == 1 && b > kApiOldMinor) ||
-        (a == 2 && m.engine != "luau")) return fail(why, "NEEDS A NEWER fpvOS");
+    if (a > kApiMajor || (a == kApiMajor && b > kApiMinor)) return fail(why, "NEEDS A NEWER fpvOS");
+    if (m.kind == kArGame && a < kApiMajor) return fail(why, "MADE FOR AN OLDER fpvOS");   // (1.x and 0.x: its script ran inside the goggles' program)
     for (const std::string& u : m.uses) {
         bool have = false;
         for (const char* f : kFeatures) have = have || u == f;
@@ -588,17 +581,8 @@ bool make_package(std::vector<ZipFile> files, const PackageLimits& lim, Package*
     check_covers(&p, lim);
     check_sounds(&p, lim);
     if (p.m.engine == "luau" && !p.file("main.luau")) return fail(why, "no main.luau in it: \"engine\": \"luau\" runs main.luau");
-    // A built program is in it only where the mod says that is what it runs, and where one is looked for.
-    bool program = false;
-    for (const auto& f : p.files) {
-        if (f.first.compare(0, 4, "bin/") != 0) continue;
-        if (p.m.engine != "program") return fail(why, "\"" + f.first + "\" is a built program: only a mod with \"engine\": \"program\" has one");
-        const size_t slash = f.first.find('/', 4);
-        if (slash == std::string::npos || f.first.substr(slash) != "/main" || !soc_known(f.first.substr(4, slash - 4)) || f.first.substr(4, slash - 4) == "pc")
-            return fail(why, "\"" + f.first + "\": a built program is bin/<chip>/main, like bin/rk3568/main");
-        program = true;
-    }
-    if (p.m.engine == "program" && !program && !lim.program_apart) return fail(why, "no built program in it: \"engine\": \"program\" runs bin/<chip>/main, like bin/rk3568/main");
+    for (const auto& f : p.files)
+        if (f.first.compare(0, 4, "bin/") == 0) return fail(why, "\"" + f.first + "\" is a built program: a mod's rules are its script, and this fpvOS runs no program of a mod's");
     *out = std::move(p);
     return true;
 }

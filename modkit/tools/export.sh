@@ -17,8 +17,6 @@
 #
 # The catalog is in the fpvOS Companion's repository for now, so its workflow stays in modkit/workflows/.
 #
-# Not in it: what is there for mods with a program of their own (modkit/sdk, templates/ar-game-native). They come later.
-#
 # Only files git knows or would take are copied (nothing ignored, nothing built).
 set -euo pipefail
 if [ $# -ne 1 ]; then
@@ -48,7 +46,6 @@ paths=(
 )
 git ls-files -co --exclude-standard -z -- "${paths[@]}" | while IFS= read -r -d '' f; do
     [ -f "$f" ] || continue                 # (deleted in the work tree)
-    case "$f" in modkit/sdk/*|modkit/templates/ar-game-native/*) continue ;; esac
     mkdir -p "$out/$(dirname "$f")"
     cp -p "$f" "$out/$f"
 done

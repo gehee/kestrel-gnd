@@ -29,12 +29,10 @@ namespace armod {
 
 // The script API this build speaks. 0.x: still moving; a mod asks for the one it was written
 // for, and runs where that is no newer than this.
-// 2: its script has a process of its own (armod/scene, modhost/), and brings models. 1: its script runs in the
-// goggles' program and puts up the goggles' own things, as the games that came with them do. Both run.
+// 2: its script has a process of its own (armod/scene, modhost/), and brings models. A mod written for 1.x or 0.x
+// (its script inside the goggles' program, with the goggles' own things) is not played any more.
 constexpr int kApiMajor = 2, kApiMinor = 0;
-constexpr int kApiOldMinor = 1;               // of 1.x (a mod that says 0.1 is one of 1.0's first form, and runs)
 constexpr const char* kApiText = "2.0";
-constexpr const char* kApiOldText = "1.1";
 // What a mod can ask for in "uses", beyond the basics.
 constexpr const char* const kFeatures[] = { "tricks", "store", "sound", "button", "courses", "content" };
 
@@ -45,7 +43,6 @@ struct PackageLimits {
     size_t most_manifest = 32u << 10;
     size_t most_cover = 400u << 10;         // a picture
     int most_cover_w = 1280, most_cover_h = 720;
-    bool program_apart = false;             // the checker, on the mod's source: its program is built beside it, not in it yet
     size_t most_sounds = 32;                // sounds, by name
     size_t most_sounds_json = 128u << 10;
     size_t most_wav = 1u << 20;             // a file
@@ -62,7 +59,7 @@ struct Manifest {
     std::string name;                       // "POP-UP GATES", as the card says it
     std::string version;                    // "1.0.0"
     std::string author, licence;
-    std::string engine;                     // "luau"; "program": its own built code, run in a box (armod/program.hpp)
+    std::string engine;                     // "luau": its rules are its script
     std::string api;                        // "2.0"
     bool own_process() const { return engine == "luau" && !api.empty() && api.compare(0, 2, "2.") == 0; }
     std::vector<std::string> devices;       // "soc:rk3568", "caddx-ascent-vrx-pro"
@@ -152,10 +149,6 @@ struct Package {
         }
         return file("cover.jpg") ? "cover.jpg" : "";
     }
-    // A program mod's built program for a chip ("rk3568"): bin/<soc>/main. Null: it has none for it.
-    const std::string* program_for(const std::string& soc) const { return file("bin/" + soc + "/main"); }
-    // The one this build runs. (The preview on a computer has no chip of its own: it tries the first there is.)
-    const std::string* program_here() const;
     // Its files as they are: 8 hex digits, another when any of them changes.
     std::string mark() const;
     std::string key() const { return m.id + "@" + m.version + "#" + mark(); }

@@ -1,7 +1,7 @@
-// Host test of AR mods (armod/): a zip that means harm is refused, a script that misbehaves is
-// stopped and leaves the plain HUD, a mod's options ("settings") are read as they are written, given
-// to its script and keep a best for each value that makes the game harder, and each game that was
-// converted to a script plays as the built-in one does, picture for picture, on the same flights.
+// Host test of AR mods (armod/): a zip that means harm is refused, a mod.json is read as it is written,
+// a mod's options ("settings") are given to its script and keep a best for each value that makes the
+// game harder, its pictures, and the library of the mods there are. What a script may do, and what is
+// done about one that misbehaves, is armod_scene_test's.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -23,7 +23,7 @@
 #include "armod/package.hpp"
 #include "armod/script_game.hpp"
 #include "armod/unzip.hpp"
-#include "tools/test/armod_same.hpp"   // fails, CHECK, field(), played_same()
+#include "tools/test/armod_helpers.hpp"   // fails, CHECK, field()
 #include "tools/test/armod_zips.inc"   // kGoodZip: a small mod, deflated; kZeros1M: a megabyte of zeros, deflated
 
 using namespace ar;
@@ -65,7 +65,7 @@ static std::string zip_of(const std::vector<Entry>& es, int say_count = -1) {
     return z;
 }
 
-static const char* const kManifest = R"({"format":1,"kind":"ar-game","id":"test-mod","name":"TEST MOD","version":"1.0.0","engine":"luau","api":"0.1","devices":["soc:rk3568"]})";
+static const char* const kManifest = R"({"format":1,"kind":"ar-game","id":"test-mod","name":"TEST MOD","version":"1.0.0","engine":"luau","api":"2.0","devices":["soc:rk3568"]})";
 
 static std::string refused(const std::string& zip, const ZipLimits& lim = ZipLimits()) {
     std::vector<ZipFile> out;
@@ -220,50 +220,43 @@ static void manifests() {
     // whoever read the mod, and that was the goggles' program ended at every start.
     CHECK(bad(R"({"format":1e999})", "not JSON: number overflow"));
     CHECK(bad(R"({"a":[-1E400]})", "not JSON"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"],"weight":1e999})", "not JSON"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"],"settings":[{"id":"aa","name":"A","kind":"number","from":0,"to":1e999}]})", "not JSON"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"],"weight":1e999})", "not JSON"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"],"settings":[{"id":"aa","name":"A","kind":"number","from":0,"to":1e999}]})", "not JSON"));
     CHECK(bad(R"({"id":"x"})", "\"format\" is missing"));
     CHECK(bad(R"({"format":2,"id":"ab"})", "NEEDS A NEWER fpvOS"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"Bad Id","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"]})", "a-z 0-9"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1","engine":"luau","api":"0.1","devices":["pc"]})", "three numbers"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"wasm","api":"0.1","devices":["pc"]})", "write \"luau\""));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1"})", "\"devices\" is missing"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":[]})", "list where it runs"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["soc:made-up"]})", "no receiver we know"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X\nY","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"]})", "line break"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"],"plays":["wifi"]})", "\"plays\" has"));
-    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"native","api":"0.1","devices":["pc"]})", "write \"luau\""));   // (AR Gates and others were once)
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"Bad Id","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"]})", "a-z 0-9"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1","engine":"luau","api":"2.0","devices":["pc"]})", "three numbers"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"wasm","api":"2.0","devices":["pc"]})", "write \"luau\""));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0"})", "\"devices\" is missing"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":[]})", "list where it runs"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["soc:made-up"]})", "no receiver we know"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X\nY","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"]})", "line break"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"],"plays":["wifi"]})", "\"plays\" has"));
+    CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"native","api":"2.0","devices":["pc"]})", "write \"luau\""));   // (AR Gates and others were once)
     // A key we do not know is said, and is no error; an API newer than ours, a feature we have not: not here.
-    CHECK(read_manifest(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.9","devices":["pc"],"colour":"red","uses":["smell"]})", &m, &notes, &why));
+    CHECK(read_manifest(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"],"colour":"red","uses":["smell"]})", &m, &notes, &why));
     CHECK(notes.size() == 1 && has(notes[0], "colour"));
     CHECK(!runs_here(m, &why) && why == "NEEDS A NEWER fpvOS");
-    m.api = "0.1";
-    CHECK(!runs_here(m, &why));
     m.uses.clear();
     CHECK(runs_here(m, &why));
-    m.api = "1.0";
-    CHECK(runs_here(m, &why));
-    m.api = "1.1";
-    CHECK(runs_here(m, &why));
-    m.api = "1.2";      // (written for something that was added after this build)
-    CHECK(!runs_here(m, &why) && why == "NEEDS A NEWER fpvOS");
+    // The older ways (a script inside the goggles' program) are not played.
+    for (const char* older : { "0.1", "1.0", "1.1", "1.9" }) {
+        m.api = older;
+        CHECK(!runs_here(m, &why) && why == "MADE FOR AN OLDER fpvOS");
+    }
     for (const char* later : { "2.1", "3.0" }) {
         m.api = later;
         CHECK(!runs_here(m, &why) && why == "NEEDS A NEWER fpvOS");
     }
-    m.api = "2.0";      // (a script, in a process of its own)
-    m.engine = "luau";
+    m.api = "2.0";
     CHECK(runs_here(m, &why) && m.own_process());
-    m.engine = "program";
-    CHECK(!runs_here(m, &why) && !m.own_process());
     // Names kept for later: a wrong form is said, and refuses nothing.
     CHECK(reserved_problems("{}").empty());
     CHECK(reserved_problems("{\"page\":\"page/index.html\",\"content\":7}").empty());   // (content is read: armod/content, ar_maps_test)
     for (const char* wrong : { "{\"page\":5}", "{\"page\":\"index.html\"}", "{\"page\":\"page/../x.html\"}" })
         CHECK(!reserved_problems(wrong).empty());
     // Models and pictures under assets/ may be larger than other files.
-    CHECK(ZipLimits().most("assets/a.glb") == 32u << 20 && ZipLimits().most("assets/x/b.PNG") == 32u << 20 && ZipLimits().most("a.glb") == 2u << 20 && ZipLimits().most("assets/a.txt") == 2u << 20 &&
-          ZipLimits().most("bin/rk3568/main") == 4u << 20);
+    CHECK(ZipLimits().most("assets/a.glb") == 32u << 20 && ZipLimits().most("assets/x/b.PNG") == 32u << 20 && ZipLimits().most("a.glb") == 2u << 20 && ZipLimits().most("assets/a.txt") == 2u << 20);
     // Where it runs: the list, and nothing but the list.
     CHECK(allowed_on({ "soc:rk3568" }, kDevices[0]) && allowed_on({ "caddx-ascent-vrx-pro" }, kDevices[0]));
     CHECK(!allowed_on({ "soc:ar9311", "p1-goggles" }, kDevices[0]) && !allowed_on({ "soc:rk3568" }, kDevices[1]));
@@ -400,8 +393,8 @@ static void manifests() {
         CHECK(no(R"({"name":"X","kind":"switch"})", "id\"", "is missing"));
         CHECK(read_manifest(with_settings(R"({"id":"a1","name":"X","kind":"switch"},{"id":"sixteen_letters_","name":"X","kind":"switch"})"), &o, nullptr, &why));
         // And the list itself.
-        CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"],"settings":{"id":"level"}})", "\"settings\" must be a list"));
-        CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"0.1","devices":["pc"],"settings":["level"]})", "each of \"settings\""));
+        CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"],"settings":{"id":"level"}})", "\"settings\" must be a list"));
+        CHECK(bad(R"({"format":1,"kind":"ar-game","id":"ok","name":"X","version":"1.0.0","engine":"luau","api":"2.0","devices":["pc"],"settings":["level"]})", "each of \"settings\""));
     }
     // A row that opens a page of the goggles' own: the courses, for a mod that is flown over them, ours or a pilot's.
     {
@@ -450,11 +443,17 @@ struct Flight {
     bool warn = false;
     int worst = 0;
     size_t peak = 0;
-    int things = 0;
     std::vector<std::string> log;
 };
+// A test waits for a script to be read and to answer: no picture is owed here.
+static ProgramRun waits() {
+    ProgramRun r;
+    r.wait_load = true;
+    r.box.answer_ms = 2000;
+    return r;
+}
 static Flight fly(const std::string& main, double secs = 20, const std::vector<ZipFile>& more = {}, const VmLimits& lim = VmLimits()) {
-    ScriptGame g(mod_of(main, more), lim);
+    ScriptGame g(mod_of(main, more), lim, waits());
     g.keep_log(true);
     Field f = field();
     Pilot q;
@@ -474,7 +473,6 @@ static Flight fly(const std::string& main, double secs = 20, const std::vector<Z
     r.warn = x.warn;
     r.worst = g.vm().worst();
     r.peak = g.vm().peak();
-    r.things = g.count();
     r.log = g.log();
     // Stopped: nothing of it is left in the picture.
     if (r.stopped) {
@@ -483,419 +481,11 @@ static Flight fly(const std::string& main, double secs = 20, const std::vector<Z
         const Pen pen(lens, q.pose(), 0.5f, &mesh);
         g.draw(q.t, pen, SceneState());
         Vec3 at[4];
-        CHECK(mesh.v.empty() && g.targets(at, 4) == 0 && g.count() == 0);
+        CHECK(mesh.v.empty() && g.targets(at, 4) == 0);
         CHECK(r.title == "MOD STOPPED" && r.warn);
     }
     return r;
 }
-
-static void box() {
-    // One that behaves.
-    Flight r = fly(R"(
-        local mode, n = {}, 0
-        function mode.start() world.add("ring", { place = { ahead = { 30, 50 } } }) end
-        function mode.pass(thing) n += 1; hud.flash("+1"); world.add("ring", { place = { ahead = { 30, 50 } } }) end
-        function mode.update(dt) hud.title("RINGS " .. n) end
-        return mode)", 60);
-    CHECK(!r.stopped && r.title.rfind("RINGS ", 0) == 0 && r.title != "RINGS 0" && r.things == 1);
-    CHECK(r.worst > 0 && r.worst < 200 && r.peak < (1u << 20));
-    std::printf("  a small mod: %d steps a picture at the most, %zu KB\n", r.worst, r.peak >> 10);
-
-    // Round and round for ever: in the picture's rules, at its top, in an event, and hidden in a pcall.
-    r = fly("local mode = {} function mode.update(dt) while true do end end return mode");
-    CHECK(r.stopped && r.why == Vm::kSteps && r.sub == "TEST MOD: IT TOOK TOO LONG");
-    r = fly("while true do end");
-    CHECK(r.stopped && r.why == Vm::kSteps);
-    r = fly("local mode = {} function mode.start() repeat until false end return mode");
-    CHECK(r.stopped && r.why == Vm::kSteps);
-    r = fly(R"(local mode = {}
-        function mode.update(dt)
-            while true do pcall(function() while true do pcall(function() while true do end end) end end) end
-        end
-        return mode)");
-    CHECK(r.stopped && r.why == Vm::kSteps);
-    r = fly("local mode = {} local function f() return f() end function mode.update(dt) f() end return mode");
-    CHECK(r.stopped && r.why == Vm::kSteps);
-    r = fly("local mode = {} local function f() f() end function mode.update(dt) f() end return mode");
-    CHECK(r.stopped);   // (the stack, or the steps: whichever is first)
-    // A pattern that takes for ever to fail, and a search of a long text for a long text.
-    r = fly(R"(local mode = {} function mode.update(dt) string.find(string.rep("a", 40) .. "b", string.rep("a*", 40) .. "c") end return mode)");
-    CHECK(r.stopped && (r.why == Vm::kSteps || r.why == Vm::kError));
-    r = fly(R"(local mode = {} function mode.update(dt) local a = string.rep("a", 500000) string.find(a, string.rep("a", 400000) .. "b", 1, true) end return mode)");
-    CHECK(r.stopped && r.why == Vm::kError && has(r.text, "too long"));
-
-    // Long in few steps: one call of a library is one step however long it takes, and the clock was only looked
-    // at with every 64th. A long list sorted three times in every picture went on for ever, 30 ms a picture and
-    // more; it is stopped within six pictures. A short list sorted is nobody's trouble, and nor is one late picture
-    // now and then: a busy computer makes one of any mod's.
-    {
-        const char* const sorts = R"(local t, n = table.create(200000, 0), 3125
-            for i = 1, n do t[i] = (i * 7919) % 3137 end
-            while n < 200000 do table.move(t, 1, n, n + 1) n *= 2 end
-            local mode = {}
-            function mode.update(dt)
-                for i = 1, 3 do
-                    t[1], t[100000] = t[100000] + 1, t[1]
-                    table.sort(t)
-                end
-            end
-            return mode)";
-        ScriptGame g(mod_of(sorts));
-        CHECK(!g.stopped());
-        Field f = field();
-        Pilot q;
-        q.p = { 0, 0, -12 };
-        q.to({ 40, 0, -12 }, 10);
-        int pictures = 0;
-        for (; pictures < 6 && !g.stopped(); pictures++) { q.to({ 40, 0, -12 }, 10); g.step(q.t, q.pose(), f); }
-        std::printf("  a long list sorted: stopped after %d pictures, %.0f ms the slowest\n", pictures, g.vm().slowest_ms());
-        CHECK(g.stopped() && g.vm().why() == Vm::kTime && g.vm().worst() < 56 && std::string(say(g, q.t).sub) == "TEST MOD: IT TOOK TOO LONG");
-        // (a game that came with the goggles is held to the clock as it always was: at its 56th step, not here)
-        const std::shared_ptr<Package> ours = mod_of(sorts);
-        ours->builtin = true;
-        ScriptGame b(ours);
-        b.step(q.t, q.pose(), f);
-        CHECK(!b.stopped() && b.vm().slowest_ms() > VmLimits().frame_ms);
-    }
-    // The goggles' own making of a world for a mod is not the mod's time, however many pictures in a row it takes.
-    // What the mod does meanwhile is, and so is the making itself for one that never has done with it.
-    {
-        const auto busy = [](double ms) {
-            const auto cpu = [] { timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec * 1e-6; };
-            const double from = cpu();
-            while (cpu() - from < ms) {}
-        };
-        const auto pictures = [&](int most, double making, double own, bool aside) {
-            Vm vm{ VmLimits() };
-            CHECK(vm.host() && vm.seal());
-            lua_State* L = vm.L();
-            lua_pushcfunction(L, [](lua_State*) { return 0; }, "told");
-            int n = 0;
-            for (; n < most && !vm.stopped(); n++) {
-                vm.budget(3000, VmLimits().frame_ms);
-                if (aside) vm.aside(true);
-                busy(making);
-                lua_pushvalue(L, -1);
-                if (own > 0) { if (aside) vm.aside(false); busy(own); if (aside) vm.aside(true); }
-                vm.call(0, 0);   // (told that it is there, in the middle of it)
-                if (aside) vm.aside(false);
-                lua_pushvalue(L, -1);
-                vm.call(0, 0);
-                vm.note_frame();
-            }
-            if (vm.stopped()) CHECK(vm.why() == Vm::kTime);
-            return n;
-        };
-        CHECK(pictures(40, 9, 0, false) == 6);    // (as it was: the canyon's slices)
-        CHECK(pictures(40, 9, 0, true) == 40);
-        CHECK(pictures(40, 3, 9, true) == 6);     // its own time
-        const int ends = pictures(200, 50, 0, true);
-        std::printf("  a world made without end: stopped after %d pictures of 50 ms\n", ends);
-        CHECK(ends > 60 && ends < 75);
-    }
-    // Late once in a hundred pictures: it goes on.
-    {
-        ScriptGame g(mod_of(R"(local base, t, at = {}, {}, 0
-            for i = 1, 3000 do base[i] = (i * 7919) % 3001 end
-            for i = 1, 4 do table.move(base, 1, #base, #base + 1) end
-            local mode = {}
-            function mode.update(dt)
-                at += 1
-                if at % 100 ~= 0 then return end
-                for i = 1, 5 do table.sort(table.move(base, 1, #base, 1, t)) end
-            end
-            return mode)"));
-        Field f = field();
-        Pilot q;
-        q.p = { 0, 0, -12 };
-        for (int i = 0; i < 1500 && !g.stopped(); i++) { q.to({ 40, 0, -12 }, 10); g.step(q.t, q.pose(), f); }
-        std::printf("  one picture in a hundred late: %.0f ms the slowest\n", g.vm().slowest_ms());
-        CHECK(!g.stopped() && g.vm().slowest_ms() > VmLimits().frame_ms);
-    }
-    r = fly(R"(local t, mode = {}, {}
-        function mode.update(dt)
-            for i = 1, 1000 do t[i] = (i * 7919 + #t) % 3137 end
-            table.sort(t)
-            hud.title("SORTED " .. t[1])
-        end
-        return mode)", 5);
-    CHECK(!r.stopped && r.title == "SORTED 0");
-
-    // More memory than it may have: a table, a text, a table of texts kept from the collector.
-    r = fly("local mode, t = {}, {} function mode.update(dt) for i = 1, 100 do t[#t + 1] = { i, i, i, i } end end return mode", 60);
-    CHECK(r.stopped && r.why == Vm::kMemory && r.sub == "TEST MOD: IT USED TOO MUCH MEMORY" && r.peak <= VmLimits().heap);
-    r = fly("local mode = {} function mode.update(dt) local s = string.rep('x', 100000000) end return mode");
-    CHECK(r.stopped && r.why == Vm::kMemory);
-    r = fly("local t = table.create(4000000, 0) return {}");
-    CHECK(r.stopped && r.why == Vm::kMemory);
-    if (r.why != Vm::kMemory) std::printf("  table.create: %d %s\n", (int)r.why, r.text.c_str());
-    r = fly("local mode, s = {}, 'x' function mode.update(dt) pcall(function() s = s .. s end) end return mode", 60);
-    CHECK(r.stopped && r.why == Vm::kMemory);
-
-    // A mistake in it: said with the file and the line.
-    r = fly("local mode = {}\nfunction mode.update(dt)\n    local x = nil\n    x.y = 1\nend\nreturn mode");
-    CHECK(r.stopped && r.why == Vm::kError && has(r.text, "main.luau:4:") && r.sub == "TEST MOD: IT HAS AN ERROR");
-    r = fly("local mode = {}\nfunction mode.update(dt\nend");
-    CHECK(r.stopped && r.why == Vm::kError && has(r.text, "main.luau:3:"));
-    r = fly("return 5");
-    CHECK(r.stopped && has(r.text, "return mode"));
-    r = fly("local mode = {} function mode.upate(dt) end return mode");
-    CHECK(r.stopped && has(r.text, "\"upate\"") && has(r.text, "update"));
-    r = fly("local mode = {} function mode.start() world.add('ring', { place = { ahead = { 30, 50 } }, radious = 3 }) end return mode");
-    CHECK(r.stopped && has(r.text, "no option \"radious\"") && has(r.text, "radius"));
-    r = fly("local mode = {} function mode.start() world.add('cube', { place = { ahead = { 30, 50 } } }) end return mode");
-    CHECK(r.stopped && has(r.text, "no kind of thing \"cube\""));
-    r = fly("local mode = {} function mode.start() world.add('ring', { radius = 3 }) end return mode");
-    CHECK(r.stopped && has(r.text, "\"place\" is missing"));
-    r = fly("local mode = {} function mode.start() world.add('ring', { place = { ahead = { 30, 50 } }, radius = 300 }) end return mode");
-    CHECK(r.stopped && has(r.text, "\"radius\" must be from"));
-    // A heading that is no number of degrees (0/0, 1/0) is refused like any other option out of its range.
-    for (const char* facing : { "0/0", "1/0", "-1/0" }) {
-        r = fly(std::string("local mode = {} function mode.start() world.add('ring', { place = { at = vector.create(30, 0, 12), facing = ") + facing + " } }) end return mode");
-        CHECK(r.stopped && r.why == Vm::kError && has(r.text, "\"facing\" must be a number of degrees"));
-    }
-    r = fly("local mode = {} function mode.start() world.add('ring', { place = { at = vector.create(30, 0, 12), facing = 450 } }) world.add('ring', { place = { at = vector.create(30, 30, 12) } }) end return mode");
-    CHECK(!r.stopped);
-
-    // No way out of the box: none of these is there to call.
-    for (const char* gone : { "os", "io", "debug", "coroutine", "loadstring", "load", "dofile", "getfenv", "setfenv", "collectgarbage", "newproxy" }) {
-        r = fly(std::string("local mode = {} if ") + gone + " ~= nil then error('there is " + gone + "') end return mode", 1);
-        CHECK(!r.stopped);
-    }
-    r = fly("if math.random ~= nil or os ~= nil then error('x') end return {}", 1);
-    CHECK(!r.stopped);
-    // What the host gave cannot be changed, nor what Luau came with.
-    for (const char* write : { "world.add = nil", "hud.title = print", "string.rep = nil", "math.huge = 1", "drone.pos = 1", "field.far = false", "kestrel.limits.steps = 1e9",
-                               "getmetatable('').__index = nil", "_G.world = nil; world.add('x', {})", "time.now = 0", "best.value = 1e9" }) {
-        r = fly(std::string("local mode = {} function mode.start() ") + write + " end return mode", 3);
-        CHECK(r.stopped && r.why == Vm::kError);
-    }
-    // Its own globals are its own, and a second mod has none of them.
-    r = fly("score = 5 local mode = {} function mode.update(dt) score += 1 hud.title('S ' .. score) end return mode", 5);
-    CHECK(!r.stopped && r.title.rfind("S ", 0) == 0);
-    r = fly("local mode = {} function mode.update(dt) hud.title(tostring(score)) end return mode", 5);
-    CHECK(!r.stopped && r.title == "nil");
-
-    // More things than there may be.
-    r = fly("local mode = {} function mode.update(dt) world.add('ring', { place = { ahead = { 30, 50 } } }) end return mode", 5);
-    CHECK(r.stopped && has(r.text, "the most there can be"));
-    // A thing put where nothing may be: not there, or moved up over the floor and in under the top.
-    {
-        ScriptGame g(mod_of(R"(local mode = {}
-            function mode.start()
-                world.add("ring", { place = { at = vector.create(30, 0, -50) } })    -- under the ground
-                world.add("ring", { place = { at = vector.create(0, 40, 0.5) } })    -- on it
-                world.add("ring", { place = { at = vector.create(-30, 0, 500) } })   -- far too high
-                world.add("ring", { place = { at = vector.create(5000, 0, 20) } })   -- out of the field
-            end
-            return mode)"));
-        Field f = field();
-        Pilot q;
-        while (q.t < 10) { q.to({ 0, 0, -12 }, 6); g.step(q.t, q.pose(), f); }
-        Vec3 at[8];
-        const int n = g.targets(at, 8);
-        CHECK(!g.stopped() && n == 3);
-        for (int i = 0; i < n; i++) CHECK(f.inside(at[i]) && -at[i].z - 3 >= Field::kClearM - 1e-6 && -at[i].z + 3 <= f.top() + 1e-6);
-    }
-
-    // A ring taken away in its own event, and another added there: the new one stays (it gets the old one's place).
-    for (const char* away : { "world.clear()", "thing:remove()", "world.remove(thing)", "" }) {
-        r = fly(std::string(R"(local mode, n = {}, 0
-            local function ring() world.add("ring", { place = { ahead = { 30, 50 } }, life = 9 }) end
-            function mode.start() ring() end
-            function mode.pass(thing) n += 1 )") + away + R"( ring() end
-            function mode.expire(thing) )" + away + R"( ring() end
-            function mode.show() hud.title(n >= 3 and "THREE" or "FEWER") end
-            return mode)", 40);
-        CHECK(!r.stopped && r.things == 1 && r.title == "THREE");
-        r = fly(std::string(R"(local mode, n = {}, 0
-            local function ring() world.add("ring", { place = { ahead = { 30, 50 } }, life = 2, target = false }) end
-            function mode.start() ring() end
-            function mode.expire(thing) n += 1 )") + away + R"( ring() end
-            function mode.show() hud.title(n >= 3 and "THREE" or "FEWER") end
-            return mode)", 20);
-        CHECK(!r.stopped && r.things == 1 && r.title == "THREE");
-    }
-
-    // Other files of the mod, and only of the mod.
-    r = fly("local rules = require('rules') local mode = {} function mode.update(dt) hud.title(rules.name) end return mode", 3,
-            { { "rules.luau", "return { name = 'FROM RULES' }" } });
-    CHECK(!r.stopped && r.title == "FROM RULES");
-    r = fly("require('nothing') return {}", 1);
-    CHECK(r.stopped && has(r.text, "there is no \"nothing.luau\""));
-    r = fly("require('../../etc/passwd') return {}", 1);
-    CHECK(r.stopped && has(r.text, "outside the mod"));
-    r = fly("require('a') return {}", 1, { { "a.luau", "return require('b')" }, { "b.luau", "return require('a')" } });
-    CHECK(r.stopped && has(r.text, "in a circle"));
-
-    // What it reads changes from one picture to the next (nothing of it is taken as fixed when it is loaded).
-    r = fly(R"(local mode, first, moved = {}, nil, false
-        function mode.update(dt)
-            first = first or drone.pos
-            if vector.magnitude(drone.pos - first) > 20 and time.run > 1 then moved = true end
-            hud.title(moved and "MOVED" or "STILL")
-        end
-        return mode)", 30);
-    CHECK(!r.stopped && r.title == "MOVED");
-    // The same mod on the same flight: the same, step for step.
-    const char* dice = R"(local mode, sum = {}, 0
-        function mode.start() world.add("ring", { place = { ahead = { 30, 60 } } }) end
-        function mode.pass(t) sum += rng.int(1, 6) + math.floor(t.dist) world.add("ring", { place = { ahead = { 30, 60 } } }) end
-        function mode.update(dt) hud.title("SUM " .. sum .. " " .. math.floor(rng.unit() * 1000)) end
-        return mode)";
-    const Flight a = fly(dice, 60), b = fly(dice, 60);
-    CHECK(!a.stopped && a.title == b.title && a.worst == b.worst && a.log == b.log && a.log.size() > 10);
-    // The dice over every whole number there is, and over all but one: 2^32 of them is 0 where they are counted,
-    // and was a remainder by 0. Each is a whole number in its range; a range of one is that one.
-    r = fly(R"(local mode, ok = {}, true
-        local low, high = -2147483648, 2147483647
-        function mode.update(dt)
-            for i = 1, 20 do
-                local all, most, top = rng.int(low, high), rng.int(low + 1, high), rng.int(high - 2, high)
-                ok = ok and all == math.floor(all) and all >= low and all <= high and most > low and most <= high and top >= high - 2 and top <= high
-                ok = ok and rng.int(low, low) == low and rng.int(high, high) == high and rng.int(7, 7) == 7
-                local d = rng.int(-3, 3)
-                ok = ok and d >= -3 and d <= 3
-            end
-            hud.title(ok and "IN RANGE" or "OUT OF RANGE")
-        end
-        return mode)", 5);
-    CHECK(!r.stopped && r.title == "IN RANGE");
-}
-
-// ---- what a mod does to the goggles' own work on its state: never more than the mod stopped
-//
-// Luau is built as C++: an error of the script's, or memory it is refused, outside a protected call is a C++
-// exception - which nobody caught, and that was the goggles' program ended. A test that fails here ends this one.
-
-// A mod that keeps one small value more each time an option of its is changed - `fills` times, or until it
-// is stopped for that - then `act`, and flown on. How it ended; *took: how many it could keep.
-static Vm::Why flown_full(const std::string& unit, const std::string& rules, int fills, const std::function<void(ScriptGame&, Pilot&)>& act, int* took = nullptr) {
-    VmLimits lim;
-    lim.heap = 1u << 20;
-    ScriptGame g(mod_of("local keep, kept, mode = table.create(20000), 0, {}\n"
-                        "local function fill() local i = settings.fill or 0 if i ~= kept then kept = i keep[#keep + 1] = " + unit + " end end\n" + rules + "\nreturn mode"), lim);
-    g.keep_log(true, 100000);
-    CHECK(!g.stopped());
-    Field f = field();
-    Pilot q;
-    q.p = { 0, 0, -12 };   // (in the air from the first picture)
-    const auto fly_on = [&] { for (int i = 0; i < 10; i++) { q.to({ 40, 0, -12 }, 10); g.step(q.t, q.pose(), f); } };
-    fly_on();
-    int n = 0;
-    for (; n < fills; n++) {
-        g.set_option(q.t, "fill", n + 1);
-        if (g.stopped()) break;
-    }
-    if (took) *took = n;
-    if (act && !g.stopped()) act(g, q);
-    fly_on();
-    if (g.stopped()) {   // (as any mod that is stopped: said, nothing of it left, and stopped once)
-        const GameText x = say(g, q.t);
-        Vec3 at[4];
-        CHECK(std::string(x.title) == "MOD STOPPED" && g.targets(at, 4) == 0 && g.count() == 0);
-        CHECK(std::count_if(g.log().begin(), g.log().end(), [](const std::string& l) { return has(l, "STOPPED"); }) == 1);
-    }
-    return g.vm().why();
-}
-// The same with its memory as full as it can be, and with a few values fewer: then nothing more can be had for
-// what `act` makes the goggles do on the mod's state. It goes on or it is stopped. How often it was stopped.
-static int every_fill(const char* what, const std::string& unit, const std::string& rules, const std::function<void(ScriptGame&, Pilot&)>& act, bool error_is_fine = false) {
-    int full = 0, by_act = 0;
-    CHECK(flown_full(unit, rules, 20000, nullptr, &full) == Vm::kMemory && full > 100 && full < 20000);
-    for (int fewer = 0; fewer < 16; fewer++) {
-        CHECK(flown_full(unit, rules, full - fewer, nullptr) == Vm::kRunning);   // (it can keep that many)
-        const Vm::Why why = flown_full(unit, rules, full - fewer, act);
-        CHECK(why == Vm::kRunning || why == Vm::kMemory || (error_is_fine && why == Vm::kError));
-        by_act += why != Vm::kRunning;
-    }
-    std::printf("  %s: full with %d kept; stopped by it %d times of 16\n", what, full, by_act);
-    return by_act;
-}
-
-static void host_work() {
-    // The table a script returns answers a look-up with code of its own, and that has an error, or never ends.
-    Flight r = fly("return setmetatable({}, { __index = function(t, k) error('no handler ' .. tostring(k)) end })", 2);
-    CHECK(r.stopped && r.why == Vm::kError && has(r.text, "main.luau:1: no handler start") && r.sub == "TEST MOD: IT HAS AN ERROR");
-    r = fly("return setmetatable({}, { __index = function(t, k) while true do end end })", 2);
-    CHECK(r.stopped && r.why == Vm::kSteps);
-    r = fly("return setmetatable({}, { __index = function(t, k) return k == 'update' and 5 or error(12.5, 0) end })", 2);
-    CHECK(r.stopped && r.why == Vm::kError);
-    // (one whose functions are in another table behind it is read as it always was)
-    r = fly("local base = {} function base.update(dt) hud.title('BEHIND') end return setmetatable({}, { __index = base })", 3);
-    CHECK(!r.stopped && r.title == "BEHIND");
-
-    // world.add entered again from its own table of options, as that is read: two things, each with a place of
-    // its own. They had one place between them, twice on the list, and taking all away (world.clear(), the next
-    // arming, the mod stopped) never ended.
-    struct { const char* kind; const char* its; const char* other; } const two[] = {
-        { "'ring'", "{ place = { at = vector.create(10, 0, 12) } }", "{ place = { at = vector.create(20, 0, 12) } }" }, { "'trick_box'", "{}", "{ side = 10 }" } };
-    for (const auto& thing : two) {
-        for (const char* then : { "", "world.clear()", "error('stop')" }) {
-            ScriptGame g(mod_of(std::string(R"(local mode, inside, n = {}, false, 0
-                function mode.start()
-                    inside, n = false, 0
-                    local opts = setmetatable()") + thing.its + R"(, { __index = function()
-                        if not inside then inside = true world.add()" + thing.kind + ", " + thing.other + R"() end
-                    end })
-                    world.add()" + thing.kind + R"(, opts)
-                end
-                function mode.update(dt)
-                    n += 1
-                    hud.title(world.count() .. " UP")
-                    if n == 50 then )" + then + R"( end
-                end
-                return mode)"));
-            Field f = field();
-            Pilot q;
-            q.p = { 0, 0, -12 };
-            const bool goes_on = !*then, stops = !std::strcmp(then, "error('stop')");
-            for (int flight = 0; flight < 2; flight++) {
-                for (int i = 0; i < 100; i++) {
-                    q.to({ 40, 0, -12 }, 10);
-                    g.step(q.t, q.pose(), f);
-                    if (i == 30 && !(stops && flight)) CHECK(!g.stopped() && std::string(say(g, q.t).title) == "2 UP" && g.count() == 2);
-                }
-                CHECK(g.stopped() == stops && g.count() == (goes_on ? 2 : 0));
-                g.landed(q.t);
-            }
-        }
-    }
-
-    // No memory left for what the goggles make for the mod. Two ways to be full: of small tables, and of short texts.
-    const char* const kTable = "{ a = i }";
-    const char* const kText = "'s' .. i";
-    motion::Trick flip;
-    std::snprintf(flip.name, sizeof(flip.name), "FLIP");
-    const auto trick = [&](ScriptGame& g, Pilot& q) { g.trick(q.t, flip); };
-    // The table a trick is told with,
-    const char* const kTrick = "function mode.settings_changed() fill() end function mode.trick(t) hud.title(t.kind) end";
-    // (full of tables there is none for the trick's, whichever of a table's two parts it was that ran out)
-    CHECK(every_fill("a trick told, full of tables", kTable, kTrick, trick) > 0);
-    every_fill("a trick told, full of texts", kText, kTrick, trick);
-    // an error that is a number, made text to be said,
-    const char* const kNumber = "function mode.settings_changed() if settings.fill < 0 then error(12.5, 0) end fill() end";
-    const auto boom = [](ScriptGame& g, Pilot& q) { g.set_option(q.t, "fill", -1); };
-    every_fill("an error that is a number, full of texts", kText, kNumber, boom, true);
-    every_fill("an error that is a number, full of tables", kTable, kNumber, boom, true);
-    // a thing whose handle could not be made, taken away again as the mod is stopped,
-    const char* const kAdd = "local opts = { place = { ahead = { 30, 50 } } }\nfunction mode.settings_changed() if settings.add then world.add('ring', opts) end fill() end";
-    const auto add = [](ScriptGame& g, Pilot& q) { g.set_option(q.t, "add", 1); };
-    every_fill("a thing added, full of texts", kText, kAdd, add);
-    every_fill("a thing added, full of tables", kTable, kAdd, add);
-    // and an option of the goggles' own, the button gone, another field, a landing and the next flight.
-    const char* const kAll = "function mode.settings_changed() fill() end function mode.field_changed() end function mode.land() end function mode.start() end";
-    const auto changes = [&](ScriptGame& g, Pilot& q) {
-        g.set_option(q.t, "race_gap", 250);
-        g.set_button(q.t, false);
-        g.moved(q.t, field(90, 90));
-        g.landed(q.t);
-    };
-    every_fill("options and fields changed, full of texts", kText, kAll, changes);
-    every_fill("options and fields changed, full of tables", kTable, kAll, changes);
-}
-
-// ---- a mod's options: what the script reads of them, when it is told, and a best for each value that makes it harder
 
 static const char* const kOptions = R"(
     {"id":"level","name":"LEVEL","choices":["EASY","HARD","EXPERT"],"difficulty":true},
@@ -950,7 +540,7 @@ static int tellings(const ScriptGame& g) {
 static void options() {
     // ---- what the script reads: a choice its number, a switch true or false, a number itself
     {
-        ScriptGame g(mod_with(kOptions, kOptionsScript));
+        ScriptGame g(mod_with(kOptions, kOptionsScript), VmLimits(), waits());
         g.keep_log(true);
         CHECK(!g.stopped() && tellings(g) == 0);
         g.set_setting("cmd", 99);
@@ -997,48 +587,49 @@ static void options() {
 
     // ---- a best for each value of the options that make the game harder or easier
     {
-        ScriptGame g(mod_with(kOptions, kOptionsScript));
+        ScriptGame g(mod_with(kOptions, kOptionsScript), VmLimits(), waits());
         g.keep_log(true);
-        auto cmd = [&](int c) { g.set_setting("cmd", c); return told(g); };
+        // (best.value is as the goggles last told the script: what a call in this very function changed is read with best.of)
+        auto cmd = [&](int c) { g.set_setting("cmd", c); std::string t = told(g); const size_t b = t.find("best="); if (b != std::string::npos) t.erase(b, t.find(' ', b) + 1 - b); return t; };
         auto set = [&](const char* id, int v) { g.set_setting(id, v); return told(g); };
         CHECK(g.best_text().empty());
-        CHECK(has(cmd(10), "new=true best=10 plain=10 lap=nil") && g.best_text() == "10");
-        CHECK(has(cmd(5), "new=false best=10 plain=10 "));                                // (not a better one)
+        CHECK(has(cmd(10), "new=true plain=10 lap=nil") && g.best_text() == "10");
+        CHECK(has(cmd(5), "new=false plain=10 "));                                // (not a better one)
         CHECK(has(set("level", 1), "level=1 wind=true") && has(told(g), "best=nil plain=nil lap=nil") && g.best_text().empty());
-        CHECK(has(cmd(20), "new=true best=20 plain=20 ") && g.best_text() == "20");
+        CHECK(has(cmd(20), "new=true plain=20 ") && g.best_text() == "20");
         CHECK(has(set("level", 0), "best=10 plain=10 ") && g.best_text() == "10");        // the first one is back
         CHECK(has(set("level", 2), "best=nil plain=nil "));
         CHECK(has(set("level", 0), "best=10 plain=10 "));
         // Two such options: a best for each pair of values.
         CHECK(has(set("wind", 0), "level=0 wind=false") && has(told(g), "best=nil plain=nil ") && g.best_text().empty());
-        CHECK(has(cmd(7), "new=true best=7 plain=7 "));
+        CHECK(has(cmd(7), "new=true plain=7 "));
         CHECK(has(set("level", 1), "best=nil plain=nil "));
         CHECK(has(set("wind", 1), "best=20 plain=20 "));
         CHECK(has(set("level", 0), "best=10 plain=10 "));
         // One that does not make it harder changes nothing of the bests.
         CHECK(has(set("dist", 20), "dist=20") && has(told(g), "best=10 plain=10 ") && g.best_text() == "10");
         // A name, and the values on top of it.
-        CHECK(has(cmd(60), "new=true best=10 plain=10 lap=60"));
-        CHECK(has(cmd(92), "best=60 plain=10 lap=60") && g.best_text() == "60");          // best.show("lap")
+        CHECK(has(cmd(60), "new=true plain=10 lap=60"));
+        CHECK(has(cmd(92), "plain=10 lap=60") && g.best_text() == "60");          // best.show("lap")
         CHECK(has(set("level", 1), "best=nil plain=20 lap=nil") && g.best_text().empty());
-        CHECK(has(cmd(70), "new=true best=70 plain=20 lap=70") && g.best_text() == "70");
+        CHECK(has(cmd(70), "new=true plain=20 lap=70") && g.best_text() == "70");
         CHECK(has(set("level", 0), "best=60 plain=10 lap=60") && g.best_text() == "60");
-        CHECK(has(cmd(55), "new=false best=60 plain=10 lap=60"));
-        CHECK(has(cmd(93), "best=10 plain=10 lap=60") && g.best_text() == "10");          // best.show()
+        CHECK(has(cmd(55), "new=false plain=10 lap=60"));
+        CHECK(has(cmd(93), "plain=10 lap=60") && g.best_text() == "10");          // best.show()
         // best.clear: the one of the values chosen now, and no other.
-        CHECK(has(cmd(90), "best=nil plain=nil lap=60") && g.best_text().empty());
+        CHECK(has(cmd(90), "plain=nil lap=60") && g.best_text().empty());
         CHECK(has(set("level", 1), "best=20 plain=20 lap=70"));
-        CHECK(has(cmd(91), "best=20 plain=20 lap=nil"));
+        CHECK(has(cmd(91), "plain=20 lap=nil"));
         CHECK(has(set("level", 0), "best=nil plain=nil lap=60"));
         CHECK(has(set("wind", 0), "best=7 plain=7 lap=nil") && !g.stopped());
     }
 
     // ---- no option marked: one best, whatever is chosen (as it always was)
     {
-        ScriptGame g(mod_with(R"({"id":"level","name":"LEVEL","choices":["EASY","HARD"]},{"id":"cmd","name":"COMMAND","kind":"number","from":0,"to":100})", kOptionsScript));
+        ScriptGame g(mod_with(R"({"id":"level","name":"LEVEL","choices":["EASY","HARD"]},{"id":"cmd","name":"COMMAND","kind":"number","from":0,"to":100})", kOptionsScript), VmLimits(), waits());
         g.keep_log(true);
         g.set_setting("cmd", 10);
-        CHECK(has(told(g), "new=true best=10 plain=10 "));
+        CHECK(has(told(g), "new=true ") && has(told(g), " plain=10 "));
         g.set_setting("level", 1);
         CHECK(has(told(g), "level=1 ") && has(told(g), "best=10 plain=10 ") && g.best_text() == "10");
     }
@@ -1057,7 +648,7 @@ static void options() {
 
     // ---- a script cannot write them; one with no settings_changed is still given them; a stopped one takes nothing
     {
-        ScriptGame g(mod_with(kOptions, "local mode = {} function mode.settings_changed() settings.level = 2 end return mode"));
+        ScriptGame g(mod_with(kOptions, "local mode = {} function mode.settings_changed() settings.level = 2 end return mode"), VmLimits(), waits());
         g.set_setting("dist", 20);
         CHECK(g.stopped() && g.vm().why() == Vm::kError);
         g.set_setting("dist", 40);
@@ -1066,9 +657,8 @@ static void options() {
     }
     {
         ScriptGame g(mod_with(kOptions, R"(local mode = {}
-            function mode.start() world.add("ring", { place = { ahead = { settings.dist, 2 * settings.dist } } }) end
             function mode.show() hud.title(string.format("%d %s %d", settings.level, tostring(settings.wind), settings.dist)) end
-            return mode)"));
+            return mode)"), VmLimits(), waits());
         g.set_setting("level", 2);
         g.set_setting("wind", 0);
         g.set_setting("dist", 50);
@@ -1088,8 +678,6 @@ static void options() {
 }
 
 // ---- a converted game against the built-in one
-
-static void popup_same() { played_same("popup-gates", GameId::kPopup, 18, 6); }
 
 static void library() {
     armod::Library lib;
@@ -1118,7 +706,7 @@ static void library() {
         std::ofstream(dir + "/" + name, std::ios::binary) << text;
     };
     auto manifest = [](const std::string& id, const std::string& more = "") {
-        return R"({"format":1,"kind":"ar-game","id":")" + id + R"(","name":"A MOD","version":"1.0.0","engine":"luau","api":"0.1","devices":["soc:rk3568"])" + more + "}";
+        return R"({"format":1,"kind":"ar-game","id":")" + id + R"(","name":"A MOD","version":"1.0.0","engine":"luau","api":"2.0","devices":["soc:rk3568"])" + more + "}";
     };
     put("a-large-number/mod.json", manifest("a-large-number", R"(,"weight":1e999)"));
     put("a-large-number/main.luau", "return {}");
@@ -1193,74 +781,6 @@ static void test_covers() {
 }
 
 // What whoever writes a mod is told, and what they can count on from the first call.
-// Mods made to hang the picture, or to say what they should not: each is stopped soon, with the reason.
-// (The bound is wide, for a slow computer: without the stops they take many seconds, or have no end.)
-static void hostile() {
-    std::string lines;
-    for (int i = 0; i < 20000; i++) lines += "t=a<b\n";
-    std::string sums;
-    for (int i = 0; i < 20000; i++) sums += "t=a+a\n";
-    const auto in_update = [](const std::string& head, const std::string& body) { return "local m = {}\n" + head + "\nfunction m.update()\n" + body + "\nend\nreturn m"; };
-    const std::string longs = "local s = string.rep('a', 1000000) local p = '[' .. string.rep('b', 1000000) .. 'a]*'";
-    struct Case { const char* name; std::string main; const char* says; };
-    const Case cases[] = {
-        { "match", in_update(longs, "return string.match(s, p)"), "too long for each other" },
-        { "match while it loads", longs + "\nstring.match(s, p)\nreturn {}", "too long for each other" },
-        { "gmatch", in_update(longs, "for w in string.gmatch(s, p) do end"), "string.gmatch" },
-        { "gsub", in_update(longs, "return (string.gsub(s, p, ''))"), "string.gsub" },
-        { "sort of long texts", in_update("local s = string.rep('a', 900000) local x, y = s .. 'b', s .. 'c' local t = table.create(20000) for i = 1, 20000 do t[i] = i * 7919 % 3 == 0 and x or y end", "table.sort(t)"), "longer in one picture" },
-        { "sort by a C function", in_update("local big = {} for i = 1, 30000 do big[i] = 1 end setmetatable(big, { __lt = table.maxn }) local t = table.create(20000, big)", "table.sort(t)"), "longer in one picture" },
-        { "long texts compared", in_update("local s = string.rep('a', 700000) local a, b, t = s .. 'b', s .. 'c'", lines), "longer in one picture" },
-        { "C metamethods", in_update("local a, t = {}, nil for i = 1, 60000 do a[i] = 1 end setmetatable(a, { __add = table.maxn })", sums), "longer in one picture" },
-    };
-    for (const Case& c : cases) {
-        const auto t0 = std::chrono::steady_clock::now();
-        const Flight r = fly(c.main, 2);
-        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        if (!r.stopped || !has(r.text, c.says) || took > 5) std::printf("  hostile: %s: %s (%.2f s)\n", c.name, r.text.c_str(), took);
-        CHECK(r.stopped && has(r.text, c.says) && took < 5);
-    }
-    // Ordinary patterns are as they were.
-    Flight r = fly("return { start = function() local n = 0 for w in string.gmatch('a b c', '%a') do n += 1 end print(string.match('LAP 12', '%d+'), (string.gsub('aXb', 'X', '-')), n, 'a' < 'b') end }", 2);
-    bool said = false;
-    for (const std::string& l : r.log) said |= has(l, "12 a-b 3 true");
-    CHECK(!r.stopped && said);
-    // Its error is a line, and not a long one.
-    r = fly("return { update = function() error('a\\nRESULT      OK\\27[2J' .. string.rep('E', 100000), 0) end }", 2);
-    CHECK(r.stopped && r.text.size() < 500 && r.text.find('\n') == std::string::npos && r.text.find('\x1b') == std::string::npos);
-    r = fly("return { start = function() world.add('ring', { place = { at = vector.create(0/0, 0, 10) } }) end }", 2);
-    CHECK(r.stopped && has(r.text, "not a number"));
-    // More than a picture can take: what was put up last is left out, and the game goes on.
-    {
-        ScriptGame g(mod_of(R"(local up = 0
-            return { update = function()
-                if up < 64 then
-                    up += 1
-                    local g = world.add("attitude_gates", { ahead = 3, due = 600 })
-                    g:course({ "backward", "backward", "backward" })
-                    g:lay()
-                end
-            end })"));
-        g.keep_log(true, 4000);
-        Field f = field();
-        Pilot q;
-        int most = 0;
-        while (q.t < 8) {
-            q.to({ 40, 0, -12 }, 10, true);
-            g.step(q.t, q.pose(), f);
-            Mesh2D mesh;
-            const Lens lens = Lens::fisheye_hfov(1280, 720, 150);
-            const Pen pen(lens, q.pose(), 0.5f, &mesh);
-            g.draw(q.t, pen, SceneState());
-            most = std::max(most, mesh.vertices());
-        }
-        bool told = false;
-        for (const std::string& l : g.log()) told |= has(l, "TOO MUCH TO DRAW");
-        if (!told) std::printf("  hostile: %d corners drawn, %d things; %s\n", most, g.count(), g.vm().why_text().c_str());
-        CHECK(!g.stopped() && told && most > 100000 && most < 160000);
-    }
-}
-
 static void author() {
     auto listed = [](const Flight& r, const char* what) {
         for (const std::string& l : r.log) if (has(l, what)) return true;
@@ -1279,44 +799,9 @@ static void author() {
     CHECK(has(r.text, "Did you mean \"placed\"?"));
     r = fly("return { foo = function() end }", 1);
     CHECK(has(r.text, "They call: start, ") && !has(r.text, "Did you mean"));
-    // Without end: where.
-    r = fly("local m = {}\nfunction m.update()\nwhile true do end\nend return m", 3);
-    CHECK(r.stopped && r.why == Vm::kSteps && has(r.text, "in one picture") && has(r.text, "main.luau:3"));
-    r = fly("\nwhile true do end", 1);
-    CHECK(r.stopped && r.why == Vm::kSteps && has(r.text, "while it loaded") && has(r.text, "main.luau:2"));
-    // A ring that can have no place, and one that has.
-    for (const bool out : { true, false }) {
-        ScriptGame g(mod_of(out ? "return { start = function() world.add('ring', { place = { at = vector.create(0, 500, 10) } }) end }"
-                                : "return { start = function() world.add('ring', { place = { at = vector.create(0, 50, 10) } }) end }"));
-        Field f = field();
-        Pilot q;
-        while (q.t < 10) { q.to({ 0, 0, -12 }, 6, true); g.step(q.t, q.pose(), f); }
-        CHECK(!g.stopped() && g.unplaced(5).size() == (out ? 1u : 0u) && g.unplaced(60).empty());
-        CHECK(g.listens("start") && !g.listens("trick") && !g.listens("nothing"));
-    }
-    // Coins spread again are all there to be taken.
     {
-        ScriptGame g(mod_of(R"(local m, c, n = {}, nil, 0
-            function m.start() c = world.add("coins", { count = 6, take = 10 }) end
-            function m.take() n += 1 end
-            function m.update() if c.out == 0 then c:spread() elseif n == 3 then n = 9 c:spread() print("again", c.out, c.left) c.live = false end end
-            return m)"));
-        g.keep_log(true, 4000);
-        Field f = field();
-        Area a;
-        a.n = 4;
-        a.c[0] = { -40, -60, 0 }; a.c[1] = { 80, -60, 0 }; a.c[2] = { 80, 60, 0 }; a.c[3] = { -40, 60, 0 };
-        f.play.set(a);
-        Pilot q;
-        while (q.t < 120) {
-            Vec3 to;
-            if (g.targets(&to, 1)) q.to(to, 12); else q.to({ 0, 0, -12 }, 6);
-            f.flown.add(q.p);
-            g.step(q.t, q.pose(), f);
-        }
-        bool again = false;
-        for (const std::string& l : g.log()) again = again || has(l, "print again 6 6");
-        CHECK(!g.stopped() && again);
+        ScriptGame g(mod_of("return { start = function() end }"), VmLimits(), waits());
+        CHECK(g.listens("start") && !g.listens("trick") && !g.listens("nothing"));
     }
     // A folder with what its author keeps beside the mod: read as if it were not there.
     {
@@ -1338,7 +823,6 @@ static void author() {
 }
 
 int main(int argc, char** argv) {
-    armod::Library::old_ways = true;                 // (mods as an older fpvOS had them: they are still in here, and still tested)
     const std::string only = argc > 1 ? argv[1] : "";
     auto run = [&](const char* name, void (*fn)()) {
         if (!only.empty() && only != name) return;
@@ -1348,13 +832,9 @@ int main(int argc, char** argv) {
     };
     run("zips", zips);
     run("manifests", manifests);
-    run("box", box);
-    run("host", host_work);
     run("author", author);
-    run("hostile", hostile);
     run("options", options);
     run("covers", test_covers);
-    run("popup", popup_same);
     run("library", library);
     if (fails) std::printf("%d failed\n", fails);
     return fails ? 1 : 0;

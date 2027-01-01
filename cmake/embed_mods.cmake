@@ -1,8 +1,8 @@
-# The files of mods/ as one C++ source: every file's bytes, with the mod's folder and the file's
+# The files of mods2/ as one C++ source: every file's bytes, with the mod's folder and the file's
 # name in it, and the goggles' own sounds (armod/default-sounds.json). cmake -DSRC=<mods dir> -DOUT=<file.cpp> -P embed_mods.cmake
 file(GLOB_RECURSE files RELATIVE ${SRC} ${SRC}/*)
 list(SORT files)
-set(body "// Made by cmake/embed_mods.cmake from mods/: do not edit.\n#include \"armod/library.hpp\"\nnamespace armod {\n")
+set(body "// Made by cmake/embed_mods.cmake from mods2/: do not edit.\n#include \"armod/library.hpp\"\nnamespace armod {\n")
 set(table "")
 set(n 0)
 foreach(f IN LISTS files)

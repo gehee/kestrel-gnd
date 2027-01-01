@@ -2,14 +2,10 @@
 // A game whose rules are a mod's script (main.luau), as one more ar::Game: the session, the
 // mini-map, the recording and the simulation see nothing new.
 //
-// The script adds things and is told what happens to them; this places them, watches them and
-// draws them. Where a thing may be is not the script's to say: every place goes through the
-// field's rules (ar/field), as the built-in games' do - nothing under the floor, over the top,
-// outside the play area or over the pilot - and there is no call that turns that off.
-//
-// The script, per picture: what was passed or ran out (pass, expire), what could now be placed
-// (placed), then update(dt). On the ground it is not run. A script that is stopped (armod/vm)
-// leaves the plain HUD and two lines that say so.
+// The script runs in a process of its own (modhost/) and brings what it shows (armod/scene). Here is
+// what the goggles do for it: they tell it of each picture and of what happens, carry out the calls
+// it sends, each checked, and put its words on the HUD. A script that is stopped leaves the plain
+// HUD and two lines that say so.
 #include <functional>
 #include <memory>
 #include <map>
@@ -27,12 +23,8 @@ namespace armod {
 
 class ModScene;
 
-// A mod whose rules are a program ("engine": "program", armod/program.hpp): the same calls and the
-// same events as a script's, sent over a line to a process in a box. Here it is one more script
-// game: a script of the goggles' own stands where the mod's would, and passes each event on.
+// How a mod's process is run.
 struct ProgramRun {
-    std::string elf;            // the program; empty: the mod's own for this receiver (bin/<soc>/main)
-    std::string file;           // the checker's: the file elf was read from (see Process::start)
 #if KESTREL_BOARD_VRXPRO
     bool all_walls = true;      // goggles: a box with a wall missing is a program that is not run
 #else
@@ -46,7 +38,6 @@ struct ProgramRun {
 
 class ScriptGame : public ar::Game {
 public:
-    static constexpr int kMostThings = 64;
     static constexpr int kMostLog = 400;
 
     ScriptGame(std::shared_ptr<const Package> pkg, const VmLimits& lim = VmLimits(), const ProgramRun& run = ProgramRun());
@@ -66,7 +57,6 @@ public:
     bool own_course() const override;
     void set_place(double t, int id, const ar::Vec3& at) override;
     void set_button(double t, bool there) override;
-    ar::Keeps* keeps() override;
     void draw(double t, const ar::Pen& pen, const ar::SceneState& st) const override;
     void labels(double t, const ar::Pen& pen, const ar::SceneState& st, ar::Scene* out) const override;
     int targets(ar::Vec3* out, int max) const override;
@@ -91,28 +81,24 @@ public:
     // it put on the HUD, with the time. For the checker's transcript; off unless asked for.
     void keep_log(bool on, int most = kMostLog);   // (what it printed while it loaded comes first)
     const std::vector<std::string>& log() const { return log_; }
-    // For the checker: the rings that have waited over secs for a place, each in words; and whether the script has a function for an event.
-    std::vector<std::string> unplaced(double secs) const;
+    // For the checker: whether the script has a function for an event.
     bool listens(const std::string& event) const;
     // While the log is kept: how often each event was given to the script, and each sound played by it ("sound.pass").
     const std::map<std::string, int>& counts() const { return counts_; }
-    int count() const;   // things that are up
-    // A program's: whether it is one, the walls of its box, the longest it took to answer (ms), and
+    // Its process: the walls of its box, the longest it took to answer (ms), and
     // how often it was waited for in vain (its answer came a picture later).
-    bool program() const;
     std::string walls() const;
     double slowest_ms() const;
     double usual_ms() const;   // (the mean)
     int late() const;
-    // Its script has a process of its own ("api": "2.0"); it is still reading the mod's files.
-    bool own_process() const;
+    // It is still reading the mod's files.
     bool loading() const;
-    const ModScene* scene() const;   // what it has put into the world; null: a mod of the first kind
-    bool has_things() const override { return own_process() && !stopped(); }
+    const ModScene* scene() const;   // what it has put into the world
+    bool has_things() const override { return !stopped(); }
     void hide_things(double t) override;
 
     struct Impl;
-    using ar::Game::Step;   // (for the kinds of thing: armod/kinds.hpp)
+    using ar::Game::Step;
 
 protected:
     void lifts(const Step& s, const ar::Field& f) override;
