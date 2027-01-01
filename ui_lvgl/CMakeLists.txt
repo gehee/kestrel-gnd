@@ -20,7 +20,7 @@ add_library(kg_lvgl_core STATIC font_atlas.cpp input.cpp hud_protocol.cpp hud_bu
 target_include_directories(kg_lvgl_core PUBLIC "${PROJECT_SOURCE_DIR}")
 target_link_libraries(kg_lvgl_core PUBLIC kg_ui)
 target_compile_options(kg_lvgl_core PRIVATE -Wall -Wextra -Wpedantic)
-add_library(kg_lvgl_view STATIC hud_view.cpp hud_arena.cpp vector_hud.cpp hud_renderer.cpp
+add_library(kg_lvgl_view STATIC hud_view.cpp hud_arena.cpp hud_analog.cpp vector_hud.cpp hud_renderer.cpp
     perspective_text.cpp hud_source.cpp display.cpp view.cpp view_tricks.cpp view_stats.cpp view_overlay.cpp view_replay_overlay.cpp idle_scene.cpp betaflight.cpp)
 target_link_libraries(kg_lvgl_view PUBLIC kg_lvgl_core lvgl m pthread)
 if(TARGET kestrel-idle-assets)
@@ -50,7 +50,8 @@ target_link_libraries(kestrel-ui-shot PRIVATE kg_lvgl_view)
 # app's menu controls on fake radio parts.
 add_executable(kestrel-ui-sim "${PROJECT_SOURCE_DIR}/tools/test/ui_sim_lvgl.cpp"
                "${PROJECT_SOURCE_DIR}/radio/ar8030_sky.cpp"
-                              "${PROJECT_SOURCE_DIR}/app/ascent_controls.cpp")
+               "${PROJECT_SOURCE_DIR}/app/ascent_controls.cpp"
+               "${PROJECT_SOURCE_DIR}/hud/analog_rows.cpp")
 target_link_libraries(kestrel-ui-sim PRIVATE kg_lvgl_view)
 if(KESTREL_TESTS)
     add_executable(lvgl_motion_test motion_tests.cpp)

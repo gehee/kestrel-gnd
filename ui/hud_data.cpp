@@ -3,6 +3,8 @@
 #include "ui/hud_theme.hpp"
 #include <cstdio>
 #include "system/gnd/radio.hpp"
+#include "system/gnd/analog_channels.hpp"
+#include <algorithm>
 #include "system/air/power.hpp"
 
 namespace kestrel_ui {
@@ -87,6 +89,52 @@ std::string Controller::left_state(uint64_t now) const {
     }
     return "ARMED";
 }
+// The analog receiver's HUD, in the VRX Pro's words (hud/hud_canopy.cpp's
+// draw_analog_canopy, hud/hud_analog.cpp's WINGS).
+AnalogHud Controller::analog_hud(uint64_t now) const {
+    const auto& m = model_;
+    const auto& a = m.backend.analog;
+    using Tone = AnalogHud::Tone;
+    AnalogHud d;
+    d.style = std::clamp(a.hud_style, 0, 2);
+    const bool wings = d.style == AnalogHud::Wings;
+    // Not over the idle screen, which says ANALOG itself; WINGS not with the
+    // menu open. Hidden, the style alone: the renderer stays the one laid out
+    // for it, with nothing to draw.
+    if (d.style == AnalogHud::Off || !a.receiving || m.reveal.state() == VideoReveal::State::Background || (wings && m.menu_open)) return d;
+    d.shown = true;
+    const int segments = wings ? AnalogHud::kWingSegments : AnalogHud::kCanopySegments;
+    auto lit = [&](int percent) { return std::clamp(int(percent / 100.0f * segments + 0.5f), 0, segments); };
+    d.locked = a.locked;
+    d.bars = a.bars;
+    // LOCK amber under half, SIG under a quarter.
+    d.lock_segments = lit(a.steady_pct);
+    d.lock_tone = !a.locked ? Tone::Quiet : a.steady_pct < 50 ? Tone::Amber : Tone::Accent;
+    d.signal_segments = a.locked ? lit(a.quality) : 0;
+    d.signal_tone = !a.locked ? Tone::Quiet : a.quality < 25 ? Tone::Amber : Tone::Accent;
+    d.cn = a.locked ? number(a.cn_db, "%.0f") : "--";
+    d.antenna = a.antenna ? "ANT B" : "ANT A";
+    if (a.ant_a_pct >= 0) {
+        const auto share_a = std::to_string(a.ant_a_pct), share_b = std::to_string(100 - a.ant_a_pct);
+        d.antenna += wings ? "  " + share_a + "/" + share_b : "   A " + share_a + "  B " + share_b;
+    }
+    const auto& t = m.backend.vrx;
+    if (t.local_fresh(now) && t.cpu_temperature_x100 != Telemetry::unavailable) {
+        const float c = t.cpu_temperature_x100 / 100.0f;
+        d.temperature = number(c, "%.0fC"); d.temperature_alert = canopy::temperature_alert(c);
+    }
+    if (const int mv = m.calibrated_voltage_mv(); t.local_fresh(now) && mv > 0) {
+        d.supply = number(mv / 1000.0f, "%.1fV");
+        if (m.supply_warning) d.supply_alert = std::max(0, supply_alert(mv, m.battery_cells, m.battery == 1));
+    }
+    d.frequency = std::to_string(a.freq_mhz) + " MHz";
+    int band = 0, channel = 0;
+    if (gnd::find_analog_channel(a.freq_mhz, band, channel)) {
+        d.channel = std::string(1, gnd::kAnalogBands[band].letter) + std::to_string(channel + 1);
+        d.band = gnd::kAnalogBands[band].name;
+    } else d.band = "FREE FREQUENCY";
+    return d;
+}
 HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     const auto& m = model_;
     if(!recording_snapshot && m.scene==SceneMode::GalleryPlayback) {
@@ -105,7 +153,16 @@ HudData Controller::hud_data(uint64_t now,bool recording_snapshot) const {
     const bool flight_heard = f.stamp_us != 0;
     HudData data;
     data.text_scale=m.ui_scale; data.placement=m.hud_placement();
-    data.enabled = recording_snapshot || (m.hud_visible() && (m.show_hud || m.menu_open)); data.theme = m.theme; data.simulated = m.simulated;
+    data.theme = m.theme; data.simulated = m.simulated;
+    if (m.backend.analog.on) {
+        // ANALOG has its own HUD Style: HD's, OFF or not, is not asked.
+        data.analog = analog_hud(now);
+        data.enabled = m.hud_visible() && data.analog.shown;
+        data.panels[0].debug = m.debug && m.menu.hud.card_logs;   // (HudClient's trace)
+        data.show_status = false;
+        return data;
+    }
+    data.enabled = recording_snapshot || (m.hud_visible() && (m.show_hud || m.menu_open));
     if (!data.enabled) { data.show_status = false; return data; }
     data.show_status = m.show_status(now); data.status = m.status(now);
     auto visual = m.visual;

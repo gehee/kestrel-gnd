@@ -240,6 +240,17 @@ std::vector<uint8_t> encode(const HudData& data) {
     }
     w.u(kContentVersion, 1);
     for (const auto& p : data.panels) write_content(w, p.content);
+    // The analog receiver's, only while it is on: no recording has one.
+    if (const auto& a = data.analog; a.style != AnalogHud::Off) {
+        auto small = [&](int v, int max) {
+            if (v < 0 || v > max) throw std::runtime_error("Invalid analog HUD");
+            w.u(uint32_t(v), 1);
+        };
+        small(a.style, AnalogHud::Wings); w.flag(a.locked); w.flag(a.bars); small(int(a.lock_tone), 2); small(int(a.signal_tone), 2);
+        small(a.lock_segments, AnalogHud::kCanopySegments); small(a.signal_segments, AnalogHud::kCanopySegments);
+        small(a.temperature_alert, 2); small(a.supply_alert, 2);
+        for (const auto* s : {&a.cn, &a.antenna, &a.temperature, &a.supply, &a.channel, &a.band, &a.frequency}) w.text(*s);
+    }
     return w.out;
 }
 size_t spots_bytes(const HudData& data) {
@@ -315,6 +326,19 @@ HudData decode_data(const std::vector<uint8_t>& bytes) {
     } else
         for (int side = 0; side < 2; ++side)
             data.panels[side].content = legacy_content(legacy[side], side == 0, data.panels[side].fresh, data.panels[side].primary_blink_dim);
+    if (r.at < bytes.size()) {
+        auto& a = data.analog;
+        auto small = [&](int max) {
+            const int v = int(r.u(1));
+            if (v > max) throw std::runtime_error("Invalid analog HUD");
+            return v;
+        };
+        if (!(a.style = small(AnalogHud::Wings))) throw std::runtime_error("Invalid analog HUD");
+        a.locked = r.flag(); a.bars = r.flag(); a.lock_tone = AnalogHud::Tone(small(2)); a.signal_tone = AnalogHud::Tone(small(2));
+        a.lock_segments = small(AnalogHud::kCanopySegments); a.signal_segments = small(AnalogHud::kCanopySegments);
+        a.temperature_alert = small(2); a.supply_alert = small(2);
+        for (auto* s : {&a.cn, &a.antenna, &a.temperature, &a.supply, &a.channel, &a.band, &a.frequency}) *s = r.text();
+    }
     r.end(); return data;
 }
 Rect unite(const Rect& a, const Rect& b) {

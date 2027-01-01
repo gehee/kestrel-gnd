@@ -1,7 +1,15 @@
 #include "app/ascent_controls.hpp"
+#include "hud/analog_rows.hpp"
 #include "screen/best_rows.hpp"
+#include "system/gnd/analog_channels.hpp"
 #include "ui/receiver_rows.hpp"
 #include "ui/menu_rows.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <stdexcept>
 
 namespace ascent {
 
@@ -71,9 +79,123 @@ void Controls::update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t 
     kestrel_ui::dvr_source_control(b, false, false);
     kestrel_ui::dvr_storage_controls(b, f.recordings_dir, f.free_bytes,
                                      f.storage_ready ? "" : "Storage unavailable or less than 64 MiB free.");
+    analog_ = f.analog;
+    analog_hud_ = f.analog_hud;
+    if (analog_) analog_rows(model, now);
+}
+
+// The analog HUD's readings. Each one that changes is a blade drawn, compared
+// and blended again, and that memory traffic costs the radio's stream frames
+// (measured on the VR04 HD): so they are taken once a second, and a reading
+// that only wavers stays as it is.
+void Controls::analog_readings(kestrel_ui::AnalogDetails& d, const gnd::AnalogState& s, uint64_t now) {
+    const bool on = s.mode != gnd::ANALOG_OFF, receiving = s.mode == gnd::ANALOG_ON, bars = s.opt[gnd::kOptAspect] == 0;
+    const bool set = d.on != on || d.receiving != receiving || d.hud_style != analog_hud_ || d.bars != bars || d.freq_mhz != s.freq_mhz;
+    if (!set && now - analog_read_us_ < 1000000) return;
+    analog_read_us_ = now;
+    const bool fresh = set || d.locked != s.locked;
+    d.on = on; d.receiving = receiving; d.hud_style = analog_hud_; d.bars = bars; d.freq_mhz = s.freq_mhz;
+    d.locked = s.locked;
+    if (fresh || std::fabs(s.cn_db - d.cn_db) >= 1.0f) { d.cn_db = s.cn_db; d.quality = s.quality; }
+    if (fresh || std::abs(s.steady_pct - d.steady_pct) >= 5) d.steady_pct = s.steady_pct;
+    // Which antenna the last frame came from changes with nearly every frame
+    // where both are as good; its share of the last seconds says it, in fives.
+    const int share = s.ant_a_pct < 0 ? -1 : (s.ant_a_pct + 2) / 5 * 5;
+    if (fresh || share < 0 || d.ant_a_pct < 0 || std::abs(s.ant_a_pct - d.ant_a_pct) >= 5) d.ant_a_pct = share;
+    if (fresh || d.ant_a_pct < 0) d.antenna = s.antenna;
+    else if (d.ant_a_pct != 50) d.antenna = d.ant_a_pct < 50;
+}
+
+// RADIO > Receiver, and the analog receiver's tabs while it is on: the VRX
+// Pro's rows (hud/analog_rows), its channel page here a list.
+void Controls::analog_rows(kestrel_ui::Model& model, uint64_t now) {
+    auto& b = model.backend;
+    const gnd::AnalogState s = analog_->state();
+    // Made again at every turn of the main loop the rows took 7 % of a core,
+    // which the decoder needs. A changed setting, the receiver on or off and
+    // the menu opened are seen at once, the readings 10 times a second in the
+    // menu and twice with it closed. And at once where the rows are gone: any
+    // change of the HD link makes all of the menu's controls anew without them.
+    if (analog_made_us_ && b.controls.count("analog_rx") && s.mode == analog_mode_ && model.menu_open == analog_open_ &&
+        now - analog_made_us_ < (model.menu_open ? 100000u : 500000u)) return;
+    analog_made_us_ = now; analog_mode_ = s.mode; analog_open_ = model.menu_open;
+    hud::analog_controls(b, s);
+    auto& rx = b.controls["analog_rx"];
+    if (s.mode == gnd::ANALOG_ENTERING || s.mode == gnd::ANALOG_LEAVING) {
+        rx.enabled = false;
+        rx.reason = "The radio restarts.";
+    }
+    rx.warning = s.error;
+    const bool on = s.mode != gnd::ANALOG_OFF, was = model.menu.analog.on;
+    model.menu.radio.analog = true;
+    auto& caps = model.menu.analog;
+    caps.on = model.menu.hud.analog = on;
+    analog_readings(b.analog, s, now);
+    caps.hold_antenna = s.can_hold_antenna;
+    caps.diversity = caps.fusion = caps.low_delay = caps.channel_page = false;
+    caps.hue = !(s.pal && s.locked);
+    // The air unit's tabs become the receiver's own, and back: the menu stays
+    // where it was asked from.
+    if (on != was) {
+        if (model.menu_open && model.side == 1) model.focus_row("analog_rx", now);
+        else ++model.menu_version;
+    }
+    if (!on) return;
+    {
+        auto& c = b.controls["analog_channel"];
+        c.action = false;
+        c.hint.clear();
+        int band = 0, ch = 0;
+        const bool named = gnd::find_analog_channel(s.freq_mhz, band, ch);
+        c.value = named ? band * 8 + ch : -1;
+        c.choices.clear();
+        if (!named) c.choices.push_back({-1, c.text});
+        for (int i = 0; i < gnd::kAnalogBandCount * 8; i++) {
+            char t[32];
+            snprintf(t, sizeof t, "%c%d  %d MHz", gnd::kAnalogBands[i / 8].letter, i % 8 + 1, gnd::kAnalogBands[i / 8].mhz[i % 8]);
+            c.choices.push_back({i, t});
+        }
+    }
+    {
+        // HUD Style in ANALOG, its own (HD's is the UI's preferences'), as the
+        // VRX Pro's (hud/osd_menu_rows.cpp).
+        auto& c = b.controls["analog_hud"];
+        c = {}; c.known = c.enabled = c.live = true;
+        c.value = analog_hud_;
+        c.choices = {{0, "OFF"}, {1, "CANOPY"}, {2, "WINGS"}};
+        c.text = c.choices[size_t(std::clamp(analog_hud_, 0, 2))].label;
+    }
+    auto action = [&](const char* id, const char* hint) -> kestrel_ui::ReceiverControl& {
+        auto& c = b.controls[id];
+        c = {}; c.known = c.enabled = c.action = true; c.hint = hint;
+        return c;
+    };
+    action("analog_reset", "ENTER: RESET");
+    const int preset = s.opt[gnd::kOptPreset];
+    const bool saved = s.presets_saved & (1u << (preset - 1));
+    action("analog_preset_save", "ENTER: SAVE").text = saved ? "REPLACE" : "";
+    auto& load = action("analog_preset_load", "ENTER: LOAD");
+    load.enabled = saved;
+    if (!saved) load.text = "EMPTY";
 }
 
 std::string Controls::apply(const std::string& id, int value, kestrel_ui::Model& model, uint64_t now) {
+    analog_made_us_ = 0;   // (the rows show it at the next turn)
+    if (id == "analog_hud") return "HUD Style changed";   // (saved by the receiver's loop)
+    if (analog_ && analog_->state().mode == gnd::ANALOG_ON) {
+        if (id == "analog_channel") {
+            if (value >= 0 && value < gnd::kAnalogBandCount * 8) analog_->tune(gnd::analog_channel_mhz(value / 8, value % 8));
+            return "Analog channel tuned";
+        }
+        if (id == "analog_reset") { analog_->picture_reset(); return "Picture reset"; }
+        const int preset = analog_->state().opt[gnd::kOptPreset];
+        if (id == "analog_preset_save") { analog_->preset_save(preset); return "Preset " + std::to_string(preset) + " saved"; }
+        if (id == "analog_preset_load") {
+            if (!analog_->preset_load(preset)) throw std::runtime_error("This preset holds no picture");
+            return "Preset " + std::to_string(preset) + " loaded";
+        }
+        if (hud::analog_apply(id, value, *analog_)) return "Analog setting changed";
+    }
     if (region.owns(id)) return region.apply(id, value);
     if (id == "channel" || id == "channel_hop") return channel.apply(id, value, model.backend);
     return receiver.apply(id, value, now);

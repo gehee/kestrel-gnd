@@ -52,11 +52,27 @@ struct SystemPaths {
     std::string interrupts = "/proc/interrupts";
     std::string irq_dir = "/proc/irq";                                     // <n>/smp_affinity
     std::string usb_devices = "/sys/bus/usb/devices";                      // the radio's bus (radio_usb_bus)
+    // An AR9311 receiver, its radio on SDIO: only the DMA stream fits, at the
+    // bus's overclock (sdio_overclock, a file both must exist: the driver's
+    // switch, and the board's leave), and the pictures go to its screen as
+    // I420 (i420_fields.hpp). Empty: the VRX Pro, its radio on USB.
+    bool ar9311 = false;
+    std::string overclock_switch, overclock_board;
 };
+// The AR9311 receivers' (fpvOS): bin/radio-switch in the runtime, the image in
+// /lib/firmware, the radio's configuration the one its driver loaded (the
+// unit's own, with its factory calibration).
+SystemPaths ar9311_paths(const std::string& runtime);
 
 // The analog radio image a session loads: image_dma where it is installed,
 // else image.
 std::string radio_image(const SystemPaths& p = SystemPaths());
+
+// AR9311: the threads that take the radio's packets off the SDIO bus (the
+// kernel's ksdioirqd of the bus, arlink's reader) on core 0, where their
+// interrupt is. For the driver as it is loaded now: HD's is loaded anew.
+// How many were found.
+int bus_threads_to_core0(const std::string& proc = "/proc");
 // That image is the DMA stream's: the engine's sample path 1.
 bool dma_stream(const SystemPaths& p = SystemPaths());
 // An analog image is installed and the HD config is there: analog can be offered.

@@ -6,6 +6,7 @@ void hud_changes(const HudData& o, const HudData& d, std::map<std::string, uint3
     auto bump = [&](const std::string& k) { ++why[k]; };
     if (o.status != d.status) bump("status");
     if (o.theme != d.theme || o.enabled != d.enabled || o.show_status != d.show_status || o.text_scale != d.text_scale) bump("setup");
+    if (!(o.analog == d.analog)) bump("analog");
     for (int i = 0; i < 2; ++i) {
         const auto& a = o.panels[i]; const auto& b = d.panels[i]; const std::string n = i ? "R " : "L ";
         if (a.visible != b.visible || a.picked != b.picked || a.fresh != b.fresh || a.armed != b.armed) bump(n + "panel");

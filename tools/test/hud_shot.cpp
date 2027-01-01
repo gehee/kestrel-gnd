@@ -4,14 +4,17 @@
 // pressed as the buttons would, and each screen it draws written to OUTDIR as
 // a PNG, with a digest of its pixels:
 //
-//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog | ar | sim | idle | float] [render node]
+//   hud_shot OUTDIR [canopy | arena | arena_full | off | scenes | analog |
+//            analog_canopy | analog_wings | ar | sim | idle | float] [render node]
 //
 // canopy (the default) takes the idle screen, the HUD, every tab of the
 // menu and the channel page, and with HUD_SHOT_DVR the gallery; the other
 // HUD styles the idle screen and the HUD. Every style ends with the freestyle
 // tricks: a trick landed, a combo, the flight's card. analog takes the
 // analog receiver's channel page (a search finished, a picture locked) in
-// its SPECTRUM view (the default), the cursor on VIEW, then GRID. The render node is
+// its SPECTRUM view (the default), the cursor on VIEW, then GRID; analog_canopy
+// and analog_wings its HUD in that HUD Style, on the readings kestrel-ui-shot
+// draws the AR9311s' with. The render node is
 // /dev/dri/renderD128 unless given.
 //
 // ar draws what is flown over the picture beside the gates (ar/games, the ghost, the ceiling, the
@@ -731,13 +734,14 @@ int main(int argc, char** argv) {
     // anything asks platform::caps().
     setenv("KESTREL_SIM_REFRESH_SYNC", "1", 1);
     if (argc < 2) {
-        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|ar|sim|idle] [render node]\n", argv[0]);
+        fprintf(stderr, "usage: %s OUTDIR [canopy|arena|arena_full|off|scenes|analog|analog_canopy|analog_wings|ar|sim|idle] [render node]\n", argv[0]);
         return 2;
     }
     const std::string style = argc > 2 ? argv[2] : "canopy";
     const char* node = argc > 3 ? argv[3] : "/dev/dri/renderD128";
     const bool scenes_only = style == "scenes";
-    const bool analog = style == "analog", ar_only = style == "ar", idle_only = style == "idle", float_only = style == "float";
+    const int analog_hud = style == "analog_canopy" ? 1 : style == "analog_wings" ? 2 : 0;
+    const bool analog = style == "analog" || analog_hud, ar_only = style == "ar", idle_only = style == "idle", float_only = style == "float";
     const int overlay = style == "off" ? 0 : (style == "canopy" || scenes_only || analog || ar_only || idle_only || float_only || style == "sim") ? 1 : style == "arena" ? 2 : style == "arena_full" ? 3 : -1;
     if (overlay < 0) { fprintf(stderr, "unknown style %s\n", style.c_str()); return 2; }
     const char* hs = getenv("HUD_SHOT_HEIGHT");
@@ -762,6 +766,7 @@ int main(int argc, char** argv) {
     settings.set(hud::setting::clock_show, 0);
     settings.set(hud::setting::bg_video_enabled, false);
     settings.set(hud::setting::hud_overlay, overlay);
+    if (analog_hud) settings.set(hud::setting::hud_analog, analog_hud);
     if (ar_only) settings.set(hud::setting::ar_home, true);   // (any of them: the AR is drawn)
     if (ar_only) settings.set(Setting<bool>{ "ar_runner", false }, true);   // (kept by an older fpvOS, for a game that is gone: no game is on)
     if (const char* mods = getenv("HUD_SHOT_MODS")) settings.set(hud::setting::mods_dir, std::string(mods));   // (the pilot's mods: a folder of them)
@@ -1127,6 +1132,21 @@ int main(int argc, char** argv) {
             }
         }
         DvrRecorder::instance().test_force_recording(false);
+        stop = true;
+        return 0;
+    }
+    if (analog_hud) {
+        auto& a = r.analog.s;
+        auto shot = [&](const char* name) { r.analog.publish(); r.shot((style + name).c_str()); };
+        osd.test_set_local(55.0f, 12.1f);
+        osd.set_video_resolution(1920, 1080);
+        a.freq_mhz = 5658; a.antenna = 0; a.ant_a_pct = 52; a.steady_pct = 92; a.opt[gnd::kOptAspect] = 0;
+        r.publish(); r.analog.publish();
+        r.video(2500);
+        shot("");
+        a.opt[gnd::kOptAspect] = 1; shot("_wide");
+        a.quality = 17; a.steady_pct = 33; a.cn_db = 9; a.antenna = 1; a.ant_a_pct = 7; a.freq_mhz = 5701; shot("_weak");
+        a.locked = false; a.quality = a.steady_pct = 0; a.ant_a_pct = -1; shot("_lost");
         stop = true;
         return 0;
     }

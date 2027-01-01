@@ -159,6 +159,28 @@ Receiver::Receiver(Settings& settings, const hal::Scanout* scanout, bool lowest_
     // AnalogAscention's ctl sets them and every bench of it ran; a value given
     // in the environment wins. (Before any thread of the engine reads it.)
     setenv("AA_FUSION_OPT", "1", 0);
+    if (paths_.ar9311) {
+        // Two cores for the whole decoder: its two stages, with four packs of
+        // eight stream units between them (with two of four every second
+        // field was lost).
+        setenv("AA_FAST_SPLIT", "8", 0);
+        setenv("AAF_PACKS", "4", 0);
+        // No line timing for the radio: on this image and bus the radio stops
+        // for 1 to 5 s within half a second of some of those messages (P1
+        // Nano VRX, 12-30: 9 times in 560 s; none in 330 s without them).
+        // It then changes antennas at a stream unit's end, not in a line's
+        // sync tip.
+        setenv("AA_RDIV", "0", 0);
+        // Without those messages the radio stamped next to no unit with its time
+        // (the default, 5, stamps along with them), and the decoder guessed the
+        // reads' places: coloured dots, lines shifted, four times the colour noise.
+        // 7: every unit is stamped, messages or not.
+        setenv("AA_D53_GST", "7", 0);
+        setenv("AAF_JOIN", "1", 0);
+        // A lost row stays the field before's for two fields.
+        setenv("AAF_KEEP", "2", 0);
+        fields_ = std::make_unique<I420Fields>();
+    }
     st_.freq_mhz = settings_.get(setting::analog_freq_mhz);
     st_.ant_mode = settings_.get(setting::analog_antenna);
     st_.standard = settings_.get(setting::analog_standard);
@@ -292,7 +314,7 @@ void Receiver::apply_option(int id) {
     case gnd::kOptFlip: flip_ = v != 0; return;
     case gnd::kOptDisplay: low_delay_ = v != 0; return;   // (from the next field)
     case gnd::kOptAntennas: fusion_off_ = false; return;  // (run() switches; chosen again, FUSION is tried again)
-    case gnd::kOptAspect: if (running_) hal::g_analog_aspect = v; return;
+    case gnd::kOptAspect: aspect_ = v; if (running_) hal::g_analog_aspect = v; return;
     default: break;
     }
     if (!running_) return;
@@ -330,7 +352,8 @@ void Receiver::apply_picture() {
     p.white = opt(gnd::kOptWhiteLevel);   // IRE, as the engine takes it
     p.temp = opt(gnd::kOptColourTemp);
     p.tint = opt(gnd::kOptTint);
-    p.levelfix = opt(gnd::kOptLevelFix);   // (the fast decoder's; the engine's own default is OFF)
+    // (the fast decoder's; the engine's own default is OFF)
+    p.levelfix = opt(gnd::kOptLevelFix);
     aa_set_picture(&p);
 }
 
@@ -435,6 +458,7 @@ void Receiver::apply_settings() {
 // lets the picture go (as the decoder's buffers, hal/rockchip/vdec_rk.cpp).
 // The mapping and the dma-buf keep the buffer alive.
 bool Receiver::make_buffers() {
+    if (fields_) return fields_->start(sink_);
     if (bufs_[0].map) return true;
     const int fd = scanout_ ? scanout_->scanout_fd() : -1;
     if (fd < 0) return false;
@@ -483,6 +507,7 @@ bool Receiver::make_buffers() {
 }
 
 void Receiver::free_buffers() {
+    if (fields_) fields_->stop();
     for (auto& b : bufs_) {
         if (b.map) munmap(b.map, b.size);
         if (b.fd >= 0) close(b.fd);
@@ -567,6 +592,12 @@ bool Receiver::withhold() const {
 void Receiver::on_field(const uint8_t* l, int lines, int pal, double line_us) {
     const int fa = first_active(pal), vis = visible(pal);
     if (line_us > 50 && line_us < 80) line_us_ = line_us;
+    if (fields_) {
+        if (!withhold())
+            fields_->field(l, aa_field_chroma(), lines, fa, vis, flip_.load(std::memory_order_relaxed),
+                           aspect_.load(std::memory_order_relaxed));
+        return;
+    }
     if (rows_buf_ >= 0) {
         // LOW DELAY: its rows are in already (rows_line). Those that never
         // came (a field handed over early, on a weak signal) from the engine's
@@ -815,7 +846,26 @@ void Receiver::fusion_failed(const std::string& why) {
     publish([](gnd::AnalogState& s) { snprintf(s.error, sizeof s.error, "FUSION DID NOT START: SELECT"); });
 }
 
+// An AR9311 has little time to spare: how it does, every 10 s.
+void Receiver::log_cost() {
+    const uint64_t now = get_time_us();
+    if (cost_us_ && now - cost_us_ < 10000000) return;
+    aa_way_t w = {};
+    aa_way(&w);
+    aa_status_t s;
+    aa_get_status(&s);
+    const uint64_t made = fields_->converted();
+    if (cost_us_ && w.decoded)
+        printf("analog: %.1f fields/s, C/N %.0f dB, %.0f + %.0f us a frame of 272, one field of %d, frames lost %llu, waits %.1f ms at most\n",
+               double(made - cost_fields_) * 1e6 / double(now - cost_us_), s.cn_db, w.front_us / double(w.decoded),
+               w.back_us / double(w.decoded), w.one_of, (unsigned long long)(s.frames_lost - cost_lost_), w.pause_max_us / 1000);
+    cost_us_ = now;
+    cost_fields_ = made;
+    cost_lost_ = s.frames_lost;
+}
+
 void Receiver::run(const std::atomic<bool>& stop) {
+    cost_us_ = 0;
     ordinary_scheduling();
     // Leaving analog: the screen's mode back to what the HD link's camera gets
     // (DrmDevice::check_follow_camera; g_camera_rows_race).
@@ -844,7 +894,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
         image = radio_image(paths_);
         why = enter(sys_, settings_.get(setting::analog_freq_mhz) * 1000, paths_, image);
     }
-    if (!why.empty()) { fail(why); return; }
+    if (!why.empty()) { if (fields_) free_buffers(); fail(why); return; }
     aa_config_t cfg;
     aa_config_default(&cfg);
     // The DMA stream where its radio image is installed (enter() loaded it):
@@ -852,7 +902,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
     cfg.sample_path = dma_stream(paths_) ? 1 : 0;
     g_rx = this;
     // (the lines as they come: lowest delay's parts, LOW DELAY's rows)
-    const aa_sink_t sink = {field_cb, line_cb, nullptr};
+    const aa_sink_t sink = {field_cb, paths_.ar9311 ? nullptr : line_cb, nullptr};
     // The engine on the image loaded. The pair stream: told by
     // AA_FUSION_LOADED (the engine's switch for it, read by aa_start); where
     // it does not start, the radio reloaded with the DMA stream's image and
@@ -875,11 +925,17 @@ void Receiver::run(const std::atomic<bool>& stop) {
     if (!start(fuse)) {
         g_rx = nullptr;
         arlink_set_heartbeat(120);
+        if (fields_) free_buffers();
         leave(sys_, paths_);
         fail("the receiver did not start");
         return;
     }
     running_ = true;
+    if (fields_) fields_->read(true);
+    // Free, they mostly ran on the other core: 2000 wake-ups a second across.
+    // On core 0 a point and a half of the CPU less (P1 Nano VRX); on core 1
+    // the decoder's second stage did not keep up.
+    if (paths_.ar9311) bus_threads_to_core0();
     apply_settings();
     publish([](gnd::AnalogState& s) { s.mode = gnd::ANALOG_ON; s.fusion = aa_fusion_active() != 0; });
     printf("analog: receiving (%s, %s)\n", lowest_delay_ ? "lowest delay: lines as they come"
@@ -892,6 +948,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
     while (want_ && !stop) {
         usleep(50000);
         poll_engine();
+        if (paths_.ar9311) log_cost();
         // Antennas changed: once the row has been left alone a second, the
         // engine stopped, the radio reloaded with the other image (no HD in
         // between) and the engine started again.
@@ -905,6 +962,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
         publish([](gnd::AnalogState& s) { s.mode = gnd::ANALOG_ENTERING; s.locked = false; s.quality = 0; });
         running_ = false;
         { std::lock_guard<std::mutex> wait_for_capture(diag_m_); }
+        if (fields_) fields_->read(false);
         aa_stop();
         std::string r = reload(want_pair ? paths_.image_fuse : radio_image(paths_), paths_);
         bool ok = r.empty() && start(want_pair);
@@ -918,6 +976,7 @@ void Receiver::run(const std::atomic<bool>& stop) {
             break;   // (left below)
         }
         running_ = true;
+        if (fields_) fields_->read(true);
         apply_settings();
         publish([](gnd::AnalogState& s) { s.mode = gnd::ANALOG_ON; s.fusion = aa_fusion_active() != 0; });
         printf("analog: receiving again (%s)\n", aa_fusion_active() ? "the two-antenna pair stream" : "DMA stream");
@@ -927,17 +986,21 @@ void Receiver::run(const std::atomic<bool>& stop) {
     hal::g_analog_aspect = -1;   // the HD picture has the whole rectangle
     running_ = false;
     { std::lock_guard<std::mutex> wait_for_capture(diag_m_); }   // a capture under way stops at running_, then lets go
+    if (fields_) fields_->read(false);   // (its rows are the engine's)
     aa_stop();
     g_rx = nullptr;
     // The engine turned the client's heartbeat off (its echoes cost stream
     // time); the HD link that comes next needs it.
     arlink_set_heartbeat(120);
     sink_->request_flush();   // the pictures in flight let go of our buffers
+    if (fields_) free_buffers();   // the HD decoder needs the memory
     // kestrel-gnd stopping (S70kestrel stop: SIGINT, kill -9 6 s later): the
     // system put back now, the radio's reload (bb_only.sh, seconds) left to
     // finish on its own - the rest of the shutdown (the recording closed, the
     // settings written) must not wait for it.
-    const bool stopping = stop;
+    // (Not on an AR9311: its reload is 3 s, and the script goes with the
+    // runtime, which fpvOS unmounts once this process has ended.)
+    const bool stopping = stop && !paths_.ar9311;
     const std::string back = leave(sys_, paths_, !stopping);
     if (!back.empty()) fprintf(stderr, "analog: %s\n", back.c_str());
     else if (stopping) printf("analog: stopping - the radio is reloaded with its normal firmware in the background\n");

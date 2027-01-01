@@ -3,11 +3,16 @@
 #include "base/shell.hpp"
 
 #include <dirent.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -208,8 +213,46 @@ void radio_irq_for(SystemState& st, const std::string& image, const SystemPaths&
     }
 }
 
+SystemPaths ar9311_paths(const std::string& runtime) {
+    SystemPaths p;
+    p.ar9311 = true;
+    p.bringup = runtime + "/bin/radio-switch";
+    p.image.clear();
+    p.image_dma = "analogascention-sdio.img";
+    p.image_fuse.clear();
+    // The HD configuration's name is kept: after a crash in ANALOG the driver
+    // still has the analog one, and only this has the unit's calibration.
+    const std::string kept = "/run/kestrel-radio.config";
+    std::string cfg = trim(read_file("/sys/module/arlink/parameters/cfg_name"));
+    if (cfg.empty() || cfg == p.config_name) cfg = trim(read_file(kept));
+    else write_file(kept, cfg);
+    p.hd_config = "/lib/firmware/" + (cfg.empty() ? std::string("open8030.json") : cfg);
+    p.radio_log = "/run/kestrel-radio.log";
+    p.interrupts.clear();   // two cores: the interrupts stay where they are
+    p.overclock_switch = "/sys/module/dw_mci_artosyn/parameters/sdio_overclock";
+    p.overclock_board = "/sys/bus/platform/devices/1b00000.mmc/of_node/artosyn,sdio-overclock-hz";
+    return p;
+}
+
 std::string radio_image(const SystemPaths& p) {
     return !p.image_dma.empty() && exists(p.firmware_dir + "/" + p.image_dma) ? p.image_dma : p.image;
+}
+
+int bus_threads_to_core0(const std::string& proc) {
+    int n = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(proc, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string pid = it->path().filename().string();
+        if (pid.empty() || !std::isdigit((unsigned char)pid[0])) continue;
+        const std::string name = trim(read_file(proc + "/" + pid + "/comm"));
+        if (name != "arlink-sdio-rx" && name != "ksdioirqd/mmc1") continue;
+        cpu_set_t one;
+        CPU_ZERO(&one);
+        CPU_SET(0, &one);
+        if (sched_setaffinity(atoi(pid.c_str()), sizeof one, &one) == 0) n++;
+        else fprintf(stderr, "analog: %s on core 0: %s\n", name.c_str(), strerror(errno));
+    }
+    return n;
 }
 
 bool dma_stream(const SystemPaths& p) { return radio_image(p) == p.image_dma; }
@@ -219,6 +262,8 @@ bool fusion_installed(const SystemPaths& p) {
 }
 
 bool installed(const SystemPaths& p) {
+    if (radio_image(p).empty()) return false;
+    if (p.ar9311 && !(exists(p.overclock_switch) && exists(p.overclock_board))) return false;   // the bus is too slow
     return exists(p.firmware_dir + "/" + radio_image(p)) && exists(p.hd_config) && access(p.bringup.c_str(), X_OK) == 0;
 }
 

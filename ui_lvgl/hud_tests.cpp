@@ -72,6 +72,24 @@ int main(int argc, char** argv) {
             a.arena_style = 3; rejects([&] { encode(a); }, "Unknown ARENA style rejected");
         }
         {
+            // The analog receiver's HUD, last on the wire and only while it is on.
+            HudData a = data;
+            auto& g = a.analog;
+            g.style = AnalogHud::Wings; g.shown = g.locked = g.bars = true;
+            g.lock_tone = AnalogHud::Tone::Accent; g.signal_tone = AnalogHud::Tone::Amber;
+            g.lock_segments = 11; g.signal_segments = 3; g.temperature_alert = 1; g.supply_alert = 2;
+            g.cn = "21"; g.antenna = "ANT A  52/48"; g.temperature = "71C"; g.supply = "12.1V";
+            g.channel = "R1"; g.band = "RACEBAND"; g.frequency = "5658 MHz";
+            const auto analog_wire = encode(a);
+            const auto back = decode_data(analog_wire);
+            check(encode(back) == analog_wire && back.analog == g && back.layout() == HudPanels::Wings, "Analog HUD round trip");
+            check(std::equal(wire.begin(), wire.end(), analog_wire.begin()), "The analog HUD follows the rest");
+            check(decode_data(wire).analog == AnalogHud{}, "No analog HUD in HD");
+            auto cut = analog_wire; cut.resize(cut.size() - 2); rejects([&] { decode_data(cut); }, "Truncated analog HUD rejected");
+            auto bad = analog_wire; bad[wire.size()] = 3; rejects([&] { decode_data(bad); }, "Unknown analog HUD style rejected");
+            g.lock_segments = 21; rejects([&] { encode(a); }, "Analog gauge past its end rejected");
+        }
+        {
             // Damage: the bounds of the pixels that changed, nothing when none did.
             std::vector<uint8_t> x(40 * 30 * 4, 0), y = x;
             check(changed_area(x.data(), y.data(), 40, 30).empty(), "No change, no damage");
@@ -209,7 +227,7 @@ int main(int argc, char** argv) {
                         if (worker.frames() > seen && worker.layout() == reference.layout()) break;
                         usleep(5000);
                     }
-                    check(worker.arena() && worker.restarts() == 1 && worker.layout() == reference.layout(),
+                    check((worker.panels() == HudPanels::Arena) && worker.restarts() == 1 && worker.layout() == reference.layout(),
                           "ARENA starts a renderer laid out for it");
                     f.rssi_pct = 60; compare(controller.hud_data(now));
                     check(worker.changed_regions() == 0 && reference.changed_regions() == 0, "A reading ARENA does not show draws nothing");

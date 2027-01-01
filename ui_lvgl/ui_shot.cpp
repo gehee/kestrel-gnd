@@ -106,6 +106,23 @@ int main(int argc, char** argv) {
             }
             model.backend.vrx.mcs=2; shot("canopy_red_recording");
             model.backend.vrx.mcs=8; model.backend.media.recording=false; shot("canopy_details");
+            // The analog receiver's HUD, on the readings hud_shot's analog_canopy
+            // and analog_wings draw.
+            {
+                const auto vrx=model.backend.vrx; const auto media=model.backend.media;
+                model.backend.vrx.cpu_temperature_x100=5500; model.backend.vrx.voltage_mv=12100;
+                auto shot=[&](const std::string& name) { model.backend.vrx.local_stamp_us=now; for(int i=0;i<16;++i) frame(); display.dump(std::string(argv[2])+"/"+name+".pam"); };
+                auto& a=model.backend.analog;
+                for(const int style:{1,2}) {
+                    const std::string name=style==1?"analog_canopy":"analog_wings";
+                    a={true,true,style,true,true,5658,0,52,78,92,21};
+                    shot(name);
+                    a.bars=false; shot(name+"_wide");
+                    a.quality=17; a.steady_pct=33; a.cn_db=9; a.antenna=1; a.ant_a_pct=7; a.freq_mhz=5701; shot(name+"_weak");
+                    a.locked=false; a.quality=a.steady_pct=0; a.ant_a_pct=-1; shot(name+"_lost");
+                }
+                a={}; model.backend.vrx=vrx; model.backend.media=media;
+            }
             // HUD Style ARENA and ARENA FULL: the radio's own readings of the link.
             {
                 auto& l=model.backend.link;
