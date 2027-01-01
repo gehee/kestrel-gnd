@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "coin-run",
+  "name": "COIN RUN",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps"
+  ],
+  "play_area": "optional",
+  "card": {
+    "help": "20 coins against the clock, in any order. In a Play Area they are spread over it; without one they are left where you fly. In the air, Down starts again, twice sets new ones. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: 20 COINS, IN ANY ORDER, AGAINST THE CLOCK",
+  "best": {
+    "kind": "time"
+  }
+}
