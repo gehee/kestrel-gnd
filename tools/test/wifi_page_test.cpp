@@ -132,13 +132,28 @@ int main(int argc, char** argv) {
     CHECK(send({{"wifi_ap_name", "=Mine"}}).empty() && told().empty());
     CHECK(send({{"wifi_join_name", "=Other"}}).empty() && told() == "join\n");
 
-    // Each way it can fail: off, and said.
+    // Each way it can fail: off, and said. It is still set to join - the next boot tries again - and the row
+    // and the page say so, with why it is not joined; nothing that needs the radio up is shown.
     for (const char* w : {"no-name", "no-password", "wrong-password", "not-found", "no-address", "usb-address", "no-radio"}) {
         write("/outcome", std::string(w) + "\n");
         CHECK(send({{"wifi_mode", "2"}}).empty() && wifi_mode() == WifiMode::Off && wifi_state().rfind("Not joined: ", 0) == 0);
-        CHECK(!wifi_describe().empty() && lines(page.text())["wifi_mode"] == "0");
+        CHECK(wifi_kept() == WifiMode::Join && wifi_setting() == WifiMode::Join);
+        m = lines(page.text());
+        CHECK(!wifi_describe().empty() && m["wifi_mode"] == "2" && m["facts.wifi"].rfind("State=Not joined: ", 0) == 0 && m["facts.wifi"].find("http") == std::string::npos);
     }
     told();
+    // The network was not found (at the field): the Companion, which sends only what it changed, turns it off -
+    // nothing is kept for the next boot - and a boot after that starts nothing.
+    write("/outcome", "not-found\n");
+    CHECK(send({{"wifi_mode", "2"}}).empty() && told() == "join\n" && lines(page.text())["wifi_mode"] == "2" && wifi_describe() == "Could not join Other: network not found.");
+    CHECK(access((root + "/etc/fpvos/wifi-on").c_str(), F_OK) == 0);
+    CHECK(send({{"wifi_mode", "0"}}).empty() && told() == "stop\n" && access((root + "/etc/fpvos/wifi-on").c_str(), F_OK) != 0);
+    CHECK(wifi_kept() == WifiMode::Off && wifi_setting() == WifiMode::Off && lines(page.text())["wifi_mode"] == "0");
+    // Set to join and not joined, another name given without the mode: joined with it (it may be the right one now).
+    CHECK(send({{"wifi_mode", "2"}}).empty() && told() == "join\n" && wifi_setting() == WifiMode::Join);
+    write("/outcome", "joined 10.1.2.3\n");
+    CHECK(send({{"wifi_join_name", "=Third"}}).empty() && told() == "join\n" && wifi_mode() == WifiMode::Join);
+    CHECK(send({{"wifi_join_name", "=Other"}, {"wifi_mode", "0"}}).empty() && told() == "stop\n" && wifi_setting() == WifiMode::Off);
 
     // The access point: its own name and password, started again when they change; and off.
     CHECK(send({{"wifi_mode", "1"}, {"wifi_ap_pass", "=another1"}}).empty() && told() == "stop\nstart\n" && wifi_mode() == WifiMode::Ap);
@@ -182,6 +197,16 @@ int main(int argc, char** argv) {
     // Asked twice at once: the last one stands.
     wifi_set(WifiMode::Ap); wifi_set(WifiMode::Off); wifi_wait();
     CHECK(wifi_mode() == WifiMode::Off);
+    // And it is the last one that is kept for the next boot, whichever way round (it is written behind the
+    // caller's back, each time).
+    CHECK(wifi_kept() == WifiMode::Off);
+    for (int k = 0; k < 20; k++) {
+        wifi_set(WifiMode::Off); wifi_set(WifiMode::Ap); wifi_wait();
+        CHECK(wifi_kept() == WifiMode::Ap && wifi_mode() == WifiMode::Ap);
+        wifi_set(WifiMode::Ap); wifi_set(WifiMode::Join); wifi_set(WifiMode::Off); wifi_wait();
+        CHECK(wifi_kept() == WifiMode::Off && wifi_mode() == WifiMode::Off && access((root + "/etc/fpvos/wifi-on.new").c_str(), F_OK) != 0);
+    }
+    told();
 
     // Left on, it is on again after a boot (/run empty); a restart of kestrel alone starts nothing.
     auto boot = [&](bool run_too) {
@@ -206,6 +231,7 @@ int main(int argc, char** argv) {
     write("/outcome", "not-found\n");   // the network is not there: off, and looked for again at the next boot
     wifi_set(WifiMode::Join); wifi_wait(); boot(true); wifi_wait();
     CHECK(told() == "join\n" && wifi_mode() == WifiMode::Off && wifi_kept() == WifiMode::Join);
+    CHECK(wifi_setting() == WifiMode::Join && lines(page.text())["wifi_mode"] == "2");   // (and shown as set, though the radio is off)
     boot(false); wifi_wait();
     CHECK(told().empty());
     write("/outcome", "joined 10.1.2.3\n");

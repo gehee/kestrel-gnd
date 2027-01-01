@@ -61,11 +61,21 @@ static void run(const char* what) {
         printf("wifi: '%s %s' failed, see /var/log/fpvos-wifi.log\n", script().c_str(), what);
 }
 
-// One at a time from here on, the latest asked for last.
-static void begin(WifiMode mode, int mine) {
+static void keep_mode(WifiMode mode);
+static std::mutex s_keep;                // what is kept for the next boot: one writer at a time
+
+// One at a time from here on, the latest asked for last. `kept`: it is also what the next boot
+// starts with (wifi_set) - written here, on this thread and never on the caller's (a file written
+// and synced on the card can take tens of ms, and the menu's caller holds what each frame needs),
+// first, before the wait for a start or a join still running, so that it is on the card at once.
+static void begin(WifiMode mode, int mine, bool kept = false) {
     s_want = int(mode);
     s_busy++;
-    std::thread([mode, mine] {
+    std::thread([mode, mine, kept] {
+        if (kept) {
+            std::lock_guard<std::mutex> lk(s_keep);
+            if (s_asked.load() == mine) keep_mode(mode);   // asked again since: that one's is kept
+        }
         std::lock_guard<std::mutex> lk(s_run);
         // Asked again while waiting: only the latest request matters.
         if (s_asked.load() == mine) {
@@ -118,13 +128,21 @@ WifiMode wifi_kept() {
     const std::string m = read_key(on_file(), "MODE");
     return m == "ap" ? WifiMode::Ap : m == "join" ? WifiMode::Join : WifiMode::Off;
 }
+WifiMode wifi_setting() {
+    if (s_test_force >= 0) return WifiMode(s_test_force.load());
+    const WifiMode up = wifi_mode();
+    if (up != WifiMode::Off || wifi_busy()) return up;
+    const WifiMode kept = wifi_kept();
+    return kept == WifiMode::Join && !wifi_can_join() ? WifiMode::Off : kept;   // (an image that cannot join: no such choice)
+}
+static void keep_mode(WifiMode mode) {
+    if (mode == wifi_kept()) return;
+    const bool kept = mode == WifiMode::Off ? unlink(on_file().c_str()) == 0 : keep(on_file(), mode == WifiMode::Ap ? "MODE=ap\n" : "MODE=join\n");
+    if (!kept) printf("wifi: could not keep it for the next boot\n");
+}
 void wifi_set(WifiMode mode) {
     if (!wifi_ap_available()) return;
-    if (mode != wifi_kept()) {
-        const bool kept = mode == WifiMode::Off ? unlink(on_file().c_str()) == 0 : keep(on_file(), mode == WifiMode::Ap ? "MODE=ap\n" : "MODE=join\n");
-        if (!kept) printf("wifi: could not keep it for the next boot\n");
-    }
-    begin(mode, ++s_asked);
+    begin(mode, ++s_asked, true);
 }
 void wifi_start_kept(int after_ms) {
     // /run is empty after a boot: anything there, up or failed, is of this one.

@@ -45,8 +45,10 @@ void item(std::string& t, const char* key, const char* group_kind, const std::st
 std::string WifiPage::text() {
     std::string t;
     const WifiNetwork ap = wifi_network(WifiMode::Ap), join = wifi_network(WifiMode::Join);
-    const WifiMode mode = wifi_mode();
-    const std::string url = mode == WifiMode::Off || wifi_busy() ? "" : wifi_page_url();
+    // Mode is what it is set to: after a join that failed the radio is off and the next boot tries again,
+    // and the Companion sends only what was changed - it could not turn off a mode shown as Off.
+    const WifiMode mode = wifi_setting();
+    const std::string url = wifi_mode() == WifiMode::Off || wifi_busy() ? "" : wifi_page_url();
     line(t, "group.wifi", "Wi-Fi");
     line(t, "about.wifi", "Plug an antenna into the goggles' Wi-Fi connector first. It sends on 2.4 GHz, as many radio controls do: "
                           "range-test yours with the Wi-Fi on before you fly.");
@@ -136,7 +138,7 @@ bool WifiPage::take(const std::string& key, const std::string& value) {
 std::string WifiPage::done() {
     if (!begun_) return "";
     begun_ = false;
-    const WifiMode now = wifi_mode(), to = mode_ < 0 ? now : WifiMode(mode_);
+    const WifiMode now = wifi_setting(), to = mode_ < 0 ? now : WifiMode(mode_);
     if (to == WifiMode::Join && join_.ssid.empty()) return "give the name of the network to join first";
     if (to == WifiMode::Join && !join_.open && join_.passphrase.empty()) return "give the network's password first";
     if (ssh_.on && ssh_.key.empty()) return "SSH over Wi-Fi needs your public key first";

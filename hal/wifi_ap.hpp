@@ -29,6 +29,11 @@ void wifi_test_root(const std::string& dir);
 // kept now.
 void wifi_set(WifiMode mode);
 WifiMode wifi_kept();             // what a boot starts it with
+// What it is set to, for the menu's row and the Companion's page: what is up or being brought up, else
+// what a boot will start. After a join or a start that failed the radio is off (wifi_mode() is Off) and
+// the next boot tries again: this still says JOIN NETWORK or ACCESS POINT then, so that it is seen and
+// can be turned off. wifi_mode() is for what needs the radio up now (the HUD's sign, the QR codes).
+WifiMode wifi_setting();
 // At kestrel's start: after a boot, as it was left, in the background and `after_ms` later (the video
 // first). Nothing where kestrel alone was restarted, or where the menu was quicker.
 void wifi_start_kept(int after_ms);
