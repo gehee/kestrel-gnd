@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 
 #include "base/bus.hpp"
 #include "base/slice_times.hpp"
@@ -55,6 +56,12 @@ class Vdec {
         SliceTimesPtr next_slice_times_;   // for the next picture fed (set_next_slice_times)
         
     public:
+        // A decoder is held by its interface (the gallery's and the idle
+        // video's as a unique_ptr<Vdec>) and has to go as what it is: without
+        // this, VdecRK's destructor never ran there, and each recording played
+        // kept its MPP context, its two threads and its picture buffers.
+        virtual ~Vdec() = default;
+
         // Feed a compressed packet (e.g., from RTP) to the decoder
         virtual void feed_packet_to_decoder(void* data_p, int data_len, int64_t pts, uint64_t recv_ts, uint8_t nal_type, uint32_t encode_delay_us, uint32_t processing_delay_us, bool is_key_override = false) = 0;
 
@@ -131,5 +138,6 @@ class Vdec {
             return nullptr;
         }
 };
+static_assert(std::has_virtual_destructor<Vdec>::value, "a Vdec is deleted through this interface");
 
 #endif // VDEC_H  // End of the header guard
