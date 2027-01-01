@@ -1,0 +1,87 @@
+    1.30  start
+    1.30  world.add trail #1
+    1.30  world.add pellets #2
+    1.30  a pellet put up
+    1.30  hud.title 0 PELLETS
+    1.30  hud.sub TAIL 30 M   BEST 0
+    1.31  a pellet put up
+    1.32  a pellet put up
+   10.71  hud.sub YOUR TAIL IS AHEAD
+   11.47  hit: the trail was flown into
+   11.47  hud.flash TAIL HIT
+   11.47  sound.play over
+   11.47  hud.sub RUN OVER   BEST 0   THE NEXT PELLET STARTS ANOTHER
+   13.87  take: a pellet
+   13.87  sound.play point
+   13.87  a pellet put up
+   13.87  hud.title 1 PELLET
+   13.87  hud.sub TAIL 45 M   BEST 1
+   16.61  take: a pellet
+   16.61  sound.play point
+   16.61  a pellet put up
+   16.61  hud.title 2 PELLETS
+   16.61  hud.sub TAIL 60 M   BEST 2
+   30.66  hud.sub YOUR TAIL IS AHEAD
+   31.41  hit: the trail was flown into
+   31.41  hud.flash TAIL HIT
+   31.41  sound.play over
+   31.41  hud.sub RUN OVER   BEST 2   THE NEXT PELLET STARTS ANOTHER
+   34.48  take: a pellet
+   34.48  sound.play point
+   34.48  a pellet put up
+   34.48  hud.title 1 PELLET
+   34.48  hud.sub TAIL 45 M   BEST 2
+   43.54  take: a pellet
+   43.54  sound.play point
+   43.54  a pellet put up
+   43.54  hud.title 2 PELLETS
+   43.54  hud.sub TAIL 60 M   BEST 2
+   44.30  hud.sub YOUR TAIL IS AHEAD
+   45.04  hit: the trail was flown into
+   45.04  hud.flash TAIL HIT
+   45.04  sound.play over
+   45.04  hud.sub RUN OVER   BEST 2   THE NEXT PELLET STARTS ANOTHER
+   53.05  hud.title 0 PELLETS
+   53.05  hud.sub TAIL 30 M   BEST 2
+   70.77  hud.sub YOUR TAIL IS AHEAD
+   72.01  land
+   72.01  hud.sub BEST 2
+   72.02  start
+   72.02  world.add trail #1
+   72.02  world.add pellets #2
+   72.02  a pellet put up
+   72.02  hud.sub TAIL 30 M   BEST 2
+   72.03  a pellet put up
+   72.04  a pellet put up
+   75.13  take: a pellet
+   75.13  sound.play point
+   75.13  a pellet put up
+   75.13  hud.title 1 PELLET
+   75.13  hud.sub TAIL 45 M   BEST 2
+   76.15  hud.sub YOUR TAIL IS AHEAD
+   76.79  hit: the trail was flown into
+   76.79  hud.flash TAIL HIT
+   76.79  sound.play over
+   76.79  hud.sub RUN OVER   BEST 2   THE NEXT PELLET STARTS ANOTHER
+   84.80  hud.title 0 PELLETS
+   84.80  hud.sub TAIL 30 M   BEST 2
+   85.01  take: a pellet
+   85.01  sound.play point
+   85.01  a pellet put up
+   85.01  hud.title 1 PELLET
+   96.12  take: a pellet
+   96.12  sound.play point
+   96.12  a pellet put up
+   96.12  hud.title 2 PELLETS
+   96.12  hud.sub TAIL 60 M   BEST 2
+  115.24  take: a pellet
+  115.24  hud.flash BEST 3
+  115.24  sound.play best
+  115.24  a pellet put up
+  115.24  hud.title 3 PELLETS
+  115.24  hud.sub TAIL 75 M   BEST 3
+  116.44  hud.sub YOUR TAIL IS AHEAD
+  118.82  hud.sub TAIL 75 M   BEST 3
+  120.00  land
+  120.00  hud.sub BEST 3
+end: running; title "3 PELLETS"; sub "BEST 3"
