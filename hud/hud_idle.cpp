@@ -335,16 +335,9 @@ void OSD::draw_idle_title(Frame& f) {
 }
 
 // The receiver and whether it is ready, in every receiver's words
-// (ui/idle_screen.hpp): HD always ready here (what it waits for is the link,
-// which the HUD shows elsewhere); ANALOG, ready once the receiver runs -
-// "Analog Starting" while it switches to it, "HD Starting" while it switches
-// back.
+// (ui/idle_screen.hpp).
 void OSD::idle_label(const char** word, const char** state, bool* ready) const {
-    const kestrel_ui::IdleReady r = kestrel_ui::idle_ready();
-    *word = r.lead; *state = r.word; *ready = true;
-    if (!analog_on()) return;
-    if (analog_.mode == gnd::ANALOG_LEAVING) { *state = "Starting"; *ready = false; return; }
-    *word = "Analog";
-    if (analog_.mode == gnd::ANALOG_ENTERING) { *state = "Starting"; *ready = false; }
+    const kestrel_ui::IdleReady r = kestrel_ui::idle_ready(analog_on() ? analog_.mode : gnd::ANALOG_OFF);
+    *word = r.lead; *state = r.word; *ready = r.ready;
 }
 

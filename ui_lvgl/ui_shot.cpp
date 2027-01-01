@@ -36,6 +36,10 @@ int main(int argc, char** argv) {
             model.theme=0;
             model.menu.beeper=true;   // ALERTS' SOUNDS, as on a box with a beeper
             shot("idle");
+            // RADIO > Receiver ANALOG: the same screen says so, on the way there too.
+            model.backend.analog.mode=gnd::ANALOG_ENTERING; shot("idle_analog_starting");
+            model.backend.analog.mode=gnd::ANALOG_ON; shot("idle_analog");
+            model.backend.analog.mode=gnd::ANALOG_OFF;
             model.backend.media.recording=true; model.backend.media.recording_id="idle-fixture"; shot("idle_recording");
             model.backend.media.recording=false; model.backend.media.recording_id.clear();
             model.backend.media.recording_failure="CARD FULL"; model.backend.media.recording_failure_us=now+16*40000; shot("idle_rec_failed");

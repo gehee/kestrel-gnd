@@ -1375,6 +1375,9 @@ int main() {
             tm.tm_hour = 0; check(clock_text(tm, false) == "12:05 AM", "midnight is 12");
             tm.tm_hour = 12; check(clock_text(tm, false) == "12:05 PM", "noon is 12");
             check(std::string(idle_ready().lead) + " " + idle_ready().word == "HD Ready", "HD Ready");
+            auto word_for = [](int mode) { const auto r = idle_ready(mode); return std::string(r.lead) + " " + r.word + (r.ready ? "" : " ..."); };
+            check(word_for(gnd::ANALOG_ENTERING) == "Analog Starting ..." && word_for(gnd::ANALOG_ON) == "Analog Ready" &&
+                  word_for(gnd::ANALOG_LEAVING) == "HD Starting ..." && word_for(gnd::ANALOG_OFF) == "HD Ready", "the receiver on the idle screen");
         }
         // The low-battery alarm, as every receiver sounds it (ui/battery_alarm.hpp).
         {

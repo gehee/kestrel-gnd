@@ -3,6 +3,7 @@
 // when. Each engine draws them its own way - the VRX Pro's in hud/hud_idle.cpp,
 // hud/hud_lock.cpp and hud/hud_strip.cpp, the AR9311s' in ui_lvgl/idle_scene.cpp
 // and ui_lvgl/view.cpp (draw_status) - from these.
+#include "system/gnd/analog.hpp"
 #include "system/gnd/radio.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -13,9 +14,19 @@
 namespace kestrel_ui {
 
 // The idle screen's word under the wordmark: "HD" in the text colour, "Ready"
-// in the accent.
-struct IdleReady { const char* lead; const char* word; };
-inline IdleReady idle_ready() { return {"HD", "Ready"}; }
+// in the accent - or, not ready, in the quiet grey. HD is always ready here
+// (what it waits for is the link, which the HUD shows elsewhere); ANALOG once
+// its receiver runs: "Analog Starting" while the radio switches to it, "HD
+// Starting" on the way back. analog_mode: gnd::AnalogState::mode.
+struct IdleReady { const char* lead; const char* word; bool ready = true; };
+inline IdleReady idle_ready(int analog_mode = gnd::ANALOG_OFF) {
+    switch (analog_mode) {
+    case gnd::ANALOG_ENTERING: return {"Analog", "Starting", false};
+    case gnd::ANALOG_ON: return {"Analog", "Ready"};
+    case gnd::ANALOG_LEAVING: return {"HD", "Starting", false};
+    default: return {"HD", "Ready"};
+    }
+}
 
 inline const char* lock_heading() { return "ACQUIRING VIDEO"; }
 // The lock screen's second line: which stage the link is actually in. A stall

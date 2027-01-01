@@ -90,6 +90,7 @@ void Controls::update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t 
 // that only wavers stays as it is.
 void Controls::analog_readings(kestrel_ui::AnalogDetails& d, const gnd::AnalogState& s, uint64_t now) {
     const bool on = s.mode != gnd::ANALOG_OFF, receiving = s.mode == gnd::ANALOG_ON, bars = s.opt[gnd::kOptAspect] == 0;
+    d.mode = s.mode;
     const bool set = d.on != on || d.receiving != receiving || d.hud_style != analog_hud_ || d.bars != bars || d.freq_mhz != s.freq_mhz;
     if (!set && now - analog_read_us_ < 1000000) return;
     analog_read_us_ = now;

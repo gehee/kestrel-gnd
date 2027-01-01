@@ -740,11 +740,11 @@ void View::draw_status(lv_layer_t* layer) {
     };
     const BindText bind = bind_text(model_.bind_state, model_.bind_secs_left, model_.bind_peer);
     if (bind.head.empty()) {
-        const IdleReady r = idle_ready();
+        const IdleReady r = idle_ready(model_.backend.analog.mode);
         const std::string lead = std::string(r.lead) + " ";
         const float lw = text_.canvas_advance(lead, px), x = (width_ - lw - text_.canvas_advance(r.word, px)) / 2 + title_dx_;
         shadowed(lead, x, baseline, px, theme.text, 1);
-        shadowed(r.word, x + lw, baseline, px, theme.accent, 1);
+        shadowed(r.word, x + lw, baseline, px, r.ready ? theme.accent : theme.quiet, 1);
         return;
     }
     shadowed(bind.head, (width_ - text_.canvas_advance(bind.head, px)) / 2 + title_dx_, baseline, px, theme.accent, 1);
@@ -1548,10 +1548,10 @@ void View::update(uint64_t now) {
     const bool show_status = (idle_.paints(model_, now_) && !model_.backend.vrx.link_valid(now_)) ||
                              model_.bind_state != gnd::BIND_IDLE;
     hidden(status_, !show_status);
-    if (show_status && (!old_status_ready_ || model_.bind_state != old_bind_state_ ||
+    if (show_status && (!old_status_ready_ || model_.bind_state != old_bind_state_ || model_.backend.analog.mode != old_analog_mode_ ||
                         model_.bind_secs_left != old_bind_secs_ || old_theme_ != model_.theme))
         lv_obj_invalidate(status_);
-    old_status_ready_ = show_status; old_bind_state_ = model_.bind_state; old_bind_secs_ = model_.bind_secs_left;
+    old_status_ready_ = show_status; old_analog_mode_ = model_.backend.analog.mode; old_bind_state_ = model_.bind_state; old_bind_secs_ = model_.bind_secs_left;
     const auto& t = model_.backend.vrx;
     const auto& flight = model_.backend.flight;
     const bool flight_fresh = flight.stamp_us && now >= flight.stamp_us && now - flight.stamp_us < 2000000;

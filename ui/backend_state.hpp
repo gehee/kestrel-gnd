@@ -3,6 +3,7 @@
 #include "ui/ar_launcher.hpp"
 #endif
 #include "system/flight_telemetry.hpp"
+#include "system/gnd/analog.hpp"
 #include "system/thumbnail.hpp"
 #include "ui/hud_data.hpp"
 #include "ui/resources.hpp"
@@ -119,6 +120,7 @@ struct AnalogDetails {
     int freq_mhz = 0, antenna = 0, ant_a_pct = -1;
     int quality = 0, steady_pct = 0;   // percent
     float cn_db = 0;
+    int mode = gnd::ANALOG_OFF;        // gnd::AnalogMode, for the idle screen's word
 };
 struct VideoDetails {
     uint64_t stamp_us = 0;

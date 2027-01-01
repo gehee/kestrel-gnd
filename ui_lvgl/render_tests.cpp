@@ -225,6 +225,29 @@ int main(int argc, char** argv) {
             const auto idle_presentations=display.presentations;
             for(int i=0;i<60;++i) {now+=16667;controller.tick(now);view.update(now);lv_refr_now(display.lv_display());}
             if(display.presentations!=idle_presentations) throw std::runtime_error("Static idle rerendered without a content change");
+            // The idle word says which receiver it is, as the switch goes.
+            {
+                const auto vrx=model.backend.vrx;
+                model.backend.vrx.connected=false;   // (with a link there is no word)
+                model.reveal.to_idle();
+                auto word=[&](int mode) {
+                    model.backend.analog.mode=mode;
+                    for(int i=0;i<3;++i) {now+=16667;view.update(now);lv_refr_now(display.lv_display());check_incremental();}
+                    const auto p=display.pixels();
+                    return std::vector<uint32_t>(p.begin()+880*1920,p.begin()+960*1920);
+                };
+                const auto hd=word(gnd::ANALOG_OFF),starting=word(gnd::ANALOG_ENTERING),ready=word(gnd::ANALOG_ON);
+                auto differs=[](const std::vector<uint32_t>& a,const std::vector<uint32_t>& b) {
+                    size_t n=0;
+                    for(size_t i=0;i<a.size();++i) {int d=0;for(int s:{0,8,16}) d=std::max(d,std::abs(int((a[i]>>s)&255)-int((b[i]>>s)&255))); n+=d>40;}
+                    return n;
+                };
+                std::printf("idle word: %zu pixels HD to Analog Starting, %zu to Analog Ready\n",differs(hd,starting),differs(starting,ready));
+                if(differs(hd,starting)<500 || differs(starting,ready)<500) throw std::runtime_error("The idle screen did not say ANALOG");
+                if(differs(hd,word(gnd::ANALOG_OFF))>50) throw std::runtime_error("The idle word did not come back to HD");
+                model.backend.vrx=vrx;model.assume_live_video(now);
+                for(int i=0;i<3;++i) {now+=16667;view.update(now);lv_refr_now(display.lv_display());check_incremental();}
+            }
             if(view.betaflight_available()) {
                 model.bf_osd=true;model.backend.serial.stamp_us=now;
                 const auto empty=display.pixels();

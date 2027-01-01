@@ -87,9 +87,10 @@ int main() {
     analog.set_analog(true);
     controls.update(model, f, now += 5000);
     CHECK(rows["analog_rx"].value == 1 && !rows["analog_rx"].enabled);
+    CHECK(model.backend.analog.mode == gnd::ANALOG_ENTERING);   // the idle screen's word
     analog.st.mode = gnd::ANALOG_ON;
     controls.update(model, f, now += 5000);
-    CHECK(rows["analog_rx"].value == 1 && rows["analog_rx"].enabled);
+    CHECK(rows["analog_rx"].value == 1 && rows["analog_rx"].enabled && model.backend.analog.mode == gnd::ANALOG_ON);
     // ANALOG: its other rows stay as well, and a change shows at the next turn.
     int missing = 0;
     for (int i = 0; i < 200; i++, now += 5000) {
@@ -122,7 +123,7 @@ int main() {
     CHECK(d.cn_db == 12.0f && d.ant_a_pct == 10 && d.antenna == 1);
     analog.st.mode = gnd::ANALOG_OFF;
     controls.update(model, f, now += 5000);
-    CHECK(!d.on && !model.menu.hud.analog);
+    CHECK(!d.on && d.mode == gnd::ANALOG_OFF && !model.menu.hud.analog);
     if (!fails) std::printf("ascent_controls_test: ok\n");
     return fails != 0;
 }
