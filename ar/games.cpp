@@ -76,7 +76,10 @@ void Game::step(double t, const Pose& p, const Field& f) {
     have_ = true;
     prev_t_ = t;
     prev_ = p.p;
-    if (!flying_ && s.height > f.flying()) {
+    // In the air: by the height, or by how it moves. Without a barometer the height may start metres too low
+    // (the GPS's, by a house), and a quad that is under the ground by it would never have taken off.
+    if (!joined || indoor_ || std::hypot(s.v.x, s.v.y) < kMovesMs) moves_t_ = t;
+    if (!flying_ && (s.height > f.flying() || t - moves_t_ >= kMovesS)) {
         flying_ = true;
         lifts(s, f);
         begin(t);

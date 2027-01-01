@@ -81,6 +81,32 @@ static void flown() {
     CHECK(field(120, 0).height(0, 3, {}) == 6 && field(120, 30).height(100, 3, {}) == 22);
 }
 
+// Without a barometer the height may be metres too low from the take-off on: flying is seen by the speed then.
+static void too_low() {
+    for (bool room : { false, true }) {
+        Field f = field();
+        f.room.on = room;
+        Games gs;
+        gs.set(GameId::kPopup, 1);
+        Game& g = *gs.game();
+        Pilot q;
+        auto fly = [&](double secs, double speed, double low) {
+            for (const double end = q.t + secs; q.t < end;) {
+                q.to({ 1000, 0, 0 }, speed);
+                Pose p = q.pose();
+                p.p.z += low;
+                g.step(q.t, p, f);
+            }
+        };
+        fly(20, 1.5, 6);                // carried to where it takes off
+        CHECK(!g.in_flight());
+        for (int i = 0; i < 5; i++) { fly(1, 6, 6); fly(2, 0, 6); }   // as fast as that, never for long
+        CHECK(!g.in_flight());
+        fly(4, 6, 6);
+        CHECK(g.in_flight() == !room);  // (in a room the height is the picture's own)
+    }
+}
+
 static void popup() {
     for (uint32_t seed = 1; seed <= 12; seed++) {
         const Field f0 = field(seed % 2 ? 120 : 70, seed % 3 ? 120 : 30);
@@ -1996,7 +2022,7 @@ static void session_coins() {
 int main(int n, char** v) {
     const struct { const char* name; void (*run)(); } parts[] = {
         { "flown", flown },
-        { "popup", popup },
+        { "too_low", too_low }, { "popup", popup },
         { "coins", coins },
         { "tower", tower },
         { "snake", snake },

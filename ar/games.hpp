@@ -236,6 +236,8 @@ private:
     bool trigger_ = false, pulled_ = false;
     bool have_ = false;
     double prev_t_ = 0, rest_t_ = -1e9;
+    static constexpr double kMovesMs = 3.0, kMovesS = 2.0;   // as fast as this for so long is flying, whatever its height
+    double moves_t_ = 0;     // since when it is
     Vec3 prev_;
     char flash_[48] = "";
     bool good_ = false;
