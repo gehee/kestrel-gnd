@@ -74,6 +74,10 @@ int main() {
     CHECK(!t.state().user1 && t.state().user2);
     feed(t, 101, status(1));                        // no extra bytes: none past 32
     CHECK(!t.state().user2);
+    // USER2 alone is not the games' button.
+    many[3] = 103;
+    feed(t, 119, many); feed(t, 150, status_ex(1, 1 << 1));
+    CHECK(!t.state().have_user && !t.state().user1 && t.state().user2);
     std::vector<uint8_t> shorts(9, 0);
     CHECK(feed(t, 101, shorts) == 0);
 

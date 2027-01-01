@@ -417,19 +417,19 @@ int main() {
             check(m.launcher_open && m.launcher_at.where == ArCursor::Chips && m.launcher_at.chip == 0 && m.launcher_at.card == 2, "Down: the row under the games");
             c.key(Key::Down, true);
             check(m.launcher_open, "Held, Down stops there");
-            const int home = ar_chip_tile(a, 0), ceiling = ar_chip_tile(a, 1);
+            const int home = ar_chip_tile(a, 1), ceiling = ar_chip_tile(a, 2);
             const auto chips_say = [&](std::vector<std::string> ids) {
                 bool ok = ar_chips(a) == int(ids.size()) + 1 && ar_chip_tile(a, int(ids.size())) < 0;
                 for (int i = 0; ok && i < int(ids.size()); i++) { const int t = ar_chip_tile(a, i); ok = t >= 0 && a.tiles[size_t(t)].id == ids[size_t(i)]; }
                 return ok;
             };
-            check(chips_say({"ar_home", "ar_ceiling", "ar_map", "ar_signal"}), "...what can be in the picture beside a game, and ALL SETTINGS the last");
+            check(chips_say({"ar_area", "ar_home", "ar_ceiling", "ar_map", "ar_signal"}), "...the play area, what can be in the picture beside a game, and ALL SETTINGS the last");
             a.tiles[size_t(home)].off = true;
             check(chips_say({"ar_room_m", "ar_sounds", "ar_gyro"}), "Without a GPS: what is set in a room");
             a.tiles[size_t(home)].off = false;
-            c.key(Key::Left); c.key(Key::Right);
+            c.key(Key::Left); c.key(Key::Right); c.key(Key::Right);
             a.tiles[size_t(ceiling)].off = true; c.key(Key::Enter);
-            check(said.empty() && m.launcher_at.chip == 1, "OK on one with no use does nothing");
+            check(said.empty() && m.launcher_at.chip == 2, "OK on one with no use does nothing");
             a.tiles[size_t(ceiling)].off = false; a.tiles[size_t(ceiling)].next = 1; c.key(Key::Enter);
             check(said == "ar_ceiling" && with == 1 && m.launcher_open && m.launcher_at.where == ArCursor::Chips, "With a use, OK sets it to its next");
             said.clear(); c.key(Key::Enter, true);
@@ -483,10 +483,9 @@ int main() {
             a.armed = false; a.making = true; c.key(Key::Down); c.key(Key::Up);
             check(a.on && !m.launcher_open, "Making a play area, the arrows are its");
             c.key(Key::Enter);
-            check(m.launcher_open && m.launcher_at.where == ArCursor::Settings && a.tiles[size_t(m.launcher_at.tile)].id == "ar_area", "...and OK opens the panel on it, to finish");
+            check(m.launcher_open && m.launcher_at.where == ArCursor::Chips && a.tiles[size_t(ar_chip_tile(a, m.launcher_at.chip))].id == "ar_area", "...and OK opens the panel on it, to finish");
             c.key(Key::Back);
-            check(m.launcher_open && m.launcher_at.where == ArCursor::Chips && m.launcher_at.chip == ar_chips(a) - 1, "Back from there: ALL SETTINGS, which it is one of");
-            c.key(Key::Back);
+            check(!m.launcher_open, "Back from there: the picture, to go on with it");
             a.making = false; m.menu.analog.on = true; c.key(Key::Up);
             check(!m.launcher_open, "In ANALOG Up is not AR's");
         }
@@ -793,6 +792,26 @@ int main() {
                 check(int(card.size()) == n && int(chip.size()) == ar_chips(a) && int(tile.size()) == ArLauncher::kTiles, "Every game and every setting is reached" + with);
             }
         }
+        {   // Quad Check: from ALL SETTINGS, on the first thing to put right; the arrows along its lines; Back to where it was
+            ArLauncher a = ar_launcher_base();
+            ArCursor at = ar_cursor_at(a, 0);
+            at.where = ArCursor::Settings;
+            while (a.tiles[size_t(at.tile)].id != "ar_check") at.tile++;
+            const int tile = at.tile;
+            check(ar_panel_key(a, &at, ArKey::Ok, false).what == ArAsk::kNothing && at.where == ArCursor::Settings, "Quad Check with nothing known: it stays shut");
+            for (int i = 0; i < 4; i++) a.checks.push_back({"LINE", "OK", "", "", i < 2 ? ArLauncher::State::Ready : ArLauncher::State::Missing});
+            check(a.to_fix() == 2, "...two of its lines to put right");
+            check(ar_panel_key(a, &at, ArKey::Ok, false).what == ArAsk::kNothing && at.where == ArCursor::Check && at.check == 2, "...OK: on the first of them");
+            bool quiet = true;
+            for (const ArKey k : {ArKey::Ok, ArKey::Left, ArKey::Right, ArKey::Down, ArKey::Down, ArKey::Down}) quiet = quiet && ar_panel_key(a, &at, k, false).what == ArAsk::kNothing;
+            check(quiet && at.where == ArCursor::Check && at.check == 3, "...nothing is set from it, and Down stops at the last");
+            for (int i = 0; i < 9; i++) ar_panel_key(a, &at, ArKey::Up, true);
+            check(at.check == 0, "...Up at the first");
+            ar_panel_key(a, &at, ArKey::Back, true);
+            check(at.where == ArCursor::Check, "...Back held does nothing");
+            ar_panel_key(a, &at, ArKey::Back, false);
+            check(at.where == ArCursor::Settings && at.tile == tile, "...Back: its row again");
+        }
         {   // the panel's own movement
             const ArLauncher a = ar_with_mods(3);
             ArEase e;
@@ -896,7 +915,10 @@ int main() {
             check(ar_launcher_line(a, 1) == "FREESTYLE PLAYGROUND  \xE2\x80\xA2  MINI-MAP  \xE2\x80\xA2  1 MORE", "The game, the extras, the rest counted");
             a.on = a.strip = true; a.place = "GPS 17 SATS"; a.need = "NO FLIGHT CONTROLLER DATA";
             for (auto& c : a.cards) { c.pill = "NO FLIGHT CONTROLLER DATA"; c.best = "1:02.40"; }
-            for (auto& t : a.tiles) { t.value = "OFF"; t.note = "FLY A LAP FIRST"; t.on = t.extra; }
+            for (auto& t : a.tiles) { t.value = "OFF"; t.note = t.id == "ar_area" ? "WAITING FOR GPS" : t.id == "ar_ceiling" ? "NO HEIGHT KNOWN" : t.opens ? "10 TO FIX" : t.extra ? "NEEDS GPS" : "FLY A LAP FIRST"; t.on = t.extra; }   // (the longest each can say)
+            for (const char* name : {"AIR UNIT", "BETAFLIGHT", "ANSWER SPEED", "ACCELEROMETER", "BAROMETER", "GPS", "GPS SPEED", "SATELLITES", "USER1 BUTTON", "USER1 SWITCH"})
+                a.checks.push_back({name, "NOT MEASURED YET", "Your button in the games: it fires, records a course and marks a play area. Not every game uses it. "
+                    "If pinio_box already holds other numbers, keep them and put 40 in a place that says 255.", "set serial_update_rate_hz = 1000", ArLauncher::State(a.checks.size() % 3)});
             const PageWidth wide = [](const std::string& s, float px) { return float(s.size()) * px * 0.62f; };
             // A word's ends: from where to where it is, left to right.
             const auto ends = [&](const PageOp& o) {
@@ -920,10 +942,11 @@ int main() {
                     for (int i = 0; i < int(l->cards.size()); i++) places.push_back(ar_cursor_at(*l, i));
                     for (int i = 0; i < ar_chips(*l); i++) { ArCursor k = ar_cursor_at(*l, 7); k.where = ArCursor::Chips; k.chip = i; places.push_back(k); }
                     for (int i = 0; i < ArLauncher::kTiles; i++) { ArCursor k = ar_cursor_at(*l, 7); k.where = ArCursor::Settings; k.tile = i; places.push_back(k); }
+                    for (int i = 0; i < int(l->checks.size()); i++) { ArCursor k = ar_cursor_at(*l, 7); k.where = ArCursor::Check; k.check = i; places.push_back(k); }
                     for (int f = -1; f + 1 < int(places.size()); f++) {
                         const ArCursor& at = places[size_t(f + 1)];
                         std::vector<std::pair<float, float>> strip;
-                        ArRise up; up.strip = up.hints = 1; up.panel = f >= 0 ? 1 : 0; up.settings = at.where == ArCursor::Settings ? 1 : 0;
+                        ArRise up; up.strip = up.hints = 1; up.panel = f >= 0 ? 1 : 0; up.settings = at.where == ArCursor::Settings ? 1 : 0; up.check = at.where == ArCursor::Check ? 1 : 0;
                         const StripEnd end = ar_strip_end(1280, 720, scale);
                         // (each word's box: over the capitals, under the base line; and the side of the page it is on)
                         std::vector<std::array<float, 4>> words;

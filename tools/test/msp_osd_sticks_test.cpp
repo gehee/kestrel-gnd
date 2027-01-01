@@ -73,8 +73,16 @@ int main() {
     CHECK(!o.sticks().usable());
     o.handle_msp_frame(2, (const uint8_t*)"BTFL", 4);
     CHECK(o.sticks().usable());
+    // USER1 on a switch: a range of it, none, or not said.
+    uint64_t us[MspOsd::kTelemGroups];
+    CHECK(o.polled(us).user1_switch == 0);
+    { const uint8_t p[8] = {40, 2, 32, 48, 0, 0, 0, 0}; o.handle_msp_frame(34, p, sizeof p); }
+    CHECK(o.polled(us).user1_switch == 1);
+    { const uint8_t p[8] = {40, 2, 32, 32, 0, 0, 0, 0}; o.handle_msp_frame(34, p, sizeof p); }   // (an empty range is none)
+    CHECK(o.polled(us).user1_switch == 0);
     // Another aircraft: nothing of the last one's.
     o.reset_screen();
+    CHECK(o.polled(us).user1_switch == -1);
     CHECK(!o.sticks().usable() && !o.sticks().fresh && !o.sticks().arm_switch);
     if (!fails) std::puts("msp sticks: all good");
     return fails != 0;

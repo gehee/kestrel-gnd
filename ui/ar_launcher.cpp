@@ -49,6 +49,7 @@ ArLauncher ar_launcher_base() {
              "sound says so here. Battery and other warnings stay on the beeper, and the games go quiet for them."),
         tile("ar_gyro", "GYRO", false, "Which gyro turns the AR view. AUTO: the camera's, or Betaflight's where the camera has none. "
              "To compare the two, choose one before you arm. One that is not there: the other is used."),
+        tile("ar_check", "QUAD CHECK", false, "What AR needs from your quad: what is fine, and what to change in Betaflight for the rest."),
         tile("ar_signal", "SIGNAL MAP", true, "The video link over the field, as dots in the air: green, amber, red where you have flown, grey where it "
              "has not been measured. Needs a GPS."),
         tile("ar_home", "HOME POINT", true, "A post of light where Betaflight has home, how far it is, and an arrow towards it when it is out of the "
@@ -58,6 +59,7 @@ ArLauncher ar_launcher_base() {
         tile("ar_ceiling", "CEILING", true, "A net of light at the height allowed, when you come near it. Counted from take-off, not from the ground under "
              "you. An aid, not legal advice: it knows no zones and does not stop the quad."),
     };
+    for (auto& t : a.tiles) t.opens = t.id == "ar_check";
     return a;
 }
 
@@ -95,8 +97,8 @@ int ar_place_of(const ArLauncher& a, int card) {
     return n <= ArLauncher::kNone || card > ArLauncher::kNone ? card : card == ArLauncher::kNone ? 0 : card + 1;
 }
 static const std::vector<const char*>& ar_chip_ids(const ArLauncher& a) {
-    // What can be in the picture beside a game. Without a GPS none of it can: then what is set in a room.
-    static const std::vector<const char*> kField = {"ar_home", "ar_ceiling", "ar_map", "ar_signal"}, kRoom = {"ar_room_m", "ar_sounds", "ar_gyro"};
+    // The play area, then what can be in the picture beside a game. Without a GPS none of it can: then what is set in a room.
+    static const std::vector<const char*> kField = {"ar_area", "ar_home", "ar_ceiling", "ar_map", "ar_signal"}, kRoom = {"ar_room_m", "ar_sounds", "ar_gyro"};
     for (const auto& t : a.tiles) if (t.id == "ar_home") return t.off ? kRoom : kField;
     return kField;
 }
@@ -118,6 +120,8 @@ void ar_cursor_fit(const ArLauncher& a, ArCursor* c) {
     const auto& picks = a.tiles[size_t(c->of)].picks;
     if (c->where == ArCursor::Pick && picks.empty()) c->where = c->from;
     c->pick = std::clamp(c->pick, 0, std::max(0, int(picks.size()) - 1));
+    if (c->where == ArCursor::Check && a.checks.empty()) c->where = ArCursor::Settings;
+    c->check = std::clamp(c->check, 0, std::max(0, int(a.checks.size()) - 1));
 }
 
 ArCursor ar_cursor_at(const ArLauncher& a, int card) {
@@ -134,6 +138,11 @@ ArAsk ar_panel_key(const ArLauncher& a, ArCursor* c, ArKey key, bool repeat) {
     auto set_tile = [&](int i) {
         const auto& t = a.tiles[size_t(i)];
         if (t.off) return;
+        if (t.opens) {   // on the first thing to put right
+            c->where = ArCursor::Check; c->check = 0;
+            for (size_t k = a.checks.size(); k-- > 0;) if (a.checks[k].state == ArLauncher::State::Missing) c->check = int(k);
+            return;
+        }
         if (t.picks.empty()) { set(t.id, t.next); return; }
         c->from = c->where; c->where = ArCursor::Pick; c->of = i; c->pick = 0;   // (on the one it is)
         for (size_t k = 0; k < t.picks.size(); k++) if (t.picks[k].value == t.now) c->pick = int(k);
@@ -179,6 +188,11 @@ ArAsk ar_panel_key(const ArLauncher& a, ArCursor* c, ArKey key, bool repeat) {
         }
         break;
     }
+    case ArCursor::Check:
+        if (key == ArKey::Back && !repeat) c->where = ArCursor::Settings;
+        else if (key == ArKey::Up) c->check = std::max(0, c->check - 1);
+        else if (key == ArKey::Down) c->check++;   // (no further than the last: ar_cursor_fit)
+        break;
     case ArCursor::Settings: {
         // Two columns: where and how, and the extras.
         const int first = c->tile < ArLauncher::kPlaceTiles ? 0 : ArLauncher::kPlaceTiles, end = first ? ArLauncher::kTiles : ArLauncher::kPlaceTiles;
@@ -243,11 +257,12 @@ bool ArEase::step(const ArLauncher& a, const ArCursor& at, float dt) {
     follow(&page, at.where == ArCursor::Page ? 1.0f : 0.0f, 0.06f, 0.004f);
     follow(&settings, at.where == ArCursor::Settings ? 1.0f : 0.0f, 0.06f, 0.004f);
     follow(&pick, at.where == ArCursor::Pick ? 1.0f : 0.0f, 0.06f, 0.004f);
+    follow(&check, at.where == ArCursor::Check ? 1.0f : 0.0f, 0.06f, 0.004f);
     return moving;
 }
 void ArEase::to(ArRise* r) const {
     auto ease = [](float t) { return t * t * (3 - 2 * t); };
-    r->place = place; r->page = ease(page); r->settings = ease(settings); r->pick = ease(pick);
+    r->place = place; r->page = ease(page); r->settings = ease(settings); r->pick = ease(pick); r->check = ease(check);
 }
 
 namespace {
@@ -633,8 +648,8 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, const ArCursor& at, const
     const float place = rise.place >= 0 ? std::min(rise.place, float(n - 1)) : float(ar_place_of(a, shown));
     // The two pages over the games: the one of the game that is on, and all settings. The games' own goes
     // first and the page's comes after, so that the one is not read through the other.
-    const float page = std::clamp(rise.page, 0.0f, 1.0f), settings = std::clamp(rise.settings, 0.0f, 1.0f), picks = std::clamp(rise.pick, 0.0f, 1.0f);
-    const float plain = std::min(1.0f, settings + picks), over = std::max(page, plain);   // (from the one to the other the games stay away)
+    const float page = std::clamp(rise.page, 0.0f, 1.0f), settings = std::clamp(rise.settings, 0.0f, 1.0f), picks = std::clamp(rise.pick, 0.0f, 1.0f), checks = std::clamp(rise.check, 0.0f, 1.0f);
+    const float plain = std::min(1.0f, settings + picks + checks), over = std::max(page, plain);   // (from the one to the other the games stay away)
     auto going = [](float t) { return std::clamp(1 - t / 0.6f, 0.0f, 1.0f); };
     auto coming = [](float t) { return std::clamp((t - 0.4f) / 0.6f, 0.0f, 1.0f); };
 
@@ -766,6 +781,13 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, const ArCursor& at, const
     }
     p.text(a.quad, kRight, 94, 24, 2, soft, 900);
 
+    // A tick, an exclamation mark, or three dots: as it should be, to put right, not known yet.
+    auto state_mark = [&](ArLauncher::State s, float mx, float mid, const float* col) {
+        if (s == ArLauncher::State::Ready) { p.line(mx - 11, mid, mx - 3, mid + 9, 4, col); p.line(mx - 3, mid + 9, mx + 12, mid - 9, 4, col); }
+        else if (s == ArLauncher::State::Missing) { p.fill(mx - 2.5f, mid - 12, 5, 15, col); p.fill(mx - 2.5f, mid + 7, 5, 5, col); }
+        else for (int d = -1; d <= 1; d++) p.fill(mx - 2 + 10 * float(d), mid - 2, 4, 4, col);
+    };
+
     // ---- the games
     if (over < 0.6f) {
         const size_t all = p.ops.size();
@@ -846,38 +868,49 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, const ArCursor& at, const
         }
 
         // Under them what is set most, whatever the game.
-        struct Chip { std::string name, value, note, help; bool on, off; };
+        struct Chip { std::string name, value, note, help; bool on, off, unset; };
         std::vector<Chip> chips;
         for (int i = 0; i < ar_chips(a); i++) {
             const int t = ar_chip_tile(a, i);
-            if (t >= 0) { const auto& q = a.tiles[size_t(t)]; chips.push_back({q.name, q.note.empty() ? q.value : std::string(), q.note, q.help, q.on, q.off}); }   // (what it lacks, in place of its value)
-            else chips.push_back({"ALL SETTINGS", "", "", "All that is the same for every game: the play area, the sounds, how the quad is tracked, and what else is in the picture.", false, false});
+            if (t >= 0) { const auto& q = a.tiles[size_t(t)]; chips.push_back({q.name, q.note.empty() ? q.value : std::string(), q.note, q.help, q.on, q.off, q.unset && !q.off}); }   // (what it lacks, in place of its value)
+            else chips.push_back({"ALL SETTINGS", "", "", "All that is the same for every game: the play area, the sounds, how the quad is tracked, and what else is in the picture.", false, false, false});
         }
+        // At the end of them how Quad Check goes, only to be read: no box, and the cursor is never on it.
+        const ArLauncher::Tile* quad = nullptr;
+        if (!a.checks.empty()) for (const auto& t : a.tiles) if (t.opens) quad = &t;
+        const std::string how = !quad ? "" : quad->note.empty() ? quad->value : quad->note;
         float px = 22, need = 0;
-        auto chip_wide = [&](const Chip& c) { return 44 + takes(c.name, px) + (c.value.empty() ? 0 : 14 + takes(c.value, px)) + (c.note.empty() ? 0 : 14 + takes(c.note, px)); };
+        auto quad_wide = [&] { return quad ? 36 + px * (1.8f + 0.55f) + takes("AR", px) + takes(how, px) : 0.0f; };   // (the mark is as large whatever the words)
+        auto chip_wide = [&](const Chip& c) { return px * 2 + takes(c.name, px) + (c.value.empty() ? 0 : px * 0.64f + takes(c.value, px)) + (c.note.empty() ? 0 : px * 0.64f + takes(c.note, px)); };
         for (;; px -= 0.5f) {
-            need = 18.0f * float(chips.size() - 1);
+            need = px * 0.82f * float(chips.size() - 1);
             for (const auto& c : chips) need += chip_wide(c);
-            if (need <= kRight - kLeft || px <= 10) break;
+            if (need + quad_wide() <= kRight - kLeft || px <= 10) break;
+        }
+        if (quad) {
+            const auto state = !quad->note.empty() ? ArLauncher::State::Missing : quad->on ? ArLauncher::State::Ready : ArLauncher::State::Soon;
+            const float* col = state == ArLauncher::State::Missing ? kAmber : state == ArLauncher::State::Ready ? T.accent : soft.c;
+            const float hw = p.text(how, kRight, 951, px, 2, col, 400), qw = p.text("AR", kRight - hw - px * 0.55f, 951, px, 2, soft, 200);
+            state_mark(state, kRight - hw - px * 0.55f - qw - 22, 943, col);
         }
         float cx = kLeft;
         for (int i = 0; i < int(chips.size()); i++) {
             const auto& c = chips[size_t(i)];
             const float wide = chip_wide(c);
             const bool cursor = at.where == ArCursor::Chips && at.chip == i;
-            p.fill(cx, 918, wide, 50, cursor ? lit : box);
-            p.frame(cx, 918, wide, 50, 1.5f, edge);
-            float wx = cx + 22;
-            wx += p.text(c.name, wx, 951, px, 0, c.off ? gone.c : T.text, wide) + 14;
-            if (!c.value.empty()) wx += p.text(c.value, wx, 951, px, 0, c.off ? gone.c : c.on ? T.accent : soft.c, wide) + 14;
-            p.text(c.note, wx, 951, px, 0, kAmber, wide);
+            p.fill(cx, 918, wide, 50, c.unset ? kAmber : cursor ? lit.c : box.c);
+            if (!c.unset) p.frame(cx, 918, wide, 50, 1.5f, edge);
+            float wx = cx + px;
+            wx += p.text(c.name, wx, 951, px, 0, c.unset ? kInk : c.off ? gone.c : T.text, wide) + px * 0.64f;
+            if (!c.value.empty()) wx += p.text(c.value, wx, 951, px, 0, c.off ? gone.c : c.on ? T.accent : soft.c, wide) + px * 0.64f;
+            p.text(c.note, wx, 951, px, 0, c.unset ? kInk : kAmber, wide);
             if (cursor) {
                 corners(cx, 918, wide, 50);
                 float hs = 20;
                 const auto said = lines_of(c.help, kRight - kLeft, 2, &hs);
                 for (size_t l = 0; l < said.size(); l++) p.text(said[l], kLeft, (said.size() > 1 ? 993 : 1005) + 26 * float(l), hs, 0, soft, kRight - kLeft);
             }
-            cx += wide + 18;
+            cx += wide + px * 0.82f;
         }
         p.fade(from, 1, over * 90);
         p.fade(all, going(over));
@@ -955,11 +988,45 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, const ArCursor& at, const
         for (int i = 0; i < ArLauncher::kTiles; i++) {
             const auto& t = a.tiles[size_t(i)];
             const bool second = i >= ArLauncher::kPlaceTiles;
-            row({t.name, t.value, t.note, t.off, at.where == ArCursor::Settings && at.tile == i, false, t.on, 0, 0, false},
+            row({t.name, t.value, t.note, t.off, at.where == ArCursor::Settings && at.tile == i, false, t.on, 0, 0, t.opens},
                 second ? kSecond : kLeft, 326 + float(second ? i - ArLauncher::kPlaceTiles : i) * 74, kWide, 60);
         }
         paragraph(a.tiles[size_t(std::clamp(at.tile, 0, ArLauncher::kTiles - 1))].help, kLeft, 912, kRight - kLeft, 2, 24, 990);
         p.fade(from, coming(settings), (1 - settings) * 90);
+    }
+
+    // ---- Quad Check: a line for each thing, and beside them what the one the cursor is on is for and what puts it right.
+    if (checks > 0.4f && !a.checks.empty()) {
+        const size_t from = p.ops.size();
+        const int count = int(a.checks.size()), here = std::clamp(at.check, 0, count - 1), fix = a.to_fix();
+        const bool waits = std::any_of(a.checks.begin(), a.checks.end(), [](const ArLauncher::Check& c) { return c.state == ArLauncher::State::Soon; });
+        p.text("QUAD CHECK", kLeft, 184, 76, 0, T.text, 960);
+        p.text(fix ? std::to_string(fix) + " TO FIX" : waits ? "NOTHING TO FIX" : "READY FOR EVERY GAME", kLeft, 230, 26, 0, fix ? kAmber : T.data, 900);
+        constexpr float kWide = 820, kSide = 1030, kTop = 286;
+        const float pitch = std::min(66.0f, (1000 - kTop) / float(count)), high = std::min(56.0f, pitch - 8);
+        for (int i = 0; i < count; i++) {
+            const auto& c = a.checks[size_t(i)];
+            const float ry = kTop + float(i) * pitch, mid = ry + high / 2, mx = kLeft + 36;
+            const float* col = c.state == ArLauncher::State::Ready ? T.data : c.state == ArLauncher::State::Missing ? kAmber : gone.c;
+            p.fill(kLeft, ry, kWide, high, i == here ? lit : box);
+            p.fill(kLeft, ry, 5, high, col);
+            state_mark(c.state, mx, mid, col);
+            p.text(c.name, kLeft + 70, mid + 9, 24, 0, T.text, 360);
+            p.text(c.value, kLeft + kWide - 24, mid + 9, 24, 2, c.state == ArLauncher::State::Soon ? soft.c : col, 340);
+            if (i == here) corners(kLeft, ry, kWide, high);
+        }
+        const auto& on = a.checks[size_t(here)];
+        p.text(on.name, kSide, kTop + 40, 44, 0, T.text, kRight - kSide);
+        const float end = paragraph(on.help, kSide, kTop + 96, kRight - kSide, 7, 26, 660);
+        if (!on.command.empty()) {
+            const float y0 = std::max(end + 12, 600.0f);
+            p.text("BETAFLIGHT CLI", kSide, y0, 20, 0, soft, kRight - kSide);
+            p.fill(kSide, y0 + 20, kRight - kSide, 124, box);
+            p.fill(kSide, y0 + 20, 5, 124, T.accent);
+            p.text(on.command, kSide + 28, y0 + 72, 30, 0, T.text, kRight - kSide - 52);
+            p.text("save", kSide + 28, y0 + 120, 30, 0, T.text, 300);
+        }
+        p.fade(from, coming(checks), (1 - checks) * 90);
     }
 
     // ---- all that one setting can be: the row of them, and over it what the one the cursor is on is.
@@ -1020,7 +1087,8 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, const ArCursor& at, const
     switch (at.where) {
     case ArCursor::Games:    keys = std::string(shown == ArLauncher::kNone && a.chosen != ArLauncher::kNone ? "OK  NO GAME      " : "") + "LEFT RIGHT  GAME      DOWN  SETTINGS      BACK  CLOSE"; break;
     case ArCursor::Chips:    keys = std::string("OK  ") + (ar_chip_tile(a, at.chip) >= 0 && a.tiles[size_t(ar_chip_tile(a, at.chip))].picks.empty() ? "CHANGE" : "OPEN") + "      UP  GAMES      BACK  CLOSE"; break;
-    case ArCursor::Settings: keys = std::string("OK  ") + (a.tiles[size_t(at.tile)].picks.empty() ? "CHANGE" : "OPEN") + "      BACK  GAMES"; break;
+    case ArCursor::Settings: keys = std::string("OK  ") + (a.tiles[size_t(at.tile)].picks.empty() && !a.tiles[size_t(at.tile)].opens ? "CHANGE" : "OPEN") + "      BACK  GAMES"; break;
+    case ArCursor::Check:    keys = "UP DOWN  MOVE      BACK  SETTINGS"; break;
     case ArCursor::Pick:     keys = "LEFT RIGHT  MOVE      OK  USE IT      BACK  AS IT WAS"; break;
     case ArCursor::Page: {
         const bool defaults = at.row >= int(a.options.size());

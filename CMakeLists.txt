@@ -184,7 +184,7 @@ set_source_files_properties(synth/synth.cpp synth/wav.cpp PROPERTIES COMPILE_OPT
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
     SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/stage.cpp ar/wave.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/playground.cpp ar/bando.cpp ar/air_race.cpp ar/snake.cpp ar/sky_rock.cpp ar/sky_rock_art.cpp ar/sky_rock_3d.cpp ar/lowpoly.cpp ar/lockdown.cpp ar/lockdown_art.cpp ar/canyon.cpp ar/canyon_art.cpp ar/canyon_3d.cpp ar/coin_files.cpp ar/places.cpp ar/ceiling.cpp ar/minimap.cpp ar/ghost_lines.cpp ar/session.cpp
-            ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/signal_map.cpp ar/home.cpp)
+            ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/quad_check.cpp ar/signal_map.cpp ar/home.cpp)
 # AR mods (armod/): a game as a folder or a zip - what it is (mod.json) and its rules in a script
 # (main.luau) - read, checked and run in a box. The script engine is Luau (third_party/luau),
 # built with its own flags and always optimised: it runs while flying.
@@ -484,6 +484,7 @@ if(KESTREL_TESTS)
     kestrel_test(height_limits_test region)
     kestrel_test(ar_test ar)
     kestrel_test(ar_ground_test ar)
+    kestrel_test(ar_quad_check_test ar)      # Quad Check's lines
     kestrel_test(ar_vio_test ar)
     kestrel_test(ar_together_test ar)
     kestrel_test(ar_plane_test ar)

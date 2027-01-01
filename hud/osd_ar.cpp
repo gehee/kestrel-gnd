@@ -525,6 +525,13 @@ bool OSD::ar_command(const char* cmd) {
     return ok;
 }
 
+void OSD::ar_answer(const base::FcAnswer& q, uint64_t now) {
+    ar_sei_us_ = now;
+    if (q.cmd != 102) return;
+    ar_answers_.add((double)q.t_us * 1e-6);
+    ar_answers_hz_ = ar_answers_.hz();
+}
+
 // What the flight controller says of itself, for ar::need_of.
 void OSD::ar_fc_facts(const MspTelemState& m, const uint64_t* us, uint64_t now, ar::Facts* k) const {
     const uint64_t sei = ar_sei_us_;
@@ -550,6 +557,7 @@ OSD::ArNow OSD::ar_now(const char* mac) {
         n.lap = s.race().has_best();
         n.flown = s.ghost_lines().flights() > 0;
         n.turns_by = ar_->turns_by;
+        n.area_known = s.area_known();
         n.course = s.course_id().empty() ? std::string() : s.course_name();
         if (ar_courses_on_) {
             if (const ar::Game* g = s.games().game(); g && g->own_course()) {   // (one the game made: its best is the game's own)
@@ -738,7 +746,7 @@ void OSD::draw_ar(Frame& f) {
     if (!any && said) {   // nobody else takes the answers
         std::vector<base::FcAnswer> q;
         base::fc_answers_take(&q);
-        if (!q.empty()) ar_sei_us_ = get_time_us();
+        for (const base::FcAnswer& o : q) ar_answer(o, get_time_us());
     }
     if (!any || analog_on() || !dev) {
         // Nothing of it is on: the game that was out is put away, and a mod's own program ends with it.
@@ -850,7 +858,8 @@ void OSD::draw_ar(Frame& f) {
     // The flight controller's answers as the air unit stamped them, from the video's SEI.
     base::fc_answers_take(&a.seiq);
     for (const base::FcAnswer& q : a.seiq) {
-        ar_sei_us_ = a.sei_us = now;
+        ar_answer(q, now);
+        a.sei_us = now;
         if (q.cmd != 102 || q.n < 12) continue;
         a.sei_imu_us = now;
         const int16_t g[3] = { (int16_t)(q.p[6] | q.p[7] << 8), (int16_t)(q.p[8] | q.p[9] << 8), (int16_t)(q.p[10] | q.p[11] << 8) };

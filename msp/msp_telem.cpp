@@ -33,7 +33,7 @@ void MspTelem::update_mode() {
     st_.have_user = false;
     for (int i = 0; i < n_boxes_ && i < 64; i++) {
         const int id = box_ids_[i];
-        if (id == kBoxUser1 || id == kBoxUser2) st_.have_user = true;
+        if (id == kBoxUser1) st_.have_user = true;
         if (!(flags_ & (1ull << i))) continue;
         if (id == kBoxUser1) st_.user1 = true;
         else if (id == kBoxUser2) st_.user2 = true;

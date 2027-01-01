@@ -24,7 +24,8 @@
 #include "utils/math_utils.hpp"
 #include "ui/ar_launcher.hpp"
 #include "ar/calib.hpp"
-#include "ar/status.hpp"
+#include "ar/quad_check.hpp"
+#include "base/fc_answers.hpp"
 #include "ui/idle_screen.hpp"
 #include "ui/prompt.hpp"
 #include "screen/refresh_sync_menu.hpp"
@@ -958,8 +959,11 @@ class OSD : public display::VideoListener {
         std::string arl_said_;                   // the last thing asked for there and not done: why
         std::string arl_course_id_, arl_course_; // the course kept, while no session has it
         std::atomic<uint64_t> ar_sei_us_{0};     // the flight controller's last answer in the video
+        ar::AnswerRate ar_answers_;              // and how often its gyro comes so (the drawing thread's)
+        std::atomic<double> ar_answers_hz_{-1};
+        void ar_answer(const base::FcAnswer& q, uint64_t now);
         struct ArNow {                           // the session, as the launcher tells of it
-            bool recording = false, lap = false, flown = false;
+            bool recording = false, lap = false, flown = false, area_known = false;
             int turns_by = 0;                    // 1 the camera's gyro, 2 the flight controller's, 0 neither yet
             std::map<std::string, int> offers;   // what the game offers for its options (Game::offers): the canyon flown in, to be kept
             std::string course, best;

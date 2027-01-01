@@ -170,6 +170,7 @@ class MspOsd {
         bool     fc_menu_          = true;
         bool     arm_switch_       = false;
         uint64_t mode_ranges_us_   = 0;
+        int      user1_switch_     = -1;            // USER1 has a range: 1, none: 0; asked disarmed only, and kept
 
         // Arm state fell back to watching the flight timer advance when
         // nothing else said; kept for links that carry no MSP_STATUS.

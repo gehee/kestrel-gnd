@@ -259,6 +259,10 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
     const bool lens = s.quad.lens || (fov >= 60 && fov <= 200) || ar::known_lens(model, u.info.get("sensor")) > 0;
     // Just opened, or just linked: the flight controller is only now being asked.
     const bool asking = now - std::max(arl_open_us_, arl_link_us_) < 4000000;
+    const uint64_t modes_us = us[__builtin_ctz((unsigned)MspTelem::G_MODES)];
+    const bool modes = linked && m.have_modes && modes_us && now - modes_us < 2000000;
+    // Lockdown fired with USER1, and no such button: it can be chosen, and nothing would be shot.
+    const bool no_button = modes && (!m.have_user || m.user1_switch == 0) && chosen.option("lockdown", "fire");
     int trouble = 0;   // what is wrong with what is on (ArStrip)
     bool by_picture = false;
     const bool made_course = chosen.option("ar-gates", "course") > 0;   // (AR Gates makes its own: none of the pilot's is needed)
@@ -284,6 +288,7 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
             const bool learned = s.quad.acc_1g > 0 && lens && (f.by_picture || (s.quad.mount && s.quad.gps));
             if (n == ar::Need::kNone && game == 0 && s.recording) p = { "RECORDING A COURSE", State::Soon };
             else if (n == ar::Need::kNone && game == 0 && s.course.empty() && !made_course) p = { "NEEDS A COURSE", State::Missing };
+            else if (n == ar::Need::kNone && no_button && mods->slot(game) && mods->slot(game)->id == "lockdown") p = { "SET UP USER1 TO FIRE", State::Missing };
             else if (n == ar::Need::kNone && !learned) p = { "LEARNS THE QUAD FIRST", State::Soon };
         }
         if (const armod::Mod* m = mods->slot(game); !m || !m->ok()) {   // (a build without it, or its files are not right)
@@ -347,19 +352,45 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
            : (model.empty() ? std::string("QUAD LINKED") : upper(model)) +
              (no_fc ? "" : !k.have_sensors ? "" : ar::no_gps(k) ? "   \xE2\x80\xA2   NO GPS" : "   \xE2\x80\xA2   " + std::to_string(m.sats) + " SATELLITES");
 
+    if (!analog_on()) {   // Quad Check
+        ar::QuadFacts q;
+        q.f = k;
+        q.f.sensors = m.sensors;   // (the barometer as it is, whatever is made of it)
+        q.linked = linked;
+        q.asking = asking;
+        q.answers_hz = ar_answers_hz_;
+        q.gps_measured = s.quad.gps;
+        q.have_modes = modes;
+        q.user1 = m.have_user;
+        q.user1_on = m.user1;
+        q.user1_switch = m.user1_switch;
+        for (auto& i : ar::quad_check(q))
+            a.checks.push_back({ i.name, i.value, i.help, i.command, i.state == ar::QuadItem::kOk ? State::Ready : i.state == ar::QuadItem::kFix ? State::Missing : State::Soon });
+    }
+
     const int area = ar_area_;
     const bool asked = ar_area_ask_us_ && now - ar_area_ask_us_ < 4000000;
     const bool gps_gone = linked && !analog_on() && ar::no_gps(k);
     for (auto& t : a.tiles) {
         ar_choice_tile(&t, chosen);
         if (t.id == "ar_area") {
-            t.value = area == 2 ? "OK: FINISH IT" : area ? "MADE HERE" : "NONE HERE";
+            // None here is said only once it has been looked up, which takes a fix, and something of AR on.
+            t.unset = !area && linked && s.area_known;
+            t.value = area == 2 ? "OK: FINISH IT" : area ? "SET" : !linked || t.unset ? "" : !m.fix ? "WAITING FOR GPS" : which >= 0 || gps_extras ? "CHECKING" : "";
+            if (t.unset) t.note = "NOT SET";
             t.on = area != 0;
             if (gps_gone && !area) t.note = "NEEDS GPS";
         } else if (t.id == "ar_area_delete") {
             t.value = area == 2 ? "OK: CANCEL IT" : !area ? "NONE HERE" : asked ? "" : "OK TWICE";
             if (asked && area && area != 2) t.note = "OK AGAIN: GONE";
             t.off = area == 0;
+        } else if (t.id == "ar_check") {
+            const int fix = a.to_fix();
+            const bool waits = std::any_of(a.checks.begin(), a.checks.end(), [](const ArLauncher::Check& c) { return c.state == State::Soon; });
+            t.off = a.checks.empty();
+            t.on = !fix && !waits && !t.off;
+            t.value = t.off ? "NOT ON ANALOG" : !linked ? "NOT LINKED" : fix ? "" : gps_gone ? "NO GPS" : !waits ? "READY" : a.checks.size() > 2 ? "READY SO FAR" : "CHECKING";   // (two: the flight controller not heard yet)
+            if (fix) t.note = std::to_string(fix) + " TO FIX";
         } else if (t.id == "ar_room_m") {
             if (chosen.gps && chosen.room_m > 0 && ar_gps_fixed_) t.note = "FLIES BY GPS";   // (it has a fix here)
         } else if (t.id == "ar_sounds") {
@@ -403,8 +434,7 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
     if (const armod::Mod* mod = chosen.mod_on(); mod && mod->slot >= 0)
         for (auto& o : a.options) {
             if (mod->id == "lockdown" && o.id == "fire") {
-                const uint64_t modes = us[__builtin_ctz((unsigned)MspTelem::G_MODES)];
-                if (o.now && linked && modes && now - modes < 2000000 && !m.have_user) o.note = "NOT IN BETAFLIGHT";
+                if (o.now && no_button) o.note = m.have_user ? "ON NO SWITCH" : "NOT IN BETAFLIGHT";
             } else if (mod->id == "worlds" && o.id == "canyon") {
                 // Another each flight, or one kept: OK keeps the one flown in last, and OK again lets it go.
                 const int flown = offered(o.id);
@@ -538,7 +568,7 @@ void OSD::draw_ar_panel(Frame& f) {
     rise.hints = ease(ui_hints_);
     rise.panel = ease(ui_arl_);
     ui_are_.to(&rise);
-    if (test_arg_ >= 0) (at.where == kestrel_ui::ArCursor::Settings ? rise.settings : at.where == kestrel_ui::ArCursor::Pick ? rise.pick : rise.page) = test_arg_;
+    if (test_arg_ >= 0) (at.where == kestrel_ui::ArCursor::Settings ? rise.settings : at.where == kestrel_ui::ArCursor::Pick ? rise.pick : at.where == kestrel_ui::ArCursor::Check ? rise.check : rise.page) = test_arg_;
     if (test_place_ >= 0) rise.place = test_place_;
     rise.armed = arm == 1 ? turned : 1.0f - turned;
     const auto page = [&](const kestrel_ui::ArRise& r) {

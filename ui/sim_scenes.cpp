@@ -8,6 +8,8 @@
 #include <string>
 
 #include "ui/hud_theme.hpp"
+#ifdef KESTREL_AR
+#endif
 
 namespace kestrel_ui {
 namespace sim {
@@ -480,7 +482,7 @@ std::vector<Scene> make() {
         };
         auto rest = [tile](ArLauncher& a) {
             tile(a, "ar_room_m", "NOT SET", false);
-            tile(a, "ar_area", "NONE HERE", false);
+            tile(a, "ar_area", "", false, "NOT SET"); for (auto& t : a.tiles) t.unset = t.id == "ar_area";
             tile(a, "ar_area_delete", "NONE HERE", false, "", true); tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false, "", true);
             tile(a, "ar_sounds", "MEDIUM", true);
             tile(a, "ar_gyro", "AUTO: CAMERA", false);
@@ -602,7 +604,7 @@ std::vector<Scene> make() {
             for (int i : {1, 8}) { a.cards[size_t(i)].pill = "READY"; a.cards[size_t(i)].state = ArLauncher::State::Ready; }
             for (int i = 0; i < ArLauncher::kNone; i++) a.cards[size_t(i)].off = a.cards[size_t(i)].state == ArLauncher::State::Missing;
             tile(a, "ar_room_m", "6 M", true);
-            for (const char* id : {"ar_area", "ar_signal", "ar_home", "ar_map", "ar_ceiling"}) tile(a, id, id[3] == 'a' ? "NONE HERE" : "OFF", false, "NEEDS GPS", true);
+            for (const char* id : {"ar_area", "ar_signal", "ar_home", "ar_map", "ar_ceiling"}) tile(a, id, id[3] == 'a' ? "" : "OFF", false, "NEEDS GPS", true);
         });
         // Room Size: all it can be, the drawing of the one the cursor is on.
         auto room = [=](ArLauncher& a, int now, bool gps) {
@@ -625,6 +627,45 @@ std::vector<Scene> make() {
             opt(a, "fire", "FIRE", "USER1", 1, 0, 1, "AUTO: by itself, at what you face. USER1: with that Betaflight button. A press is a shot, held it keeps firing.", true);
             opt(a, "aim", "AUTO AIM", "OFF", 0, 0, 1, "ON: the gun turns by itself to what is in the picture, first to one that takes aim. No hit counts double.");
         }, 0);
+        // Quad Check, its lines as ar::quad_check words them. at: the line the cursor is on; -1: the page of all settings; -2: the games.
+        using S = ArLauncher::State;
+        auto quad = [&](const char* name, const char* title, const std::vector<ArLauncher::Check>& checks, int at, const char* place) {
+            page(name, title, kSet + 6, [=](ArLauncher& a) {
+                rest(a); pills(a, "READY", ArLauncher::State::Ready);
+                a.chosen = 0; a.quad = kQuad; a.place = place; a.checks = checks;
+                const int fix = a.to_fix();
+                const bool measured = checks[6].state == S::Ready;
+                tile(a, "ar_check", fix ? "" : measured ? "READY" : "READY SO FAR", !fix && measured, fix ? (std::to_string(fix) + " TO FIX").c_str() : "");
+            });
+            if (at == -2) { v.back().launcher_at = ArCursor(); v.back().launcher_at.card = 0; }
+            if (at >= 0) { v.back().launcher_at.where = ArCursor::Check; v.back().launcher_at.check = at; }
+        };
+        const std::vector<ArLauncher::Check> good = {
+            {"AIR UNIT", "OK", "It sends what the flight controller says along with the video. One that is too old is updated with the fpvOS Companion.", "", S::Ready},
+            {"BETAFLIGHT", "OK", "AR reads the quad's movement from Betaflight. No answer: check the wires to the air unit, and that MSP is on for its port in the Ports tab.", "", S::Ready},
+            {"ANSWER SPEED", "46 A SECOND", "How often Betaflight answers. Slow answers make everything in AR lag and drift. F405 boards often need this line.", "", S::Ready},
+            {"ACCELEROMETER", "OK", "Tells AR which way is down. Every game needs it.", "", S::Ready},
+            {"BAROMETER", "OK", "Keeps heights steady for games flown by GPS. Without one, only the games that play without a GPS are offered.", "", S::Ready},
+            {"GPS", "OK", "Places games on the field. Without one, only the games that play without a GPS are offered.", "", S::Ready},
+            {"GPS SPEED", "10 HZ", "How often the GPS gives a new position. It is measured in the air, in the first minute of flight, and kept for this quad. AR needs 5 Hz; 10 is best.", "", S::Ready},
+            {"SATELLITES", "17", "At least 6, outside, with a clear view of the sky. The first fix of the day can take a few minutes.", "", S::Ready},
+            {"USER1 BUTTON", "OK", "Your button in the games: it fires, records a course and marks a play area. Not every game uses it. If pinio_box already holds other numbers, keep them and put 40 in a place that says 255.", "", S::Ready},
+            {"USER1 SWITCH", "OK", "Press it and this line says ON NOW. If it says so with the switch let go, its range in Betaflight's Modes tab covers where the switch rests.", "", S::Ready},
+        };
+        auto as = [](ArLauncher::Check& c, const char* value, const char* command, S state) { c.value = value; c.command = command; c.state = state; };
+        auto so_far = good;
+        as(so_far[6], "NOT MEASURED YET", "", S::Soon);
+        auto bad = so_far;   // an F405 as Betaflight comes, never flown with AR
+        as(bad[2], "SLOW: 18 A SECOND", "set serial_update_rate_hz = 1000", S::Missing);
+        as(bad[8], "NOT SET UP", "set pinio_box = 255,255,255,40", S::Missing);
+        bad.pop_back();
+        quad("ar_check_ready", "Quad Check: nothing to put right", good, 9, "GPS 17 SATS");
+        quad("ar_check_fix", "Quad Check: USER1 not set up", bad, 8, "GPS 17 SATS");
+        quad("ar_check_slow", "Quad Check: Betaflight answers slowly", bad, 2, "GPS 17 SATS");
+        quad("ar_check_row", "All settings: what Quad Check found", bad, -1, "GPS 17 SATS");
+        quad("ar_check_main_fix", "The games, two things to put right on the quad", bad, -2, "GPS 17 SATS");
+        quad("ar_check_main_ready", "The games, nothing to put right on the quad", good, -2, "GPS 17 SATS");
+        quad("ar_check_main_so_far", "The games, the GPS' speed not measured yet", so_far, -2, "GPS 17 SATS");
         page("ar_panel_sounds", "AR panel: the games' sounds", kSet + 4, [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 4; a.quad = kQuad; a.place = "GPS 17 SATS";
@@ -641,7 +682,7 @@ std::vector<Scene> make() {
         auto gates = [=](ArLauncher& a) {
             rest(a); pills(a, "WAITING FOR GPS: 4", ArLauncher::State::Soon);
             a.chosen = 0; a.cards[0].best = "0:42.18"; a.quad = "ASCENT LITE   \xE2\x80\xA2   4 SATELLITES"; a.place = "GPS 4 SATS";
-            tile(a, "ar_area", "MADE HERE", true); tile(a, "ar_area_delete", "OK TWICE", false);
+            tile(a, "ar_area", "SET", true); for (auto& t : a.tiles) t.unset = false; tile(a, "ar_area_delete", "OK TWICE", false);
             gates_options(a, "THE BIG OAK", true, "5 %", "FLY A LAP FIRST");
         };
         page("ar_panel_gates", "AR panel: AR Gates on, still waiting for the GPS; OK opens its options", 0, gates);
@@ -655,13 +696,15 @@ std::vector<Scene> make() {
         auto air_race = [=](ArLauncher& a) {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 4; a.cards[4].best = "1840 POINTS"; a.quad = kQuad; a.place = "GPS 17 SATS";
-            tile(a, "ar_area", "MADE HERE", true); tile(a, "ar_area_delete", "OK TWICE", false);
+            tile(a, "ar_area", "SET", true); for (auto& t : a.tiles) t.unset = false; tile(a, "ar_area_delete", "OK TWICE", false);
             race_options(a, 1, 100);
         };
         page("ar_panel_air_race", "AR panel: Air Race on, with a best; OK opens its options", 4, air_race);
         page("ar_panel_between", "AR panel: between two games on the way", 4, air_race, -1, -1, 3.5f);
-        page("ar_panel_chips", "AR panel: under the games, on SIGNAL MAP", kUnder + 3, air_race);
-        page("ar_panel_chip_all", "AR panel: under the games, on ALL SETTINGS", kUnder + 4, air_race);
+        page("ar_panel_chips", "AR panel: under the games, on SIGNAL MAP", kUnder + 4, air_race);
+        page("ar_panel_chip_all", "AR panel: under the games, on ALL SETTINGS", kUnder + 5, air_race);
+        page("ar_panel_area", "AR panel: under the games, on PLAY AREA, none made here", kUnder, [=](ArLauncher& a) { air_race(a); tile(a, "ar_area", "", false, "NOT SET"); for (auto& t : a.tiles) t.unset = t.id == "ar_area"; });
+        page("ar_panel_area_set", "AR panel: the play area is made", 4, [=](ArLauncher& a) { air_race(a); tile(a, "ar_area", "SET", true); for (auto& t : a.tiles) t.unset = false; });
         page("ar_page_start", "Air Race's page, a fifth of the way up", 4, air_race, 0, 0.2f);
         page("ar_page_mid", "Air Race's page, half way up", 4, air_race, 0, 0.5f);
         page("ar_page_air_race", "Air Race's page: its level and its gates' distance", 4, air_race, 0);

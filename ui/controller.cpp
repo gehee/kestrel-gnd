@@ -162,12 +162,11 @@ void Controller::open_launcher() {
     m.launcher_open = true;
     // (with no game on, at the first of them: NONE is one to the left)
     m.launcher_at = ar_cursor_at(m.backend.ar, m.backend.ar.chosen == ArLauncher::kNone ? 0 : m.backend.ar.chosen);
-    if (m.backend.ar.making)   // on PLAY AREA, to finish it; Back from there is to ALL SETTINGS, which it is one of
-        for (int i = 0; i < ArLauncher::kTiles; i++)
-            if (m.backend.ar.tiles[size_t(i)].id == "ar_area") {
-                m.launcher_at.where = ArCursor::Settings;
-                m.launcher_at.tile = i;
-                m.launcher_at.chip = ar_chips(m.backend.ar) - 1;
+    if (m.backend.ar.making)   // on PLAY AREA, to finish it
+        for (int i = 0; i < ar_chips(m.backend.ar) - 1; i++)
+            if (m.backend.ar.tiles[size_t(ar_chip_tile(m.backend.ar, i))].id == "ar_area") {
+                m.launcher_at.where = ArCursor::Chips;
+                m.launcher_at.chip = i;
             }
     ++m.menu_version;
 }

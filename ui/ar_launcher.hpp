@@ -35,7 +35,7 @@ struct ArLauncher {
     // The cards that are always there: the games that came with the goggles, then NONE. The pilot's
     // mods are the cards after them. In the row NONE comes first, then the games, then the mods (ar_card_at).
     static constexpr int kCards = 10, kNone = kCards - 1, kMostCards = 80;
-    static constexpr int kTiles = 10, kPlaceTiles = 6;   // all that is set whatever the game: the first so many where and how, then the extras
+    static constexpr int kTiles = 11, kPlaceTiles = 7;   // all that is set whatever the game: the first so many where and how, then the extras
     static constexpr int kMostOptions = 9;   // (a mod's eight, and to take it off)
     // Card::sign, the drawings by number: Worlds' are its worlds', and one that asks.
     static constexpr int kSignIsland = 8, kSignCanyon = 10, kSignNone = 11, kSignSurprise = 12;
@@ -78,10 +78,16 @@ struct ArLauncher {
         int next = 0;                     // what OK sets it to
         std::vector<Pick> picks;          // or OK opens a page of all it can be, to choose from
         int now = 0;                      // and which of them it is
+        bool opens = false;               // or the page of what the quad has and lacks (checks)
         bool on = false;                  // lit
         bool off = false;                 // greyed: it has no use as things are
+        bool unset = false;               // it waits to be made: the whole of it amber in the row under the games
         bool extra = false;               // named on the line when it is on
     };
+    // A line of Quad Check: Ready, as it should be; Soon, not known yet; Missing, to put right.
+    struct Check { std::string name, value, help, command; State state = State::Soon; };
+    std::vector<Check> checks;            // none: nothing known of a quad
+    int to_fix() const { int n = 0; for (const auto& c : checks) n += c.state == State::Missing; return n; }
     std::vector<Card> cards;              // kCards of them, and the pilot's mods
     std::array<Tile, kTiles> tiles;
     int chosen = kNone;                   // the card that is on
@@ -123,11 +129,12 @@ private:
 // The cursor: on a game, on the row under them, on the page of all settings, on the page of the
 // game that is on, or on all that one setting can be (Tile::picks). Each keeps its own place while the cursor is on another.
 struct ArCursor {
-    enum Where { Games, Chips, Settings, Page, Pick } where = Games;
+    enum Where { Games, Chips, Settings, Page, Pick, Check } where = Games;
     int card = 0;                         // the game shown: a card's number
     int chip = 0;                         // of the row under them
     int tile = 0;                         // of the settings
     int row = 0;                          // of the page; one past the options: BACK TO DEFAULTS
+    int check = 0;                        // of Quad Check's lines
     int of = 0, pick = 0;                 // of all that a setting can be: which setting, and which of them
     Where from = Settings;                // where that was opened from, and Back is
 };
@@ -184,13 +191,14 @@ struct ArRise {
     float page = 0;                       // the page of the game that is on, over the games
     float settings = 0;                   // the page of all settings, likewise
     float pick = 0;                       // and the page of all one setting can be
+    float check = 0;                      // and Quad Check
     float place = -1;                     // where in the row of games the picture is, between two on the way; under 0: where the cursor is
     float armed = 0;                      // how much of the strip's outline is the armed colour, from its ends in
     bool kept = false;                    // on its way: what is on the panel is one PageOp::Whole
 };
 // The panel's own movement, each picture: the row sliding to the game the cursor is on, the pages coming and going.
 struct ArEase {
-    float place = -1, page = 0, settings = 0, pick = 0;
+    float place = -1, page = 0, settings = 0, pick = 0, check = 0;
     void closed() { *this = ArEase(); }
     // On by dt seconds. Whether anything still moves.
     bool step(const ArLauncher& a, const ArCursor& at, float dt);

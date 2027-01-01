@@ -32,7 +32,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
 - **AR's own options, whatever the game** (All Settings, and the row under the cards): Room Size, Play Area, Delete Area,
-  Ceiling Height, Sounds, Gyro; Mods, Signal Map, Home Point, Mini-map, Ceiling. A game reads the
+  Ceiling Height, Sounds, Gyro, Quad Check; Signal Map, Home Point, Mini-map, Ceiling. A game reads the
   play area, the room and the height limit and cannot change them.
 - **Each game's own options** are on a page of its own. OK on a game turns it on, as before; its card then says
   OK: OPTIONS, and OK again opens the page out of the card: a row for each option, Up and Down to move, Left and
@@ -49,7 +49,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
   (a need not met, lost track), and on the ground. With no quad linked it only shows for 8 s after a key.
 - **Armed, the arrows are the game's:** Down restarts the race or the game, Up drops a gate while a
   course is recorded. **While a play area is made** Up and Down are its corners', armed or not, so
-  **OK** raises the panel instead, in All Settings on Play Area, to finish or cancel it.
+  **OK** raises the panel instead, on Play Area, to finish it (Delete Area in All Settings cancels it).
 - **On the main screen, live or idle.** With no picture the strip and the panel come up over the idle screen in the same way, so a game can be
   chosen before the quad is powered; not in the gallery. AR's settings are on the Companion's AR page too.
 - Up and Down do nothing of this in ANALOG, and nothing at all on receivers without AR.
@@ -245,6 +245,26 @@ shorter than 0.1 s can be missed, and taps quicker than about 5 a second run tog
 3. **In the Modes tab:** add USER1 on that channel, over the pressed position.
 
 Hold each press a moment (about 0.2 s) so it is not missed.
+
+## Quad Check
+
+**AR panel > ALL SETTINGS > QUAD CHECK** lists what AR needs from the quad, a line each: OK, or what to put right,
+with the line to type in Betaflight's CLI. It only reads: nothing on the quad is changed from the goggles.
+At the end of the row under the games the same in short: AR READY, READY SO FAR (something not measured yet), NO GPS
+(only the games without one), or how many things there are to fix.
+
+| Line | What it goes by |
+|---|---|
+| Air unit | whether it sends the flight controller's answers with the video |
+| Betaflight | its firmware's name, and that it answers |
+| Answer speed | how often its gyro comes. Under 30 a second: `set serial_update_rate_hz = 1000` (F405 boards often need it) |
+| Accelerometer, barometer, GPS | what Betaflight says it has found |
+| GPS speed | measured in the air, in the first minute, and kept for that quad: Betaflight does not tell what it is set to. Under 4 Hz: `set gps_update_rate_hz = 10` |
+| Satellites | 6 or more, with a fix |
+| USER1 button | USER1 is among Betaflight's modes, which it is only with a 40 in `pinio_box` |
+| USER1 switch | it has a range in the Modes tab. ON NOW while it is pressed |
+
+It cannot tell whether a place in `pinio_box` also switches the camera's or the VTX's power on that board.
 
 ## Racing
 
@@ -932,7 +952,7 @@ Fly round the part of the field you want to use, and the games keep everything t
 up inside it: every coin, gate, ring and pellet, and the whole Freestyle Playground. Courses you recorded are not
 moved. Not flown yet.
 
-1. **AR panel > Play Area**, OK. The menu closes and the HUD says PLAY AREA: FLY TO ITS FIRST
+1. **AR panel > Play Area**, the first under the games (amber, NOT SET, at a field that has none), OK. The menu closes and the HUD says PLAY AREA: FLY TO ITS FIRST
    CORNER. It needs what the gates need (above), and a learned quad.
 2. **Fly to each corner and press USER1 briefly.** A post of light stands there, joined to the
    last one, and the mini-map shows the outline (on while you do this, even if it is turned off).

@@ -357,6 +357,7 @@ public:
     // The area is another, to be kept: now in the place of was, either of them nothing (no corners).
     bool take_area(AreaFiles::Kept* now, AreaFiles::Kept* was);
     const Area& area() const { return area_; }
+    bool area_known() const { return area_here_; }   // whether there is one where the quad is has been looked up
     const AreaMaker& area_maker() const { return maker_; }
     // One is being made, or has just been, and is shown.
     bool area_showing() const { return maker_.on() || last_t_ < area_until_; }

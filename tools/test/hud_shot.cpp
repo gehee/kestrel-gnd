@@ -942,7 +942,7 @@ int main(int argc, char** argv) {
         // latency and menu tab set, and a settled frame taken.
         using kestrel_ui::sim::Link;
         const int kRight = 0x103, kLeft = 0x104, kOk = 13, kBack = OSD::kKeyBack;
-        bool menu_open = false, picker_only = false, in_image = false, in_page = false;
+        bool menu_open = false, picker_only = false, in_image = false, in_page = false, in_check = false;
         // HUD_SHOT_SCENES=ar_p: only the scenes whose name starts so (the others' state is not needed by them).
         const char* only_scenes = getenv("HUD_SHOT_SCENES");
         const int kDown = 0x102;
@@ -951,6 +951,7 @@ int main(int argc, char** argv) {
             if (only_scenes && std::strncmp(sc.name, only_scenes, std::strlen(only_scenes)) != 0) continue;
             // Back out of it: a tab, then the picker (the picker alone: once).
             if (in_image) { r.key(kBack); in_image = false; }   // VIDEO > Image: to the menu
+            if (in_check) { r.key(kBack); in_check = false; }   // ...Quad Check: to all settings
             if (in_page) { r.key(kBack); in_page = false; }     // AR's panel, a game's page: to the panel
             if (menu_open) { r.key(kBack); if (!picker_only) r.key(kBack); menu_open = false; picker_only = false; }
             osd.test_launcher(nullptr);
@@ -1100,7 +1101,8 @@ int main(int argc, char** argv) {
                     r.key(0x101, 150);
                     osd.test_launcher(&a, sc.launcher_at, sc.launcher_page, sc.launcher_place);
                     menu_open = picker_only = true;
-                    in_page = sc.launcher_at.where == kestrel_ui::ArCursor::Page || sc.launcher_at.where == kestrel_ui::ArCursor::Settings;
+                    in_page = sc.launcher_at.where == kestrel_ui::ArCursor::Page || sc.launcher_at.where == kestrel_ui::ArCursor::Settings || sc.launcher_at.where == kestrel_ui::ArCursor::Check;
+                    in_check = sc.launcher_at.where == kestrel_ui::ArCursor::Check;
                     r.video(1200);   // (all the way up, on a slow machine too)
                 }
             }

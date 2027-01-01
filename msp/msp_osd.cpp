@@ -948,11 +948,14 @@ void MspOsd::handle_sticks(uint16_t function, const uint8_t* p, size_t n) {
     if (n < 4) return;
     arm_switch_ = false;
     commands_off_.clear();
+    int user1 = 0;
     for (size_t i = 0; i + 4 <= n; i += 4) {
         if (p[i + 3] <= p[i + 2]) continue;
         if (p[i] == 0) arm_switch_ = true;
+        else if (p[i] == 40) user1 = 1;
         else if (p[i] == 51) commands_off_.push_back({p[i + 1], p[i + 2], p[i + 3]});
     }
+    user1_switch_ = user1;
     mode_ranges_us_ = get_time_us();
 }
 
@@ -1035,6 +1038,8 @@ MspTelemState MspOsd::polled(uint64_t us[kTelemGroups]) {
     for (int i = 0; i < kTelemGroups; i++) us[i] = mt_us_[i];
     MspTelemState s = mt_.state();
     std::memcpy(s.variant, fc_variant_, sizeof(s.variant));
+    if (s.user1) user1_switch_ = 1;   // (on a switch, or linked to a mode that is)
+    s.user1_switch = user1_switch_;
     return s;
 }
 
@@ -1511,6 +1516,7 @@ void MspOsd::reset_screen() {
     msp_armed_since_ = 0;
     msp_status_us_   = 0;
     rc_us_ = mode_ranges_us_ = 0;
+    user1_switch_ = -1;
     fc_menu_ = true;
     arm_switch_ = false;
     commands_off_.clear();

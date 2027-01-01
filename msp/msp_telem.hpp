@@ -33,8 +33,10 @@ struct MspTelemState {
     char variant[5] = {0};   // its firmware (MSP_FC_VARIANT, "BTFL"), filled in by MspOsd::polled; "": not said
     // Betaflight's USER1 and USER2 modes: a switch or button the pilot gave them (Modes
     // tab). They do nothing on the flight controller unless wired to a PINIO; here they are
-    // the AR gates' buttons. have_user: the mode list says whether each exists.
+    // the AR gates' buttons. have_user: USER1 is in the mode list, which it is only with a pinio_box set to it.
+    // user1_switch: whether it is on a switch of the radio, filled in by MspOsd::polled; -1: not said.
     bool have_user = false;  bool user1 = false, user2 = false;
+    int user1_switch = -1;
 };
 
 class MspTelem {
