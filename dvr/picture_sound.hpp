@@ -42,6 +42,8 @@ struct SoundPlacer {
     // lost, times the sound was put back in place, messages of another codec.
     uint64_t msgs = 0, samples = 0, lost = 0, moved = 0, other_codec = 0;
     std::vector<int16_t> pcm;
+    // The most silence one message puts on the timeline, whatever it says: 30 s.
+    static constexpr int64_t kMostPad = 30 * AudioEncoder::kSampleRate;
 
     // A new file: its timeline from 0.
     void reset() {
@@ -76,7 +78,10 @@ struct SoundPlacer {
             // The file's first sound: exactly there. What is from before
             // its first picture has no place in it.
             if (want + int64_t(n) <= 0) return false;
-            if (want < 0) skip = size_t(-want); else pad = want;
+            // No more silence from one message than from any later one:
+            // the next ones put the rest, a sound late into the file still
+            // lands in its place.
+            if (want < 0) skip = size_t(-want); else pad = std::min<int64_t>(want, kMostPad);
             started = true;
             first_ms = (want + AudioEncoder::kDelaySamples) * 1000 / AudioEncoder::kSampleRate;
         } else {
@@ -86,7 +91,7 @@ struct SoundPlacer {
             // A smaller loss: its own length of silence.
             const int64_t off = want - placed;
             if (off > slack || off < -slack) {
-                if (off > 0) pad = std::min<int64_t>(off, 30 * AudioEncoder::kSampleRate);
+                if (off > 0) pad = std::min<int64_t>(off, kMostPad);
                 else skip = std::min<size_t>(n, size_t(-off));
                 if (gap <= 0) ++moved;
             } else if (gap > 0) {
@@ -110,7 +115,8 @@ public:
     // Before the track's open(), for each file. on, and the encoder in
     // this build: the file gets an audio track, and the track hands over the
     // sound of the pictures written to it and says when it closes. Otherwise
-    // no audio track, and the pictures keep what they came with.
+    // no audio track, and the sound the pictures came with is dropped (the
+    // track cuts it off them either way).
     void attach(CameraTrack& track, bool on);
     // A screen recording's: one message and when it arrived (rec_now_us()),
     // from the thread that writes the track's pictures.

@@ -206,6 +206,11 @@ bool parse_audio_sei(const uint8_t* nal, size_t len, std::vector<AudioMsg>& out)
         m.samples = rd16(p + 37);
         const size_t bytes = (size_t)m.samples * 3 / 8;
         if (!m.samples || m.samples % 8 || 39 + bytes > ps) continue;
+        // More than an air unit ever asks (kestrel-air: 1280 samples, captured
+        // within 640 ms of the picture) is not a message of ours: taken as
+        // sent it is minutes of silence to write, or a long decode on the
+        // radio's thread.
+        if (m.samples > kAudioMostSamples || m.dt_us > kAudioMostDtUs || m.dt_us < -kAudioMostDtUs) continue;
         m.codes.assign(p + 39, p + 39 + bytes);
         out.push_back(std::move(m));
         ours = true;

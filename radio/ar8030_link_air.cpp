@@ -5,6 +5,7 @@
 #include "base/ar_request.hpp"
 #include "base/camera_lead.hpp"
 #include "radio/ar8030_link_detail.hpp"
+#include "radio/audio_log.hpp"
 #include "kestrel_gnd_features.h"
 #include <poll.h>
 #include <cstring>
@@ -564,16 +565,15 @@ void Ar8030Link::on_ctrl_bytes(const uint8_t *buf, int n) {
 }
 
 // One audio packet from either entrance: counted and logged by port
-// (the first packets hex-dumped, so a first test can check the header
-// and bit packing against the stock format), then to the DVR sink.
+// (the first packets' 8-byte headers in hex, so a first test can check
+// them against the stock format; none of the sound after them:
+// radio/audio_log.hpp), then to the DVR sink.
 void Ar8030Link::emit_audio(const uint8_t *data, size_t len, int port) {
     if (port >= 0 && port < 4) audio_pkts_[port]++;
     const uint64_t total = audio_pkts_[2] + audio_pkts_[3];
     if (audio_dumped_ < 3) {
         audio_dumped_++;
-        printf("audio: port%d packet len=%zu head:", port, len);
-        for (size_t k = 0; k < len && k < 32; k++) printf(" %02x", data[k]);
-        printf("\n");
+        printf("audio: port%d packet len=%zu head:%s\n", port, len, radio::audio_head_hex(data, len).c_str());
     }
     if (total == 1 || total % 200 == 0)
         printf("audio: port2_pkts=%llu port3_pkts=%llu\n",

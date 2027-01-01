@@ -67,6 +67,11 @@ struct AudioMsg {
     bool lost = false;           // the air unit dropped sound before it
     std::vector<uint8_t> codes;  // samples * 3 / 8 bytes
 };
+// The most one message may ask: half a second of sound, captured within 2 s
+// of its picture (kestrel-air sends 160 ms at most, from the last 640 ms).
+// One that asks more is not taken.
+constexpr uint16_t kAudioMostSamples = 4000;
+constexpr int32_t kAudioMostDtUs = 2000000;
 // The audio messages of one SEI NAL (2-byte header first, no start code);
 // false if it holds none.
 bool parse_audio_sei(const uint8_t* nal, size_t len, std::vector<AudioMsg>& out);

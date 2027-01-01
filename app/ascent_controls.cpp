@@ -5,7 +5,7 @@
 
 namespace ascent {
 
-void Controls::menu_caps(kestrel_ui::Model& model, bool beeper) {
+void Controls::menu_caps(kestrel_ui::Model& model, bool beeper, bool sound) {
     model.menu.beeper = beeper;   // ALERTS' sounds
     model.menu.display.calibrate_screen = true;
     model.menu.display.refresh_sync = true;
@@ -13,10 +13,12 @@ void Controls::menu_caps(kestrel_ui::Model& model, bool beeper) {
     // air unit's flight logs, as on the VRX Pro.
     model.menu.hud.card_logs = true;
     model.menu.display.no_signal = true;
-    // DVR > Audio Record: the AR9311 recorder takes the air unit's
-    // microphone (dvr/stream_recorder.cpp); the VRX Pro's does not.
-    model.menu.dvr.audio_record = true;
-    model.menu.dvr.wind_filter = true;
+    // DVR > Audio Record and Wind Filter: the AR9311 recorder takes the air
+    // unit's microphone (dvr/stream_recorder.cpp), where this build can
+    // encode it. Without the encoder the rows did nothing but have the air
+    // unit asked for sound that was thrown away: not offered then.
+    model.menu.dvr.audio_record = sound;
+    model.menu.dvr.wind_filter = sound;
 }
 
 void Controls::update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t now) {

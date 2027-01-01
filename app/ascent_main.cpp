@@ -52,6 +52,7 @@
 #include "ui/region_controls.hpp"
 #include "base/sd_log.hpp"
 #include "app/ascent_controls.hpp"
+#include "dvr/audio_encoder.hpp"
 #include "dvr/dvr_sink.hpp"
 #include "dvr/stream_recorder.hpp"
 #include "ui/bind_guard.hpp"
@@ -610,7 +611,9 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         // for packets and sends sky cmd 43 en=1/0 with the recording
         // itself - nothing is scanned for while it is off. Stock and
         // kestrel-air units speak the same fmt 3 G.726 packets.
-        recorder.set_audio_enabled(settings.get(dvr::setting::dvr_audio_record));
+        // Only where this build can encode it (as the VRX Pro: dvr/dvr.cpp): without the
+        // encoder the air unit is never asked, whatever the setting was left at.
+        recorder.set_audio_enabled(dvr::AudioEncoder::available() && settings.get(dvr::setting::dvr_audio_record));
         g_audio_wind=settings.get(dvr::setting::wind_filter);   // DVR > Wind Filter, said with each request for the sound
         link.set_audio_sink([&recorder](const uint8_t* data,size_t len,int port) {
             recorder.feed_audio(data,len,port);
@@ -962,7 +965,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
             if(id=="dvr_audio_record") {
                 settings.set(dvr::setting::dvr_audio_record,value!=0);
                 settings.flush();
-                recorder.set_audio_enabled(value!=0);
+                recorder.set_audio_enabled(dvr::AudioEncoder::available() && value!=0);
                 printf("menu: audio record %s (next recording)\n",value?"ON":"OFF");
                 return std::string(value?"Audio Record ON (next recording)":"Audio Record OFF");
             }
@@ -1041,7 +1044,7 @@ display::SessionResult run_session(Options o, Settings& settings, display::ModeT
         kestrel_ui::Input input(o.input, o.control, false);
         auto panel = platform::make_native_panel();
         model.input_sources = input.sources() + panel->sources();
-        ascent::Controls::menu_caps(model, panel->has_buzzer());
+        ascent::Controls::menu_caps(model, panel->has_buzzer(), dvr::AudioEncoder::available());
         // A sound of kind (ui/beeps.hpp), where ALERTS has it on.
         auto beep = [&](int kind, platform::PanelTone tone = platform::PanelTone::Click) {
             if (kestrel_ui::beep_on(model.beeps, kind)) panel->beep(tone);

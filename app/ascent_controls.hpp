@@ -49,8 +49,10 @@ public:
              std::vector<kestrel_ui::ReceiverControls::VideoMode> video_modes)
         : receiver(c, e, a, u, g, std::move(video_modes)), region(g), channel(g) {}
 
-    // What the receiver's menu offers, once at start.
-    static void menu_caps(kestrel_ui::Model& model, bool beeper);
+    // What the receiver's menu offers, once at start. sound: this build can encode the air unit's microphone
+    // into a recording (dvr::AudioEncoder::available(): built with libopus); without it DVR has no
+    // Audio Record and no Wind Filter row, as on the VRX Pro.
+    static void menu_caps(kestrel_ui::Model& model, bool beeper, bool sound);
     // Every row of its own, each frame.
     void update(kestrel_ui::Model& model, const ControlFacts& f, uint64_t now);
     // A change to a shared row: the region's, the channel page's, else

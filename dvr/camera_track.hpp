@@ -152,9 +152,10 @@ public:
     // write_picture(). BAD_ARGUMENTS where no audio track is open.
     int write_audio(const uint8_t* p, size_t n, int duration);
     // The sound an air unit sends in the video (kestrel-air-AUD1 SEI after
-    // a picture, dvr/rec_tracks.hpp): taken off each picture written while
-    // the file has an audio track, and handed over with the picture's own
+    // a picture, dvr/rec_tracks.hpp): taken off each picture written, and
+    // while the file has an audio track handed over with the picture's own
     // MP4 time (90 kHz) - called from write_picture(), before it returns.
+    // A file with no audio track keeps none of it, in its pictures either.
     // The recorder decodes it and writes it with write_audio(). end, if
     // given: called as close() begins, the file still open, for what the
     // recorder has left to write.

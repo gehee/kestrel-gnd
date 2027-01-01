@@ -352,9 +352,13 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
     // The air unit's IMU leaves the picture for the GPMF track (the format's
     // track 2); a recording without the data tracks keeps it as it came.
     // The air unit's sound, after everything else in the picture, leaves it
-    // for the audio track: cut off its end, no copy.
+    // whatever the file is: cut off its end, no copy. It goes to the audio
+    // track where the file has one. A file without (Audio Record off, or no
+    // encoder in this build) must hold nothing of what the microphone heard:
+    // HDMI Sound alone has the air unit send it with every picture.
     std::vector<rec::AudioMsg> sound;
-    if (audio_sink_ && audio_id_ >= 0 && hevc_) rec::strip_trailing_audio_sei(p, n, sound);
+    if (hevc_) rec::strip_trailing_audio_sei(p, n, sound);
+    const bool takes_sound = audio_sink_ && audio_id_ >= 0;
     std::vector<rec::ImuMsg> imu;
     // At the end, as this receiver's own recordings append it: cut off, no
     // copy. Anywhere else (a stream recorded as it came): the whole picture
@@ -372,7 +376,7 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
         if (audio_id_ >= 0) {
             if (mono_us) { last_mono_ = mono_us; last_mono_ticks_ = ticks_; }
             ticks_ += uint64_t(d > 0 ? d : nominal_);
-            for (const rec::AudioMsg& m : sound) audio_sink_(m, pic_t);
+            if (takes_sound) for (const rec::AudioMsg& m : sound) audio_sink_(m, pic_t);
         }
         return rc;
     }
@@ -388,7 +392,7 @@ int CameraTrack::write_picture(const uint8_t* p, size_t n, int d, uint64_t mono_
     ticks_ += uint64_t(d > 0 ? d : nominal_);
     take_inbox();
     write_due(false);
-    for (const rec::AudioMsg& m : sound) audio_sink_(m, pic_t);
+    if (takes_sound) for (const rec::AudioMsg& m : sound) audio_sink_(m, pic_t);
     return rc;
 }
 

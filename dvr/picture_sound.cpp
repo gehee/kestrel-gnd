@@ -42,7 +42,14 @@ void PictureSound::take(const rec::AudioMsg& m, uint64_t at, int slack) {
         printf("DVR: audio in the video (first: %u samples, %d us from its picture, %lld ms into the file)\n", m.samples,
                m.dt_us, (long long)placer_.first_ms);
     }
-    if (pcm_.size() > 48000) pcm_.erase(pcm_.begin(), pcm_.begin() + 24000);   // 6 s the file did not take: the oldest go
+    // 6 s the file did not take (no picture's fragment yet): the oldest go,
+    // and leave the count of what is placed with them - the next message is
+    // then put back in its place. A file that takes sound takes all of it
+    // below: a long silence is never cut short there.
+    if (pcm_.size() > 48000 && !track_->ticks()) {
+        pcm_.erase(pcm_.begin(), pcm_.begin() + 24000);
+        placer_.placed -= 24000;
+    }
     encode(false);
 }
 

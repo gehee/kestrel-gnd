@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
         radio.s.rf_caps = gnd::RF_CAP_POWER | gnd::RF_CAP_MCS | gnd::RF_CAP_BW | gnd::RF_CAP_CHAN;
         radio.s.max_bw_mhz = 40;   // a receiver's own default (bsp.hpp), as the radio reports it
         ascent::Controls controls(camera, encoder, air_radio, unit, radio, sky::menu_modes());
-        ascent::Controls::menu_caps(model, true);
+        ascent::Controls::menu_caps(model, true, true);   // (a build with the sound's encoder: every row)
         controller.apply_receiver = [&](const std::string& id, int value) { return controls.apply(id, value, model, now); };
         FormatCardFlow<SimCard> format_card;
         UsbStorageFlow<SimUsb> usb_storage;
@@ -161,7 +161,15 @@ int main(int argc, char** argv) {
             format_card.control(model.backend, now);
             usb_storage.update(dvr_tab, now);
             usb_storage.control(model.backend);
-            // Its panel, as app/ascent_main.cpp puts it up.
+            // Audio Record and Wind Filter as they come (dvr/settings: both off), a row's reading the app gives
+            // itself (app/ascent_main.cpp): without one they read UNAVAILABLE, which no receiver shows.
+            for (const char* id : {"dvr_audio_record", "wind_filter"}) {
+                auto& row = model.backend.controls[id];
+                row = {};
+                row.known = row.enabled = true;
+                row.choices = {{0, "OFF"}, {1, "ON"}};
+            }
+            // USB Storage's panel, as app/ascent_main.cpp puts it up.
             model.prompt = usb_storage.showing() ? usb_storage.prompt() : model.image_prompt(now);
             if (state.calibrate) model.prompt = cal_scene::prompt(state.calibrate);
             if (state.best) model.prompt = best_scene::prompt(state.best);

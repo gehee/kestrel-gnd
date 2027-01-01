@@ -181,17 +181,23 @@ void StreamRecorder::run() {
         // Not before the first picture fragment: the moov written with
         // the first fragment takes its duration from the video track.
         if(!track.ticks() && !flush) return;
-        while(audio.pcm16.size()>=size_t(AudioEncoder::kFrameSamples) || (flush && !audio.pcm16.empty())) {
+        // What is taken leaves the front once, after the last packet, not
+        // with each: a long silence is 1500 packets, and each would move
+        // all the rest.
+        size_t at=0;
+        const auto taken=[&] {audio.pcm16.erase(audio.pcm16.begin(),audio.pcm16.begin()+long(at));};
+        while(audio.pcm16.size()-at>=size_t(AudioEncoder::kFrameSamples) || (flush && at<audio.pcm16.size())) {
             int16_t frame[AudioEncoder::kFrameSamples]={};
-            const size_t n=std::min(audio.pcm16.size(),size_t(AudioEncoder::kFrameSamples));
-            std::copy(audio.pcm16.begin(),audio.pcm16.begin()+n,frame);
-            audio.pcm16.erase(audio.pcm16.begin(),audio.pcm16.begin()+n);
+            const size_t n=std::min(audio.pcm16.size()-at,size_t(AudioEncoder::kFrameSamples));
+            std::copy(audio.pcm16.begin()+long(at),audio.pcm16.begin()+long(at+n),frame);
+            at+=n;
             if(!audio.enc->encode(frame,packet)) {printf("DVR: Opus encode failed, audio packet dropped\n");continue;}
             const int rc=track.write_audio(packet.data(),packet.size(),
                                          AudioEncoder::kFrameTicks);
-            if(rc!=MP4E_STATUS_OK) throw std::runtime_error("Recording audio write failed");
+            if(rc!=MP4E_STATUS_OK) {taken();throw std::runtime_error("Recording audio write failed");}
             ++audio.packets_out;
         }
+        taken();
     };
     // Align the buffered audio to the video timeline once both the first
     // packet's pts and the first picture's capture stamp are known.
@@ -242,8 +248,13 @@ void StreamRecorder::run() {
         const bool first=!audio.placer.started;
         if(!audio.placer.place(m,pic_t,PictureSound::kSlack,audio_push8)) return;
         if(first) {audio.aligned=true;audio.offset_ms=audio.placer.first_ms;audio.offset_known=true;}
-        if(audio.pcm16.size()>48000)   // 6 s the file did not take: drop the oldest
+        // 6 s the file did not take: drop the oldest, and from the placer's
+        // count with them (a file that takes sound takes all of it below -
+        // a long silence is never cut short there).
+        if(audio.pcm16.size()>48000 && !track.ticks()) {
             audio.pcm16.erase(audio.pcm16.begin(),audio.pcm16.begin()+24000);
+            audio.placer.placed-=24000;
+        }
         audio_encode(false);
     });
     // Ready: 64 MiB free, or that much to be had from the oldest finished
