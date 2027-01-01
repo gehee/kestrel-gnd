@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "freestyle-playground",
+  "name": "FREESTYLE PLAYGROUND",
+  "version": "2.3.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": ["soc:rk3568"],
+  "plays": ["gps"],
+  "play_area": "optional",
+  "uses": ["tricks", "button"],
+  "card": {
+    "help": "A dive tower, a trick box that asks for a move, and a gate to loop over, in any order for one score. Its Level adds a chimney, a crane and more to fly through. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: A DIVE TOWER, A TRICK BOX AND A LOOP GATE COME UP",
+  "best": {
+    "unit": "POINTS"
+  },
+  "settings": [
+    {
+      "id": "level",
+      "name": "LEVEL",
+      "choices": [
+        "EASY",
+        "MEDIUM",
+        "HARD"
+      ],
+      "default": 0,
+      "difficulty": true,
+      "help": "EASY: tower, box and loop gate. MEDIUM: a chimney and a crane too. HARD: also a block, a bridge and a corkscrew."
+    },
+    {
+      "id": "height",
+      "name": "HEIGHT",
+      "kind": "number",
+      "from": 30,
+      "to": 60,
+      "step": 10,
+      "default": 50,
+      "unit": "M",
+      "help": "The top of the dive tower. All of it goes up with it: more air under a mistake. In flight, hold USER1 for 1 s."
+    }
+  ]
+}

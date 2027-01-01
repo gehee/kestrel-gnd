@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "freestyle-playground",
+  "name": "FREESTYLE PLAYGROUND",
+  "version": "1.0.0",
+  "author": "fpvOS",
+  "licence": "GPL-3.0",
+  "engine": "luau",
+  "api": "0.1",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps"
+  ],
+  "play_area": "optional",
+  "uses": [
+    "tricks"
+  ],
+  "card": {
+    "help": "A dive tower, a trick box that asks for a move, and a gate to loop over, in any order for one score. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: A DIVE TOWER, A TRICK BOX AND A LOOP GATE COME UP",
+  "best": {
+    "unit": "POINTS"
+  }
+}

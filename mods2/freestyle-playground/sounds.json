@@ -1,0 +1,29 @@
+{
+  "bed": { "volume": 0.1, "loop": true, "seconds": 7.5, "layers": [
+    { "wave": "noise", "level": 0.7, "attack": 0.5, "hold": 7, "decay": 0.5, "filter": "band", "cutoff": [260, 420], "q": 0.8, "voices": 3, "width": 1, "tremolo": 0.55, "tremolo_hz": 0.4 },
+    { "wave": "saw", "level": 0.22, "hz": 98, "notes": [0, 7], "voices": 3, "detune": 12, "width": 0.9, "attack": 0.5, "hold": 7, "decay": 0.5, "filter": "low", "cutoff": [418, 646], "tremolo": 0.35, "tremolo_hz": 0.2667 }
+  ] },
+  "point": { "volume": 0.62, "room": 0.34, "room_seconds": 1.9, "room_tone": 4200, "layers": [
+    { "wave": "noise", "level": 0.6, "at": 0, "swell": true, "attack": 0.12, "decay": 0.45, "filter": "band", "cutoff": [400, 2600], "sweep": 0.3, "q": 1.1, "voices": 3, "width": 1 },
+    { "wave": "sine", "level": 0.378, "at": 0.09, "hz": [125, 50], "glide": 0.1, "attack": 0.001, "decay": 0.42, "drive": 0.55 },
+    { "wave": "triangle", "level": 0.2, "at": 0.1, "hz": 196, "notes": [0, 7], "attack": 0.01, "decay": 0.8, "voices": 3, "detune": 9, "width": 0.8 }
+  ] },
+  "bonus": { "volume": 0.76, "room": 0.4, "room_seconds": 2.4, "room_tone": 4600, "punch": 0.2, "layers": [
+    { "wave": "noise", "level": 0.6, "at": 0, "swell": true, "attack": 0.16, "decay": 0.6, "filter": "band", "cutoff": [400, 4600], "sweep": 0.4, "q": 1.1, "voices": 3, "width": 1 },
+    { "wave": "sine", "level": 0.42, "at": 0.13, "hz": [140, 42], "glide": 0.16, "attack": 0.001, "decay": 0.7, "drive": 0.6 },
+    { "wave": "saw", "level": 0.32, "at": 0.13, "hz": 98, "notes": [0, 7, 12, 14], "voices": 5, "detune": 18, "width": 1, "attack": 0.01, "hold": 0.15, "decay": 1.1, "filter": "low", "cutoff": [7220, 722], "q": 0.9 },
+    { "wave": "glass", "level": 0.272, "at": 0.15, "hz": 784, "notes": [0, 7], "attack": 0.004, "decay": 1.2 }
+  ] },
+  "miss": { "volume": 0.55, "room": 0.34, "room_seconds": 2, "room_tone": 2200, "layers": [
+    { "wave": "noise", "level": 0.5, "attack": 0.02, "decay": 0.7, "filter": "band", "cutoff": [1800, 220], "q": 1, "voices": 2, "width": 1 },
+    { "wave": "sine", "level": 0.357, "at": 0, "hz": [95, 42], "glide": 0.3, "attack": 0.001, "decay": 0.6, "drive": 0.5 },
+    { "wave": "saw", "level": 0.26, "hz": [98, 82.4], "glide": 0.4, "voices": 3, "detune": 26, "width": 0.6, "attack": 0.02, "hold": 0.05, "decay": 0.6, "filter": "low", "cutoff": [1520, 304], "drive": 0.3 }
+  ] },
+  "best": { "volume": 0.86, "room": 0.44, "room_seconds": 3, "room_tone": 5000, "layers": [
+    { "wave": "noise", "level": 0.5, "at": 0, "swell": true, "attack": 0.42, "decay": 0.9, "filter": "band", "cutoff": [300, 6000], "sweep": 0.78, "q": 1.1, "voices": 3, "width": 1 },
+    { "wave": "sine", "level": 0.42, "at": 0.4, "hz": [145, 40], "glide": 0.2, "attack": 0.001, "decay": 1.3, "drive": 0.6 },
+    { "wave": "saw", "level": 0.36, "at": 0.4, "hz": 98, "notes": [0, 7, 12, 16, 19], "voices": 5, "detune": 18, "width": 1, "attack": 0.02, "hold": 0.6, "decay": 1.7, "filter": "low", "cutoff": [1710, 7980], "sweep": 0.45, "q": 0.9 },
+    { "wave": "noise", "level": 0.3, "at": 0.4, "attack": 0.001, "decay": 1, "filter": "high", "cutoff": [5200, 2500], "voices": 2, "width": 1 },
+    { "wave": "bell", "level": 0.255, "at": 0.42, "hz": 784, "notes": [0, 4, 7], "attack": 0.004, "decay": 1.8 }
+  ] }
+}
