@@ -26,6 +26,7 @@
 #include "arlink_uapi.h"
 #include "ardsp.h"
 #include "aa_late.h"
+#include "aa_rest.h"
 #include "aa_latdbg.h"
 #include "aa_fast.h"
 #include "aa_rxlog.h"
@@ -98,6 +99,8 @@ static int eng_hole(float *field_line, int *valid, int *pal, double *pos);
 static int eng_rxfilter_pending(void);
 static int64_t eng_head(void);
 static void eng_stats(ardsp_stats_t *st);
+static int scanning(void);
+static volatile int rest_want, rest_now, rest_up;   // (aa_rest.h: aa_set_rest; the decoder rests; another channel, decode every frame again)
 
 static volatile int fw_level;                      // the radio image's feature level, from the stream frames (byte 27)
 static aa_config_t cfg; static aa_sink_t sink;
@@ -1245,7 +1248,7 @@ static int reader_core = 3;            // (the pair stream with the fast decoder
 // away its oldest frames when its transfers have not been read by the time the next is due; its frame count does not show it,
 // the reads lost in the header do: 4032 a frame.
 static int64_t thread_ns(void) { struct timespec c; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c); return (int64_t)c.tv_sec * 1000000000 + c.tv_nsec; }
-static aa_late_t late_; static volatile int pro59; static int64_t late_cpu, front_ns, back_ns; static unsigned long late_dec;
+static aa_late_t late_; static aa_rest_t rest_; static volatile int pro59; static int64_t late_cpu, front_ns, back_ns; static unsigned long late_dec;
 static struct { unsigned long packets, lost, holes, late; double sum, max, pause; int64_t last; uint32_t s0, l0; int have; } way_;
 static int way_new;
 static void way_packet(int64_t irq_ns, const uint8_t *p, size_t len) {
@@ -1273,7 +1276,7 @@ int aa_way(aa_way_t *o) {
     return o->packets > 0;
 }
 static void *reader(void *arg) {
-    late_init(&late_); late_cpu = thread_ns(); late_dec = 0; pro59 = 0; front_ns = back_ns = 0;
+    late_init(&late_); rest_wake(&rest_); rest_now = 0; late_cpu = thread_ns(); late_dec = 0; pro59 = 0; front_ns = back_ns = 0;
     (void)arg; pin(reader_core); rt_prio(10);
     int64_t t_fill = 0; last_frame_ns = mono_ns();
     static uint8_t buf[16384];
@@ -1306,7 +1309,7 @@ static void *reader(void *arg) {
         if (sample_dma && fusion_on) { reader_fusion(p, len, t_rd); continue; }
         if (sample_dma) {
             pro59 = len >= 78 && !memcmp(p, "AAD1", 4) && p[24] == 59 && fast_live() && aa_fast_inline();
-            if (!pro59) { reader_dma(p, len, t_rd, &last_seq, &have); continue; }
+            if (!pro59) { rest_now = 0; reader_dma(p, len, t_rd, &last_seq, &have); continue; }
             struct arlink_sock_rec sr; memcpy(&sr, buf, sizeof sr);
             const int64_t t0 = mono_ns(); if ((int64_t)sr.rx_ns > t0 || t0 - (int64_t)sr.rx_ns > 2000000000) sr.rx_ns = 0;   // (no such clock: nothing is old)
             way_packet((int64_t)sr.rx_ns, p, len);
@@ -1318,6 +1321,14 @@ static void *reader(void *arg) {
                 __atomic_store_n(&front_ns, front_ns + (int64_t)(took * 1e3), __ATOMIC_RELAXED);
                 if (late_.n != was) fprintf(stderr, "aa: decoder: %.0f us a frame of 272: one field of %d decoded\n", late_.cost_us, late_.n);
             }
+            // (no picture for a while: aa_rest.h)
+            if (!rest_want || !have || scanning() || rec_f || __atomic_load_n(&diag_state, __ATOMIC_ACQUIRE) == 1 || __atomic_exchange_n(&rest_up, 0, __ATOMIC_ACQ_REL)) { rest_wake(&rest_); rest_now = 0; }
+            else if (!rest_take(&rest_)) {
+                late_.c_all++; late_.look++; late_.c_shed++; late_.late = 0;
+                if (last_field_ns) last_field_ns = t0;
+                last_seq = le32(p + 4);
+                continue;
+            }
             if (have && __atomic_load_n(&diag_state, __ATOMIC_ACQUIRE) != 1 && !rec_f
                 && !late_take(&late_, t0, (int64_t)sr.rx_ns, late_ask(&late_, t0, (int64_t)sr.rx_ns) && poll(&more, 1, 0) > 0)) {
                 if (last_field_ns && !late_.late) last_field_ns = t0;  // (aa_get_status: left out on purpose, the samples do come)
@@ -1326,6 +1337,7 @@ static void *reader(void *arg) {
             }
             reader_dma(p, len, t_rd, &last_seq, &have);
             { int pal; uint64_t fresh; int64_t b; const int st = aa_fast_now(&pal, &fresh, &b); late_field(&late_, st == 2, pal, fresh); __atomic_store_n(&back_ns, b, __ATOMIC_RELAXED); }
+            if (rest_due(&rest_)) { ardsp_stats_t st; aa_fast_stats(&st); rest_look(&rest_, st.lines, st.hsyncs, st.cn_db, st.locked && st.lev_ok); rest_now = rest_.on && !rest_.eye; }
             continue;
         }
         if (memcmp(p, "AAS3", 4)) continue;                    // the analog image's frame format 3 only
@@ -1910,7 +1922,7 @@ static void *agc(void *arg) {
         if (++sub < 5) continue;
         sub = 0;
         pa_tick();
-        if (!scanning()) { rtemp_tick(); es_pg_tick(); }
+        if (!scanning()) { rtemp_tick(); if (!rest_now) es_pg_tick(); }   // (no gain steps on readings 0.2 s apart: aa_rest.h)
         if (cfg.poll) cfg.poll(cfg.user);
         int manual = fixed_gain;
         FILE *gf = NULL;
@@ -1924,6 +1936,7 @@ static void *agc(void *arg) {
         }
         ardsp_stats_t st; eng_stats(&st);
         if (sweep_ok) rx_tick(&st);
+        if (rest_now) { hi_n = lo_n = 0; continue; }                   // (aa_rest.h: as above)
         if (sweep_ok) {
             if (now_s() < agc_quiet) continue;                         // (a change's result: see below)
             // Sweep mode: the receiver has no gain control of its own any more (the amplitude follows the received
@@ -2786,6 +2799,7 @@ static int rx_tune(int khz) {
     afc_reside();
     fail_cn = -99;                                                    // (AUTO: nothing known about this one yet)
     cur_khz = khz;
+    __atomic_store_n(&rest_up, 1, __ATOMIC_RELEASE);                  // (aa_rest.h)
     const int r = rx_tune_code(khz);
     ardsp_retune(dsp);                                       // levels, line lock and vertical lock start afresh
     // (the fast decoder's too. It was not told: a lock it had made on the empty channel's noise lived on into the
@@ -3536,6 +3550,8 @@ void aa_colour_info(aa_colour_info_t *ci) {
     ci->sc_hz = c.sc_hz; ci->chroma_gain = c.chroma_gain; ci->setup_ire = c.setup_ire; ci->burst_locked = c.locked;
     if (fast_live()) { aa_fast_info_t fi; aa_fast_info(&fi); ci->sc_hz = fi.sc_hz; ci->burst_locked = fi.colour; }   // (the fast decoder's own burst)
 }
+void aa_set_rest(int on) { rest_want = on != 0; }
+int  aa_resting(void) { return rest_now; }
 void aa_set_no_signal(int mode) { if (dsp) ardsp_set_nosignal(dsp, mode); aa_fast_set_nosignal(mode); }
 void aa_set_standard(int mode) { if (dsp) ardsp_set_standard(dsp, mode); aa_fast_set_standard(mode); }
 void aa_set_antenna(int mode) { ant_want = mode >= 0 && mode <= 2 ? mode : 0; rxl_options_changed(); }
@@ -3583,7 +3599,11 @@ void aa_pin(int core) { pin(core); }
 void aa_rt_prio(int prio) { rt_prio(prio); }
 
 static void dsp_stats(ardsp_stats_t *st) { if (dsp) eng_stats(st); else memset(st, 0, sizeof *st); }   // (zeros while stopped)
-static void eng_stats(ardsp_stats_t *st) { if (fast_live()) aa_fast_stats(st); else ardsp_stats(dsp, st); }
+static void eng_stats(ardsp_stats_t *st) {
+    if (!fast_live()) { ardsp_stats(dsp, st); return; }
+    aa_fast_stats(st);
+    if (rest_now) st->locked = st->solid = st->vlock = 0;             // (aa_rest.h: between two bursts the decoder's lock is an old one)
+}
 static int eng_line_timing(double *t, double *per, int *field_line, int *pal) { return fast_live() ? aa_fast_line_timing(t, per, field_line, pal) : ardsp_line_timing(dsp, t, per, field_line, pal); }
 static int eng_hole(float *field_line, int *valid, int *pal, double *pos) { return fast_live() ? aa_fast_hole(field_line, valid, pal, pos) : ardsp_hole(dsp, field_line, valid, pal, pos); }
 static int eng_rxfilter_pending(void) { return fast_live() ? 0 : ardsp_rxfilter_pending(dsp); }

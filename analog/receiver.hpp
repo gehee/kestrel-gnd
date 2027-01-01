@@ -97,6 +97,7 @@ private:
     void publish(const std::function<void(gnd::AnalogState&)>& f);
     void poll_engine();
     double pulse_share();
+    bool rests(int no_signal) const;
     bool withhold() const;                  // nothing to the screen now (see the .cpp)
     std::atomic<int> no_signal_{base::kNoSignalIdle};   // DISPLAY > No Signal, for the engine's threads
     PictureSeen seen_;                      // the engine's lock, once it counts as a picture (poll_engine)

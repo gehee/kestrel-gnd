@@ -63,6 +63,15 @@ public:
             pos_ += 168 * (int64_t)(kReads - 1 + (kReads - 1) / 8 + 4);
         }
     }
+    // Frames on air that nobody reads.
+    void skip(int frames) {
+        seq_ += (uint32_t)frames;
+        pos_ += (int64_t)frames * 2 * 168 * (kReads - 1 + (kReads - 1) / 8 + 4);
+        for (const int64_t s = pos_ / 125; done_ < s; done_++) {
+            phase_ += step_[at_];
+            if (++at_ == kTwoFrames) at_ = 0;
+        }
+    }
 
 private:
     static constexpr double kRate = 22.4e6, kLine = 286 / 4.5e6, kSc = 3579545.45;

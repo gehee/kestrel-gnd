@@ -164,6 +164,11 @@ void aa_set_picture(const aa_picture_t *p);
  * half the sync height in the colour path (1.0 = flat chain, standard burst), burst lock, black level in use (IRE). */
 typedef struct { double sc_hz, chroma_gain, setup_ire; int burst_locked; } aa_colour_info_t;
 void aa_colour_info(aa_colour_info_t *ci);
+/* (kestrel-gnd's) No picture for a while: the decoder looks for one in short bursts, a sixth of the time, and the status
+ * has no lock until a burst shows signs of one (aa_rest.h). Only where the decoder runs on the reader's thread (mode 59);
+ * off by default. aa_resting: now. */
+void aa_set_rest(int on);
+int  aa_resting(void);
 void aa_set_no_signal(int mode);         /* without a lock: 0 = snow, 1 = black, 2 = keep the last picture */
 void aa_set_standard(int mode);           /* 0 = automatic NTSC / PAL, 1 = NTSC only, 2 = PAL only */
 const uint8_t *aa_field_chroma(void);

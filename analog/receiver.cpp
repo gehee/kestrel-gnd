@@ -268,7 +268,10 @@ void Receiver::set_colour(bool on) {
 }
 void Receiver::set_no_signal(int mode) {
     no_signal_ = mode;
-    if (running_) aa_set_no_signal(engine_no_signal(mode));
+    if (running_) {
+        aa_set_no_signal(engine_no_signal(mode));
+        aa_set_rest(rests(mode));
+    }
 }
 
 void Receiver::search() {
@@ -442,6 +445,7 @@ void Receiver::apply_settings() {
     // it left skin and sky grey around the camera's OSD letters.
     aa_set_dma_chroma_gates(20, 35, 0, 0);
     aa_set_no_signal(engine_no_signal(no_signal_.load()));
+    aa_set_rest(rests(no_signal_.load()));
     aa_set_antenna(settings_.get(setting::analog_antenna));
     aa_tune(settings_.get(setting::analog_freq_mhz) * 1000);
     apply_option(gnd::kOptFineTune);
@@ -587,6 +591,10 @@ bool Receiver::withhold() const {
     const uint64_t since = unlocked_since_us_.load(std::memory_order_relaxed);
     return since && (mode == base::kNoSignalLast || get_time_us() >= since + kWithholdAfterUs);
 }
+
+// An AR9311 with no picture: the decoder looks for one in short bursts. All the
+// time, it took both cores whole. (SNOW is the decoder's own work: all of it.)
+bool Receiver::rests(int no_signal) const { return paths_.ar9311 && no_signal != base::kNoSignalSnow; }
 
 // Called on the engine's tracking thread: copy, hand over, return.
 void Receiver::on_field(const uint8_t* l, int lines, int pal, double line_us) {
@@ -856,9 +864,10 @@ void Receiver::log_cost() {
     aa_get_status(&s);
     const uint64_t made = fields_->converted();
     if (cost_us_ && w.decoded)
-        printf("analog: %.1f fields/s, C/N %.0f dB, %.0f + %.0f us a frame of 272, one field of %d, frames lost %llu, waits %.1f ms at most\n",
+        printf("analog: %.1f fields/s, C/N %.0f dB, %.0f + %.0f us a frame of 272, one field of %d, frames lost %llu, waits %.1f ms at most%s\n",
                double(made - cost_fields_) * 1e6 / double(now - cost_us_), s.cn_db, w.front_us / double(w.decoded),
-               w.back_us / double(w.decoded), w.one_of, (unsigned long long)(s.frames_lost - cost_lost_), w.pause_max_us / 1000);
+               w.back_us / double(w.decoded), w.one_of, (unsigned long long)(s.frames_lost - cost_lost_), w.pause_max_us / 1000,
+               aa_resting() ? ", resting: no picture" : "");
     cost_us_ = now;
     cost_fields_ = made;
     cost_lost_ = s.frames_lost;
