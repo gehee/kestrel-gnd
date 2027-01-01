@@ -32,6 +32,7 @@ struct HudCaps {
     // the rest needs the flight controller's telemetry or the HD radio.
     bool analog = false;
 #ifdef KESTREL_AR
+    bool ar_row = false;             // HUD > AR Games: it can be turned off as a whole (the DJI Goggles 3)
     bool ar_gates = false;           // AR: Up on the live picture (the VRX Pro's own, ui/ar_launcher.hpp)
 #endif
 };

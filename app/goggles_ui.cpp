@@ -4,6 +4,7 @@
 // radio::Model behind a radio::Link that asks that program (GogglesLink), so
 // the rows, their choices and their rules are the receivers' own.
 #include "app/goggles.h"
+#include "app/goggles_ar.hpp"
 
 #include "app/ascent_controls.hpp"
 #include "app/ascent_stats.hpp"
@@ -15,6 +16,7 @@
 #include "kestrel_gnd_config.h"
 #include "motion/imu_reader.hpp"
 #include "motion/trick_moves.hpp"
+#include "hud/ar_cover.hpp"
 #include "hud/settings.hpp"
 #include "msp/msp_osd.hpp"
 #include "radio/ar8030_sky.hpp"
@@ -32,6 +34,7 @@
 #include "ui/frame_rate.hpp"
 #include "ui/preferences.hpp"
 #include "ui/receiver_rows.hpp"
+#include "ui/remote_config.hpp"
 #include "ui/resources.hpp"
 #include "ui/settings.hpp"
 #include "system/thumbnail.hpp"
@@ -227,6 +230,12 @@ struct kg_goggles {
     kestrel_ui::Controller controller;
     ascent::Controls controls;
     kestrel_ui::View view;
+    // HUD > AR Games: made when that is on. Gone before all it uses.
+    std::unique_ptr<GogglesAr> ar;
+    uint64_t ar_filled = 0, ar_told_us = 0;
+    int ar_told = -1, ar_soon = 0;
+    void ar_make(bool on);
+    void ar_step(uint64_t now);
     std::shared_ptr<const std::vector<kestrel_ui::TrickLibraryMove>> trick_library;
     kestrel_ui::SerialRate serial_rate;
     kestrel_ui::BatteryAlarms battery_alarms;
@@ -234,6 +243,7 @@ struct kg_goggles {
     kestrel_ui::FrameRate frame_rate;
     std::atomic<long long> decoded{0}, dropped{0};
     kestrel_ui::ResourceMonitor resources;
+    std::unique_ptr<kestrel_ui::remote_config::Watcher> configurator;   // the fpvOS Companion's changes
 
     std::mutex mu;                    // messages
     std::vector<Message> messages, taken;
@@ -314,7 +324,14 @@ kg_goggles::kg_goggles(const kg_goggles_config& config)
     no_signal = settings.get(base::setting::no_signal);
     rec_source_screen = settings.get(goggles_rec_screen);
     controller.apply_receiver = [this](const std::string& id, int value) { return apply(id, value); };
-    controller.save_preferences = [this](const UiPreferences& p) { store_preferences(settings, p); show_hud = model.show_hud; };
+    controller.save_preferences = [this](const UiPreferences& p) {
+        store_preferences(settings, p); show_hud = model.show_hud;
+        if (configurator) configurator->publish(p);
+    };
+    if (c.configurator && *c.configurator) {
+        configurator = std::make_unique<remote_config::Watcher>(settings, c.configurator);
+        configurator->publish(model.preferences());
+    }
 
     ascent::Controls::menu_caps(model, true, false);
     // SYSTEM > Debug is there for its figures alone.
@@ -338,9 +355,60 @@ kg_goggles::kg_goggles(const kg_goggles_config& config)
     radio_model.update_ground([](gnd::RadioState& r) {
         r.rf_caps = gnd::RF_CAP_POWER | gnd::RF_CAP_MCS | gnd::RF_CAP_BW | gnd::RF_CAP_CHAN;
     });
+    model.menu.hud.ar_row = c.layer_begin && c.layer_show;
+    view.ar_cover = [this](const std::string& name, bool small) -> std::function<std::vector<uint32_t>(int*, int*)> {
+        const auto mods = ar ? ar->mods() : nullptr;
+        const std::string* jpeg = mods ? ar_cover::bytes(*mods, name) : nullptr;
+        if (!jpeg) return nullptr;
+        return [mods, jpeg, small](int* w, int* h) { return ar_cover::unpack(*jpeg, small, w, h); };
+    };
+    ar_make(settings.get(goggles_ar_setting));
     link.now.max_mcs = -1; link.now.link_profile = 1; link.now.strips = 1;
     start = deadline = monotonic_us();
     best_setup();
+}
+
+void kg_goggles::ar_make(bool on) {
+    if (!model.menu.hud.ar_row) return;
+    model.menu.hud.ar_gates = on;
+    model.backend.ar = kestrel_ui::ar_launcher_base();
+    ar_filled = 0;
+    if (on == bool(ar)) return;
+    if (!on) { ar.reset(); return; }
+    const size_t cut = settings_path.rfind('/');
+    ar = std::make_unique<GogglesAr>(c, settings, flight_controller, assets, (cut == std::string::npos ? std::string(".") : settings_path.substr(0, cut)) + "/ar");
+}
+
+// What the AR is told each turn, and the strip's words some times a second.
+void kg_goggles::ar_step(uint64_t now) {
+    const bool up = linked();
+    const auto unit = radio_model.air_unit().state();
+    const int want = ar && up && unit.takes_ar && ar->wanted();
+    if (!up || !unit.takes_ar) ar_told = -1;
+    else if (want != ar_told && !(want == 0 && ar_told < 0)) {   // (an air unit starts with it off)
+        ar_told = want;
+        c.air(c.ctx, 0x47, want);
+    }
+    // (on the main screen, live or idle)
+    model.ar_main = !shared && model.scene == kestrel_ui::SceneMode::Live && !model.stats_open && !model.library_open && !model.channel_open && model.prompt.empty();
+    if (!ar) return;
+    GogglesAr::Now n;
+    const auto cam = radio_model.camera().state();
+    n.linked = up;
+    n.peer = link.link.peer;
+    n.link = radio_model.radio().state().link;
+    n.live_dbm = radio_model.air_radio().state().live_dbm;
+    n.warning = controller.link_warning();
+    n.share = cam.video_mode >= 0 && cam.video_mode < 32 ? unit.mode_fov[cam.video_mode] : 0;
+    n.arm = controller.arm_state(now);
+    n.ui_scale = float(model.ui_scale) / 10;
+    const bool wide = link.link.video_width * 9 > link.link.video_height * 15;   // (a 4:3 picture is not where the lens says)
+    n.may_draw = model.ar_main && !model.menu_open && !view.page_up() && !model.image.showing() && c.picture_size == 100 && wide && model.reveal.state() != kestrel_ui::VideoReveal::State::Background;
+    n.stats_page = flight_controller.stats_page();
+    n.tricks_card = motion::Tricks::get().mode() != motion::Tricks::kOff && model.backend.tricks.on && model.backend.tricks.summary;
+    n.unit = &unit;
+    ar->tick(n, now);
+    if (ar_soon > 0 || now - ar_filled >= 200000) { ar->fill(&model.backend.ar, now); ar_filled = now; ar_soon -= ar_soon > 0; kestrel_ui::ar_cursor_fit(model.backend.ar, &model.launcher_at); }
 }
 
 screen::best::Facts kg_goggles::best_facts() {
@@ -437,6 +505,18 @@ std::string kg_goggles::apply(const std::string& id, int value) {
     const bool armed = controller.armed(now);
     if (id == "bind" && kestrel_ui::bind_refused(model.backend.flight, now, link.link.bind == gnd::BIND_RUNNING))
         throw std::runtime_error(kestrel_ui::kBindRefusal);
+    if (id == "goggles_ar") {
+        if (armed) throw std::runtime_error("Disarm before changing AR Games");
+        settings.set(goggles_ar_setting, value != 0);
+        ar_make(value != 0);
+        return value ? "UP on the live picture opens them" : std::string();
+    }
+    if (ar && ar->apply(id, value)) {
+        ar_soon = 2;
+        ar->fill(&model.backend.ar, now);
+        if (ar->take_leave()) { model.launcher_open = false; model.launcher_at.where = kestrel_ui::ArCursor::Games; model.menu_open = false; model.stage = kestrel_ui::MenuStage::Pick; }
+        return std::string();
+    }
     if (id == "screen_mode" || id == "Video Mode") {
         if (!best.showing()) best_open(id == "Video Mode");
         return std::string();
@@ -551,6 +631,13 @@ void kg_goggles::rows(uint64_t now) {
         s.choices = {{0, "OFF"}, {1, "ON"}};
         s.text = s.choices[size_t(s.value != 0)].label;
     }
+    if (model.menu.hud.ar_row) {
+        auto& s = b["goggles_ar"]; s = {};
+        s.known = s.enabled = true;
+        s.value = bool(ar);
+        s.choices = {{0, "OFF"}, {1, "ON"}};
+        s.text = s.choices[size_t(s.value != 0)].label;
+    }
     {
         auto& s = b["exit"]; s = {};
         s.known = s.enabled = s.action = true;
@@ -589,6 +676,7 @@ void kg_goggles::unit_state() {
         u.vtx_camera_hot = a.camera_hot;
         u.features = a.features;
         u.stock = a.version && !a.kestrel;
+        u.takes_ar = a.takes_ar;
         if (a.camera_listed) u.cam_settings = a.camera;
         air::Info& i = u.info;
         i.version = a.version; i.kestrel = a.kestrel;
@@ -632,6 +720,18 @@ int kg_goggles::step() {
     auto& b = model.backend;
     if (!started && !c.restarted && model.startup_beep) c.tone(c.ctx, KG_TONE_STARTUP);
     started = true;
+
+    // ---- the Companion's changes: the canopy's spots, its place and its size (as app/ascent_main.cpp)
+    if (configurator && configurator->poll(now)) {
+        auto p = model.preferences();
+        try {
+            const auto set = load_preferences(settings);
+            p.canopy_layout = set.canopy_layout; p.hud_height = set.hud_height; p.hud_inset = set.hud_inset;
+            p.ui_scale = set.ui_scale;
+            model.set_preferences(p);
+        } catch (const std::exception& e) { fprintf(stderr, "configurator: %s\n", e.what()); }
+        configurator->publish(model.preferences());
+    }
 
     // ---- the flight controller
     const bool up = link.link.up != 0;
@@ -793,6 +893,7 @@ int kg_goggles::step() {
     model.reveal.tick(ui_now, no_signal == base::kNoSignalIdle);
     controller.tick(ui_now);
     if (now - place_at >= 1000000) { place_at = now; if (zones::take_location()) zones::apply_pending_tz(); }
+    ar_step(ui_now);
     model.show_hud = show_hud && !shared;
     view.update(ui_now);
     model.show_hud = show_hud;
@@ -803,7 +904,9 @@ int kg_goggles::step() {
     if (display.presentations != drawn) {
         drawn = display.presentations;
         const auto damage = display.take_damage();
-        c.present(c.ctx, display.pixels().data(), reinterpret_cast<const kg_rect*>(damage.data()), int(damage.size()));
+        const auto* changed = reinterpret_cast<const kg_rect*>(damage.data());
+        if (ar) ar->present(display.pixels().data(), changed, int(damage.size()));
+        else c.present(c.ctx, display.pixels().data(), changed, int(damage.size()));
     }
     const uint64_t rendered = monotonic_us();
     if (!model.fps_counter) { frame_rate.reset(); b.frame_rate.clear(); }
@@ -914,6 +1017,7 @@ void kg_goggles_shown_picture(kg_goggles* g, const kg_goggles_shown* s) {
     p.exp_ms = s->exposure_ms; p.read_ms = std::min(s->readout_ms, s->air_ms);
     g->radio_estimated = s->radio_estimated != 0;
     p.air = true; p.key = s->keyframe != 0; p.skipped = uint16_t(std::clamp(s->skipped, 0, 65535));
+    if (g->ar) g->ar->shown(*s);
     g->decoded++; g->dropped += p.skipped;
     if (g->shown.list.size() < 4096) g->shown.list.push_back(p);
 }
@@ -948,10 +1052,13 @@ void kg_goggles_key(kg_goggles* g, int key, int repeat) {
         if (!s.takes_keys) {
             // Nothing open: Back shuts the pairing window, or opens the gallery;
             // OK opens the menu, and the rest are the goggles'.
-            if ((key != KG_KEY_ENTER && key != KG_KEY_BACK) || repeat) return;
+            if ((key != KG_KEY_ENTER && key != KG_KEY_BACK && !(key == KG_KEY_UP && g->ar)) || repeat) return;
         }
         if (!s.takes_keys && key == KG_KEY_BACK && g->link.link.bind == gnd::BIND_RUNNING) g->link.ask(KG_ASK_BIND_CANCEL, 0);
-        else g->controller.key(k[key], repeat != 0);
+        else if (g->ar && g->ar->making() && !g->model.menu_open && (key == KG_KEY_UP || key == KG_KEY_DOWN)) {
+            if (!repeat) g->ar->corner(key == KG_KEY_DOWN);
+        } else g->controller.key(k[key], repeat != 0);
+        g->ar_soon = 2;
         if (!repeat) g->tone(kestrel_ui::kBeepKeys, KG_TONE_CLICK);
     } catch (const std::exception& e) { fprintf(stderr, "key: %s\n", e.what()); }
 }
@@ -980,7 +1087,7 @@ kg_goggles_state kg_goggles_get_state(const kg_goggles* g) {
     kg_goggles_state s{};
     s.menu_open = m.menu_open;
     s.takes_keys = m.menu_open || m.image.showing() || m.stats_open || m.library_open || m.channel_open || !m.prompt.empty() ||
-                   m.scene == kestrel_ui::SceneMode::GalleryBrowse;
+                   m.scene == kestrel_ui::SceneMode::GalleryBrowse || (g->ar && g->ar->making());   // (Up and Down are its corners')
     if (m.stats_open) {
         const auto r = kestrel_ui::View::stats_picture(g->c.width, g->c.height);
         s.picture = {int(std::lround(r.x - r.w * 0.5f)), int(std::lround(r.y - r.h * 0.5f)), int(std::lround(r.w)), int(std::lround(r.h))};

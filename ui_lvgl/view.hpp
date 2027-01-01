@@ -6,7 +6,10 @@
 #include "idle_scene.hpp"
 #include "betaflight.hpp"
 #include "lvgl.h"
+#include <functional>
+#include <future>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <optional>
 #include <map>
@@ -52,7 +55,30 @@ public:
     // drawn in GalleryPlayback while the backend says the clip has one
     // (playback_overlay) and the HUD is on. nullptr: none.
     void set_replay_overlay(overlay::Player* player) { replay_player_ = player; }
+#ifdef KESTREL_AR
+    // A game's own picture, unpacked (hud/ar_cover.hpp): its name as PageOp::Image has it, whether a small one will do, its size.
+    // What is given back unpacks it, on any thread; empty: there is none.
+    std::function<std::function<std::vector<uint32_t>(int*, int*)>(const std::string&, bool)> ar_cover;
+    // AR's panel hides the live picture, or is on its way.
+    bool page_up() const { return page_up_ > 0.003f; }
+#endif
 private:
+#ifdef KESTREL_AR
+    // AR's strip and panel (view_ar.cpp): laid out as drawn last, and where each part of it is.
+    lv_obj_t* page_object_ = nullptr;
+    std::vector<PageOp> page_;
+    std::vector<lv_area_t> page_at_;
+    ArEase page_ease_;
+    float page_strip_ = 0, page_up_ = 0, page_hints_ = 0, page_arm_ = 0;
+    bool hidden_page_ = true;
+    lv_area_t page_area(const PageOp& o);
+    void update_page(float dt);
+    void draw_page(lv_layer_t* layer);
+    void drop_covers();
+    bool menu_up() const { return model_.menu_open && !model_.launcher_open; }   // the canopy's own menu
+#else
+    bool menu_up() const { return model_.menu_open; }
+#endif
     overlay::Player* replay_player_ = nullptr;
     lv_obj_t* replay_obj_ = nullptr;
     std::vector<overlay::Player::Shown> replay_shown_;
@@ -140,6 +166,20 @@ private:
     // The strip's pictures as LVGL images: the recordings' previews by name
     // (the tiles near the screen, at most five) and the live tile's.
     struct Picture { std::shared_ptr<const media::Thumbnail> image; lv_image_dsc_t dsc{}; };
+#ifdef KESTREL_AR
+    // A cover as it was unpacked, small or whole, once; and what is drawn of it, at its size. Unpacked one after
+    // another beside the drawing: each takes longer than a picture of the screen.
+    struct Cover { std::shared_ptr<const media::Thumbnail> image; bool asked = false, wanted = false; };
+    // What is laid over a cover, in it from the start (of 256, what is left of it): a picture of the screen is then a copy.
+    struct Over { std::vector<uint16_t> across, down; uint32_t ground = 0, under = 0; int alpha = 256; bool operator==(const Over& o) const { return across == o.across && down == o.down && ground == o.ground && under == o.under && alpha == o.alpha; } };
+    struct Cut { Picture pic; std::shared_ptr<const media::Thumbnail> from; Over over; bool wanted = false; };
+    static std::vector<Over> take_overs(std::vector<PageOp>* ops);
+    std::map<std::pair<std::string, bool>, Cover> covers_;
+    std::map<std::tuple<std::string, int, int>, Cut> cuts_;
+    std::future<std::shared_ptr<const media::Thumbnail>> cover_coming_;
+    std::pair<std::string, bool> cover_named_;
+    bool update_covers(const std::vector<PageOp>& ops, const std::vector<Over>& overs, std::vector<bool>* made);
+#endif
     std::map<std::string, Picture> thumbnails_;
     Picture live_picture_;
     // The STATS tile's still: the view the strip opened with, and the live
@@ -147,6 +187,8 @@ private:
     std::shared_ptr<const StatsView> stats_tile_view_;
     Picture stats_tile_live_;
     static void set_picture(Picture& p, std::shared_ptr<const media::Thumbnail> image, bool opaque = false);
+    // w x h of the part cw x ch at cx, cy of a picture (cw 0: all of it).
+    static std::shared_ptr<const media::Thumbnail> scale_picture(const media::Thumbnail& in, int w, int h, float cx = 0, float cy = 0, float cw = 0, float ch = 0);
     // The strip's pictures scaled once to the size they are drawn at, opaque:
     // a scaled draw is a transform per pixel (the live tile cost the
     // SteadyDigital ~230 ms of a 340 ms redraw), a copy a fraction of that.

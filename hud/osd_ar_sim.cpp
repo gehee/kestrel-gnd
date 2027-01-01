@@ -33,45 +33,6 @@ struct ArSimHud {
     std::atomic<bool> hold{ false };
 };
 
-bool ArChoice::set(const std::string& id, int value) {
-    const bool on = value != 0;
-    if (id.rfind("mod:", 0) == 0) {   // one of the pilot's own, by its id
-        const armod::Mod* m = mods ? mods->find(id.substr(4)) : nullptr;
-        gates = false;
-        game = 0;
-        mod.clear();
-        if (on && m && m->ok() && m->source && m->slot < 0) { game = armod::Library::kModSlot; mod = m->id; }
-        return true;
-    }
-    // An option of the game that is on: one of its values, or it stays as it is.
-    if (id.rfind("opt.", 0) == 0) {
-        const armod::Mod* m = mod_on();
-        if (!m || !m->pkg) return true;
-        for (const auto& s : m->pkg->m.settings) {
-            if (s.kind == armod::Manifest::Setting::kPage) continue;
-            if (id == "opt.defaults") options[m->id + "." + s.id] = s.def;
-            else if (id == "opt." + s.id && s.takes(value)) options[m->id + "." + s.id] = value;
-        }
-        return true;
-    }
-    for (int i = 0; i < ArLauncher::kCards; i++) {
-        static const ArLauncher base = kestrel_ui::ar_launcher_base();
-        if (base.cards[size_t(i)].id != id) continue;
-        const int g = ar_card_game(i);
-        gates = g == 0 && on;
-        game = g > 0 && on ? g : 0;
-        mod.clear();
-        return true;
-    }
-    struct Flag { const char* id; bool* to; };
-    for (const Flag& f : { Flag{ "ar_signal", &signal }, { "ar_home", &home }, { "ar_map", &map }, { "ar_ceiling", &ceiling } })
-        if (id == f.id) { *f.to = on; return true; }
-    struct Figure { const char* id; int* to; };
-    for (const Figure& f : { Figure{ "ar_ceiling_m", &ceiling_m }, { "ar_room_m", &room_m } })
-        if (id == f.id) { *f.to = value; return true; }
-    return false;
-}
-
 void ar_hear(ar::Session& s, const ArChoice& c) {
     base::SoundList l;
     s.take_sounds(&l);
@@ -82,55 +43,6 @@ void ar_hear(ar::Session& s, const ArChoice& c) {
     if (!set)
         if (const armod::Mod* m = c.mod_on(); m && m->pkg) set = m->pkg->sounds;
     sound::GameSound::instance().picture(set, g ? g->serial() : 0, s.in_flight(), l);
-}
-
-std::string ArChoice::game_name() const {
-    if (game == kWorlds)
-        if (const int w = option("worlds", "world"); w != kWorldSurprise) return ar::game_name(w == kWorldCanyon ? ar::GameId::kCanyon : ar::GameId::kSkyRock);
-    const armod::Mod* m = mod_on();
-    return m ? m->name : game == armod::Library::kModSlot ? "MOD" : ar::game_name((ar::GameId)game);
-}
-
-void ArChoice::extras(ar::Extras* x) const {
-    // (AR Gates has no number among the games: slot 0, and its mod's script like any other)
-    x->game = gates ? ar::GameId::kMod : (ar::GameId)game;
-    x->mod = mods && (gates || game) ? mods->source(gates ? 0 : game, mod) : nullptr;
-    if (x->game == ar::GameId::kMod && !x->mod) x->game = ar::GameId::kNone;   // (it is not there any more)
-    // What is chosen on the games' own pages. The built-in games' are theirs by name; a mod's script is
-    // given all of its own by id.
-    x->race_level = option("air-race", "race_level");
-    x->canyon = option("worlds", "canyon");
-    x->lockdown_fire = option("lockdown", "fire");
-    x->lockdown_aim = option("lockdown", "aim");
-    const int gap = option("air-race", "race_gap");
-    x->race_gap = gap > 0 ? gap / 100.0 : 1.0;
-    x->options.clear();
-    if (const armod::Mod* m = mod_on(); m && m->pkg)
-        for (const auto& s : m->pkg->m.settings)
-            if (s.kind != armod::Manifest::Setting::kPage) x->options.push_back({ s.id, (double)option(m->id.c_str(), s.id.c_str()) });
-    x->maps.clear();
-    if (const armod::Mod* m = mod_on(); m && m->pkg) x->maps = ArMaps::chosen(maps.get(), m->pkg->m);
-    x->ceiling_on = ceiling;
-    x->map = map;
-    x->indoor = room_m >= 0;            // (by the picture alone: Session::set_extras)
-    x->room_m = std::max(0, room_m);
-}
-
-const armod::Mod* ArChoice::mod_on() const {
-    if (!mods) return nullptr;
-    if (gates) return mods->slot(0);
-    if (game == armod::Library::kModSlot) return mods->find(mod);
-    return game > 0 ? mods->slot(game) : nullptr;
-}
-
-bool ArChoice::courses() const {
-    const armod::Mod* m = mod_on();
-    return m && m->ok() && m->pkg && m->pkg->m.wants("courses");
-}
-
-int ArChoice::style() const {
-    const armod::Mod* m = mod_on();
-    return m && m->pkg && m->pkg->m.setting("art_style") ? std::clamp(option(m->id.c_str(), "art_style"), 0, 1) : 0;
 }
 
 ArChoice OSD::ar_choice() const {

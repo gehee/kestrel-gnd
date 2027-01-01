@@ -133,6 +133,12 @@ std::vector<MenuRow> hud_rows(const UiPreferences& p, const HudCaps& caps) {
     rows.push_back(choice("dynamic", "Dynamic HUD", at("dynamic"), {"OFF", "SMALL", "MEDIUM", "EXTREME"},
         "Move the panels horizontally and vertically with the aircraft's camera IMU or flight-controller "
         "attitude, while keeping them level."));
+#ifdef KESTREL_AR
+    if (caps.ar_row)
+        rows.push_back(external("goggles_ar", "AR Games",
+            "Gates and games drawn into the live picture. ON: UP on the live picture opens them, BACK puts them away. "
+            "They need a GPS and a barometer on the quad. New on these goggles: OFF, nothing of it runs."));
+#endif
     rows.push_back(external("trick_mode", "Trick Score",
         "Flips, rolls, spins and loops, read from the camera's IMU or the flight controller's, scored over the "
         "picture: tricks within 2.5 s of each other make a combo. AUTO scores only while armed; ON scores "

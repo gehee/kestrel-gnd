@@ -118,6 +118,10 @@ int main(int argc, char** argv) {
     static const int channels[] = {5180, 5805}, mcs[] = {-1, 8, 3};
     const std::string settings = std::string(argv[2]) + "/bench.conf";
     std::remove(settings.c_str());
+    // BENCH_AR=1: HUD > AR Games is on, and its panel is walked too.
+    const bool ar = std::getenv("BENCH_AR") != nullptr;
+    if (ar) if (FILE* f = std::fopen(settings.c_str(), "w")) { std::fputs("goggles_ar: true\n", f); std::fclose(f); }
+    static std::vector<uint32_t> layer[2] = { std::vector<uint32_t>(1920 * 1080), std::vector<uint32_t>(1920 * 1080) };
     Bench b;
     kg_goggles_config c{};
     c.assets = argv[1]; c.settings = settings.c_str(); c.width = 1920; c.height = 1080; c.picture_size = 100; c.recordings = argv[2];
@@ -130,6 +134,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < n; i++) q->pixels += (long long)r[i].width * r[i].height;
     };
     c.air = [](void*, uint8_t, int32_t) {}; c.video_mode = [](void*, int, int, int) {}; c.ask = [](void*, int, int) {}; c.tone = [](void*, int) {};
+    if (ar) {
+        c.layer_begin = [](void*, uint32_t** argb) { static int n = 0; n ^= 1; *argb = layer[n].data(); return n; };
+        c.layer_show = [](auto...) {};
+    }
     char why[200] = "";
     b.g = kg_goggles_open(&c, why, sizeof why);
     if (!b.g) { std::printf("no UI: %s\n", why); return 1; }
@@ -143,6 +151,17 @@ int main(int argc, char** argv) {
     b.run(5000); b.say("the video comes");
     b.run(3000); b.say("live, HUD");
     b.walk(rounds, "live menu");
+    if (ar) {
+        b.key(KG_KEY_UP, 1500); b.say("AR: the strip");
+        b.key(KG_KEY_ENTER, 1500); b.say("AR: its panel opens");
+        for (int i = 0; i < 6; i++) b.key(KG_KEY_RIGHT, 500);
+        b.say("AR: along the games");
+        b.run(1000); b.say("AR: nothing pressed");
+        for (int i = 0; i < 6; i++) b.key(KG_KEY_LEFT, 500);
+        b.say("AR: and back");
+        for (int i = 0; i < 3 && kg_goggles_get_state(b.g).takes_keys; i++) b.key(KG_KEY_BACK, 800);
+        b.say("AR: closes");
+    }
     b.key(KG_KEY_BACK, 1500); b.say("gallery opens");
     b.key(KG_KEY_BACK, 1000); b.say("and closes");
     if (b.checks) std::printf("%d pictures held up against one painted anew, %d differ\n", b.checked, b.wrong);

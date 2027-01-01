@@ -681,7 +681,8 @@ double ModScene::covered(const std::vector<Placed>& all, const ar::Pen& pen, dou
 void ModScene::draw(double t, const ar::Pen& pen, bool flying) const {
     ar::Stage* const s = pen.stage();
     if (!s) {
-        if (flying) draw_flat(place(t, pen, flat_triangles), pen);
+        if (flying && pen.soft()) draw_soft(place(t, pen, flat_triangles), pen, pen.soft());
+        else if (flying) draw_flat(place(t, pen, flat_triangles), pen);
         return;
     }
     if (!complete_ || !failed_.empty()) return;
@@ -867,6 +868,121 @@ void ModScene::draw_chip(const std::vector<Placed>& all, const ar::Pen& pen) con
         d.front_only = d.hard = true;
         s.list.draw.push_back(std::move(d));
     }
+}
+
+void ModScene::draw_soft(const std::vector<Placed>& all, const ar::Pen& pen, std::vector<scene3d::SoftTri>* out) const {
+    static thread_local std::vector<float> u, v, d, seen, glow;
+    static thread_local std::vector<uint64_t> order;       // how far, as bits that sort, and which
+    static thread_local std::vector<scene3d::SoftTri> tri;
+    tri.clear();
+    order.clear();
+    const ar::Front rise = front_at(drawn_t_, pen.eye());
+    const float W = (float)pen.lens().w, H = (float)pen.lens().h;
+    const float* cam = pen.turn();
+    for (size_t at_ = all.size(); at_-- > 0;) {          // (the farthest first, and as draw_chip has them where two are as far)
+        const Placed& p = all[at_];
+        const Model& m = *p.model;
+        // Its own axes to the camera's.
+        const Vec3 a[3] = { turned(p.turn, { p.size, 0, 0 }), turned(p.turn, { 0, p.size, 0 }), turned(p.turn, { 0, 0, p.size }) }, at = p.pos - pen.eye();
+        float c[12];
+        for (int r = 0; r < 3; r++) {
+            const auto row = [&](const Vec3& q) { return (float)(cam[3 * r] * q.x + cam[3 * r + 1] * q.y + cam[3 * r + 2] * q.z); };
+            c[4 * r] = row(a[0]); c[4 * r + 1] = row(a[1]); c[4 * r + 2] = row(a[2]); c[4 * r + 3] = row(at);
+        }
+        for (const Part& q : m.part) {
+            if (q.level != p.level || q.index.empty()) continue;
+            const size_t n = q.v.size();
+            u.resize(n + 4); v.resize(n + 4); d.resize(n + 4);   // (d: how far; below nothing: not to be drawn)
+            if (p.rising) { seen.resize(n); glow.resize(n); }
+            if (p.rising || m.joints || pen.lens().kind != ar::Lens::kFisheye) {
+                for (size_t i = 0; i < n; i++) {
+                    Vec3 w = p.pos + turned(p.turn, stands(m, q, i, &p) * p.size);
+                    if (p.rising) { seen[i] = (float)rise.seen(w); glow[i] = (float)(0.75 * rise.glow(w)); w = rise.place(w); }
+                    double far = 0;
+                    d[i] = pen.corner(w, &u[i], &v[i], &far) ? (float)far : -1;
+                }
+            } else {
+                for (size_t i = 0; i < n; i += 4) {
+                    const float* k[4];
+                    for (size_t j = 0; j < 4; j++) k[j] = q.v[std::min(i + j, n - 1)].p;
+                    const ar::F4 x{ k[0][0], k[1][0], k[2][0], k[3][0] }, y{ k[0][1], k[1][1], k[2][1], k[3][1] }, z{ k[0][2], k[1][2], k[2][2], k[3][2] };
+                    ar::F4 uu, vv, dd;
+                    const ar::I4 ok = pen.in_camera(c[0] * x + c[1] * y + c[2] * z + c[3], c[4] * x + c[5] * y + c[6] * z + c[7], c[8] * x + c[9] * y + c[10] * z + c[11], &uu, &vv, &dd);
+                    dd = ar::pick4(ok, dd, ar::all4(-1));
+                    std::memcpy(&u[i], &uu, 16); std::memcpy(&v[i], &vv, 16); std::memcpy(&d[i], &dd, 16);
+                }
+            }
+            const scene3d::Model* image = q.image >= 0 ? m.chip[(size_t)q.image + 1].get() : m.image_of.get();
+            const bool blend = q.flags & wire::kBlend, mask = q.flags & wire::kMask;
+            for (size_t i = 0; i < q.index.size(); i += 3) {
+                const uint32_t* k = &q.index[i];
+                const float d0 = d[k[0]], d1 = d[k[1]], d2 = d[k[2]];
+                if (d0 < 0 || d1 < 0 || d2 < 0) continue;
+                const float x0 = u[k[0]], x1 = u[k[1]], x2 = u[k[2]], y0 = v[k[0]], y1 = v[k[1]], y2 = v[k[2]];
+                if ((x0 < 0 && x1 < 0 && x2 < 0) || (x0 > W && x1 > W && x2 > W) || (y0 < 0 && y1 < 0 && y2 < 0) || (y0 > H && y1 > H && y2 > H)) continue;
+                const bool front = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0) < 0;   // counter-clockwise as it is seen, the picture's y going down
+                if (!front && !(q.flags & wire::kBothSides)) continue;
+                const wire::Vertex* w[3] = { &q.v[k[0]], &q.v[k[1]], &q.v[k[2]] };
+                float col[4];
+                for (int s = 0; s < 4; s++) col[s] = (float)(w[0]->c[s] + w[1]->c[s] + w[2]->c[s]) * (1 / 765.0f);
+                if (!blend && !(mask && image)) col[3] = mask && col[3] < 0.5f ? 0.0f : 1.0f;
+                float lit = 1;
+                if (!(q.flags & wire::kUnlit)) {
+                    Vec3 nrm;
+                    for (int j = 0; j < 3; j++) { Vec3 way; stands(m, q, k[j], &p, &way); nrm = nrm + way; }
+                    nrm = turned(p.turn, nrm);
+                    const double l = ar::norm(nrm) * (front ? 1 : -1);
+                    if (std::fabs(l) > 1e-9) lit = light(nrm * (1 / l));
+                }
+                for (int s = 0; s < 3; s++) col[s] = std::min(1.0f, col[s] * lit * p.tint[s]);
+                col[3] *= p.alpha;
+                if (p.rising) {
+                    const float g = (glow[k[0]] + glow[k[1]] + glow[k[2]]) / 3, to[3] = { rise.light.r, rise.light.g, rise.light.b };
+                    for (int s = 0; s < 3; s++) col[s] += (to[s] - col[s]) * g;
+                    col[3] *= (seen[k[0]] + seen[k[1]] + seen[k[2]]) / 3;
+                }
+                if (col[3] <= 0.004f) continue;
+                scene3d::SoftTri t;
+                t.x[0] = x0; t.x[1] = x1; t.x[2] = x2; t.y[0] = y0; t.y[1] = y1; t.y[2] = y2;
+                if (image) for (int j = 0; j < 3; j++) { t.u[j] = w[j]->uv[0]; t.v[j] = w[j]->uv[1]; }
+                if (blend) {
+                    // A strip of light that is narrower than a pixel would fall between them: it gets as wide as one, and weaker for
+                    // it. (Its two triangles share the long side; each one's corner goes outwards.)
+                    constexpr float kLeast = 1.2f;
+                    float side = 0;
+                    int far = 0;                           // the corner across from the longest side
+                    for (int j = 0; j < 3; j++) {
+                        const int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+                        const float dx = t.x[j2] - t.x[j1], dy = t.y[j2] - t.y[j1], l = dx * dx + dy * dy;
+                        if (l > side) { side = l; far = j; }
+                    }
+                    const float twice = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0), high = std::fabs(twice) / std::sqrt(side);
+                    if (high < kLeast && side > 9 * kLeast * kLeast && side < 1e6f) {
+                        const int j1 = (far + 1) % 3, j2 = (far + 2) % 3;
+                        const float by = (kLeast - high) * (twice < 0 ? -1.0f : 1.0f) / std::sqrt(side);
+                        t.x[far] -= (t.y[j2] - t.y[j1]) * by;
+                        t.y[far] += (t.x[j2] - t.x[j1]) * by;
+                        col[3] *= std::max(0.3f, high / kLeast);
+                    }
+                }
+                const float by = 255 * std::min(1.0f, col[3]);
+                const auto byte = [](float f) { return (uint32_t)(f + 0.5f); };
+                t.colour = byte(by) << 24 | byte(col[0] * by) << 16 | byte(col[1] * by) << 8 | byte(col[2] * by);
+                t.image = image;
+                t.whole = !blend && !mask;
+                // (light goes over what is there as a whole, as draw_chip has it: by triangles, a ring's glow would be over some of its
+                // bright line and under the rest)
+                const float far = blend && m.radius * p.size < 20 ? 3 * (float)p.dist : d0 + d1 + d2;
+                uint32_t bits;
+                std::memcpy(&bits, &far, 4);               // (of two that are not below nothing, the larger has the larger bits)
+                order.push_back((uint64_t)~bits << 32 | (uint32_t)tri.size());
+                tri.push_back(t);
+            }
+        }
+    }
+    std::sort(order.begin(), order.end());                 // the farthest first; as far as each other: as they came
+    out->reserve(out->size() + order.size());
+    for (const uint64_t o : order) out->push_back(tri[(uint32_t)o]);
 }
 
 void ModScene::draw_flat(const std::vector<Placed>& all, const ar::Pen& pen) const {

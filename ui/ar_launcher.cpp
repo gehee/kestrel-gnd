@@ -602,8 +602,8 @@ void draw_strip(std::vector<PageOp>* out, const ArLauncher& a, const ArRise& r, 
 
     // What the buttons do, under it.
     if (r.hints > 0.02f) {
-        static const std::vector<std::pair<const char*, const char*>> kGround{{"UP", "GAMES AND SETTINGS"}, {"DOWN", "OFF"}},
-            kFlown{{"UP", "CORNER"}, {"DOWN", "UNDO"}, {"OK", "FINISH"}}, kMaking{{"OK", "FINISH OR CANCEL"}};
+        const std::vector<std::pair<const char*, const char*>> kGround{{"UP", "GAMES AND SETTINGS"}, {a.off_key, "OFF"}};
+        static const std::vector<std::pair<const char*, const char*>> kFlown{{"UP", "CORNER"}, {"DOWN", "UNDO"}, {"OK", "FINISH"}}, kMaking{{"OK", "FINISH OR CANCEL"}};
         const auto& keys = !a.making ? kGround : a.armed ? kFlown : kMaking;
         const float ks = 16 * u * grow, gap = ks * 0.6f, apart = ks * 2.4f, y1 = top + high + ks * 0.75f;
         float wide = -apart;

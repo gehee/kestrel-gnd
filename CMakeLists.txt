@@ -181,50 +181,20 @@ kestrel_module(radio FOLDERS radio DEPS hal region system
     LIBS ${_ar8030_libs})
 kestrel_module(motion FOLDERS motion DEPS system
     SOURCES motion/imu_stream.cpp motion/imu_reader.cpp motion/tricks.cpp motion/trick_moves.cpp)
+# AR: what the builds that have it share is in cmake/ar.cmake.
+include(cmake/ar.cmake)
 # What a game's sounds are made from and made into (no device here): recipes, .wav files.
 kestrel_module(synth FOLDERS synth DEPS base
-    SOURCES synth/synth.cpp synth/wav.cpp)
-# Rendered off the picture's thread, but while somebody waits to fly.
-set_source_files_properties(synth/synth.cpp synth/wav.cpp PROPERTIES COMPILE_OPTIONS -O3)
+    SOURCES ${KESTREL_SYNTH_SRC})
 # The AR gates: race gates anchored to GPS, drawn into the picture (no drawing here: a
 # scene of lines and labels).
 kestrel_module(ar FOLDERS ar DEPS motion
-    SOURCES ar/pose.cpp ar/pose_ekf.cpp ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp ar/marker.cpp ar/tag.cpp ar/course.cpp ar/library.cpp ar/race.cpp ar/draw.cpp ar/stage.cpp ar/wave.cpp ar/scene.cpp ar/area.cpp ar/games.cpp ar/playground.cpp ar/bando.cpp ar/air_race.cpp ar/snake.cpp ar/sky_rock.cpp ar/sky_rock_art.cpp ar/sky_rock_3d.cpp ar/lowpoly.cpp ar/lockdown.cpp ar/lockdown_art.cpp ar/canyon.cpp ar/canyon_art.cpp ar/canyon_3d.cpp ar/coin_files.cpp ar/places.cpp ar/ceiling.cpp ar/minimap.cpp ar/ghost_lines.cpp ar/session.cpp
-            ar/fc_gyro.cpp ar/calib.cpp ar/status.cpp ar/quad_check.cpp ar/signal_map.cpp ar/home.cpp)
-# AR mods (armod/): a game as a folder or a zip - what it is (mod.json) and its rules in a script
-# (main.luau) - read, checked and run in a box. The script engine is Luau (third_party/luau),
-# built with its own flags and always optimised: it runs while flying.
-file(GLOB _luau_srcs CONFIGURE_DEPENDS third_party/luau/VM/src/*.cpp third_party/luau/Compiler/src/*.cpp
-     third_party/luau/Ast/src/*.cpp third_party/luau/Bytecode/src/*.cpp third_party/luau/Common/src/*.cpp)
-add_library(kg_luau STATIC ${_luau_srcs})
-target_include_directories(kg_luau PUBLIC third_party/luau/VM/include third_party/luau/Compiler/include
-    PRIVATE third_party/luau/VM/src third_party/luau/Ast/include third_party/luau/Bytecode/include
-            third_party/luau/Common/include third_party/luau/Compiler/src)
-target_compile_options(kg_luau PRIVATE -O2 -w -fno-math-errno)
-# The mods that come with the goggles, their files built into the program: mods2/, or what KESTREL_MODS says.
-set(KESTREL_MODS mods2 CACHE STRING "The folder of the mods that are built in")
-file(GLOB_RECURSE _mod_files CONFIGURE_DEPENDS ${KESTREL_MODS}/*)
-add_custom_command(OUTPUT ${PROJECT_BINARY_DIR}/armod_builtin.cpp
-    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/${KESTREL_MODS} -DOUT=${PROJECT_BINARY_DIR}/armod_builtin.cpp -P ${CMAKE_SOURCE_DIR}/cmake/embed_mods.cmake
-    DEPENDS ${_mod_files} cmake/embed_mods.cmake armod/default-sounds.json
-    COMMENT "AR mods built in")
+    SOURCES ${KESTREL_AR_SRC})
 kestrel_module(armod FOLDERS armod DEPS ar synth
-    SOURCES armod/unzip.cpp armod/package.cpp armod/content.cpp armod/recipe.cpp armod/vm.cpp armod/script_game.cpp armod/library.cpp armod/sha256.cpp armod/program.cpp armod/saves.cpp armod/mod_host.cpp armod/scene.cpp armod/shader.cpp ${PROJECT_BINARY_DIR}/armod_builtin.cpp
+    SOURCES ${KESTREL_ARMOD_SRC}
     LIBS kg_luau)
-# What runs a mod's script ("api": "2.0") in a process and a box of its own (modhost/): one static file, built into
-# this program and started from memory.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(kestrel-modhost modhost/main.cpp modhost/host.cpp modhost/model.cpp modhost/touch.cpp modhost/saved.cpp armod/vm.cpp armod/program.cpp armod/unzip.cpp)
-    target_include_directories(kestrel-modhost PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/third_party)
-    target_compile_options(kestrel-modhost PRIVATE -O2)
-    target_link_libraries(kestrel-modhost PRIVATE kg_luau pthread)   # (pthread: armod/program has the goggles' side in it too)
-    target_link_options(kestrel-modhost PRIVATE -static -s)
-    add_dependencies(kg_armod kestrel-modhost)
-    set_source_files_properties(armod/mod_host.cpp PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/kestrel-modhost)
-    target_compile_definitions(kg_armod PRIVATE MOD_HOST_ELF="${PROJECT_BINARY_DIR}/kestrel-modhost")
-endif()
-# Loops over whole pictures, many times a second while flying.
-set_source_files_properties(ar/flow.cpp ar/patch.cpp ar/ground.cpp ar/vio.cpp hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)
+kestrel_mod_host(kg_armod)
+set_source_files_properties(hud/ar_vision.cpp PROPERTIES COMPILE_OPTIONS -O3)   # (as ar/flow)
 kestrel_module(msp FOLDERS msp DEPS motion
     SOURCES msp/betaflight_glyphs.cpp msp/msp_osd.cpp msp/msp_telem.cpp
     LIBS ${CAIRO_LIBRARIES})
@@ -306,7 +276,7 @@ kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp ar armod disp
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_best.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp hud/osd_ar_launcher.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_sim.cpp hud/osd_ar_sim.cpp hud/ar_settings.cpp hud/ar_covers.cpp hud/ar_courses_page.cpp hud/ar_maps.cpp hud/ar_maps_page.cpp hud/ar_mods_page.cpp hud/ar_game_options.cpp hud/wifi_page.cpp
+            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp hud/osd_ar.cpp hud/osd_ar_menu.cpp hud/ar_vision.cpp hud/ar_files.cpp hud/ar_sim.cpp hud/osd_ar_sim.cpp hud/ar_choice.cpp hud/ar_panel.cpp hud/ar_follow.cpp hud/ar_cover.cpp hud/ar_settings.cpp hud/ar_covers.cpp hud/ar_courses_page.cpp hud/ar_maps.cpp hud/ar_maps_page.cpp hud/ar_mods_page.cpp hud/ar_game_options.cpp hud/wifi_page.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines

@@ -217,7 +217,7 @@ std::vector<MenuRow> Model::rows(uint64_t now) const {
         std::vector<MenuRow> result;
         for (auto& row : hud_rows(preferences(), hud_caps(now))) {
             if (!row.external) result.push_back(std::move(row));
-            else if (row.id == "trick_mode") result.push_back(unavailable(row.id, row.name, row.help));
+            else if (row.id == "trick_mode" || row.id == "goggles_ar") result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "trick_library" && backend.trick_library) result.push_back(unavailable(row.id, row.name, row.help));
             else if (row.id == "analog_hud") result.push_back(unavailable(row.id, row.name, row.help));
         }

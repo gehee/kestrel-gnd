@@ -13,6 +13,7 @@
 #include "ar/lanes.hpp"
 #include "ar/lens.hpp"
 #include "base/scene3d.hpp"
+#include "base/soft_tri.hpp"
 
 namespace ar {
 
@@ -98,6 +99,9 @@ public:
     // Where what stays as it is goes as models, and what does not with its depth. None: all of it into the mesh.
     Stage* stage() const { return stage_; }
     void set_stage(Stage* s) { stage_ = s; }
+    // Where models go as triangles for the processor to draw (render/soft_mesh), under the mesh. None: into the mesh.
+    std::vector<scene3d::SoftTri>* soft() const { return soft_; }
+    void set_soft(std::vector<scene3d::SoftTri>* s) { soft_ = s; }
     // The same pen, into another mesh; what is drawn is nearer than it is by this part of the way.
     Pen onto(Mesh2D* m, float nearer = 0) const { Pen o = *this; o.out_ = m; o.near_ = 1 - nearer; return o; }
     float depth(double d) const { return scene3d::depth_of(d * near_); }
@@ -147,7 +151,10 @@ public:
         const F4 wx{ (float)(w[0]->x - ex), (float)(w[1]->x - ex), (float)(w[2]->x - ex), (float)(w[3]->x - ex) };
         const F4 wy{ (float)(w[0]->y - ey), (float)(w[1]->y - ey), (float)(w[2]->y - ey), (float)(w[3]->y - ey) };
         const F4 wz{ (float)(w[0]->z - ez), (float)(w[1]->z - ez), (float)(w[2]->z - ez), (float)(w[3]->z - ez) };
-        const F4 x = mf_[0] * wx + mf_[1] * wy + mf_[2] * wz, y = mf_[3] * wx + mf_[4] * wy + mf_[5] * wz, z = mf_[6] * wx + mf_[7] * wy + mf_[8] * wz;
+        return in_camera(mf_[0] * wx + mf_[1] * wy + mf_[2] * wz, mf_[3] * wx + mf_[4] * wy + mf_[5] * wz, mf_[6] * wx + mf_[7] * wy + mf_[8] * wz, u, v, d);
+    }
+    // The same, given from the camera in its axes.
+    I4 in_camera(F4 x, F4 y, F4 z, F4* u, F4* v, F4* d) const {
         const F4 r2 = x * x + y * y, l = sqrt4(r2 + z * z), r = max4(sqrt4(r2), all4(1e-6f)), az = pick4(z < 0, -z, z);
         const I4 side = r >= az;
         const F4 q = min4(r, az) / max4(r, az), q2 = q * q;
@@ -229,6 +236,7 @@ private:
     double edge_y_ = 0, corner_ = -1;             // the picture's upper and lower edge, radians, and the cosine of its corner (0: not worked out)
     Mesh2D* out_;
     Stage* stage_ = nullptr;
+    std::vector<scene3d::SoftTri>* soft_ = nullptr;
     float near_ = 1;
     bool waved_ = false;                          // what is drawn is coming up behind front_
     Front front_;

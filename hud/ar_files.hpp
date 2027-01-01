@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
 
 class ArFiles {
@@ -27,6 +28,7 @@ public:
     void record_end(FILE* f);     // closes it
 
 private:
+    static ssize_t take(void* out, const char* p, size_t n);
     struct Out;
     static void put(const std::shared_ptr<Out>& o, bool last);
     void loop();

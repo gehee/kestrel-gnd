@@ -7,7 +7,7 @@
  * The program tells the library what the radio knows and what its own
  * settings are; the library draws, and asks for what the pilot picks. Every
  * call but kg_goggles_msp() and kg_goggles_picture() is made from one thread,
- * and so are the callbacks, from within them. C, so either side builds alone.
+ * and so are the callbacks, from within them, but for the layer's two. C, so either side builds alone.
  */
 #ifndef KESTREL_APP_GOGGLES_H
 #define KESTREL_APP_GOGGLES_H
@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define KG_GOGGLES_API 5   /* counts the changes of what is below */
+#define KG_GOGGLES_API 7   /* counts the changes of what is below */
 
 enum { KG_KEY_UP, KG_KEY_DOWN, KG_KEY_LEFT, KG_KEY_RIGHT, KG_KEY_ENTER, KG_KEY_BACK };
 
@@ -57,6 +57,7 @@ typedef struct {
     const int *mcs;        /* what Max MCS may be, as Open8030 names them, -1: none */
     int mcs_count;
     int screen_hz;         /* the panel's refresh */
+    const char *configurator; /* a folder in RAM where the fpvOS Companion's changes come in (ui/remote_config.hpp), NULL: none */
     int restarted;         /* not the first of this session: no start-up tone */
     void *ctx;
     /* What changed of the picture: straight-alpha ARGB, width x height, until the next call into the library */
@@ -66,6 +67,12 @@ typedef struct {
     void (*video_mode)(void *ctx, int width, int height, int fps);
     void (*ask)(void *ctx, int what, int value);
     void (*tone)(void *ctx, int tone);
+    /* AR (HUD > AR Games) draws the whole layer itself, a picture for each of the video's: the next buffer of the layer to draw in,
+     * width x height without gaps, and its number from 0 to 2, each number always the same buffer; -1: none now. Then, when it is
+     * to be seen from the next refresh on, `layer_show` with it. From a thread of the library's, never while present() runs; after
+     * one of them the next present() is of the whole picture. NULL: no AR. */
+    int (*layer_begin)(void *ctx, uint32_t **argb);
+    void (*layer_show)(void *ctx, int buffer);
 } kg_goggles_config;
 
 /* The radio link, some times a second */
@@ -108,6 +115,7 @@ typedef struct {
     int      temperature_c;          /* -100: not known */
     int      standby_known, standby;
     int      camera_lead;            /* it can hold its camera to a screen */
+    int      takes_ar;               /* it polls the flight controller for AR when told to: sky command 0x47, 1 or 0 */
 } kg_goggles_air;
 
 /* The settings the program keeps, as they are in force */
@@ -125,7 +133,7 @@ typedef struct {
 
 /* A picture's way to the screen, for HUD > Stats: ms */
 typedef struct {
-    uint64_t shown_us, capture_us;       /* CLOCK_MONOTONIC; capture 0: not known */
+    uint64_t shown_us, capture_us;       /* CLOCK_MONOTONIC; the capture by the air unit's, 0: not known */
     float    air_ms, radio_ms, decode_ms, screen_ms;
     float    exposure_ms, readout_ms;    /* of the air unit's sensor, before the capture and within air_ms; 0: not said */
     int      radio_estimated;            /* radio_ms is not measured by one clock: a lower bound */

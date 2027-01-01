@@ -106,6 +106,8 @@ public:
     void draw_chip(const std::vector<Placed>& all, const ar::Pen& pen) const;
     // The same as triangles worked out here, for what has no models on a graphics chip (the kit's checker, tests).
     void draw_flat(const std::vector<Placed>& all, const ar::Pen& pen) const;
+    // And for a processor that draws them with their textures (render/soft_mesh): far fewer triangles.
+    void draw_soft(const std::vector<Placed>& all, const ar::Pen& pen, std::vector<scene3d::SoftTri>* out) const;
     int targets(ar::Vec3* out, int max, bool arrows = false) const;   // arrows: only those with an arrow to them
     // The words over its things, at t: the nearest first, as many as a picture has room for.
     void labels(double t, const ar::Pen& pen, ar::Scene* out) const;

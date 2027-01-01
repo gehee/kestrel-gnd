@@ -80,7 +80,9 @@ void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float p
     // the pane, its rings sliding inwards, a small ring at its centre (no posts: the
     // gates are where they are in the air, nothing holds them up)
     if (pane_i > 0) {
-        pane(pen, g, c, pane_i * (0.35f + flash * 1.6f));
+        // (where the processor draws, it goes before it fills the picture: that alone takes as long as all the rest)
+        const double near = st.lean ? std::clamp(norm(g.c - pen.eye()) / (2 * g.r) - 1, 0.0, 1.0) : 1;
+        pane(pen, g, c, (float)near * pane_i * (0.35f + flash * 1.6f));
         for (int r = 0; r < 3; r++) {
             double ph = std::fmod(r / 3.0 - t * 0.25 * (1 + flash * 3), 1.0);
             if (ph < 0) ph += 1;
@@ -96,9 +98,10 @@ void draw_hoop(const Pen& pen, const Hoop& g, const Rgb& c, float light, float p
         if (pen.front()) pen.ring(g, 1.0, kHoopSteps, width_m, min_px, max_px, col, a, mode);
         else pen.ring(once, width_m, min_px, max_px, col, a, mode);
     };
-    if (st.day) hoop(0.22 * thin, 3.0f, 22, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
-    hoop(0.38 * thin, 3.0f, 36, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
-    hoop(0.09 * thin, 1.2f, 8, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
+    const float px = st.lean ? pen.scale() : 1;   // (no wider, near to it, than on a screen that is drawn whole)
+    if (st.day) hoop(0.22 * thin, 3.0f, 22 * px, st.pal.ground, rim ? 0.6f : 0.3f, Pen::kOver);
+    hoop(0.38 * thin, 3.0f, 36 * px, c, 0.5f * light * (1 + flash * 1.5f), Pen::kAdd);
+    hoop(0.09 * thin, 1.2f, 8 * px, mix(c, st.pal.text, 0.35f + 0.5f * flash), 1.0f * light, Pen::kAdd);
 }
 
 void draw_streaks(const Pen& pen, double since, const SceneState& st) {
@@ -107,14 +110,16 @@ void draw_streaks(const Pen& pen, double since, const SceneState& st) {
     const double e = 1 - (1 - q) * (1 - q) * (1 - q);   // fast out, easing
     const float W = (float)pen.lens().w, H = (float)pen.lens().h, cx0 = W / 2, cy0 = H / 2;
     const float half = std::sqrt(W * W + H * H) / 2;
-    for (int k = 0; k < kStreaks; k++) {
+    const int many = st.lean ? kStreaks / 3 : kStreaks;
+    const float thick = st.lean ? pen.scale() : 1;      // (as wide as they are on a screen that is drawn whole)
+    for (int k = 0; k < many; k++) {
         // spread round evenly with a little jitter, each at its own speed (fixed per streak)
-        const double an = 2 * kPi * (k + 0.37 * std::sin(k * 12.9898)) / kStreaks;
+        const double an = 2 * kPi * (k + 0.37 * std::sin(k * 12.9898)) / many;
         const double sp = 0.7 + 0.6 * (0.5 + 0.5 * std::sin(k * 78.233));
         const float r0 = (float)((0.15 + 0.9 * e * sp) * half);
         const float r1 = r0 + (float)((0.12 + 0.35 * (1 - q)) * half);
         const float ca = (float)std::cos(an), sa = (float)std::sin(an);
-        const P2 ln[2] = { { cx0 + r0 * ca, cy0 + r0 * sa, 2.0f, 0.0f }, { cx0 + r1 * ca, cy0 + r1 * sa, 5.0f, 1.0f } };
+        const P2 ln[2] = { { cx0 + r0 * ca, cy0 + r0 * sa, std::max(1.0f, 2.0f * thick), 0.0f }, { cx0 + r1 * ca, cy0 + r1 * sa, 5.0f * thick, 1.0f } };
         pen.strip(ln, 2, false, k % 3 ? st.pal.next : st.pal.text, (float)(1 - q) * 0.9f, Pen::kAdd);
     }
 }

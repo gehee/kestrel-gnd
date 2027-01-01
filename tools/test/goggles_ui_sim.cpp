@@ -119,6 +119,9 @@ int main(int argc, char** argv) {
     c.recordings = "/sdcard/fpvOS"; c.ctx = &s.p; c.channels = channels; c.channel_count = 4; c.screen_hz = 100;
     const int mcs[] = {-1, 8, 6, 5, 3, 0};
     c.mcs = mcs; c.mcs_count = 6;
+    const std::string meets = s.out + "/companion";   // the Companion's side of it is played below
+    std::filesystem::remove_all(meets);
+    c.configurator = meets.c_str();
     c.present = [](void* x, const uint32_t* argb, const kg_rect* r, int n) {
         auto& p = *static_cast<Program*>(x);
         p.presents++;
@@ -285,6 +288,24 @@ int main(int argc, char** argv) {
     s.link.screen_hz = 100; s.link.camera_fps = 59.98f; s.link.video_width = 1280; s.link.video_height = 720; s.link.video_fps = 100;
     s.run(2500); s.shot("23-hud-720p100");
     s.link.video_width = 1856; s.link.video_height = 1044; s.link.video_fps = 120; s.run(1500); s.shot("24-hud-1080p120");
+    // The Companion changes the HUD: on the screen at once, kept, and told; what it may not change is refused whole.
+    const auto read = [&](const char* name) { std::ifstream in(meets + "/" + name); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    const auto ask = [&](const std::string& text) {
+        std::filesystem::remove(meets + "/result");
+        { std::ofstream(meets + "/set.new") << text; }
+        std::filesystem::rename(meets + "/set.new", meets + "/set");
+        for (int i = 0; i < 30 && read("result").empty(); i++) s.run(50);
+        return read("result");
+    };
+    check(read("current").rfind("format: 1\ncanopy_left_big: voltage\n", 0) == 0, "the HUD's layout is told");
+    const auto hud = s.p.screen;
+    check(ask("format: 1\ncanopy_left_big: none\nhud_inset: 10\n") == "ok\n", "the Companion's change is taken");
+    check(read("current").find("canopy_left_big: none\n") != std::string::npos && read("current").find("hud_inset: 10\n") != std::string::npos, "and told back");
+    s.run(800); s.shot("28-companion");
+    check(s.p.screen != hud, "and drawn");
+    { std::ifstream in(settings); check(std::string(std::istreambuf_iterator<char>(in), {}).find("none") != std::string::npos, "and kept"); }
+    check(ask("canopy_right_big: none\nradio_power: 30\n").rfind("error: ", 0) == 0 && read("current").find("canopy_right_big: none") == std::string::npos, "what it may not change: refused whole");
+    check(ask("canopy_left_big: default\nhud_inset: default\n") == "ok\n", "the defaults are back");
     s.link.up = 0; s.run(1500); s.shot("08-lost");
     check(!s.p.outside, "nothing drawn off the screen");
     std::printf("%d presents, %.1f Mpixel\n", s.p.presents, double(s.p.pixels) / 1e6);

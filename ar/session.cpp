@@ -1636,6 +1636,8 @@ void Session::frame(double t, Scene* out) {
     if (signal_on_ && placed) map_.draw(cfg_.lens, p, &out->mesh);   // under the gates
     const bool whole = p.pos && p.att && p.north;
     Pen pen(cfg_.lens, p, scene_.add_alpha, &out->mesh);
+    if (out->by_processor) pen.set_soft(&out->soft);
+    scene_.lean = out->by_processor;
     pen.set_stage(out->stage.on && cfg_.lens.kind == Lens::kFisheye ? &out->stage : nullptr);
     if (x_.ceiling_on && !placed) {
         out->ceiling.level = 1;

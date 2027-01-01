@@ -18,8 +18,8 @@
 //
 // The receiver says what is so (ArLauncher, in BackendState); the keys are the model's (Controller::key);
 // and all of it is laid out here, as flat shapes and words (ar_panel_page), which
-// hud/osd_ar_launcher.cpp paints. The VRX Pro alone has AR (KESTREL_AR, CMakeLists.txt): the AR9311
-// receivers' build has none of this.
+// hud/osd_ar_launcher.cpp paints on the VRX Pro and ui_lvgl/view_ar.cpp on the DJI Goggles 3. Those two have AR
+// (KESTREL_AR): the AR9311 receivers' build has none of this.
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -97,6 +97,7 @@ struct ArLauncher {
     bool strip = false;                   // the strip shows now (ArStrip)
     bool hints = false;                   // and what the buttons do, on its second line
     bool armed = false, making = false;   // flying; a play area is being made: the arrows are its
+    const char* off_key = "DOWN";         // what turns AR off from the strip (and Back does)
     std::string place;                    // how it knows where it is: "GPS 17 SATS", "VISION ONLY"
     std::string need;                     // for what is on: "READY", or what is missing
     State need_state = State::Missing;

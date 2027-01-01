@@ -13,11 +13,12 @@
 #include <vector>
 
 #include "armod/library.hpp"
+#include "hud/ar_cover.hpp"
 #include "render/canvas.hpp"
 
 class ArCovers {
 public:
-    static constexpr int kMostWhole = 4, kMostSmall = 24, kSmallW = 320, kSmallH = 180;
+    static constexpr int kMostWhole = 4, kMostSmall = 24;
     explicit ArCovers(render::Canvas& canvas) : canvas_(canvas) {}
     ~ArCovers();
     // A picture of the page starts: the mods there are. Others than the last time: every picture anew.
@@ -30,9 +31,6 @@ public:
     // A picture of the HUD, with the panel in it or not: some of them without it, and the whole ones are let go.
     void tick();
 
-    // B, G, R, A bytes, w x h: a JPEG unpacked, or made small. Empty: it cannot be.
-    static std::vector<uint32_t> unpack(const std::string& jpeg, bool small, int* w, int* h);
-
 private:
     struct Pic {
         render::ImageId tex = 0;
@@ -42,7 +40,6 @@ private:
         std::vector<uint32_t> px;       // unpacked, not yet the canvas's
     };
     struct Job { std::string key, name; bool small; std::shared_ptr<const armod::Library> mods; uint64_t gen; };
-    static const std::string* bytes(const armod::Library& l, const std::string& name);
     void trim(bool small, size_t most);
     void run();
 
