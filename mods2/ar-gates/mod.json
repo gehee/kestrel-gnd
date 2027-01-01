@@ -1,0 +1,99 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "ar-gates",
+  "name": "AR GATES",
+  "version": "2.1.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps"
+  ],
+  "uses": [
+    "courses",
+    "sound"
+  ],
+  "play_area": "optional",
+  "card": {
+    "help": "Race a course of gates with lap times: your own, recorded where you fly, or one we make, EASY to HARD with loops. In the air, Down sends you back to gate 1. It cannot see trees, wires or people."
+  },
+  "settings": [
+    {
+      "id": "course",
+      "name": "COURSE",
+      "choices": [
+        "RECORDED",
+        "EASY",
+        "MEDIUM",
+        "HARD"
+      ],
+      "default": 0,
+      "help": "RECORDED: yours. EASY: wide turns. MEDIUM: slalom, hairpin, climb, dive. HARD: power loop, split-S, dive gate, ladder."
+    },
+    {
+      "id": "course_no",
+      "name": "COURSE NUMBER",
+      "kind": "number",
+      "from": 1,
+      "to": 50,
+      "step": 1,
+      "default": 1,
+      "when": {
+        "course": [
+          1,
+          2,
+          3
+        ]
+      },
+      "help": "Another number is another course. Each stays where it is in this field, with its best lap."
+    },
+    {
+      "id": "courses",
+      "name": "AR COURSES",
+      "kind": "page",
+      "help": "The courses near you to race, and a new one to record with Betaflight's USER1: a press drops a gate, held 2 s it ends.",
+      "when": {
+        "course": [
+          0
+        ]
+      }
+    },
+    {
+      "id": "ghost",
+      "name": "GHOST QUAD",
+      "kind": "switch",
+      "default": false,
+      "help": "Your best lap of this course flown beside you as a small quad, with the gap to it. Also there after a restart."
+    },
+    {
+      "id": "lines",
+      "name": "GHOST LINES",
+      "choices": [
+        "OFF",
+        "LAST ONE",
+        "LAST 3"
+      ],
+      "default": 0,
+      "help": "Your last flight's way, or last three, as lines to follow. Gone when you choose another game or turn the goggles off."
+    },
+    {
+      "id": "rabbit",
+      "name": "PACE RABBIT",
+      "choices": [
+        "OFF",
+        "1 %",
+        "2 %",
+        "3 %",
+        "5 %",
+        "10 %"
+      ],
+      "default": 0,
+      "help": "Your best lap of this course flown a little faster, to chase. Also there after a restart."
+    }
+  ]
+}
