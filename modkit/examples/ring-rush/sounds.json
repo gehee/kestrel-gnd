@@ -1,0 +1,6 @@
+{
+  "ring": { "volume": 0.6, "room": 0.2, "layers": [
+    { "wave": "glass", "hz": 587, "notes": [0, 7], "decay": 0.6 },
+    { "wave": "sine", "hz": [140, 60], "glide": 0.08, "decay": 0.2 }
+  ] }
+}

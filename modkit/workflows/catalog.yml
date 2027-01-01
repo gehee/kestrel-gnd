@@ -1,0 +1,130 @@
+# fpvOS ModKit: the catalog's workflow.
+#
+# NOT IN USE: the catalog is in the fpvOS Companion's repository for now, and is made by hand
+# (catalog/README.md). This file is for the day it moves to the ModKit repository: then it goes in
+# .github/workflows/ there, and modkit/catalog/ to catalog/ at its top (list.json, by hand;
+# catalog.json, made here). export.sh leaves it in modkit/workflows/, where it does not run.
+#
+# When catalog/list.json changes (that is an approval: catalog/README.md) and by hand: it checks each
+# approved release it has not checked before (modkit/tools/catalog.mjs says how) and commits
+# catalog/catalog.json when something changed. A run with nothing new commits nothing.
+#
+# Every 6 hours it only looks: the versions that wait for approval are written on the run's page, with
+# the line that approves each. The timer never lists anything.
+#
+# TWO JOBS: the first reads other people's files and runs the checker on them, and can write
+# nothing. The second holds the right to write and takes one file from the first: the catalog.
+#
+# GitHub stops a timer in a repository where nothing happened for 60 days: start it again on the
+# Actions page, or run it by hand.
+#
+# Never run: not yet tried on GitHub.
+name: Catalog
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  push:
+    branches: [main]
+    paths: ['catalog/list.json']
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check what is new
+    runs-on: ubuntu-latest   # the cheapest standard runner
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.make.outputs.changed }}
+    steps:
+      - name: The ModKit repository, with its tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # (all of it: the tags say which commits are releases of the kit)
+
+      - name: Build the checker
+        run: |
+          cmake -S modkit -B "$RUNNER_TEMP/modkit-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/modkit-build" -j "$(nproc)"
+
+      # (node and gh come with the runner. MODKIT_REPO: this repository, whose mod-release.yml is
+      # the only workflow an attestation may come from)
+      - name: Make the catalog
+        id: make
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODKIT_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # The commits this repository's own tags point at, newest first. An attestation counts
+          # only when the workflow that signed it is of one of them: a mod's workflow can name any
+          # commit GitHub finds under this repository's name, a fork's too, and a fork has no tag here.
+          MODKIT_KITS=$(git for-each-ref --sort=-creatordate --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)' refs/tags | tr '\n' ' ')
+          export MODKIT_KITS
+          look=""
+          if [ "$EVENT" = schedule ]; then look="--look"; fi
+          # shellcheck disable=SC2086
+          node modkit/tools/catalog.mjs --list catalog/list.json --out catalog/catalog.json --check-cmd "$RUNNER_TEMP/modkit-build/modkit-check" --waiting "$RUNNER_TEMP/waiting.md" $look
+          if [ -s "$RUNNER_TEMP/waiting.md" ]; then
+            cat "$RUNNER_TEMP/waiting.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=fpvOS ModKit catalog::$(grep -c '^### ' "$RUNNER_TEMP/waiting.md") waiting for approval: see this run's page."
+          fi
+          if [ -n "$(git status --porcelain -- catalog/catalog.json catalog/pictures)" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Keep the new catalog for the next job
+        if: steps.make.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog
+          path: |
+            catalog/catalog.json
+            catalog/pictures
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    name: Commit the catalog
+    needs: check
+    if: needs.check.outputs.changed == 'true' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: The ModKit repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The new catalog
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog
+          path: ${{ runner.temp }}/new
+
+      - name: Commit it
+        run: |
+          # (it is a catalog, and nothing else is taken from the first job but the pictures it names: JPEGs, each a file of its own)
+          rm -rf catalog/pictures && mkdir catalog/pictures
+          node -e '
+            const fs = require("fs"), from = process.argv[1], c = JSON.parse(fs.readFileSync(`${from}/catalog.json`, "utf8"));
+            if (c.format !== 1 || !Array.isArray(c.mods)) process.exit(1);
+            for (const m of c.mods) if (m.picture) {
+              if (m.picture !== `pictures/${m.id}.jpg` || !/^[a-z0-9-]{2,32}$/.test(m.id)) process.exit(1);
+              const f = fs.lstatSync(`${from}/${m.picture}`), b = f.isFile() && f.size <= 400 << 10 ? fs.readFileSync(`${from}/${m.picture}`) : null;
+              if (!b || b[0] !== 0xff || b[1] !== 0xd8) process.exit(1);
+              fs.writeFileSync(`catalog/${m.picture}`, b);
+            }' "$RUNNER_TEMP/new"
+          cp "$RUNNER_TEMP/new/catalog.json" catalog/catalog.json
+          git add -A -- catalog/catalog.json catalog/pictures
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "Catalog: $(jq -r .made catalog/catalog.json)"
+          # (the list may have changed meanwhile: put this commit after it)
+          git push --quiet || { git pull --quiet --rebase && git push --quiet; }

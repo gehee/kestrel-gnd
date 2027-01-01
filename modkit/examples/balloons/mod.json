@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "balloons",
+  "name": "BALLOONS",
+  "version": "1.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": ["soc:rk3568"],
+  "plays": ["gps", "vision", "indoor"],
+  "play_area": "optional",
+  "uses": ["sound"],
+  "card": {
+    "help": "Hot-air balloons drift over your field. Fly through ten of them against the clock. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: THE FIRST BALLOON STARTS THE CLOCK",
+  "how": [
+    "HOT-AIR BALLOONS DRIFT OVER YOUR FIELD.",
+    "FLY THROUGH ONE TO POP IT. THE FIRST STARTS THE CLOCK.",
+    "TEN STOP IT."
+  ],
+  "best": { "kind": "time" }
+}

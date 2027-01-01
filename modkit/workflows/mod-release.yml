@@ -1,0 +1,276 @@
+# fpvOS ModKit: the release workflow of every mod.
+#
+# WHERE THIS FILE RUNS: as .github/workflows/mod-release.yml of the ModKit repository,
+# https://github.com/gehee/fpvOS_modkit, where modkit/tools/export.sh puts it. Change it here.
+# (That repository must be public for an author's to call it, and an author's to have a build record.)
+#
+# A mod's repository calls it from its own ten-line workflow (the template's
+# .github/workflows/release.yml) when its author pushes a tag, v1.2.0. It then:
+#
+#   kit      finds which commit of the ModKit repository the author's workflow pinned
+#   build    checks that the tag is v + mod.json's "version" and packs fpvos-mod.zip
+#            (modkit/tools/pack.mjs: 32 MB at the most). Nothing is compiled: a mod is a script
+#   check    builds the checker and flies the zip: two fields, three pilots, each must say RESULT OK
+#   publish  attests the zip, makes the GitHub Release with it, and adds it to the "dist" branch
+#            (index.json, v1.2.0/fpvos-mod.zip, v1.2.0/fpvos-mod.json). A version is never written twice
+#
+# A release is not in the catalog yet: each version is looked at and approved first
+# (modkit/catalog/README.md).
+#
+# WHY FOUR JOBS: the attestation says "ModKit's release workflow made this zip, from this
+# repository at this tag". So the job that can attest (publish) never runs anything of the mod's: it
+# gets the zip from the build job and checks its SHA-256. The mod's script runs only in the check
+# job, which can write nothing.
+#
+# Every action is pinned to a full commit, of the release named beside it.
+#
+# Never run from here: these words are not yet tried on GitHub.
+name: Release a mod
+
+on:
+  workflow_call: {}
+
+# Each job asks for its own. The author's workflow gives: contents: write, id-token: write, attestations: write.
+permissions: {}
+
+jobs:
+  # ---- which ModKit is this?
+  # The author's workflow says "uses: <ModKit repository>/.github/workflows/mod-release.yml@<ref>".
+  # The packer and the checker must be the ones of that same ref, and inside a called workflow the
+  # "github" context is all the caller's: github.workflow_ref names the author's file, not this
+  # one. What does name this file is the run's OpenID Connect token: its claims job_workflow_ref
+  # ("<owner>/<repository>/.github/workflows/mod-release.yml@<ref>") and job_workflow_sha (the
+  # commit) are set by GitHub and cannot be given by the caller. So this job asks for the token and
+  # reads the two. It needs id-token: write for that, runs nothing else, and never sees the mod.
+  kit:
+    name: Find the kit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      repository: ${{ steps.self.outputs.repository }}
+      sha: ${{ steps.self.outputs.sha }}
+    steps:
+      - name: Read this workflow's own repository and commit
+        id: self
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const token = await core.getIDToken('fpvos-modkit');
+            const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+            const ref = String(claims.job_workflow_ref || ''), sha = String(claims.job_workflow_sha || '');
+            const m = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)\/\.github\/workflows\/mod-release\.yml@/.exec(ref);
+            if (!m || !/^[0-9a-f]{40}$/.test(sha)) {
+              core.setFailed(`This workflow could not tell which ModKit it is (job_workflow_ref "${ref}", job_workflow_sha "${sha}").`);
+              return;
+            }
+            core.info(`fpvOS ModKit: ${m[1]} at ${sha}`);
+            core.setOutput('repository', m[1]);
+            core.setOutput('sha', sha);
+
+  # ---- the zip
+  build:
+    name: Pack
+    needs: kit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.info.outputs.kind }}
+      entry: ${{ steps.pack.outputs.entry }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - name: The mod, at the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mod
+          persist-credentials: false
+
+      - name: The kit, at the commit the mod's workflow pinned
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.kit.outputs.repository }}
+          ref: ${{ needs.kit.outputs.sha }}
+          path: kit
+          persist-credentials: false
+
+      # (node comes with the runner: pack.mjs needs 18 or later and nothing else)
+      - name: The tag is v + mod.json's version
+        id: info
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != tag ]; then
+            echo "::error title=fpvOS ModKit::A release is made by pushing a tag, like v1.2.0. This run was not started by a tag."
+            exit 1
+          fi
+          node kit/modkit/tools/pack.mjs --info mod --tag "$TAG" > info.json
+          cat info.json
+          # (pack.mjs took these: it is one of a few words)
+          {
+            echo "kind=$(jq -r .kind info.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Pack fpvos-mod.zip
+        id: pack
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir release
+          node kit/modkit/tools/pack.mjs mod --out release/fpvos-mod.zip --tag "$TAG"
+          node kit/modkit/tools/pack.mjs --entry mod --zip release/fpvos-mod.zip --tag "$TAG" --commit "$(git -C mod rev-parse HEAD)" > entry.json
+          cat entry.json
+          {
+            echo "entry=$(jq -c . entry.json)"
+            echo "sha256=$(jq -r .sha256 entry.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Keep the zip for the next jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fpvos-mod
+          path: release/fpvos-mod.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # ---- flown
+  # The zip as it will be released, read as the goggles read it and flown with a made-up quad. The
+  # mod's script runs here: this job can write nothing and holds no key.
+  check:
+    name: Check
+    needs: [kit, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: The kit, at the commit the mod's workflow pinned
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.kit.outputs.repository }}
+          ref: ${{ needs.kit.outputs.sha }}
+          path: kit
+          persist-credentials: false
+
+      - name: The zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fpvos-mod
+          path: release
+
+      - name: It is the zip that was packed
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: echo "$SHA256  release/fpvos-mod.zip" | sha256sum --check --strict -
+
+      - name: Build the checker
+        run: |
+          cmake -S kit/modkit -B "$RUNNER_TEMP/modkit-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/modkit-build" -j "$(nproc)"
+
+      - name: Check the mod
+        env:
+          KIND: ${{ needs.build.outputs.kind }}
+        run: |
+          check="$RUNNER_TEMP/modkit-build/modkit-check"
+          if [ "$KIND" != ar-game ]; then
+            # (a kind that is not flown: read once)
+            "$check" release/fpvos-mod.zip
+            exit 0
+          fi
+          failed=""
+          for field in open area; do
+            for pilot in targets hover away; do
+              echo "::group::modkit-check --field $field --pilot $pilot"
+              ended=0
+              "$check" release/fpvos-mod.zip --field "$field" --pilot "$pilot" > said.txt 2>&1 || ended=$?
+              cat said.txt
+              echo "::endgroup::"
+              # (it must have flown: "RESULT OK" and nothing after it, not "OK (not flown)")
+              if [ "$ended" != 0 ] || ! grep -Eq '^RESULT +OK$' said.txt; then
+                said=$(grep -E '^(RESULT|NOT A MOD)' said.txt | tail -n 1 || true)
+                if [ -z "$said" ]; then said=$(grep -v '^ *$' said.txt | tail -n 1 || true); fi
+                echo "::error title=fpvOS ModKit::modkit-check --field $field --pilot $pilot ended with $ended: $said"
+                failed="$failed $field/$pilot"
+              fi
+            done
+          done
+          if [ -n "$failed" ]; then
+            echo "The checker did not pass:$failed. Read what it says above (the same on your computer: modkit-check <mod folder> --field ... --pilot ...), put it right, raise the version, and tag again."
+            exit 1
+          fi
+
+  # ---- given out
+  # Nothing of the mod's runs here: this job only takes the zip the build job packed.
+  publish:
+    name: Publish
+    needs: [kit, build, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: The kit, at the commit the mod's workflow pinned
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.kit.outputs.repository }}
+          ref: ${{ needs.kit.outputs.sha }}
+          path: kit
+          persist-credentials: false
+
+      - name: The zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fpvos-mod
+          path: release
+
+      - name: It is the zip that was packed, and this version was not released before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ENTRY: ${{ needs.build.outputs.entry }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          echo "$SHA256  release/fpvos-mod.zip" | sha256sum --check --strict -
+          printf '%s\n' "$ENTRY" > entry.json
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error title=fpvOS ModKit::There is already a GitHub Release for $TAG: a version is released once. Raise \"version\" in mod.json and tag the new number."
+            exit 1
+          fi
+          # (only looking: nothing is pushed yet)
+          bash kit/modkit/tools/dist.sh "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/dist" entry.json release/fpvos-mod.zip
+
+      - name: Attest the zip
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/fpvos-mod.zip
+
+      - name: The GitHub Release, with the zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # (the name is the author's words: read here, never written into a command)
+          name=$(unzip -p release/fpvos-mod.zip mod.json | jq -r .name)
+          {
+            echo "\`fpvos-mod.zip\` is this mod for fpvOS goggles (fpvOS ModKit)."
+            echo
+            echo "- **Put it on:** fpvOS Companion > Mods, with this repository's address."
+            echo "- **SHA-256:** \`$(jq -r .sha256 entry.json)\` ($(jq -r .size entry.json) bytes)"
+            echo "- Checked and packed by fpvOS ModKit's release workflow from the commit \`$(jq -r .commit entry.json)\`. GitHub keeps a build record (attestation) for this file."
+            echo
+            echo "A mod cannot see trees, wires or people. Fly where it is safe and allowed."
+          } > notes.md
+          # (gh refuses when the tag already has a release)
+          gh release create "$TAG" release/fpvos-mod.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "$name $TAG" --notes-file notes.md
+
+      - name: The dist branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash kit/modkit/tools/dist.sh "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/dist" entry.json release/fpvos-mod.zip --push

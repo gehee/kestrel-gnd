@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "my-mod",
+  "name": "MY MOD",
+  "version": "0.1.0",
+  "author": "",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": ["soc:rk3568"],
+  "plays": ["gps", "indoor"],
+  "uses": ["sound"],
+  "card": {
+    "help": "A gate comes up ahead. Fly through it for a point, and the next one comes up. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: A GATE COMES UP AHEAD",
+  "how": [
+    "FLY THROUGH THE GATE FOR A POINT."
+  ],
+  "best": { "unit": "POINTS", "one": "POINT" }
+}

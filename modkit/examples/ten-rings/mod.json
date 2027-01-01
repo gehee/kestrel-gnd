@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "ten-rings",
+  "name": "TEN RINGS",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": ["soc:rk3568"],
+  "plays": ["gps", "vision", "indoor"],
+  "play_area": "optional",
+  "uses": ["sound"],
+  "card": {
+    "help": "Ten rings, one after the other, against the clock. The first ring starts it. Its options say how wide the rings are, how far apart, and whether a ring left alone moves. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: THE FIRST RING STARTS THE CLOCK",
+  "how": [
+    "TEN RINGS COME UP, ONE AFTER THE OTHER.",
+    "THE FIRST ONE STARTS THE CLOCK, THE TENTH STOPS IT.",
+    "WITH MOVING RINGS ON, A RING LEFT FOR 20 S MOVES: THE CLOCK KEEPS RUNNING."
+  ],
+  "best": { "kind": "time" },
+  "settings": [
+    {
+      "id": "ring_size",
+      "name": "RING SIZE",
+      "help": "How wide each ring is: 8, 6 or 4 m across. In a room every ring is 1 m.",
+      "choices": ["LARGE", "MEDIUM", "SMALL"],
+      "default": 1,
+      "difficulty": true
+    },
+    {
+      "id": "distance",
+      "name": "RING DISTANCE",
+      "help": "How far ahead the next ring comes up, at the least. In a room it is always close.",
+      "kind": "number",
+      "from": 20,
+      "to": 60,
+      "step": 10,
+      "unit": "M",
+      "default": 30,
+      "difficulty": true
+    },
+    {
+      "id": "moving",
+      "name": "MOVING RINGS",
+      "help": "ON: a ring left for 20 s moves somewhere else. OFF: it waits. The clock runs either way.",
+      "kind": "switch",
+      "default": true
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "dragon",
+  "name": "LAVA DRAGON",
+  "version": "1.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps",
+    "vision",
+    "indoor"
+  ],
+  "play_area": "optional",
+  "uses": [
+    "sound"
+  ],
+  "card": {
+    "help": "A dragon of lava circles over your field. Fly through it five times against the clock. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: THE FIRST TOUCH STARTS THE CLOCK",
+  "how": [
+    "A DRAGON OF LAVA CIRCLES OVER YOUR FIELD.",
+    "FLY THROUGH IT. THE FIRST TOUCH STARTS THE CLOCK.",
+    "FIVE STOP IT."
+  ],
+  "best": {
+    "kind": "time"
+  }
+}

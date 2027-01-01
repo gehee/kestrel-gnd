@@ -1,0 +1,16 @@
+# Releases this mod when you push a tag like v1.2.0 (the same number as "version" in mod.json).
+# fpvOS ModKit's workflow checks the mod, packs fpvos-mod.zip, and puts it on a GitHub Release and
+# on this repository's "dist" branch, where the fpvOS Companion finds it.
+name: Release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    # (the tag: which release of ModKit this mod is made with. The catalog takes a build record only
+    # from a tagged one. Its releases: https://github.com/gehee/fpvOS_modkit/tags)
+    uses: gehee/fpvOS_modkit/.github/workflows/mod-release.yml@v1.0.0

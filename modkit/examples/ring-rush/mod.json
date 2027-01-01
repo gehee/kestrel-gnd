@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "ring-rush",
+  "name": "RING RUSH",
+  "version": "0.1.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": ["soc:rk3568"],
+  "plays": ["gps"],
+  "card": { "help": "As many rings as you can in 30 seconds. The first ring starts the clock. It cannot see trees, wires or people." },
+  "ready": "TAKE OFF: THE FIRST RING STARTS THE CLOCK",
+  "how": ["FLY THROUGH THE RINGS, ONE AFTER THE OTHER.", "YOU HAVE 30 SECONDS."],
+  "best": { "unit": "RINGS", "one": "RING" },
+  "settings": [
+    { "id": "ring_size", "name": "RING SIZE", "help": "How wide each ring is: 8, 6 or 4 m across.",
+      "choices": ["LARGE", "MEDIUM", "SMALL"], "default": 1, "difficulty": true }
+  ]
+}
