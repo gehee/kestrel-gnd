@@ -111,6 +111,27 @@ int main() {
         CHECK(imu.status().gaps == g0 + 2 && imu.losses_at(imu.status().newest_us + 5000) == l0 + 1);
     }
 
+    // What is drawn for a picture to come (turn_ahead): by the samples as far as they are, and past the
+    // newest its rate dies away - 20 ms of it are 5 ms' worth, not 20.
+    {
+        imu.reset();
+        const double a_ms = 100 * M_PI / 180 * 1e-3;                     // 100 deg/s, in a ms
+        for (int m = 0; m < 3; m++) feed(sei(15000000 + m * 20000, 20, 0, 1640, 0));
+        const int64_t end = imu.status().newest_us;
+        auto turned = [&](int64_t from, int64_t to) {
+            motion::Quat q;
+            int64_t newest = 0;
+            double r[3] = { 0, 0, 0 };
+            CHECK(imu.turn_ahead(from, to, &q, &newest) && newest == end);
+            motion::qlog(q, r);
+            return std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]) / a_ms;
+        };
+        CHECK(std::fabs(turned(end - 20000, end) - 20) < 0.1);           // all of it known
+        CHECK(std::fabs(turned(end, end + 1000) - 0.91) < 0.02);
+        CHECK(std::fabs(turned(end, end + 20000) - 4.91) < 0.05);
+        CHECK(std::fabs(turned(end - 10000, end + 20000) - 14.91) < 0.1);
+    }
+
     // A message longer than a batch comes in two, counted once, every sample in.
     {
         imu.reset();

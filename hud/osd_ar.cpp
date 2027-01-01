@@ -1109,14 +1109,17 @@ void OSD::draw_ar(Frame& f) {
     // Drawn for the picture this frame will go up with, not the one shown now (HudLead).
     double lead = 0;
     if (air && !stale) {
-        uint64_t gen = 0, cap = 0;
-        if (dev->hud_with_picture(&gen, &cap)) a.lead.lit(gen, (double)cap * 1e-6);
+        uint64_t gen = 0, cap = 0, vb = 0;
+        if (dev->hud_with_picture(&gen, &cap, &vb)) {
+            if (vb) a.lead.lit(gen, (double)cap * 1e-6, (double)vb * 1e-6);
+            else a.lead.lit(gen, (double)cap * 1e-6);
+        }
         a.lead.drawn(dev->last_osd_gen() + 1, t);
-        lead = a.lead.lead();
+        lead = a.lead.lead(t);
         if (now - a.lead_log_us > 10000000) {
             a.lead_log_us = now;
             printf("ar: the HUD goes up with pictures %.1f ms after the one it is drawn for; the camera's samples reach all but %.1f ms of that (%d frames)\n",
-                   lead * 1e3, a.ahead_n ? a.ahead_left_us * 1e-3 / a.ahead_n : 0.0, a.ahead_n);
+                   a.lead.lead() * 1e3, a.ahead_n ? a.ahead_left_us * 1e-3 / a.ahead_n : 0.0, a.ahead_n);
             a.ahead_n = 0;
             a.ahead_left_us = 0;
             const armod::Waits w = armod::take_waits();

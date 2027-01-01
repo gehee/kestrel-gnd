@@ -332,6 +332,7 @@ void DrmDevice::handle_events() {
             if (self->flight_gen_ && self->flight_cap_) {
                 self->lit_gen_ = self->flight_gen_;
                 self->lit_cap_ = self->flight_cap_;
+                self->lit_vb_ = completion_ts;
             }
             self->flight_gen_ = self->flight_cap_ = 0;
             pthread_mutex_unlock(&self->osd_mutex);
@@ -1054,6 +1055,7 @@ void DrmDevice::direct_shown() {
     if (current_osd_fb_id && pic->slices && pic->slices->air_cap_us) {   // up at once, in mid-scan
         lit_gen_ = current_osd_gen_;
         lit_cap_ = pic->slices->air_cap_us;
+        lit_vb_ = 0;                             // on no vblank
     }
     pthread_mutex_unlock(&osd_mutex);
     if (tap_.recording()) {
@@ -1106,10 +1108,11 @@ std::shared_ptr<DecodedUnit> DrmDevice::shown_picture() {
     return last_shown_;
 }
 
-bool DrmDevice::hud_with_picture(uint64_t* osd_gen, uint64_t* air_cap_us) {
+bool DrmDevice::hud_with_picture(uint64_t* osd_gen, uint64_t* air_cap_us, uint64_t* vblank_us) {
     pthread_mutex_lock(&osd_mutex);
     *osd_gen = lit_gen_;
     *air_cap_us = lit_cap_;
+    *vblank_us = lit_vb_;
     pthread_mutex_unlock(&osd_mutex);
     return *osd_gen != 0;
 }

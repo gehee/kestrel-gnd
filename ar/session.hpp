@@ -180,8 +180,15 @@ public:
     void drawn(uint64_t gen, double t);
     // The frame numbered gen went up with the picture stamped t.
     void lit(uint64_t gen, double t);
+    // The same with the vblank it went up on (any steady clock, seconds): the pattern of pictures
+    // and flips is then followed, and lead(t) is for the very picture the next frame goes up with.
+    // At 100 pictures a second on a 60 Hz screen that is 10 ms for one frame and 20 for the
+    // next: the median is 10 ms wrong for a third of them, and the gates shake.
+    void lit(uint64_t gen, double t, double vblank);
     // Seconds; 0 until 8 frames have been met.
     double lead() const { return lead_; }
+    // For the frame about to be drawn for the picture stamped t. The median when not known.
+    double lead(double t) const;
 private:
     uint64_t gen_[16] = {};
     double t_[16] = {};
@@ -189,6 +196,15 @@ private:
     int n_ = 0, at_ = 0;
     uint64_t last_gen_ = 0;
     double last_t_ = -1, lead_ = 0;
+    // lit(gen, t, vblank): the flips, each with its picture.
+    static constexpr int kFlips = 64;
+    struct Flip { double v, t; };
+    Flip flip_[kFlips] = {};
+    uint64_t flips_ = 0;             // seen so far (one between two HUD frames may be missed)
+    uint64_t lit_new_ = 0;           // the newest frame counted in after_
+    double at_vb_[16] = {};          // for a frame drawn (by its number): the newest vblank seen by then
+    double after_[16] = {};          // how much later than it the newest frames went up, seconds
+    int after_n_ = 0;
 };
 
 class Session {

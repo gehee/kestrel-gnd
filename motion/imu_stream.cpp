@@ -13,6 +13,7 @@ namespace {
 constexpr int64_t kGapUs = 50000;         // no gyro integration across a longer hole
 constexpr int64_t kLossUs = 100000;       // a hole this long: the turn over it matters (losses_at)
 constexpr int64_t kBackJumpUs = 1000000;  // the air clock going back this far is a restart
+constexpr double kAheadFadeS = 0.005;     // past the newest sample its rate dies away over this long (turn_ahead)
 constexpr double kPi = 3.14159265358979323846;
 
 }  // namespace
@@ -193,14 +194,16 @@ bool ImuStream::turn_ahead(int64_t from, int64_t to, Quat* turn, int64_t* newest
     if (to <= last.t) {
         if (!q_at(to, &b)) return false;
     } else {
-        // Past the newest sample: on at the mean rate of its last 4 ms (one sample's shakes).
+        // Past the newest sample: on at the mean rate of its last 4 ms (one sample's shakes), dying
+        // away: much of it is the frame's shaking, which soon turns back, and held on it overshoots.
+        // (A steady turn falls short by what is left out.)
         const int64_t t0 = std::max(from, last.t);
         if (to - t0 > 40000) return false;
         double w[3] = { 0, 0, 0 };
         int n = 0;
         for (size_t k = count_; k > 0 && last.t - at(k - 1).t <= 4000; k--, n++)
             for (int i = 0; i < 3; i++) w[i] += at(k - 1).w[i];
-        const double d = (double)(to - t0) * 1e-6 / n;
+        const double d = kAheadFadeS * (1 - std::exp(-(double)(to - t0) * 1e-6 / kAheadFadeS)) / n;
         const double v[3] = { w[0] * d, w[1] * d, w[2] * d };
         if (from >= last.t) { *turn = qexp(v); return true; }
         b = qnorm(qmul(last.q, qexp(v)));
