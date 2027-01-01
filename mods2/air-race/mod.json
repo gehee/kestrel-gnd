@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "air-race",
+  "name": "AIR RACE",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps"
+  ],
+  "play_area": "optional",
+  "card": {
+    "help": "12 gates in the air. Fly each as the drawing in it shows; the nearer, the more points. Its Race Level says how hard: banks, then steeper ones, then upside down and backward. It cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: 12 GATES, EACH FLOWN AS IT SHOWS",
+  "best": {
+    "unit": "POINTS",
+    "one": "POINT"
+  },
+  "settings": [
+    {
+      "id": "race_level",
+      "name": "RACE LEVEL",
+      "choices": [
+        "EASY",
+        "MEDIUM",
+        "HARD"
+      ],
+      "default": 0,
+      "difficulty": true,
+      "help": "EASY: level and 45 degree banks. MEDIUM: 90 degrees too. HARD: upside down and backward as well. A best for each."
+    },
+    {
+      "id": "race_gap",
+      "name": "GATE DISTANCE",
+      "kind": "number",
+      "from": 70,
+      "to": 160,
+      "step": 10,
+      "default": 100,
+      "unit": "%",
+      "help": "How far apart the gates are. 100 is the level's own. More gives more time to get ready for the next gate."
+    }
+  ]
+}

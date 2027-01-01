@@ -1,0 +1,55 @@
+    1.30  start
+    1.30  world.add attitude_gates #1
+    1.30  world.add columns #2
+    1.30  attitude_gates laid: 3 gates
+    1.30  sound.play go
+    1.30  hud.title SCORE 0
+    1.30  hud.sub EASY   GATE 1 OF 12   LEVEL   100 POINTS
+    5.97  pass attitude_gates, gate 1
+    5.97  sound.play bonus
+    5.97  hud.title SCORE 100
+    5.97  hud.sub EASY   GATE 2 OF 12   LEVEL   100 POINTS
+   11.84  miss attitude_gates: flown by its first gate
+   11.84  sound.play miss
+   11.84  hud.flash MISSED
+   11.84  hud.sub EASY   GATE 3 OF 12   RIGHT 45°   150 POINTS
+   25.03  pass attitude_gates, gate 1
+   25.03  sound.play miss
+   25.03  hud.sub EASY   GATE 4 OF 12   RIGHT 45°   150 POINTS
+   45.25  pass attitude_gates, gate 1
+   45.25  sound.play miss
+   45.25  hud.sub EASY   GATE 5 OF 12   RIGHT 45°   150 POINTS
+   55.69  pass attitude_gates, gate 1
+   55.69  sound.play miss
+   55.69  hud.sub EASY   GATE 6 OF 12   LEVEL   100 POINTS
+   65.54  pass attitude_gates, gate 1
+   65.54  sound.play bonus
+   65.54  hud.title SCORE 200
+   65.54  hud.sub EASY   GATE 7 OF 12   RIGHT 45°   150 POINTS
+   72.01  land
+   72.01  hud.title SCORE 200 OF 750
+   72.01  hud.sub EASY   5 OF 12 GATES   BEST 200
+   72.02  start
+   72.02  world.add attitude_gates #1
+   72.02  world.add columns #2
+   72.02  hud.title AIR RACE: EASY
+   72.02  hud.sub TAKE OFF: 12 GATES, EACH FLOWN AS IT SHOWS
+   72.02  attitude_gates laid: 3 gates
+   72.02  sound.play go
+   72.02  hud.title SCORE 0
+   72.02  hud.sub EASY   GATE 1 OF 12   LEVEL   100 POINTS
+   83.74  pass attitude_gates, gate 1
+   83.74  sound.play bonus
+   83.74  hud.title SCORE 100
+   83.74  hud.sub EASY   GATE 2 OF 12   LEVEL   100 POINTS
+  104.47  pass attitude_gates, gate 1
+  104.47  sound.play bonus
+  104.47  hud.title SCORE 200
+  104.47  hud.sub EASY   GATE 3 OF 12   RIGHT 45°   150 POINTS
+  115.10  pass attitude_gates, gate 1
+  115.10  sound.play miss
+  115.10  hud.sub EASY   GATE 4 OF 12   RIGHT 45°   150 POINTS
+  120.00  land
+  120.00  hud.title SCORE 200 OF 350
+  120.00  hud.sub EASY   3 OF 12 GATES   BEST 200
+end: running; title "SCORE 200 OF 350"; sub "EASY   3 OF 12 GATES   BEST 200"
