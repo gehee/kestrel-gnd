@@ -70,7 +70,7 @@ void OSD::draw_idle_title(Frame& f) {
         const float open_l = ease(ui_open_[0]), open_r = ease(ui_open_[1]);
         // The radio's own link state (as the AR9311s' link_valid), not the HUD's
         // debounced hud_connected_, which holds through a loss already idle.
-        const float ready_a = osd_vars.radio_link.state == 2 ? 0.0f : 1.0f - ease(ui_band_);
+        const float ready_a = osd_vars.radio_link.state == 2 || finder_card_up(f) ? 0.0f : 1.0f - ease(ui_band_);
         const float kPanel = 0.34f;
         const float title_dx = (open_l - open_r) * kPanel * frustum_w;
         float base_h = frustum_h * 0.663f;

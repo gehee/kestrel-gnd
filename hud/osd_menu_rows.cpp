@@ -578,6 +578,18 @@ void OSD::ui_own_controls(kestrel_ui::BackendState& b) {
         w.warning = "Warning: Before enabling, plug an external antenna to the wifi uFL connector.";
     } else reading("wifi", "N/A");
     {
+        using kestrel_ui::QuadFinder;
+        const QuadFinder::Fix& fix = finder_.fix();
+        const std::string home = QuadFinder::from_home(fix), age = QuadFinder::age(fix, get_time_us(), finder_clock());
+        reading("quad_finder", !fix.valid() ? "NO POSITION YET" : !age.empty() ? age : !home.empty() ? home : "KEPT");
+        ReceiverControl& c = b.controls["quad_finder"];
+        if (!fix.valid())
+            c.help = "Where the quad's GPS last said it was. It needs a GPS on the quad and an fpvOS air unit.";
+        else
+            c.help = (home.empty() ? std::string("Where") : home + ": where") + " the quad's GPS last said it was, with " +
+                     std::to_string(fix.sats) + " satellites. The code opens the map on a phone; a screen recording shows it too.";
+    }
+    {
         ReceiverControl& cal = action("calibrate_screen", "ENTER: START", "");
         cal.text = profile().calibrated() ? "DONE" : "NOT DONE";   // as the AR9311s' (app/ascent_controls.cpp)
         if (!cal_summary_.empty())

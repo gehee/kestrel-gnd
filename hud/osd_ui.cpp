@@ -51,6 +51,7 @@ void OSD::ui_update(uint64_t now) {
     m.menu.display = disp_caps();
     m.menu.dvr = dvr_caps();
     m.menu.system.web_region = true;
+    m.menu.system.quad_finder = true;
     m.menu.beeper = has_beeper_.load(std::memory_order_relaxed);   // ALERTS' sounds
     m.menu.live_preferences = true;
     m.menu.first_tab[0] = 2;

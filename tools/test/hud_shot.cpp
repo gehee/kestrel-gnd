@@ -628,6 +628,27 @@ int main(int argc, char** argv) {
     r.fc_screen({{{1, 2}, "ACRO"}, {{1, 45}, "16.4V"}, {{18, 2}, "00:42"}, {{18, 44}, "12.3A"}, {{9, 24}, "DISARMED"}});
     r.video(2500);
     r.shot((style + "_live").c_str());
+    if (getenv("HUD_SHOT_FINDER")) {   // the quad goes quiet in the air: the last position
+        BfTelem t;
+        t.have_gps = t.have_pos = t.have_home = true;
+        t.gps_fix = 1; t.sats = 14; t.lat = 47.3977419; t.lon = 8.5455938;
+        t.home_dist_m = 340; t.home_dir_deg = 225; t.arm = 1;
+        osd.test_set_telem(&t);
+        r.video(300);
+        r.st.link.state = 0;
+        r.st.video_mbps = 0;
+        r.publish();
+        const BfTelem none;
+        osd.test_set_telem(&none);
+        r.frames(3000);
+        r.scene_shot("finder_dropout", 0);       // no card yet
+        r.frames(6000);
+        r.scene_shot("finder_idle", 0);
+        // The menu, no pictures coming: the ground unit's blade, SYSTEM.
+        for (int k : {13, 0x104, 13, 0x103, 0x103, 0x103, 0x103, 0x102, 0x102}) { osd.handle_key(k); r.frames(500); }
+        r.scene_shot("finder_menu", 0);
+        return 0;
+    }
     auto weak_link = [&] {
         // A weaker link: MCS 5 on 10 MHz, half the range left - the amber
         // edge and the VIDEO track's colour.

@@ -97,6 +97,8 @@ OSD::OSD(const hud::Parts& parts, Settings& settings, std::shared_ptr<display::D
         fprintf(stderr, "hud: preferences: %s; the defaults\n", e.what());
         prefs_take(hud_defaults());
     }
+    // The last position an earlier run left (SYSTEM > Lost Quad Finder).
+    finder_.load(kestrel_ui::QuadFinder::path_beside(settings_.filename()));
     // DVR > USB Storage: the card's log closed before the partition goes to
     // the computer (the helper could not unmount it), opened again on return.
     usb_storage_.on_card = [this](bool back) { sd_log::set_enabled(back && prefs_.debug); };

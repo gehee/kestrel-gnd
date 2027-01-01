@@ -232,7 +232,7 @@ kestrel_module(hud FOLDERS hud icons DEPS ui screen bsp render msp display platf
             hud/osd_images.cpp hud/osd_frame.cpp hud/osd_video.cpp hud/osd_radio.cpp hud/osd_menu_rows.cpp hud/osd_calibrate.cpp hud/osd_prompt.cpp hud/osd_keys.cpp hud/osd_ui.cpp
             hud/hud_idle.cpp hud/hud_analog.cpp hud/hud_strip.cpp hud/hud_arena.cpp hud/hud_betaflight.cpp hud/hud_tricks.cpp hud/hud_trick_library.cpp
             hud/osd_channel.cpp hud/osd_analog.cpp hud/osd.cpp hud/hud_canopy.cpp hud/hud_lock.cpp
-            hud/hud_menu.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp
+            hud/hud_menu.cpp hud/hud_finder.cpp hud/vec_icons.cpp hud/bg_video.cpp hud/link_view.cpp hud/analog_rows.cpp
     LIBS kg_version ${GFX_LIBRARIES} ${CAIRO_LIBRARIES} ${DRM_LIBRARIES} ${FFMPEG_LIBRARIES})
 kestrel_module(ui_lvgl FOLDERS ui_lvgl DEPS ui)
 include(cmake/overlay.cmake)   # the recording's HUD overlay track, both engines
@@ -348,6 +348,7 @@ if(KESTREL_TESTS)
     kestrel_test(platform_test platform)
     kestrel_test(rc_buttons_test)   # platform/rc_buttons.hpp's frames and levels: header only
     kestrel_test(battery_alarm_test)
+    kestrel_test(quad_finder_test base)
     kestrel_test(air_clock_test radio)
     kestrel_test(display_lock_test)
     kestrel_test(lead_lock_test)      # display/lead_lock.hpp, lock_target.hpp: header only

@@ -244,6 +244,9 @@ int main() {
               "ANALOG: the analog receiver's engine, by name, before Diagnostic Capture");
         SystemCaps web; web.web_region = true;
         check(find(system_rows(-1, web), "area")->help.find("web page") != std::string::npos, "The VRX Pro's web page in Area's help");
+        SystemCaps finder; finder.quad_finder = true;
+        check(names(system_rows(-1, finder)).find("Lost Quad Finder") != std::string::npos &&
+                  !find(system_rows(-1, SystemCaps{}), "quad_finder"), "SYSTEM: Lost Quad Finder only where it is drawn");
         DisplayCaps cal; cal.calibrate_screen = true;
         check(names(display_rows(p, cal)).find("ADVANCED, Calibrate Screen, Screen Mode") != std::string::npos,
               "The VRX Pro: Calibrate Screen under ADVANCED, above Screen Mode");

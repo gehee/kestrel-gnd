@@ -40,6 +40,8 @@ public:
     Settings& operator=(const Settings&) = delete;
 
     void load(const std::string& filename);
+    // The file load() was given, "" before it.
+    std::string filename() { std::lock_guard<std::mutex> lock(_mutex); return _filename; }
     // Writes the file now if a change is not on disk yet. set() only queues the
     // write, so anything about to restart the app, or hand over to a script
     // or process that reads the file, calls this first.

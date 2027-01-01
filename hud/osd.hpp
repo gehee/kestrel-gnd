@@ -31,6 +31,7 @@
 #include <optional>
 #include "ui/record_on_arm.hpp"
 #include "ui/stick_keys.hpp"
+#include "ui/quad_finder.hpp"
 #include "ui/canopy.hpp"
 #include "ui/remote_config.hpp"
 #include "msp/msp_osd.hpp"
@@ -464,6 +465,23 @@ class OSD : public display::VideoListener {
         void achan_open();
         void achan_key(int key);
         bool draw_analog_band(int W, int H, float band_x, float band_y, float band_w, float band_hp, float t);
+        // ---- the lost quad finder (hud_finder.cpp) ----
+        // A QR code's modules, row-major, 1 dark - made again only when its
+        // text changes (what shows one is drawn every frame).
+        struct QrCode {
+            std::string text;
+            bool made = false;   // tried for this text (n stays 0 if it did not fit)
+            int n = 0;
+            std::vector<uint8_t> m;
+        };
+        static const QrCode& qr_code(QrCode& q, const std::string& text);
+        // Drawn centred on cx, standing on `bottom`, at most `size` wide; the
+        // width it took, 0 where that is too small for a camera to read.
+        float px_qr(const QrCode& q, float cx, float bottom, float size);
+        kestrel_ui::QuadFinder finder_;     // under osd_mutex, fed in frame_timers
+        QrCode finder_qr_;
+        static long long finder_clock();    // the time of day, 0 if it is not set
+        void finder_update(const BfTelem& t);
         // DVR > USB Storage, as every receiver runs it (ui/usb_storage_flow.hpp):
         // followed in frame_timers, its panel in prompt_now.
         kestrel_ui::UsbStorageFlow<dvr::usb_storage::Helper> usb_storage_;
@@ -1024,6 +1042,8 @@ class OSD : public display::VideoListener {
         kestrel_ui::arena::View arena_view(Frame& f);   // hud_arena.cpp
         void air_pwr_text(const gnd::LinkStats& link, char* out, size_t n) const;
         void draw_backdrop(Frame& f);            // hud_idle.cpp
+        void draw_finder(Frame& f);              // hud_finder.cpp
+        bool finder_card_up(const Frame& f) const;
         void draw_idle_title(Frame& f);
         // The idle screen's label: the receiver ("HD", white) and its state
         // ("Ready", the theme's accent; a state in the quiet grey while it is

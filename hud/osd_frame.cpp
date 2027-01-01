@@ -20,6 +20,7 @@ void OSD::render_frame() {
     frame_video(f);
     draw_backdrop(f);
     draw_idle_title(f);
+    draw_finder(f);
     draw_shade(f);
     frame_wings(f);
     draw_top_strip(f);
@@ -284,6 +285,7 @@ void OSD::frame_timers() {
         }
     }
     if (arm >= 0) arm_seen_ = arm;
+    finder_update(telem_now);
     // SYSTEM > Time Zone, picked in the menu, from a phone or by the
     // Companion (its Sync time, a flash: region/zones.hpp): its TZ goes into
     // force here, on the thread that draws the clock (setenv() must not race

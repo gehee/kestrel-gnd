@@ -41,6 +41,7 @@ struct DisplayCaps {
 // What a receiver's SYSTEM tab says besides the rows every one has.
 struct SystemCaps {
     bool web_region = false;   // the region can also be set from a phone, on the VRX's web page
+    bool quad_finder = false;  // Lost Quad Finder: the last position is kept, and its QR code drawn
     bool analog_diag = false;  // ANALOG RECEIVER > Diagnostic Capture (while the analog receiver is on)
 };
 
