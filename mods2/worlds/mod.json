@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "kind": "ar-game",
+  "id": "worlds",
+  "name": "WORLDS",
+  "version": "2.0.0",
+  "author": "fpvOS",
+  "licence": "MIT",
+  "engine": "luau",
+  "api": "2.0",
+  "devices": [
+    "soc:rk3568"
+  ],
+  "plays": [
+    "gps"
+  ],
+  "play_area": "optional",
+  "card": {
+    "help": "A world in the air to fly in: an island with tunnels, or a canyon with a river. Its option World says which. They cannot see trees, wires or people."
+  },
+  "ready": "TAKE OFF: AN ISLAND WITH TUNNELS COMES UP AHEAD",
+  "best": {
+    "unit": "POINTS"
+  },
+  "settings": [
+    {
+      "id": "world",
+      "name": "WORLD",
+      "kind": "choice",
+      "choices": [
+        "ISLAND",
+        "CANYON",
+        "SURPRISE ME"
+      ],
+      "default": 0,
+      "help": "ISLAND: tunnels, for points. CANYON: a river, on the clock. SURPRISE ME: one of the two, each flight."
+    },
+    {
+      "id": "canyon",
+      "name": "CANYON",
+      "kind": "number",
+      "from": 0,
+      "to": 999,
+      "step": 1,
+      "default": 0,
+      "zero": "NEW EACH FLIGHT",
+      "when": {
+        "world": [
+          1
+        ]
+      },
+      "help": "Each canyon has a number. Keep one to fly it again for a better time in it; with none kept, each flight has a new one."
+    },
+    {
+      "id": "art_style",
+      "name": "ART STYLE",
+      "when": {
+        "world": [
+          0,
+          2
+        ]
+      },
+      "choices": [
+        "NEON",
+        "LOW POLY"
+      ],
+      "default": 1,
+      "help": "NEON: lines of light on dark walls. LOW POLY: solid shapes lit by a sun. What counts is the same in both."
+    }
+  ]
+}

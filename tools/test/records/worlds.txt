@@ -1,0 +1,86 @@
+    1.30  start
+    1.30  world.add island #1
+    1.30  hud.title FLOATING ISLAND
+    1.30  hud.sub LOOKING FOR ROOM
+    1.60  placed island: 4 tunnels
+    1.60  hud.title FLOATING ISLAND 0
+    1.60  hud.sub LIT: CURVED TUNNEL
+   13.36  hud.sub ON THROUGH TO THE EXIT
+   14.78  hit island: rock
+   14.78  sound.play crash
+   14.78  hud.flash INTO THE ROCK
+   14.78  hud.sub LIT: CURVED TUNNEL
+   15.72  hit island: rock
+   23.72  hud.sub ON THROUGH TO THE EXIT
+   24.85  hit island: rock
+   24.85  sound.play crash
+   24.85  hud.flash INTO THE ROCK
+   24.85  hud.sub LIT: CURVED TUNNEL
+   25.79  hit island: rock
+   33.49  hud.sub ON THROUGH TO THE EXIT
+   34.15  hit island: rock
+   34.15  sound.play crash
+   34.15  hud.flash INTO THE ROCK
+   34.15  hud.sub LIT: CURVED TUNNEL
+   34.87  hit island: rock
+   42.50  hud.sub ON THROUGH TO THE EXIT
+   43.90  hit island: rock
+   43.90  sound.play crash
+   43.90  hud.flash INTO THE ROCK
+   43.90  hud.sub LIT: CURVED TUNNEL
+   44.81  hit island: rock
+   53.88  hud.sub ON THROUGH TO THE EXIT
+   55.04  hit island: rock
+   55.04  sound.play crash
+   55.04  hud.flash INTO THE ROCK
+   55.04  hud.sub LIT: CURVED TUNNEL
+   55.98  hit island: rock
+   63.33  hud.sub ON THROUGH TO THE EXIT
+   64.04  hit island: rock
+   64.04  sound.play crash
+   64.04  hud.flash INTO THE ROCK
+   64.04  hud.sub LIT: CURVED TUNNEL
+   64.78  hit island: rock
+   71.67  hud.sub ON THROUGH TO THE EXIT
+   72.01  land
+   72.01  hud.sub 0 TUNNELS  0 LIT  6 HITS   BEST 0
+   72.02  start
+   72.02  world.add island #1
+   72.02  hud.title FLOATING ISLAND
+   72.02  hud.sub LOOKING FOR ROOM
+   72.39  placed island: 4 tunnels
+   72.39  hud.title FLOATING ISLAND 0
+   72.39  hud.sub LIT: CURVED TUNNEL
+   82.39  hud.sub ON THROUGH TO THE EXIT
+   83.54  hit island: rock
+   83.54  sound.play crash
+   83.54  hud.flash INTO THE ROCK
+   83.54  hud.sub LIT: CURVED TUNNEL
+   86.14  hud.sub ON THROUGH TO THE EXIT
+   86.76  hud.sub LIT: CURVED TUNNEL
+   93.64  hud.sub ON THROUGH TO THE EXIT
+   94.26  hit island: rock
+   94.26  sound.play crash
+   94.26  hud.flash INTO THE ROCK
+   94.26  hud.sub LIT: CURVED TUNNEL
+  104.00  hud.sub ON THROUGH TO THE EXIT
+  105.00  hit island: rock
+  105.00  sound.play crash
+  105.00  hud.flash INTO THE ROCK
+  105.00  hud.sub LIT: CURVED TUNNEL
+  106.45  hit island: rock
+  106.45  sound.play crash
+  106.45  hud.flash INTO THE ROCK
+  112.26  hud.sub ON THROUGH TO THE EXIT
+  113.16  hit island: rock
+  113.16  sound.play crash
+  113.16  hud.flash INTO THE ROCK
+  113.16  hud.sub LIT: CURVED TUNNEL
+  115.53  hud.sub ON THROUGH TO THE EXIT
+  117.26  hit island: rock
+  117.26  sound.play crash
+  117.26  hud.flash INTO THE ROCK
+  117.26  hud.sub LIT: CURVED TUNNEL
+  120.00  land
+  120.00  hud.sub 0 TUNNELS  0 LIT  6 HITS   BEST 0
+end: running; title "FLOATING ISLAND 0"; sub "0 TUNNELS  0 LIT  6 HITS   BEST 0"
