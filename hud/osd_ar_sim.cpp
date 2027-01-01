@@ -368,7 +368,7 @@ void OSD::draw_ar_sim_panel(int W, int H) {
     }
     for (auto& t : l.tiles) {
         ar_choice_tile(&t, c);
-        for (const char* id : { "ar_area", "ar_area_delete", "ar_gyro" })
+        for (const char* id : { "ar_area", "ar_area_delete", "ar_gyro", "ar_baro" })
             if (t.id == id) { t.value = "AS IT WAS FLOWN"; t.off = true; }
     }
     if (ready) l.place = by_picture ? "VISION ONLY" : "WITH GPS";

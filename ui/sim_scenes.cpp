@@ -486,6 +486,7 @@ std::vector<Scene> make() {
             tile(a, "ar_area_delete", "NONE HERE", false, "", true); tile(a, "ar_ceiling_m", "BY COUNTRY: 120 M", false, "", true);
             tile(a, "ar_sounds", "MEDIUM", true);
             tile(a, "ar_gyro", "AUTO: CAMERA", false);
+            tile(a, "ar_baro", "ON", true);
             for (const char* id : {"ar_signal", "ar_home", "ar_map", "ar_ceiling"}) tile(a, id, "OFF", false);
         };
         // A row of a game's page: its value, what Left and Right make it (as numbers that only have to differ), its help.
@@ -630,7 +631,7 @@ std::vector<Scene> make() {
         // Quad Check, its lines as ar::quad_check words them. at: the line the cursor is on; -1: the page of all settings; -2: the games.
         using S = ArLauncher::State;
         auto quad = [&](const char* name, const char* title, const std::vector<ArLauncher::Check>& checks, int at, const char* place) {
-            page(name, title, kSet + 6, [=](ArLauncher& a) {
+            page(name, title, kSet + 7, [=](ArLauncher& a) {
                 rest(a); pills(a, "READY", ArLauncher::State::Ready);
                 a.chosen = 0; a.quad = kQuad; a.place = place; a.checks = checks;
                 const int fix = a.to_fix();
@@ -675,6 +676,11 @@ std::vector<Scene> make() {
             rest(a); pills(a, "READY", ArLauncher::State::Ready);
             a.chosen = 1; a.quad = kQuad; a.place = "GPS 17 SATS";
             tile(a, "ar_gyro", "BETAFLIGHT", true);
+        });
+        page("ar_panel_baro", "AR panel: the height without the barometer", kSet + 6, [=](ArLauncher& a) {
+            rest(a); pills(a, "READY", ArLauncher::State::Ready);
+            a.chosen = 1; a.quad = kQuad; a.place = "GPS 17 SATS";
+            tile(a, "ar_baro", "OFF", false);
         });
         page("ar_panel_no_data", "AR panel: linked, nothing from the flight controller", ArLauncher::kNone, [=](ArLauncher& a) {
             rest(a); pills(a, "NO FLIGHT CONTROLLER DATA", ArLauncher::State::Missing); a.quad = "P1 AIR";

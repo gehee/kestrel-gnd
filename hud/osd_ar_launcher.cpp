@@ -403,6 +403,9 @@ void OSD::ar_launcher_fill(ArLauncher* out) {
             if (ar_gyro_ == 0 && by) t.value = by == 2 ? "AUTO: BETAFLIGHT" : "AUTO: CAMERA";
             else if (ar_gyro_ == 1 && by == 2) t.note = "HAS NONE";
             else if (ar_gyro_ == 2 && by == 1) t.note = "NOT SENT";
+        } else if (t.id == "ar_baro") {
+            on_off(&t, settings_.get(hud::setting::ar_baro));
+            if (t.on && linked && !analog_on() && k.have_sensors && !(m.sensors & 2)) t.note = "HAS NONE";
         } else if ((t.id == "ar_signal" || t.id == "ar_home") && gps_gone) t.note = "NEEDS GPS";
     }
     // The page of the game that is on: its mod's options as they are chosen, and of the built-in games'

@@ -32,7 +32,7 @@ On the live picture, the menu closed and the quad disarmed, by the goggles' butt
 - **The best** of the game that is on is on its card. AR Gates' is the course's, Coin Run's the
   place's; the others last until the game or the goggles are turned off.
 - **AR's own options, whatever the game** (All Settings, and the row under the cards): Room Size, Play Area, Delete Area,
-  Ceiling Height, Sounds, Gyro, Quad Check; Signal Map, Home Point, Mini-map, Ceiling. A game reads the
+  Ceiling Height, Sounds, Gyro, Barometer, Quad Check; Signal Map, Home Point, Mini-map, Ceiling. A game reads the
   play area, the room and the height limit and cannot change them.
 - **Each game's own options** are on a page of its own. OK on a game turns it on, as before; its card then says
   OK: OPTIONS, and OK again opens the page out of the card: a row for each option, Up and Down to move, Left and

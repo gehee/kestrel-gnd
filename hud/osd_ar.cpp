@@ -122,7 +122,6 @@ struct ArState {
     ArVision ground_eye;
     // That eye finds the place, without a GPS or with what one says besides (ar/vio).
     bool together = true;            // ar_together
-    bool baro = true;                // ar_baro
     int drawn_n = 0;                 // pictures since the last line of the log, and how long draw_ar took
     double drawn_ms = 0, drawn_most_ms = 0;
     int no_gps = 1;                  // ar_no_gps
@@ -194,7 +193,6 @@ void take_live(ArState& a, Settings& settings) {
     const int hz = settings.get(hud::setting::ar_ground_hz);
     a.ground_period = hz >= 1 ? 1.0 / std::min(hz, 60) : 0;
     a.together = settings.get(hud::setting::ar_together) && a.ground_period > 0;
-    a.baro = settings.get(hud::setting::ar_baro);
 }
 
 // The session, made the first time it is needed: the courses' folder (the older single
@@ -1051,7 +1049,7 @@ void OSD::draw_ar(Frame& f) {
             printf("ar: the place by %s\n", by_picture ? "the picture" : "GPS and barometer");
         }
         // (it goes by the flight controller's gyro: none coming, as before)
-        if (!armed) a.s.set_baro(t, a.baro);
+        if (!armed) a.s.set_baro(t, settings_.get(hud::setting::ar_baro));
         a.s.set_together(t, a.together && a.sei_imu_us && now - a.sei_imu_us < 3000000);
         k.by_picture = by_picture && can;
         k.word = a.place_word;

@@ -49,6 +49,8 @@ ArLauncher ar_launcher_base() {
              "sound says so here. Battery and other warnings stay on the beeper, and the games go quiet for them."),
         tile("ar_gyro", "GYRO", false, "Which gyro turns the AR view. AUTO: the camera's, or Betaflight's where the camera has none. "
              "To compare the two, choose one before you arm. One that is not there: the other is used."),
+        tile("ar_baro", "BAROMETER", false, "Holds the height with Betaflight's barometer. OFF: by the GPS, which wanders by several metres. "
+             "To compare the two, choose one before you arm: in the air it stays as it was."),
         tile("ar_check", "QUAD CHECK", false, "What AR needs from your quad: what is fine, and what to change in Betaflight for the rest."),
         tile("ar_signal", "SIGNAL MAP", true, "The video link over the field, as dots in the air: green, amber, red where you have flown, grey where it "
              "has not been measured. Needs a GPS."),
@@ -989,7 +991,7 @@ std::vector<PageOp> ar_panel_page(const ArLauncher& a, const ArCursor& at, const
             const auto& t = a.tiles[size_t(i)];
             const bool second = i >= ArLauncher::kPlaceTiles;
             row({t.name, t.value, t.note, t.off, at.where == ArCursor::Settings && at.tile == i, false, t.on, 0, 0, t.opens},
-                second ? kSecond : kLeft, 326 + float(second ? i - ArLauncher::kPlaceTiles : i) * 74, kWide, 60);
+                second ? kSecond : kLeft, 326 + float(second ? i - ArLauncher::kPlaceTiles : i) * 65, kWide, 54);
         }
         paragraph(a.tiles[size_t(std::clamp(at.tile, 0, ArLauncher::kTiles - 1))].help, kLeft, 912, kRight - kLeft, 2, 24, 990);
         p.fade(from, coming(settings), (1 - settings) * 90);

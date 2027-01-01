@@ -35,7 +35,7 @@ struct ArLauncher {
     // The cards that are always there: the games that came with the goggles, then NONE. The pilot's
     // mods are the cards after them. In the row NONE comes first, then the games, then the mods (ar_card_at).
     static constexpr int kCards = 10, kNone = kCards - 1, kMostCards = 80;
-    static constexpr int kTiles = 11, kPlaceTiles = 7;   // all that is set whatever the game: the first so many where and how, then the extras
+    static constexpr int kTiles = 12, kPlaceTiles = 8;   // all that is set whatever the game: the first so many where and how, then the extras
     static constexpr int kMostOptions = 9;   // (a mod's eight, and to take it off)
     // Card::sign, the drawings by number: Worlds' are its worlds', and one that asks.
     static constexpr int kSignIsland = 8, kSignCanyon = 10, kSignNone = 11, kSignSurprise = 12;

@@ -281,6 +281,7 @@ bool OSD::ar_apply(const std::string& id, int value) {
         return true;
     }
     if (id == "ar_gyro") { ar_gyro_ = value; settings_.set(hud::setting::ar_gyro, value); return true; }
+    if (id == "ar_baro") { settings_.set(hud::setting::ar_baro, on); return true; }   // (taken up when not armed)
     if (id == "ar_signal") return flag(&ar_signal_, hud::setting::ar_signal);
     if (id == "ar_home") return flag(&ar_home_, hud::setting::ar_home);
     if (id == "ar_map") return flag(&ar_map_, hud::setting::ar_map);
